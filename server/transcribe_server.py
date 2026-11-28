@@ -16,6 +16,9 @@ import hashlib
 from transcript_quality import is_degenerate_transcript, lexical_diversity_score
 from speaker_assign import assign_speakers_by_word
 import diarizen_bridge
+from transcribe_settings import (
+    DIARIZE_DEFAULTS, STREAM_DEFAULTS, build_transcribe_kwargs, resolve_transcribe_settings,
+)
 from transcribe_jobs import jobs as _transcribe_jobs
 import argparse
 import tempfile
@@ -1858,59 +1861,25 @@ def transcribe_stream():
         _release_audio_session_use(audio_session_id)
         return jsonify({"error": f"Unsupported language: {language}", "supported": sorted(_VALID_LANGUAGES)}), 400
 
-    # ── Resolve preset → defaults, then allow per-param overrides ──
-    preset_name = request.form.get("preset", "").strip()
-    preset = TRANSCRIPTION_PRESETS.get(preset_name) if preset_name else None
-
-    fast_mode_raw = request.form.get("fast_mode")
-    if fast_mode_raw is not None:
-        fast_mode = fast_mode_raw == "1"
-    elif preset:
-        fast_mode = preset["fast_mode"]
-    else:
-        fast_mode = True  # Sprint 1 default: batched mode ON
-
-    compute_type_req = request.form.get("compute_type") or (preset["compute_type"] if preset else None)
-
-    beam_size_req = request.form.get("beam_size")
-    if not beam_size_req and preset:
-        beam_size_req = str(preset["beam_size"])
-
-    batch_size_raw = request.form.get("batch_size")
-    if batch_size_raw and batch_size_raw.isdigit():
-        batch_size = int(batch_size_raw)
-    elif preset:
-        batch_size = preset["batch_size"]
-    else:
-        batch_size = auto_batch_size()
-
-    no_condition_prev_raw = request.form.get("no_condition_on_previous")
-    if no_condition_prev_raw is not None:
-        no_condition_prev = no_condition_prev_raw == "1"
-    elif preset:
-        no_condition_prev = not preset["condition_on_previous_text"]
-    else:
-        no_condition_prev = True  # Sprint 1 default: prevent hallucinations
-
-    vad_aggressive_raw = request.form.get("vad_aggressive")
-    if vad_aggressive_raw is not None:
-        vad_aggressive = vad_aggressive_raw == "1"
-    elif preset:
-        vad_aggressive = preset["vad_aggressive"]
-    else:
-        vad_aggressive = True  # Sprint 1 default: aggressive VAD
-
-    hotwords_raw = request.form.get("hotwords", "").strip()
-    hotwords = hotwords_raw if hotwords_raw else None
-    paragraph_threshold = float(request.form.get("paragraph_threshold", "0"))
-    resolved = MODEL_REGISTRY.get(model_id, model_id)
-
-    # —— Loshon Kodesh (Ashkenazi torani Hebrew) ——
-    loshon_kodesh = (request.form.get("loshon_kodesh", "0") or "0").strip().lower() in ("1", "true", "yes")
-    initial_prompt_raw = request.form.get("initial_prompt", "").strip() or None
-    hebrew_prompt, hotwords = _resolve_prompt_and_hotwords(
-        language, initial_prompt_raw, hotwords, loshon_kodesh,
+    # ── ההגדרות נבנות במקור אחד, משותף לתמלול הרגיל ולזיהוי הדוברים ──
+    # (רמת דיוק קודם, ואז דריסות נקודתיות; ראה transcribe_settings.py)
+    tx_settings = resolve_transcribe_settings(
+        request.form, language,
+        presets=TRANSCRIPTION_PRESETS, auto_batch_size=auto_batch_size,
+        resolve_prompt=_resolve_prompt_and_hotwords, defaults=STREAM_DEFAULTS,
     )
+    preset_name = tx_settings.preset_name
+    fast_mode = tx_settings.fast_mode
+    compute_type_req = tx_settings.compute_type
+    beam_size_req = tx_settings.beam_size_raw
+    batch_size = tx_settings.batch_size
+    no_condition_prev = tx_settings.no_condition_prev
+    vad_aggressive = tx_settings.vad_aggressive
+    hotwords = tx_settings.hotwords
+    paragraph_threshold = tx_settings.paragraph_threshold
+    resolved = MODEL_REGISTRY.get(model_id, model_id)
+    loshon_kodesh = tx_settings.loshon_kodesh
+    hebrew_prompt = tx_settings.prompt
 
     # Capture request-scoped headers BEFORE entering the SSE generator
     # (Flask `request` proxy is not valid once streaming starts under waitress).
@@ -2037,36 +2006,12 @@ def transcribe_stream():
             def _do_transcribe(mdl, override_batch=None):
                 bs = override_batch if override_batch is not None else batch_size
                 safe_prompt, safe_hotwords = _fit_whisper_prompt_budget(mdl, hebrew_prompt, hotwords)
-                if fast_mode:
+                kind, kwargs = build_transcribe_kwargs(
+                    tx_settings, language, prompt=safe_prompt, hotwords=safe_hotwords, batch_size=bs)
+                if kind == "batched":
                     from faster_whisper import BatchedInferencePipeline
-                    pipeline = BatchedInferencePipeline(model=mdl)
-                    return pipeline.transcribe(
-                        transcribe_path,
-                        language=language if language != "auto" else None,
-                        word_timestamps=True,
-                        beam_size=beam_size or 1,
-                        batch_size=bs,
-                        condition_on_previous_text=condition_on_prev,
-                        hotwords=safe_hotwords,
-                        initial_prompt=safe_prompt,
-                    )
-                else:
-                    vad_params = dict(
-                        min_silence_duration_ms=200 if vad_aggressive else 500,
-                        speech_pad_ms=100 if vad_aggressive else 200,
-                        threshold=0.5 if vad_aggressive else 0.35,
-                    )
-                    return mdl.transcribe(
-                        transcribe_path,
-                        language=language if language != "auto" else None,
-                        word_timestamps=True,
-                        beam_size=beam_size or 1,
-                        vad_filter=True,
-                        vad_parameters=vad_params,
-                        condition_on_previous_text=condition_on_prev,
-                        hotwords=safe_hotwords,
-                        initial_prompt=safe_prompt,
-                    )
+                    return BatchedInferencePipeline(model=mdl).transcribe(transcribe_path, **kwargs)
+                return mdl.transcribe(transcribe_path, **kwargs)
 
             try:
                 segments_gen, info = _do_transcribe(model)
@@ -5013,8 +4958,14 @@ def diarize_stream():
     diarization_engine = request.form.get("diarization_engine", "auto").strip().lower()
     expected_speakers = max(0, int(request.form.get("expected_speakers", "0") or 0))
     pyannote_model_id = request.form.get("pyannote_model", DEFAULT_PYANNOTE_MODEL).strip() or DEFAULT_PYANNOTE_MODEL
-    # "fast" = תמלול בגושים במקביל (מהיר פי כמה, אבל מפספס מילים בקטעים צפופים)
-    fast_transcribe = request.form.get("transcribe_mode", "accurate").strip().lower() == "fast"
+    # התמלול כאן משתמש באותן הגדרות כמו התמלול הרגיל של המערכת: המנוע שנבחר,
+    # רמת הדיוק, המילים המיוחדות, רמז הפתיחה ולשון הקודש. ההבדל היחיד הוא
+    # בברירת המחדל כשלא נשלח כלום — רציף ובלי הקשר (ראה DIARIZE_DEFAULTS).
+    tx_settings = resolve_transcribe_settings(
+        request.form, language,
+        presets=TRANSCRIPTION_PRESETS, auto_batch_size=auto_batch_size,
+        resolve_prompt=_resolve_prompt_and_hotwords, defaults=DIARIZE_DEFAULTS,
+    )
 
     resolved = MODEL_REGISTRY.get(model_id, model_id)
     suffix = _safe_suffix(audio_file.filename)
@@ -5038,38 +4989,19 @@ def diarize_stream():
             start = time.time()
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'טוען את מנוע התמלול...', 'percent': 5})}\n\n"
 
-            model = load_model(resolved)
+            model = load_model(resolved, compute_type_override=tx_settings.compute_type)
 
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'מתמלל אודיו...', 'percent': 15})}\n\n"
-            hebrew_prompt = "תמלול שיחה בעברית." if language == "he" else None
 
             def _run(m):
-                lang_arg = language if language != "auto" else None
-                if fast_transcribe:
-                    # השיטה המהירה: תמלול בגושים של חצי דקה במקביל.
+                # אותה בניית פרמטרים בדיוק כמו בתמלול הרגיל (transcribe_settings.py)
+                safe_prompt, safe_hotwords = _fit_whisper_prompt_budget(m, tx_settings.prompt, tx_settings.hotwords)
+                kind, kwargs = build_transcribe_kwargs(
+                    tx_settings, language, prompt=safe_prompt, hotwords=safe_hotwords)
+                if kind == "batched":
                     from faster_whisper import BatchedInferencePipeline
-                    pipeline = BatchedInferencePipeline(model=m)
-                    return pipeline.transcribe(
-                        tmp_path,
-                        language=lang_arg,
-                        word_timestamps=True,
-                        batch_size=auto_batch_size(),
-                        initial_prompt=hebrew_prompt,
-                    )
-                # ברירת המחדל: תמלול רציף. נמדד על שיעור של 14 וחצי דקות עם
-                # כמה דוברים: השיטה בגושים החזירה 1,750 מילים, כי בקטעים
-                # צפופים היא חותכת את הפלט מוקדם; הרציפה החזירה 1,896.
-                # בלי "הקשר מהקטע הקודם" המנוע גם לא נתקע על הברה חוזרת
-                # (קרה בפועל כשדובר חיקה צפצוף, ונבלעה חצי דקה).
-                return m.transcribe(
-                    tmp_path,
-                    language=lang_arg,
-                    word_timestamps=True,
-                    vad_filter=True,
-                    vad_parameters=dict(min_silence_duration_ms=500, speech_pad_ms=200),
-                    condition_on_previous_text=False,
-                    initial_prompt=hebrew_prompt,
-                )
+                    return BatchedInferencePipeline(model=m).transcribe(tmp_path, **kwargs)
+                return m.transcribe(tmp_path, **kwargs)
 
             try:
                 segments_raw, info = _run(model)
@@ -5128,6 +5060,14 @@ def diarize_stream():
                     # מפנים זיכרון שהתמלול כבר לא צריך, ואז מודדים כמה באמת פנוי
                     _cleanup_gpu_memory()
                     free_mb = _free_gpu_mb()
+                    if diarizen_bridge.choose_device(free_mb) == "cpu":
+                        # התמלול כבר הסתיים, אז מנוע התמלול עצמו אינו נחוץ עכשיו.
+                        # מפנים אותו מכרטיס המסך כדי שזיהוי הדוברים לא יידחק למעבד
+                        # האיטי (פי חמישה). הוא נטען שוב לבד בתמלול הבא, תוך שניות.
+                        model = None  # כל עוד יש כאן הפניה למנוע, הזיכרון שלו אינו משתחרר
+                        _evict_all_whisper_models()
+                        _cleanup_gpu_memory()
+                        free_mb = _free_gpu_mb()
                     on_cpu = diarizen_bridge.choose_device(free_mb) == "cpu"
                     label = ("מזהה מי דיבר מתי על המעבד, כי כרטיס המסך תפוס — זה ייקח יותר זמן"
                              if on_cpu else "מזהה מי דיבר מתי במנוע החדש")
@@ -5517,6 +5457,11 @@ def diarize():
         if diarization_engine == "diarizen" and diarizen_bridge.is_available():
             try:
                 _cleanup_gpu_memory()
+                if diarizen_bridge.choose_device(_free_gpu_mb()) == "cpu":
+                    # ראה ההסבר בנתיב הזורם: מפנים את מנוע התמלול שכבר סיים
+                    model = None
+                    _evict_all_whisper_models()
+                    _cleanup_gpu_memory()
                 dz_result = diarizen_bridge.run_diarizen(
                     tmp_path, num_speakers=expected_speakers, free_gpu_mb=_free_gpu_mb())
                 speaker_segments = dz_result["turns"]

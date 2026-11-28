@@ -1,0 +1,157 @@
+# -*- coding: utf-8 -*-
+import unittest
+
+from server.transcribe_settings import (
+    DIARIZE_DEFAULTS,
+    STREAM_DEFAULTS,
+    build_transcribe_kwargs,
+    resolve_transcribe_settings,
+    vad_parameters,
+)
+
+PRESETS = {
+    "fast": {"fast_mode": True, "beam_size": 1, "batch_size": 24, "condition_on_previous_text": False,
+             "vad_aggressive": True, "compute_type": "int8_float16"},
+    "balanced": {"fast_mode": True, "beam_size": 3, "batch_size": 16, "condition_on_previous_text": True,
+                 "vad_aggressive": False, "compute_type": "int8_float16"},
+    "accurate": {"fast_mode": False, "beam_size": 5, "batch_size": 8, "condition_on_previous_text": True,
+                 "vad_aggressive": False, "compute_type": "float16"},
+}
+
+
+def fake_prompt(language, user_prompt, hotwords, loshon_kodesh):
+    prompt = user_prompt or ("רמז לשון הקודש" if loshon_kodesh else ("רמז עברית" if language == "he" else None))
+    return prompt, hotwords
+
+
+def resolve(form, language="he", defaults=STREAM_DEFAULTS):
+    return resolve_transcribe_settings(form, language, presets=PRESETS, auto_batch_size=lambda: 8,
+                                       resolve_prompt=fake_prompt, defaults=defaults)
+
+
+class PresetTests(unittest.TestCase):
+    def test_preset_sets_everything(self):
+        s = resolve({"preset": "accurate"})
+        self.assertFalse(s.fast_mode)
+        self.assertEqual(s.beam_size, 5)
+        self.assertEqual(s.batch_size, 8)
+        self.assertTrue(s.condition_on_previous)
+        self.assertFalse(s.vad_aggressive)
+        self.assertEqual(s.compute_type, "float16")
+
+    def test_explicit_value_overrides_the_preset(self):
+        s = resolve({"preset": "balanced", "fast_mode": "0", "beam_size": "5", "no_condition_on_previous": "1"})
+        self.assertFalse(s.fast_mode)
+        self.assertEqual(s.beam_size, 5)
+        self.assertFalse(s.condition_on_previous)
+        # מה שלא נדרס נשאר מרמת הדיוק
+        self.assertEqual(s.compute_type, "int8_float16")
+
+    def test_unknown_preset_is_ignored(self):
+        s = resolve({"preset": "לא-קיים"})
+        self.assertTrue(s.fast_mode)
+        self.assertEqual(s.batch_size, 8)
+
+
+class DefaultsTests(unittest.TestCase):
+    """ברירות המחדל של התמלול הרגיל חייבות להישאר בדיוק כמו שהיו."""
+
+    def test_stream_defaults_are_unchanged(self):
+        s = resolve({})
+        self.assertTrue(s.fast_mode)
+        self.assertTrue(s.no_condition_prev)
+        self.assertTrue(s.vad_aggressive)
+        self.assertEqual(s.batch_size, 8)
+        self.assertIsNone(s.beam_size)
+        self.assertIsNone(s.compute_type)
+
+    def test_diarization_defaults_are_sequential_without_context(self):
+        s = resolve({}, defaults=DIARIZE_DEFAULTS)
+        self.assertFalse(s.fast_mode)
+        self.assertFalse(s.condition_on_previous)
+        self.assertFalse(s.vad_aggressive)
+        # רוחב החיפוש שהיה לפני האיחוד נשמר, כדי שהדיוק לא ייפגע
+        self.assertEqual(s.beam_size, 5)
+
+    def test_preset_beam_wins_over_the_diarization_default(self):
+        self.assertEqual(resolve({"preset": "balanced"}, defaults=DIARIZE_DEFAULTS).beam_size, 3)
+
+    def test_old_mode_field_still_works(self):
+        self.assertTrue(resolve({"transcribe_mode": "fast"}, defaults=DIARIZE_DEFAULTS).fast_mode)
+        self.assertFalse(resolve({"transcribe_mode": "accurate"}).fast_mode)
+
+    def test_explicit_fast_mode_wins_over_old_field(self):
+        self.assertFalse(resolve({"transcribe_mode": "fast", "fast_mode": "0"}).fast_mode)
+
+
+class BeamTests(unittest.TestCase):
+    def test_valid_beam_is_used(self):
+        self.assertEqual(resolve({"beam_size": "3"}).beam_size, 3)
+
+    def test_invalid_beam_is_dropped(self):
+        for raw in ("0", "9", "abc", ""):
+            self.assertIsNone(resolve({"beam_size": raw}).beam_size)
+
+
+class PromptTests(unittest.TestCase):
+    def test_hotwords_and_prompt_reach_the_settings(self):
+        s = resolve({"hotwords": " טומאה, אוהל ", "initial_prompt": "שיעור גמרא"})
+        self.assertEqual(s.hotwords, "טומאה, אוהל")
+        self.assertEqual(s.prompt, "שיעור גמרא")
+
+    def test_loshon_kodesh_flag_is_read(self):
+        for raw in ("1", "true", "yes", "TRUE"):
+            self.assertTrue(resolve({"loshon_kodesh": raw}).loshon_kodesh)
+        self.assertEqual(resolve({"loshon_kodesh": "1"}).prompt, "רמז לשון הקודש")
+        self.assertFalse(resolve({"loshon_kodesh": "0"}).loshon_kodesh)
+
+    def test_hebrew_gets_a_default_prompt_and_english_does_not(self):
+        self.assertEqual(resolve({}, language="he").prompt, "רמז עברית")
+        self.assertIsNone(resolve({}, language="en").prompt)
+
+    def test_bad_paragraph_threshold_does_not_crash(self):
+        self.assertEqual(resolve({"paragraph_threshold": "abc"}).paragraph_threshold, 0.0)
+        self.assertEqual(resolve({"paragraph_threshold": "1.5"}).paragraph_threshold, 1.5)
+
+
+class KwargsTests(unittest.TestCase):
+    def test_batched_mode(self):
+        s = resolve({"preset": "balanced"})
+        kind, kw = build_transcribe_kwargs(s, "he", prompt="רמז", hotwords="מילה")
+        self.assertEqual(kind, "batched")
+        self.assertEqual(kw["batch_size"], 16)
+        self.assertEqual(kw["beam_size"], 3)
+        self.assertTrue(kw["condition_on_previous_text"])
+        self.assertEqual(kw["initial_prompt"], "רמז")
+        self.assertEqual(kw["hotwords"], "מילה")
+        self.assertNotIn("vad_filter", kw)
+
+    def test_sequential_mode(self):
+        s = resolve({"preset": "accurate"})
+        kind, kw = build_transcribe_kwargs(s, "he", prompt=None, hotwords=None)
+        self.assertEqual(kind, "sequential")
+        self.assertTrue(kw["vad_filter"])
+        self.assertEqual(kw["vad_parameters"], vad_parameters(False))
+        self.assertNotIn("batch_size", kw)
+        self.assertTrue(kw["word_timestamps"])
+
+    def test_batch_override_for_memory_retry(self):
+        s = resolve({"preset": "fast"})
+        _, kw = build_transcribe_kwargs(s, "he", prompt=None, hotwords=None, batch_size=2)
+        self.assertEqual(kw["batch_size"], 2)
+
+    def test_auto_language_is_sent_as_none(self):
+        _, kw = build_transcribe_kwargs(resolve({}), "auto", prompt=None, hotwords=None)
+        self.assertIsNone(kw["language"])
+
+    def test_missing_beam_falls_back_to_one(self):
+        _, kw = build_transcribe_kwargs(resolve({}), "he", prompt=None, hotwords=None)
+        self.assertEqual(kw["beam_size"], 1)
+
+    def test_normal_vad_keeps_quiet_speech(self):
+        """הסף הנמוך הוא מה ששומר על דיבור שקט של אנשים רחוקים מהמכשיר."""
+        self.assertLess(vad_parameters(False)["threshold"], vad_parameters(True)["threshold"])
+
+
+if __name__ == "__main__":
+    unittest.main()

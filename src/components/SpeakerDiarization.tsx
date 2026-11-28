@@ -38,6 +38,21 @@ import {
 
 import { localModeNote, methodLabel } from "@/lib/diarizationNotes";
 import {
+  systemTranscribeFields, appendFields, presetLabel,
+  readCompleteTranscription, writeCompleteTranscription,
+} from "@/lib/systemTranscribeOptions";
+import { useCloudPreferences } from "@/hooks/useCloudPreferences";
+import {
+  EMPTY_FILTER, isFilterActive, toggleSpeaker, speakerPasses, pruneFilter,
+  readColorBySpeaker, writeColorBySpeaker, readTranscriptView, writeTranscriptView,
+  type SpeakerFilter, type TranscriptView,
+} from "@/lib/speakerFilter";
+import { buildReadingParagraphs, filterParagraphs } from "@/lib/readingParagraphs";
+import { SpeakerFilterBar } from "@/components/SpeakerFilterBar";
+import { SpeakerReadingView, READING_KEY_BASE } from "@/components/SpeakerReadingView";
+import { resolveCudaModel } from "@/lib/transcriptionLanguages";
+import { modelLabel } from "@/lib/transcriptionModels";
+import {
   SPEAKER_MODELS, localEngineParams, pyannoteModelId, readPreferredSpeakerModel,
   writePreferredSpeakerModel, speakerModelInfo, unavailableNote, type SpeakerModel,
 } from "@/lib/speakerEngines";
@@ -202,6 +217,18 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
   const [minGap, setMinGap] = useState(1.5);
   const [hfToken, setHfToken] = useState("");
   const [pyannoteModel, setPyannoteModel] = useState<SpeakerModel>(() => readPreferredSpeakerModel());
+  /*
+    התמלול כאן נעשה באותן הגדרות כמו התמלול הרגיל של המערכת: המנוע שנבחר,
+    רמת הדיוק, המילים המיוחדות ורמז הפתיחה. "תמלול שלם" דורס רק את אופן
+    העיבוד (רציף במקום בגושים), כי בשיעור עם כמה דוברים הגושים מפספסים מילים.
+  */
+  const { preferences: transcribePrefs } = useCloudPreferences();
+  const [completeTranscription, setCompleteTranscription] = useState<boolean>(() => readCompleteTranscription());
+  const systemModel = resolveCudaModel('he', (() => { try { return localStorage.getItem('preferred_local_model'); } catch { return null; } })());
+  const transcribeFieldsFor = useCallback(
+    (fileName: string) => systemTranscribeFields(transcribePrefs, 'he', fileName, completeTranscription, systemModel),
+    [transcribePrefs, completeTranscription, systemModel],
+  );
   // האם המנוע החדש מותקן בשרת. null = עוד לא ידוע.
   const [diarizenAvailable, setDiarizenAvailable] = useState<boolean | null>(null);
   useEffect(() => {
@@ -216,7 +243,13 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
       .catch(() => undefined); // שרת כבוי — פשוט לא יודעים, ואין מה להציג
     return () => { cancelled = true; };
   }, [serverUrl]);
-  const [activeSpeakerFilter, setActiveSpeakerFilter] = useState<string | null>(null);
+  /*
+    סינון בבחירה מרובה: כמה דוברים יחד, וגם לפי סיווג (מרצה, תלמיד...).
+    קודם אפשר היה לבחור דובר אחד בלבד.
+  */
+  const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>(EMPTY_FILTER);
+  const [colorBySpeaker, setColorBySpeaker] = useState<boolean>(() => readColorBySpeaker());
+  const [transcriptView, setTranscriptView] = useState<TranscriptView>(() => readTranscriptView());
   const [speakerNames, setSpeakerNames] = useState<Record<string, string>>({});
   const [speakerRoles, setSpeakerRoles] = useState<Record<string, string>>({});
   const [editingSpeaker, setEditingSpeaker] = useState<string | null>(null);
@@ -482,28 +515,47 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
     return idx;
   }, [result]);
 
+  const filterActive = isFilterActive(speakerFilter);
+  const speakerShown = useCallback(
+    (speaker: string) => speakerPasses(speakerFilter, speaker, speakerRoles),
+    [speakerFilter, speakerRoles],
+  );
+  const toggleSpeakerFilter = useCallback((speaker: string) => {
+    setSpeakerFilter(current => toggleSpeaker(current, speaker));
+  }, []);
+  // דובר או סיווג שכבר אינם קיימים (אחרי זיהוי מחדש) יוצאים מהסינון, כדי שלא יסתיר הכול
+  useEffect(() => {
+    setSpeakerFilter(current => pruneFilter(current, result?.speakers ?? [], speakerRoles));
+  }, [result, speakerRoles]);
+
   const displaySegments = useMemo(() => {
     if (!result) return [];
     let segs = result.segments;
     if (autoMerge) segs = mergeConsecutiveSegments(segs);
-    if (activeSpeakerFilter) segs = segs.filter(s => s.speaker_label === activeSpeakerFilter);
+    if (filterActive) segs = segs.filter(s => speakerShown(s.speaker_label));
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       segs = segs.filter(s => s.text.toLowerCase().includes(q));
     }
     return segs;
-  }, [result, activeSpeakerFilter, autoMerge, searchQuery]);
+  }, [result, filterActive, speakerShown, autoMerge, searchQuery]);
 
   const editableTranscriptSegments = useMemo(() => {
     if (!result) return [] as Array<{ seg: DiarizedSegment; segIdx: number }>;
     let segs = result.segments.map((seg, segIdx) => ({ seg, segIdx }));
-    if (activeSpeakerFilter) segs = segs.filter(({ seg }) => seg.speaker_label === activeSpeakerFilter);
+    if (filterActive) segs = segs.filter(({ seg }) => speakerShown(seg.speaker_label));
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       segs = segs.filter(({ seg }) => seg.text.toLowerCase().includes(q));
     }
     return segs;
-  }, [result, activeSpeakerFilter, searchQuery]);
+  }, [result, filterActive, speakerShown, searchQuery]);
+
+  // פסקאות לתצוגת הקריאה: קודם בונים פסקאות מכל התמלול, ורק אז מסננים
+  const readingParagraphs = useMemo(() => {
+    if (!result) return [];
+    return filterParagraphs(buildReadingParagraphs(result.segments), speakerShown, searchQuery);
+  }, [result, speakerShown, searchQuery]);
 
   // ──── Audio Player (via SyncAudioPlayer ref) ────
   const handlePlayerTimeUpdate = useCallback((time: number) => {
@@ -748,7 +800,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
     const effectiveMode = modeOverride || mode;
     setIsProcessing(true);
     setResult(null);
-    setActiveSpeakerFilter(null);
+    setSpeakerFilter(EMPTY_FILTER);
     setBrowserProgress(null);
     setPlayingSegIdx(null);
     setSpeakerRoles({});
@@ -797,6 +849,8 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
           const engine = localEngineParams(pyannoteModel);
           formData.append("diarization_engine", engine.diarization_engine);
           formData.append("pyannote_model", engine.pyannote_model);
+          // אותן הגדרות תמלול כמו במערכת הרגילה
+          appendFields(formData, transcribeFieldsFor(preparedFile.name));
         }
         if (effectiveMode === 'whisperx') {
           formData.append("use_whisperx", "1");
@@ -975,7 +1029,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
     }
     try {
       const prepared = await prepareFileWithOptionalRange(file);
-      queue.enqueue(prepared, mode, { serverUrl, minGap, hfToken, pyannoteModel, expectedSpeakers, cloudApiKey, autoSaveToCloud: true });
+      queue.enqueue(prepared, mode, { serverUrl, minGap, hfToken, pyannoteModel, expectedSpeakers, cloudApiKey, autoSaveToCloud: true, transcribeFields: transcribeFieldsFor(prepared.name) });
     } catch (err) {
       toast({
         title: "שגיאה בחיתוך אודיו",
@@ -995,7 +1049,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
       for (const file of files) {
         preparedFiles.push(await prepareFileWithOptionalRange(file));
       }
-      queue.enqueueMultiple(preparedFiles, mode, { serverUrl, minGap, hfToken, pyannoteModel, expectedSpeakers, cloudApiKey, autoSaveToCloud: true });
+      queue.enqueueMultiple(preparedFiles, mode, { serverUrl, minGap, hfToken, pyannoteModel, expectedSpeakers, cloudApiKey, autoSaveToCloud: true, transcribeFields: transcribeFieldsFor(preparedFiles[0]?.name ?? '') });
     } catch (err) {
       toast({
         title: "שגיאה בחיתוך אודיו",
@@ -1139,7 +1193,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
 
   const clearCurrentDiarization = useCallback(() => {
     setResult(null);
-    setActiveSpeakerFilter(null);
+    setSpeakerFilter(EMPTY_FILTER);
     setSpeakerNames({});
     setSpeakerRoles({});
     setSegmentNotes([]);
@@ -1487,6 +1541,26 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
             </div>
             <p className="text-xs text-muted-foreground" data-testid="speaker-model-hint">
               {unavailableNote(pyannoteModel, diarizenAvailable) ?? speakerModelInfo(pyannoteModel).hint}
+            </p>
+            <div className="flex items-center gap-4">
+              <Label htmlFor="complete-transcription" className="text-sm whitespace-nowrap min-w-[100px]">תמלול שלם</Label>
+              <div className="flex-1 flex items-center gap-2">
+                <Switch
+                  id="complete-transcription"
+                  checked={completeTranscription}
+                  onCheckedChange={(on) => { setCompleteTranscription(on); writeCompleteTranscription(on); }}
+                  data-testid="complete-transcription-toggle"
+                />
+                <span className="text-xs text-muted-foreground">
+                  {completeTranscription
+                    ? 'לא מפספס מילים כשכמה אנשים מדברים. איטי יותר.'
+                    : 'מהיר יותר, אבל עלול לדלג על מילים בקטעים צפופים.'}
+                </span>
+              </div>
+            </div>
+            <p className="text-xs text-muted-foreground" data-testid="system-transcribe-summary">
+              התמלול לפי הגדרות המערכת: {systemModel ? modelLabel(systemModel) : 'המנוע שהשרת בחר'} · רמת דיוק {presetLabel(transcribePrefs.cuda_preset)}
+              {transcribePrefs.cuda_hotwords ? ' · עם המילים המיוחדות שלך' : ''}
             </p>
             <div className="flex items-center gap-4">
               <Label className="text-sm whitespace-nowrap min-w-[100px]">HuggingFace Token</Label>
@@ -1961,11 +2035,11 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
                 return (
                   <div key={stat.label}
                     className={`p-3 rounded-xl border cursor-pointer transition-all ${
-                      activeSpeakerFilter === stat.label
+                      speakerFilter.speakers.includes(stat.label)
                         ? SPEAKER_COLORS[colorIdx % SPEAKER_COLORS.length] + " ring-2 ring-primary/30"
                         : "bg-muted/30 border-border hover:bg-muted/50"
                     }`}
-                    onClick={() => setActiveSpeakerFilter(activeSpeakerFilter === stat.label ? null : stat.label)}>
+                    onClick={() => toggleSpeakerFilter(stat.label)}>
                     <div className="flex items-center justify-between mb-2">
                       <div className="flex items-center gap-2">
                         <span className={`w-3 h-3 rounded-full ${SPEAKER_BADGE_COLORS[colorIdx % SPEAKER_BADGE_COLORS.length]}`} />
@@ -2113,7 +2187,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
                       onDoubleClick={() => { setEditingBoundary({ segIdx: i, edge: 'start' }); setEditingBoundaryValue(seg.start.toFixed(2)); }}>
                       <div className="absolute h-full rounded-sm hover:opacity-100 transition-opacity"
                         style={{ right: `${leftPct}%`, width: `${widthPct}%`, backgroundColor: SPEAKER_BAR_COLORS[colorIdx % SPEAKER_BAR_COLORS.length],
-                          opacity: activeSpeakerFilter && activeSpeakerFilter !== seg.speaker_label ? 0.15 : 0.85 }} />
+                          opacity: filterActive && !speakerShown(seg.speaker_label) ? 0.15 : 0.85 }} />
                     </div>
                   </TooltipTrigger><TooltipContent side="top" className="max-w-[250px]">
                     <p className="font-semibold text-xs">{getSpeakerName(seg.speaker_label)}</p>
@@ -2182,13 +2256,13 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
             <div className="flex flex-wrap gap-2 mt-3">
               {result.speakers.map((sp, i) => (
                 <button key={sp}
-                  className={`flex items-center gap-1 text-xs px-2 py-1 rounded-full border transition-all ${activeSpeakerFilter === sp ? "ring-2 ring-primary/40 font-semibold" : "hover:bg-muted/50"}`}
-                  onClick={() => setActiveSpeakerFilter(activeSpeakerFilter === sp ? null : sp)}>
+                  className={`flex items-center gap-1 text-xs px-2 py-1 rounded-full border transition-all ${speakerFilter.speakers.includes(sp) ? "ring-2 ring-primary/40 font-semibold" : "hover:bg-muted/50"}`}
+                  onClick={() => toggleSpeakerFilter(sp)}>
                   <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: SPEAKER_BAR_COLORS[i % SPEAKER_BAR_COLORS.length] }} />
                   {getSpeakerName(sp)}
                 </button>
               ))}
-              {activeSpeakerFilter && <button className="text-xs text-muted-foreground underline" onClick={() => setActiveSpeakerFilter(null)}>הצג הכל</button>}
+              {filterActive && <button className="text-xs text-muted-foreground underline" onClick={() => setSpeakerFilter(EMPTY_FILTER)}>הצג הכל</button>}
             </div>
           </TabsContent>
 
@@ -2200,22 +2274,59 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               {searchQuery && <button className="absolute left-2 top-1/2 -translate-y-1/2" onClick={() => setSearchQuery("")}><X className="w-4 h-4 text-muted-foreground" /></button>}
             </div>
 
-            <div className="flex flex-wrap gap-1.5 mb-2">
-              <button className={`text-xs px-2 py-0.5 rounded-full border transition-all ${!activeSpeakerFilter ? "bg-primary text-primary-foreground" : "hover:bg-muted/50"}`} onClick={() => setActiveSpeakerFilter(null)}>
-                הכל ({result.segments.length})
-              </button>
-              {result.speakers.map((sp, i) => {
-                const count = result.segments.filter(s => s.speaker_label === sp).length;
-                return (
-                  <button key={sp} className={`flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border transition-all ${activeSpeakerFilter === sp ? "bg-primary text-primary-foreground" : "hover:bg-muted/50"}`}
-                    onClick={() => setActiveSpeakerFilter(activeSpeakerFilter === sp ? null : sp)}>
-                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: SPEAKER_BAR_COLORS[i % SPEAKER_BAR_COLORS.length] }} />
-                    {getSpeakerName(sp)} ({count})
-                  </button>
-                );
-              })}
+            <SpeakerFilterBar
+              speakers={result.speakers}
+              nameOf={getSpeakerName}
+              countOf={(sp) => result.segments.filter(seg => seg.speaker_label === sp).length}
+              colorOf={(sp) => SPEAKER_BAR_COLORS[(speakerIndex[sp] ?? 0) % SPEAKER_BAR_COLORS.length]}
+              roles={speakerRoles}
+              roleOptions={SPEAKER_ROLE_OPTIONS}
+              filter={speakerFilter}
+              onFilterChange={setSpeakerFilter}
+              onSetRole={setSpeakerRole}
+              colorBySpeaker={colorBySpeaker}
+              onColorBySpeakerChange={(on) => { setColorBySpeaker(on); writeColorBySpeaker(on); }}
+              totalCount={result.segments.length}
+            />
+
+            <div className="mb-2 flex items-center gap-1" dir="rtl" data-testid="transcript-view-toggle">
+              <span className="text-[11px] text-muted-foreground">תצוגה:</span>
+              {([['read', 'קריאה'], ['edit', 'עריכה']] as Array<[TranscriptView, string]>).map(([view, label]) => (
+                <Button
+                  key={view}
+                  type="button"
+                  size="sm"
+                  variant={transcriptView === view ? 'default' : 'outline'}
+                  className="h-6 px-2.5 text-[11px]"
+                  data-testid={`transcript-view-${view}`}
+                  data-selected={transcriptView === view ? 'true' : 'false'}
+                  onClick={() => { setTranscriptView(view); writeTranscriptView(view); }}
+                >
+                  {label}
+                </Button>
+              ))}
             </div>
 
+            {transcriptView === 'read' && (
+              <SpeakerReadingView
+                paragraphs={readingParagraphs}
+                nameOf={getSpeakerName}
+                roleLabelOf={(sp) => {
+                  const role = speakerRoles[sp];
+                  return role ? (SPEAKER_ROLE_OPTIONS.find(r => r.value === role)?.label ?? null) : null;
+                }}
+                indexOf={(sp) => speakerIndex[sp] ?? 0}
+                dotColorOf={(sp) => SPEAKER_BAR_COLORS[(speakerIndex[sp] ?? 0) % SPEAKER_BAR_COLORS.length]}
+                colorBySpeaker={colorBySpeaker}
+                currentTime={currentTime}
+                playingKey={playingSegIdx !== null && playingSegIdx >= READING_KEY_BASE ? playingSegIdx : null}
+                canPlay={Boolean(audioUrl)}
+                onPlay={playSegment}
+                formatTime={formatTime}
+              />
+            )}
+
+            {transcriptView === 'edit' && (<div dir="rtl" data-testid="speaker-edit-view">
             {searchQuery && <div className="text-xs text-muted-foreground mb-1">{editableTranscriptSegments.length} תוצאות עבור "{searchQuery}"</div>}
             <div className="text-[11px] text-muted-foreground mb-2">
               עריכה ידנית: אפשר לשנות שיוך דובר, לערוך טקסט, לפצל קטע או לאחד עם הקטע הבא.
@@ -2230,8 +2341,8 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
                 const roleLabel = role ? SPEAKER_ROLE_OPTIONS.find(r => r.value === role)?.label : null;
                 return (
                   <div key={segIdx} className={`p-2.5 rounded-xl border text-sm transition-all ${
-                    isActive ? SPEAKER_COLORS[colorIdx % SPEAKER_COLORS.length] + " ring-2 ring-primary/40 shadow-sm" : SPEAKER_COLORS[colorIdx % SPEAKER_COLORS.length]
-                  }`}>
+                    colorBySpeaker ? SPEAKER_COLORS[colorIdx % SPEAKER_COLORS.length] : "bg-card border-border"
+                  } ${isActive ? "ring-2 ring-primary/40 shadow-sm" : ""}`}>
                     <div className="flex items-center gap-2 mb-1">
                       {audioUrl && (
                         <button onClick={e => { e.stopPropagation(); playSegment(segIdx, seg.start, seg.end); }}
@@ -2244,7 +2355,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
                       <span className={`w-2.5 h-2.5 rounded-full ${SPEAKER_BADGE_COLORS[colorIdx % SPEAKER_BADGE_COLORS.length]}`} />
                       <span className="font-semibold text-xs">{getSpeakerName(seg.speaker_label)}</span>
                       {roleLabel && <Badge variant="outline" className="text-[9px] py-0 h-4">{roleLabel}</Badge>}
-                      <span className="text-xs text-muted-foreground">{formatTime(seg.start)} – {formatTime(seg.end)}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums" dir="ltr">{formatTime(seg.start)} – {formatTime(seg.end)}</span>
                       <span className="text-[10px] text-muted-foreground mr-auto">{formatDuration(seg.end - seg.start)}</span>
                     </div>
                     <div className="mb-1.5 flex items-center gap-2">
@@ -2339,6 +2450,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
                 );
               })}
             </div>
+            </div>)}
           </TabsContent>
 
           {/* === AI Tab === */}

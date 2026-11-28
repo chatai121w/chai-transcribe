@@ -55,6 +55,8 @@ interface QueueConfig {
    * בה במפורש. בלי זה השרת מחליט לבד, ומפעיל את מודל הדוברים אם הוא זמין.
    */
   localEngine?: 'auto' | 'silence-gap';
+  /** שדות התמלול של המערכת (מנוע, רמת דיוק, מילים מיוחדות), כפי שנבנו בדף. */
+  transcribeFields?: Record<string, string>;
   pyannoteModel: SpeakerModel;
   expectedSpeakers: number;
   cloudApiKey: string;
@@ -378,6 +380,7 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
           const engine = localEngineParams(config.pyannoteModel, config.localEngine === 'silence-gap');
           formData.append("diarization_engine", engine.diarization_engine);
           formData.append("pyannote_model", engine.pyannote_model);
+          Object.entries(config.transcribeFields ?? {}).forEach(([key, value]) => formData.set(key, value));
           if (localHf) formData.append("hf_token", localHf);
         }
         if (mode === 'whisperx') {
@@ -575,6 +578,7 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
       minGap: config.minGap ?? 1.5,
       hfToken: config.hfToken || '',
       localEngine: config.localEngine || 'auto',
+        transcribeFields: config.transcribeFields,
       pyannoteModel: config.pyannoteModel || 'community-1',
       expectedSpeakers: config.expectedSpeakers ?? 0,
       cloudApiKey: config.cloudApiKey || '',
@@ -598,6 +602,7 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
         minGap: config.minGap ?? 1.5,
         hfToken: config.hfToken || '',
         localEngine: config.localEngine || 'auto',
+        transcribeFields: config.transcribeFields,
         pyannoteModel: config.pyannoteModel || 'community-1',
         expectedSpeakers: config.expectedSpeakers ?? 0,
         cloudApiKey: config.cloudApiKey || '',

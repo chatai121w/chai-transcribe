@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { appendCudaOptions } from '@/lib/systemTranscribeOptions';
 import { debugLog } from '@/lib/debugLogger';
 import { getApiKey } from '@/lib/keyCrypto';
 import { fetchLocalServer, isLoopbackUrl, normalizeServerUrl } from '@/lib/serverConfig';
@@ -545,36 +546,7 @@ export const useLocalServer = () => {
     if (resumeFrom) {
       form.append('start_from', String(resumeFrom.startFrom));
     }
-    if (cudaOptions?.preset) {
-      form.append('preset', cudaOptions.preset);
-    }
-    if (cudaOptions?.fastMode) {
-      form.append('fast_mode', '1');
-    }
-    if (cudaOptions?.computeType) {
-      form.append('compute_type', cudaOptions.computeType);
-    }
-    if (cudaOptions?.beamSize) {
-      form.append('beam_size', String(cudaOptions.beamSize));
-    }
-    if (cudaOptions?.noConditionOnPrevious) {
-      form.append('no_condition_on_previous', '1');
-    }
-    if (cudaOptions?.vadAggressive) {
-      form.append('vad_aggressive', '1');
-    }
-    if (cudaOptions?.hotwords) {
-      form.append('hotwords', cudaOptions.hotwords);
-    }
-    if (cudaOptions?.paragraphThreshold && cudaOptions.paragraphThreshold > 0) {
-      form.append('paragraph_threshold', String(cudaOptions.paragraphThreshold));
-    }
-    if (cudaOptions?.initialPrompt) {
-      form.append('initial_prompt', cudaOptions.initialPrompt);
-    }
-    if (cudaOptions?.loshonKodesh) {
-      form.append('loshon_kodesh', '1');
-    }
+    appendCudaOptions(form, cudaOptions);
 
     const prefixText = resumeFrom?.existingText ? [resumeFrom.existingText] : [];
     const prefixWords = resumeFrom?.existingWords ? [...resumeFrom.existingWords] : [];
@@ -733,36 +705,7 @@ export const useLocalServer = () => {
     if (resumeFrom) {
       form.append('start_from', String(resumeFrom.startFrom));
     }
-    if (cudaOptions?.preset) {
-      form.append('preset', cudaOptions.preset);
-    }
-    if (cudaOptions?.fastMode) {
-      form.append('fast_mode', '1');
-    }
-    if (cudaOptions?.computeType) {
-      form.append('compute_type', cudaOptions.computeType);
-    }
-    if (cudaOptions?.beamSize) {
-      form.append('beam_size', String(cudaOptions.beamSize));
-    }
-    if (cudaOptions?.noConditionOnPrevious) {
-      form.append('no_condition_on_previous', '1');
-    }
-    if (cudaOptions?.vadAggressive) {
-      form.append('vad_aggressive', '1');
-    }
-    if (cudaOptions?.hotwords) {
-      form.append('hotwords', cudaOptions.hotwords);
-    }
-    if (cudaOptions?.paragraphThreshold && cudaOptions.paragraphThreshold > 0) {
-      form.append('paragraph_threshold', String(cudaOptions.paragraphThreshold));
-    }
-    if (cudaOptions?.initialPrompt) {
-      form.append('initial_prompt', cudaOptions.initialPrompt);
-    }
-    if (cudaOptions?.loshonKodesh) {
-      form.append('loshon_kodesh', '1');
-    }
+    appendCudaOptions(form, cudaOptions);
 
     // Prepend existing text/words when resuming
     const prefixText = resumeFrom?.existingText ? [resumeFrom.existingText] : [];

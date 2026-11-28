@@ -54,6 +54,7 @@ import { isCustomVocabularyEnabled, setCustomVocabularyEnabled } from "@/utils/c
 import { addRecentFile } from "@/components/RecentFiles";
 import { applyTranscriptionKnowledgeWithAi } from '@/lib/transcriptionKnowledge';
 import { logKnowledgeTrace } from '@/lib/pipelineAudit';
+import { buildSystemCudaOptions } from '@/lib/systemTranscribeOptions';
 import { buildTranscriptionHotwords } from '@/lib/transcriptionHotwords';
 import { getExpectedProcessingSeconds, asymptoticProgress, formatProcessingStatus } from '@/lib/cloudProgressEstimator';
 import {
@@ -1400,30 +1401,8 @@ const Index = () => {
       setLastStats(null);
       toast({ title: "מתמלל עם GPU...", description: "מעבד את הקובץ בשרת המקומי עם CUDA — תראה תוצאות בזמן אמת" });
 
-      // Build CUDA options from cloud preferences
-      const profileInitPrompt = getProfileInitialPrompt();
-      const profileForcesLk = lang === 'he' && isProfileLoshonKodesh();
-      const lkOn = lang === 'he' && (isLoshonKodeshEnabled() || profileForcesLk);
-      // When LK is on, merge user-edited LK hotwords + prefer LK prompt
-      const mergedCudaHotwords = buildTranscriptionHotwords({
-        manual: lang === 'he' ? (preferences.cuda_hotwords || '') : '',
-        context: file.name,
-        loshonKodesh: lkOn,
-      });
-      const cudaOptions: CudaOptions = {
-        preset: preferences.cuda_preset || 'balanced',
-        fastMode: preferences.cuda_fast_mode,
-        computeType: preferences.cuda_compute_type || undefined,
-        beamSize: preferences.cuda_beam_size || undefined,
-        noConditionOnPrevious: preferences.cuda_no_condition_prev,
-        vadAggressive: preferences.cuda_vad_aggressive,
-        hotwords: lang === 'he' ? mergedCudaHotwords : undefined,
-        paragraphThreshold: preferences.cuda_paragraph_threshold || undefined,
-        loshonKodesh: lkOn,
-        initialPrompt: lang === 'he'
-          ? (lkOn ? (getLoshonKodeshPrompt() || profileInitPrompt || undefined) : (profileInitPrompt || undefined))
-          : undefined,
-      };
+      // הגדרות התמלול נבנות במקור אחד, משותף גם לדף זיהוי הדוברים
+      const cudaOptions: CudaOptions = buildSystemCudaOptions(preferences, lang, file.name);
 
       // Use parallel mode (stage audio + preload model simultaneously) when model isn't ready
       const useParallel = !serverModelReady;

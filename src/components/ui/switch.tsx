@@ -17,7 +17,9 @@ const Switch = React.forwardRef<
   >
     <SwitchPrimitives.Thumb
       className={cn(
-        "pointer-events-none block h-5 w-5 rounded-full bg-background shadow-lg ring-0 transition-transform data-[state=checked]:translate-x-5 data-[state=unchecked]:translate-x-0",
+        // הזזה לפי כיוון הכתיבה: בעברית העיגול זז שמאלה, באנגלית ימינה.
+        // הזזה קבועה ימינה הוציאה את העיגול מחוץ למתג בדפים מימין לשמאל.
+        "pointer-events-none block h-5 w-5 rounded-full bg-background shadow-lg ring-0 transition-[margin] data-[state=checked]:ms-5 data-[state=unchecked]:ms-0",
       )}
     />
   </SwitchPrimitives.Root>
