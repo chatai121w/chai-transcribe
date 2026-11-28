@@ -23,7 +23,12 @@ interface Props {
   onSaveAndTranscribe?: (file: File) => Promise<void> | void;
 }
 
-const POS_KEY = "completedFilesPanel.pos.v1";
+/*
+  גרסה 2 של המיקום השמור: החלונית נפתחת כברירת מחדל ככפתור קטן, ולא בגודל מלא.
+  בגרסה 1 היא הופיעה בגודל מלא (460 על 440) מעל הדף אחרי כל חיתוך, וכיסתה את
+  הכפתורים של התוצאות. מי שפותח אותה — הבחירה שלו נשמרת כמו קודם.
+*/
+const POS_KEY = "completedFilesPanel.pos.v2";
 const MIN_W = 320;
 const MIN_H = 260;
 
@@ -33,7 +38,7 @@ interface PanelRect {
 
 const DEFAULT_RECT: PanelRect = {
   x: 16, y: typeof window !== "undefined" ? Math.max(40, window.innerHeight - 460) : 200,
-  w: 460, h: 440, minimized: false, closed: false,
+  w: 460, h: 440, minimized: true, closed: false,
 };
 
 function loadRect(): PanelRect {
