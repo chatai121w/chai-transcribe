@@ -50,8 +50,7 @@ import {
 import { buildReadingParagraphs, filterParagraphs } from "@/lib/readingParagraphs";
 import { SpeakerFilterBar } from "@/components/SpeakerFilterBar";
 import { SpeakerReadingView, READING_KEY_BASE } from "@/components/SpeakerReadingView";
-import { resolveCudaModel } from "@/lib/transcriptionLanguages";
-import { modelLabel } from "@/lib/transcriptionModels";
+import { modelLabel, readPreferredModel } from "@/lib/transcriptionModels";
 import {
   SPEAKER_MODELS, localEngineParams, pyannoteModelId, readPreferredSpeakerModel,
   writePreferredSpeakerModel, speakerModelInfo, unavailableNote, shouldWarmSpeakerEngine,
@@ -227,7 +226,13 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
   */
   const { preferences: transcribePrefs } = useCloudPreferences();
   const [completeTranscription, setCompleteTranscription] = useState<boolean>(() => readCompleteTranscription());
-  const systemModel = resolveCudaModel('he', (() => { try { return localStorage.getItem('preferred_local_model'); } catch { return null; } })());
+  /*
+    מנוע התמלול נשלח לשרת תמיד, במפורש: המנוע שהמשתמש בחר, או ברירת המחדל של
+    המערכת. עד 29.11.2026 הדף לא שלח מנוע כשלא נשמרה בחירה, והשרת השתמש במה
+    שהיה טעון אצלו — כך שאותה הקלטה יצאה שונה אחרי הפעלה מחדש של השרת (נמדד:
+    22 מתוך 30 קטעי מבחן השתנו בלי שום שינוי בקוד).
+  */
+  const systemModel = readPreferredModel();
   const [fastSpeakers, setFastSpeakers] = useState<boolean>(() => readFastSpeakers());
   const transcribeFieldsFor = useCallback(
     (fileName: string) => ({
@@ -1592,7 +1597,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               </div>
             </div>
             <p className="text-xs text-muted-foreground" data-testid="system-transcribe-summary">
-              התמלול לפי הגדרות המערכת: {systemModel ? modelLabel(systemModel) : 'המנוע שהשרת בחר'} · רמת דיוק {presetLabel(transcribePrefs.cuda_preset)}
+              התמלול לפי הגדרות המערכת: {modelLabel(systemModel)} · רמת דיוק {presetLabel(transcribePrefs.cuda_preset)}
               {transcribePrefs.cuda_hotwords ? ' · עם המילים המיוחדות שלך' : ''}
             </p>
             <div className="flex items-center gap-4">

@@ -153,5 +153,47 @@ class KwargsTests(unittest.TestCase):
         self.assertLess(vad_parameters(False)["threshold"], vad_parameters(True)["threshold"])
 
 
+
+def prompt_with_general_list(language, user_prompt, hotwords, loshon_kodesh):
+    """כמו השרת: כשהמשתמש לא שלח מילים, מתווספת רשימה כללית."""
+    return user_prompt, hotwords or "מדיניות, ניהול, תהליך"
+
+
+def resolve_general(form, defaults=STREAM_DEFAULTS):
+    return resolve_transcribe_settings(form, "he", presets=PRESETS, auto_batch_size=lambda: 8,
+                                       resolve_prompt=prompt_with_general_list, defaults=defaults)
+
+
+class GeneralHotwordsTests(unittest.TestCase):
+    """רשימת המילים הכללית שהשרת מוסיף לבד, כשהמשתמש לא שלח מילים משלו."""
+
+    def test_general_list_is_added_when_the_route_says_so(self):
+        self.assertEqual(resolve_general({}, {**STREAM_DEFAULTS, "default_hotwords": True}).hotwords,
+                         "מדיניות, ניהול, תהליך")
+
+    def test_request_can_turn_the_general_list_off(self):
+        self.assertIsNone(resolve_general({"default_hotwords": "0"},
+                                          {**STREAM_DEFAULTS, "default_hotwords": True}).hotwords)
+
+    def test_request_can_turn_the_general_list_on(self):
+        self.assertEqual(resolve_general({"default_hotwords": "1"},
+                                         {**STREAM_DEFAULTS, "default_hotwords": False}).hotwords,
+                         "מדיניות, ניהול, תהליך")
+
+    def test_route_default_decides_when_the_request_is_silent(self):
+        self.assertIsNone(resolve_general({}, {**STREAM_DEFAULTS, "default_hotwords": False}).hotwords)
+        self.assertIsNone(resolve_general({"default_hotwords": ""},
+                                          {**STREAM_DEFAULTS, "default_hotwords": False}).hotwords)
+
+    def test_words_the_user_chose_are_never_dropped(self):
+        for route_default in (True, False):
+            for raw in ("0", "1", None):
+                form = {"hotwords": "טומאה, אוהל"}
+                if raw is not None:
+                    form["default_hotwords"] = raw
+                settings = resolve_general(form, {**STREAM_DEFAULTS, "default_hotwords": route_default})
+                self.assertEqual(settings.hotwords, "טומאה, אוהל")
+
+
 if __name__ == "__main__":
     unittest.main()

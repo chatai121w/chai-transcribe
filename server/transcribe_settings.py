@@ -50,6 +50,14 @@ class TranscribeSettings:
         return not self.no_condition_prev
 
 
+def use_default_hotwords(form: Mapping[str, Any], defaults: Mapping[str, Any]) -> bool:
+    """האם להוסיף את רשימת המילים הכללית: לפי הבקשה, ואם לא נאמר — לפי ברירת המחדל של הנתיב."""
+    raw = form.get("default_hotwords")
+    if raw is not None and str(raw).strip() != "":
+        return str(raw).strip().lower() not in ("0", "false", "no")
+    return bool(defaults.get("default_hotwords", True))
+
+
 def _truthy(value: Any) -> bool:
     return (str(value or "0")).strip().lower() in ("1", "true", "yes")
 
@@ -113,6 +121,10 @@ def resolve_transcribe_settings(
     loshon_kodesh = _truthy(form.get("loshon_kodesh", "0"))
     user_prompt = str(form.get("initial_prompt", "") or "").strip() or None
     prompt, hotwords = resolve_prompt(language, user_prompt, hotwords_raw or None, loshon_kodesh)
+    # רשימת המילים הכללית שהשרת מוסיף לבד, כשהמשתמש לא שלח מילים משלו.
+    # אפשר לכבות אותה בבקשה (default_hotwords=0); מילים שהמשתמש שלח נשארות תמיד.
+    if not hotwords_raw and not use_default_hotwords(form, defaults):
+        hotwords = None
 
     return TranscribeSettings(
         preset_name=preset_name,

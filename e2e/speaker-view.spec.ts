@@ -100,6 +100,9 @@ test.describe('זיהוי דוברים — תצוגה, צבעים וסינון',
     expect(sentForm).toMatch(/name="fast_mode"\r?\n\r?\n0/);
     expect(sentForm).toMatch(/name="no_condition_on_previous"\r?\n\r?\n1/);
     expect(sentForm).toContain('name="preset"');
+    // המנוע נשלח במפורש — בלעדיו השרת בוחר לפי מה שהיה טעון אצלו, והתוצאה משתנה
+    expect(sentForm).toMatch(/name="model"\r?\n\r?\nivrit-ai\/whisper-large-v3-turbo-ct2/);
+    await expect(page.getByTestId('system-transcribe-summary')).toContainText('Ivrit.ai Turbo V3');
 
     // ההערה על דיבור שהושלם מופיעה ליד שיטת הזיהוי
     await page.getByRole('tab', { name: 'סטטיסטיקות' }).click();
