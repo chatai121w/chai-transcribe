@@ -54,7 +54,8 @@ import { resolveCudaModel } from "@/lib/transcriptionLanguages";
 import { modelLabel } from "@/lib/transcriptionModels";
 import {
   SPEAKER_MODELS, localEngineParams, pyannoteModelId, readPreferredSpeakerModel,
-  writePreferredSpeakerModel, speakerModelInfo, unavailableNote, type SpeakerModel,
+  writePreferredSpeakerModel, speakerModelInfo, unavailableNote, shouldWarmSpeakerEngine,
+  readFastSpeakers, writeFastSpeakers, speakerEngineFields, fastSpeakersHint, type SpeakerModel,
 } from "@/lib/speakerEngines";
 
 const SyncAudioPlayer = lazy(() => import("@/components/SyncAudioPlayer").then(m => ({ default: m.SyncAudioPlayer })));
@@ -225,9 +226,13 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
   const { preferences: transcribePrefs } = useCloudPreferences();
   const [completeTranscription, setCompleteTranscription] = useState<boolean>(() => readCompleteTranscription());
   const systemModel = resolveCudaModel('he', (() => { try { return localStorage.getItem('preferred_local_model'); } catch { return null; } })());
+  const [fastSpeakers, setFastSpeakers] = useState<boolean>(() => readFastSpeakers());
   const transcribeFieldsFor = useCallback(
-    (fileName: string) => systemTranscribeFields(transcribePrefs, 'he', fileName, completeTranscription, systemModel),
-    [transcribePrefs, completeTranscription, systemModel],
+    (fileName: string) => ({
+      ...systemTranscribeFields(transcribePrefs, 'he', fileName, completeTranscription, systemModel),
+      ...speakerEngineFields(pyannoteModel, fastSpeakers),
+    }),
+    [transcribePrefs, completeTranscription, systemModel, pyannoteModel, fastSpeakers],
   );
   // האם המנוע החדש מותקן בשרת. null = עוד לא ידוע.
   const [diarizenAvailable, setDiarizenAvailable] = useState<boolean | null>(null);
@@ -256,6 +261,16 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
   const [editingName, setEditingName] = useState("");
   const savedModeRef = useRef<DiarizationMode | null>(getSavedDiarizationMode());
   const [mode, setMode] = useState<DiarizationMode>(savedModeRef.current || 'browser');
+  /*
+    טעינת המנוע החדש לוקחת 20 עד 40 שניות. מבקשים מהשרת להתחיל אותה כבר
+    כשנכנסים לדף, כדי שהיא תקרה בזמן בחירת הקובץ ולא אחרי הלחיצה. השרת סוגר
+    את המנוע לבד אחרי חמש דקות בלי עבודה, אז אין נזק אם לא משתמשים בו.
+  */
+  useEffect(() => {
+    if (shouldWarmSpeakerEngine(mode, pyannoteModel, diarizenAvailable)) {
+      fetch(`${serverUrl}/diarizen/warm`, { method: 'POST' }).catch(() => undefined);
+    }
+  }, [mode, pyannoteModel, diarizenAvailable, serverUrl]);
   const selectMode = useCallback((nextMode: DiarizationMode) => {
     savedModeRef.current = nextMode;
     setMode(nextMode);
@@ -1542,6 +1557,22 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
             <p className="text-xs text-muted-foreground" data-testid="speaker-model-hint">
               {unavailableNote(pyannoteModel, diarizenAvailable) ?? speakerModelInfo(pyannoteModel).hint}
             </p>
+            {pyannoteModel === 'diarizen' && (
+              <div className="flex items-center gap-4">
+                <Label htmlFor="fast-speakers" className="text-sm whitespace-nowrap min-w-[100px]">זיהוי מהיר</Label>
+                <div className="flex-1 flex items-center gap-2">
+                  <Switch
+                    id="fast-speakers"
+                    checked={fastSpeakers}
+                    onCheckedChange={(on) => { setFastSpeakers(on); writeFastSpeakers(on); }}
+                    data-testid="fast-speakers-toggle"
+                  />
+                  <span className="text-xs text-muted-foreground" data-testid="fast-speakers-hint">
+                    {fastSpeakersHint(fastSpeakers)}
+                  </span>
+                </div>
+              </div>
+            )}
             <div className="flex items-center gap-4">
               <Label htmlFor="complete-transcription" className="text-sm whitespace-nowrap min-w-[100px]">תמלול שלם</Label>
               <div className="flex-1 flex items-center gap-2">

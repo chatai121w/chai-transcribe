@@ -88,3 +88,51 @@ export function unavailableNote(model: SpeakerModel, diarizenAvailable: boolean 
   if (model !== "diarizen" || diarizenAvailable !== false) return null;
   return "המנוע החדש אינו מותקן במחשב הזה, ולכן השרת ישתמש במודל הרגיל.";
 }
+
+/**
+ * האם לבקש מהשרת לטעון את המנוע החדש מראש.
+ * רק כשהוא באמת עומד לשמש: עבודה במחשב, המנוע החדש נבחר, והשרת אישר שהוא מותקן.
+ */
+export function shouldWarmSpeakerEngine(
+  mode: string,
+  model: SpeakerModel,
+  diarizenAvailable: boolean | null,
+): boolean {
+  return mode === "local" && model === "diarizen" && diarizenAvailable === true;
+}
+
+/*
+  "זיהוי מהיר" למנוע החדש: חצי מזמן זיהוי הדוברים.
+
+  נמדד על שיעור של 14 וחצי דקות: הדובר הראשי מזוהה באותו דיוק (83% מול 84%),
+  אבל משתתף שדיבר רק 27 שניות אוחד עם דובר אחר. לכן זה כבוי כברירת מחדל,
+  והמשתמש מדליק אותו כשהמהירות חשובה לו יותר.
+*/
+export const FAST_SPEAKERS_KEY = "diarization_fast_speakers";
+
+export function readFastSpeakers(storage?: Pick<Storage, "getItem">): boolean {
+  try {
+    return (storage ?? localStorage).getItem(FAST_SPEAKERS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function writeFastSpeakers(on: boolean, storage?: Pick<Storage, "setItem">): void {
+  try {
+    (storage ?? localStorage).setItem(FAST_SPEAKERS_KEY, on ? "1" : "0");
+  } catch {
+    /* בלי אחסון ההעדפה פשוט לא נשמרת */
+  }
+}
+
+/** השדות שנשלחים לשרת בגלל בחירות במנוע הדוברים עצמו. */
+export function speakerEngineFields(model: SpeakerModel, fast: boolean): Record<string, string> {
+  return model === "diarizen" && fast ? { diarizen_fast: "1" } : {};
+}
+
+export function fastSpeakersHint(fast: boolean): string {
+  return fast
+    ? "חצי מזמן הזיהוי. מי שמדבר רק מעט עלול להתאחד עם דובר אחר."
+    : "המדויק ביותר: מפריד גם משתתפים שמדברים מעט. איטי פי שניים.";
+}

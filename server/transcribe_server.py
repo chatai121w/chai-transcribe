@@ -16,6 +16,7 @@ import hashlib
 from transcript_quality import is_degenerate_transcript, lexical_diversity_score
 from speaker_assign import assign_speakers_by_word
 import diarizen_bridge
+from model_cache_policy import plan_model_load
 from transcribe_settings import (
     DIARIZE_DEFAULTS, STREAM_DEFAULTS, build_transcribe_kwargs, resolve_transcribe_settings,
 )
@@ -1052,13 +1053,26 @@ def load_model(model_id: str, compute_type_override: str | None = None) -> faste
     global _current_model_id, _flash_attention_disabled
 
     device = get_device()
-    compute_type = compute_type_override or ("int8_float16" if device == "cuda" else "int8")
-    cache_key = f"{model_id}::{compute_type}"
+    # לא מחזיקים שני עותקים של אותו מנוע בכרטיס המסך (ראה model_cache_policy.py):
+    # עותק קיים משמש שוב, ועותק בדיוק-חישוב אחר מפונה לפני שטוענים חדש.
+    plan = plan_model_load(
+        list(_model_cache.keys()), model_id, compute_type_override,
+        "int8_float16" if device == "cuda" else "int8", _model_last_used,
+    )
+    compute_type = plan.compute_type
+    cache_key = plan.key
 
-    if cache_key in _model_cache:
+    if plan.action == "reuse" and cache_key in _model_cache:
         _current_model_id = model_id
         _model_last_used[cache_key] = time.time()
         return _model_cache[cache_key]
+
+    if plan.evict:
+        for stale_key in plan.evict:
+            _model_cache.pop(stale_key, None)
+            _model_last_used.pop(stale_key, None)
+        _cleanup_gpu_memory()
+        _log.info(f"Replaced duplicate copy of {model_id} ({', '.join(plan.evict)}) with {compute_type}")
 
     # Check if this model needs conversion from HuggingFace format
     actual_path = model_id
@@ -1180,11 +1194,11 @@ def _reload_model_without_flash(model_id: str, compute_type_override: str | None
     _flash_attention_disabled = True
     # Remember it, so the next cold start does not repeat the failed attempt.
     _persist_flash_state()
-    device = get_device()
-    compute_type = compute_type_override or ("int8_float16" if device == "cuda" else "int8")
-    cache_key = f"{model_id}::{compute_type}"
-    _model_cache.pop(cache_key, None)
-    _model_last_used.pop(cache_key, None)
+    # מפנים את כל העותקים של המנוע הזה: כולם נטענו עם אותה הגדרה שנכשלה,
+    # ואם יישאר אחד מהם, הטעינה מחדש פשוט תחזיר אותו.
+    for cache_key in [k for k in list(_model_cache.keys()) if k.rsplit("::", 1)[0] == model_id]:
+        _model_cache.pop(cache_key, None)
+        _model_last_used.pop(cache_key, None)
     _log.info(f"Flash Attention failed at runtime — reloading model {model_id} without it")
     return load_model(model_id, compute_type_override)
 
@@ -1265,7 +1279,23 @@ def health():
         "result_cache_size": len(_result_cache),
         "ffmpeg_available": _check_ffmpeg(),
         "diarizen_available": diarizen_bridge.is_available(),
+        "diarizen_worker": diarizen_bridge.worker_status(),
     })
+
+
+@app.route("/diarizen/warm", methods=["POST"])
+def diarizen_warm():
+    """מתחיל לטעון את מנוע הדוברים ברקע, כדי שיהיה מוכן כשתגיע הקלטה.
+
+    הדף קורא לזה כשהמשתמש נכנס לזיהוי דוברים. הטעינה לוקחת כ-20 עד 40 שניות,
+    ועדיף שתקרה בזמן שהוא בוחר קובץ ולא אחרי שלחץ. המנוע נסגר לבד אחרי חמש
+    דקות בלי עבודה.
+    """
+    if not diarizen_bridge.is_available():
+        return jsonify({"ok": False, "reason": "not-installed"})
+    device = diarizen_bridge.warm_up(_free_gpu_mb())
+    return jsonify({"ok": device is not None, "device": device,
+                    "worker": diarizen_bridge.worker_status()})
 
 
 # ----------------------------------------------------------------- מדידות
@@ -4958,6 +4988,8 @@ def diarize_stream():
     diarization_engine = request.form.get("diarization_engine", "auto").strip().lower()
     expected_speakers = max(0, int(request.form.get("expected_speakers", "0") or 0))
     pyannote_model_id = request.form.get("pyannote_model", DEFAULT_PYANNOTE_MODEL).strip() or DEFAULT_PYANNOTE_MODEL
+    # "זיהוי מהיר": חצי מזמן זיהוי הדוברים (ראה FAST_SEGMENTATION_STEP בגשר)
+    diarizen_fast = str(request.form.get("diarizen_fast", "0")).strip().lower() in ("1", "true", "yes")
     # התמלול כאן משתמש באותן הגדרות כמו התמלול הרגיל של המערכת: המנוע שנבחר,
     # רמת הדיוק, המילים המיוחדות, רמז הפתיחה ולשון הקודש. ההבדל היחיד הוא
     # בברירת המחדל כשלא נשלח כלום — רציף ובלי הקשר (ראה DIARIZE_DEFAULTS).
@@ -4990,6 +5022,29 @@ def diarize_stream():
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'טוען את מנוע התמלול...', 'percent': 5})}\n\n"
 
             model = load_model(resolved, compute_type_override=tx_settings.compute_type)
+
+            # ── זיהוי הדוברים מתחיל כבר עכשיו, במקביל לתמלול ──
+            # שני השלבים אינם תלויים זה בזה, אז אין סיבה שהאחד יחכה לשני.
+            # מודדים זיכרון אחרי שמנוע התמלול נטען; אם אין מקום לשניהם בכרטיס
+            # המסך — זיהוי הדוברים ירוץ אחרי התמלול, כמו קודם.
+            dz = {}
+            dz_worker = None
+            dz_began = None
+
+            def _run_diarizen(device=None, free_mb=None):
+                try:
+                    dz["result"] = diarizen_bridge.run_diarizen(
+                        tmp_path, num_speakers=expected_speakers, free_gpu_mb=free_mb,
+                        use_worker=True, device=device, fast=diarizen_fast)
+                except BaseException as thread_err:  # מועבר לחוט הראשי
+                    dz["error"] = thread_err
+
+            if diarization_engine == "diarizen" and diarizen_bridge.is_available():
+                if diarizen_bridge.can_run_in_parallel(
+                        _free_gpu_mb(), diarizen_bridge.worker_device() == "cuda"):
+                    dz_began = time.time()
+                    dz_worker = threading.Thread(target=_run_diarizen, kwargs={"device": "cuda"}, daemon=True)
+                    dz_worker.start()
 
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'מתמלל אודיו...', 'percent': 15})}\n\n"
 
@@ -5041,9 +5096,9 @@ def diarize_stream():
             speaker_segments = None
             diarization_method = "silence-gap"
 
-            def _heartbeat(worker, label):
+            def _heartbeat(worker, label, began=None):
                 """מחכה לחוט עבודה ושולח בינתיים "עדיין עובד" עם הזמן שעבר."""
-                began = time.time()
+                began = time.time() if began is None else began
                 while worker.is_alive():
                     worker.join(timeout=3.0)
                     if worker.is_alive():
@@ -5057,33 +5112,35 @@ def diarize_stream():
                 if not diarizen_bridge.is_available():
                     yield _sse_progress("המנוע החדש אינו מותקן — ממשיך במודל הרגיל", 58, warning="diarizen-missing")
                 else:
-                    # מפנים זיכרון שהתמלול כבר לא צריך, ואז מודדים כמה באמת פנוי
-                    _cleanup_gpu_memory()
-                    free_mb = _free_gpu_mb()
-                    if diarizen_bridge.choose_device(free_mb) == "cpu":
-                        # התמלול כבר הסתיים, אז מנוע התמלול עצמו אינו נחוץ עכשיו.
-                        # מפנים אותו מכרטיס המסך כדי שזיהוי הדוברים לא יידחק למעבד
-                        # האיטי (פי חמישה). הוא נטען שוב לבד בתמלול הבא, תוך שניות.
-                        model = None  # כל עוד יש כאן הפניה למנוע, הזיכרון שלו אינו משתחרר
-                        _evict_all_whisper_models()
+                    label = "מזהה מי דיבר מתי במנוע החדש"
+                    if dz_worker is not None:
+                        # התחיל במקביל לתמלול — נשאר רק לחכות לסיום, אם בכלל
+                        if dz_worker.is_alive():
+                            yield _sse_progress(label + "...", 60)
+                            yield from _heartbeat(dz_worker, label, began=dz_began)
+                        if "error" in dz:
+                            _log.warning(f"DiariZen (parallel) failed: {dz['error']} — retrying after transcription")
+                            dz.clear()
+                            dz_worker = None
+                    if dz_worker is None:
+                        # מפנים זיכרון שהתמלול כבר לא צריך, ואז מודדים כמה באמת פנוי
                         _cleanup_gpu_memory()
                         free_mb = _free_gpu_mb()
-                    on_cpu = diarizen_bridge.choose_device(free_mb) == "cpu"
-                    label = ("מזהה מי דיבר מתי על המעבד, כי כרטיס המסך תפוס — זה ייקח יותר זמן"
-                             if on_cpu else "מזהה מי דיבר מתי במנוע החדש")
-                    yield _sse_progress(label + "...", 60)
-                    dz = {}
-
-                    def _run_diarizen():
-                        try:
-                            dz["result"] = diarizen_bridge.run_diarizen(
-                                tmp_path, num_speakers=expected_speakers, free_gpu_mb=free_mb)
-                        except BaseException as thread_err:  # מועבר לחוט הראשי
-                            dz["error"] = thread_err
-
-                    dz_worker = threading.Thread(target=_run_diarizen, daemon=True)
-                    dz_worker.start()
-                    yield from _heartbeat(dz_worker, label)
+                        if diarizen_bridge.pick_device(free_mb, use_worker=True) == "cpu":
+                            # התמלול כבר הסתיים, אז מנוע התמלול עצמו אינו נחוץ עכשיו.
+                            # מפנים אותו מכרטיס המסך כדי שזיהוי הדוברים לא יידחק למעבד
+                            # האיטי (פי חמישה). הוא נטען שוב לבד בתמלול הבא, תוך שניות.
+                            model = None  # כל עוד יש כאן הפניה למנוע, הזיכרון שלו אינו משתחרר
+                            _evict_all_whisper_models()
+                            _cleanup_gpu_memory()
+                            free_mb = _free_gpu_mb()
+                        on_cpu = diarizen_bridge.pick_device(free_mb, use_worker=True) == "cpu"
+                        if on_cpu:
+                            label = "מזהה מי דיבר מתי על המעבד, כי כרטיס המסך תפוס — זה ייקח יותר זמן"
+                        yield _sse_progress(label + "...", 60)
+                        dz_worker = threading.Thread(target=_run_diarizen, kwargs={"free_mb": free_mb}, daemon=True)
+                        dz_worker.start()
+                        yield from _heartbeat(dz_worker, label)
                     if "error" in dz:
                         _log.warning(f"DiariZen failed: {dz['error']} — falling back to pyannote")
                         yield _sse_progress("המנוע החדש נכשל — ממשיך במודל הרגיל", 60, warning=str(dz["error"])[:200])
@@ -5091,6 +5148,8 @@ def diarize_stream():
                         speaker_segments = dz["result"]["turns"]
                         diarization_method = "diarizen"
                         _log.info(f"DiariZen: {len(speaker_segments)} turns, device={dz['result'].get('device')}, "
+                                  f"warm={dz['result'].get('warm')}, parallel={dz_began is not None}, "
+                                  f"fast={diarizen_fast}, "
                                   f"peak_gpu_mb={dz['result'].get('peak_gpu_mb')}, seconds={dz['result'].get('seconds')}")
 
             if speaker_segments is None and diarization_engine in {"auto", "pyannote", "diarizen"} and _can_run_pyannote(pyannote_model_id, hf_token):
@@ -5457,13 +5516,15 @@ def diarize():
         if diarization_engine == "diarizen" and diarizen_bridge.is_available():
             try:
                 _cleanup_gpu_memory()
-                if diarizen_bridge.choose_device(_free_gpu_mb()) == "cpu":
+                if diarizen_bridge.pick_device(_free_gpu_mb(), use_worker=True) == "cpu":
                     # ראה ההסבר בנתיב הזורם: מפנים את מנוע התמלול שכבר סיים
                     model = None
                     _evict_all_whisper_models()
                     _cleanup_gpu_memory()
                 dz_result = diarizen_bridge.run_diarizen(
-                    tmp_path, num_speakers=expected_speakers, free_gpu_mb=_free_gpu_mb())
+                    tmp_path, num_speakers=expected_speakers, free_gpu_mb=_free_gpu_mb(),
+                    use_worker=True,
+                    fast=str(request.form.get("diarizen_fast", "0")).strip().lower() in ("1", "true", "yes"))
                 speaker_segments = dz_result["turns"]
                 diarization_method = "diarizen"
             except Exception as dz_err:
@@ -5588,6 +5649,10 @@ def shutdown_endpoint():
     _model_last_used.clear()
     _current_model_id = None
     import gc; gc.collect()
+    try:
+        diarizen_bridge.shutdown_worker()   # לא להשאיר מנוע דוברים טעון אחרי השרת
+    except Exception:
+        pass
     print("\n  Server shutdown requested — bye!")
     # Return response before shutting down
     def _do_shutdown():

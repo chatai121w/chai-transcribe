@@ -174,5 +174,68 @@ class HelperTests(unittest.TestCase):
         self.assertEqual(count_speaker_changes([]), 0)
 
 
+
+class SnapToPhraseTests(unittest.TestCase):
+    """מילה או שתיים שנחתכו מהביטוי שלהן חוזרות אליו.
+
+    הגבול בין שני דוברים מדויק עד עשיריות שנייה, ולכן הוא נופל לפעמים מילה
+    אחת לפני או אחרי המקום הנכון. נמדד על שיעור אמיתי: 37 מתוך 206 חילופים.
+    """
+
+    def test_first_word_of_a_phrase_joins_the_rest_of_it(self):
+        seg = segment("זה לא נכון. הרב אמר שאסור.", 0.0)
+        # הגבול נפל מילה אחת מאוחר מדי: "הרב" נדבקה לדובר הקודם
+        turns = [turn("A", 0.0, 1.55), turn("B", 1.55, 3.0)]
+        out = assign_speakers_by_word([seg], turns)
+
+        self.assertEqual([(s["speaker"], s["text"]) for s in out],
+                         [("A", "זה לא נכון."), ("B", "הרב אמר שאסור.")])
+
+    def test_last_word_of_a_phrase_joins_the_rest_of_it(self):
+        seg = segment("לא מבין אותך. תסביר שוב.", 0.0)
+        # הגבול נפל מילה אחת מוקדם מדי: "אותך." נדבקה לדובר הבא
+        turns = [turn("A", 0.0, 0.75), turn("B", 0.75, 3.0)]
+        out = assign_speakers_by_word([seg], turns)
+
+        self.assertEqual([(s["speaker"], s["text"]) for s in out],
+                         [("A", "לא מבין אותך."), ("B", "תסביר שוב.")])
+
+    def test_two_single_words_go_to_the_more_certain_side(self):
+        """ "יישר | כוח" — הצד שהשיוך שלו בטוח פחות מצטרף לצד הבטוח."""
+        seg = segment("הכהן, יישר כוח, מורנו ורבנו.", 0.0)
+        # "יישר" (0.4–0.7) חצויה: רובה אצל א', אבל בקושי. "כוח," כולה אצל ב'.
+        turns = [turn("A", 0.0, 0.62), turn("B", 0.62, 3.0)]
+        out = assign_speakers_by_word([seg], turns)
+
+        self.assertEqual([(s["speaker"], s["text"]) for s in out],
+                         [("A", "הכהן,"), ("B", "יישר כוח, מורנו ורבנו.")])
+
+    def test_a_real_change_in_mid_sentence_is_kept(self):
+        """כששני הצדדים ארוכים זה חילוף אמיתי, גם בלי פיסוק — לא נוגעים."""
+        seg = segment("אני חושב שזה בכלל לא נכון.", 0.0)
+        turns = [turn("A", 0.0, 1.15), turn("B", 1.15, 3.0)]
+        out = assign_speakers_by_word([seg], turns)
+
+        self.assertEqual([(s["speaker"], s["text"]) for s in out],
+                         [("A", "אני חושב שזה"), ("B", "בכלל לא נכון.")])
+
+    def test_a_short_word_after_a_pause_is_left_alone(self):
+        """מילה קצרה שיש אחריה הפסקה היא כנראה אמירה נפרדת ("כן"), ולא שארית."""
+        seg = segment("כן בוא נמשיך.", 0.0, step=0.6, length=0.3)   # הפסקה של 0.3 בין המילים
+        turns = [turn("A", 0.0, 0.45), turn("B", 0.45, 3.0)]
+        out = assign_speakers_by_word([seg], turns)
+
+        self.assertEqual([(s["speaker"], s["text"]) for s in out],
+                         [("A", "כן"), ("B", "בוא נמשיך.")])
+
+    def test_no_word_is_lost_or_duplicated(self):
+        text = "זה לא נכון. הרב אמר שאסור. לא מבין אותך. תסביר שוב."
+        seg = segment(text, 0.0)
+        turns = [turn("A", 0.0, 1.55), turn("B", 1.55, 3.15), turn("A", 3.15, 6.0)]
+        out = assign_speakers_by_word([seg], turns)
+
+        self.assertEqual(" ".join(s["text"] for s in out), text)
+
+
 if __name__ == "__main__":
     unittest.main()

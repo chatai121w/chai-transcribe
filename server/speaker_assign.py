@@ -32,6 +32,10 @@ MIN_WORD_SEC = 0.02
 # מילה "יתומה" בין שני קטעים של אותו דובר: כמה קרובה וכמה קצרה
 ORPHAN_GAP_SEC = 0.25
 ORPHAN_MAX_SEC = 0.6
+# מילה או שתיים שנחתכו מהביטוי שלהן: כמה קצר הרצף, וכמה צמוד לשכן
+SNAP_MAX_WORDS = 2
+SNAP_MAX_SEC = 1.0
+SNAP_GAP_SEC = 0.2
 
 Turn = tuple[float, float, str]
 
@@ -72,6 +76,74 @@ def speaker_for_span(turns: list[Turn], start: float, end: float) -> str | None:
     if scores:
         return max(scores.items(), key=lambda kv: kv[1])[0]
     return _nearest_speaker(turns, start, end)
+
+
+def _margin(flat: list[dict[str, Any]], indexes: list[int], speaker: str) -> float:
+    """כמה בטוח השיוך של רצף מילים לדובר: החפיפה שלו פחות החפיפה של המתחרה החזק."""
+    total = 0.0
+    for index in indexes:
+        scores = flat[index]["scores"]
+        others = [value for name, value in scores.items() if name != speaker]
+        total += scores.get(speaker, 0.0) - (max(others) if others else 0.0)
+    return total
+
+
+def _snap_short_runs(flat: list[dict[str, Any]], phrases: list[list[int]]) -> None:
+    """מצמיד מילה או שתיים שנחתכו מהביטוי שלהן אל שאר הביטוי.
+
+    הגבול בין שני דוברים מדויק עד עשיריות שנייה, ולכן הוא נופל לפעמים מילה
+    אחת לפני או אחרי המקום הנכון: "הרב | אמר שאסור", "לא | הבנתי",
+    "יישר | כוח". נמדד על שיעור של 14 וחצי דקות: 37 מתוך 206 חילופי הדיבור
+    נפלו כך באמצע ביטוי, בלי הפסקה ובלי פיסוק.
+
+    הכלל שמרני בכוונה: רק רצף קצר (עד SNAP_MAX_WORDS מילים ועד SNAP_MAX_SEC),
+    רק כשהוא צמוד לשכן בלי הפסקה, ורק לתוך רצף ארוך ממנו באותו ביטוי. שני
+    רצפים באותו אורך — הבטוח פחות מצטרף לבטוח יותר. חילוף אמיתי באמצע משפט,
+    כששני הצדדים ארוכים, נשאר כמו שהוא.
+    """
+    for members in phrases:
+        if len(members) < 2:
+            continue
+        for _ in range(len(members)):           # כל סיבוב ממזג רצף אחד לכל היותר
+            runs: list[tuple[str, list[int]]] = []
+            for index in members:
+                speaker = flat[index]["speaker"]
+                if runs and runs[-1][0] == speaker:
+                    runs[-1][1].append(index)
+                else:
+                    runs.append((speaker, [index]))
+            if len(runs) < 2:
+                break
+
+            best: tuple[tuple[int, float], list[int], str] | None = None
+            for position, (speaker, indexes) in enumerate(runs):
+                duration = flat[indexes[-1]]["end"] - flat[indexes[0]]["start"]
+                if len(indexes) > SNAP_MAX_WORDS or duration > SNAP_MAX_SEC:
+                    continue
+                neighbours = []
+                if position > 0:
+                    previous = runs[position - 1]
+                    if flat[indexes[0]]["start"] - flat[previous[1][-1]]["end"] < SNAP_GAP_SEC:
+                        neighbours.append(previous)
+                if position + 1 < len(runs):
+                    following = runs[position + 1]
+                    if flat[following[1][0]]["start"] - flat[indexes[-1]]["end"] < SNAP_GAP_SEC:
+                        neighbours.append(following)
+                if not neighbours:
+                    continue
+                target = max(neighbours, key=lambda run: len(run[1]))
+                own_margin = _margin(flat, indexes, speaker)
+                if len(target[1]) < len(indexes):
+                    continue
+                if len(target[1]) == len(indexes) and own_margin >= _margin(flat, target[1], target[0]):
+                    continue
+                rank = (len(indexes), own_margin)   # הקצר ביותר, ואז הבטוח פחות
+                if best is None or rank < best[0]:
+                    best = (rank, indexes, target[0])
+            if best is None:
+                break
+            for index in best[1]:
+                flat[index]["speaker"] = best[2]
 
 
 def assign_speakers_by_word(
@@ -140,6 +212,9 @@ def assign_speakers_by_word(
         if top_overlap / sum(total.values()) >= DOMINANT_SHARE:
             for index in members:
                 flat[index]["speaker"] = top_speaker
+
+    # ── שלב 2ב: מילה או שתיים שנחתכו מהביטוי שלהן ──
+    _snap_short_runs(flat, phrases)
 
     # ── שלב 3: מילה יתומה בין שני קטעים של אותו דובר ──
     for index in range(1, len(flat) - 1):

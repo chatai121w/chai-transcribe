@@ -10,6 +10,11 @@ import {
   readPreferredSpeakerModel,
   writePreferredSpeakerModel,
   unavailableNote,
+  shouldWarmSpeakerEngine,
+  readFastSpeakers,
+  writeFastSpeakers,
+  speakerEngineFields,
+  fastSpeakersHint,
 } from "./speakerEngines";
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -118,5 +123,61 @@ describe("הערה כשהמנוע אינו מותקן", () => {
 
   it("כשנבחר מודל אחר, ההערה אינה רלוונטית", () => {
     expect(unavailableNote("community-1", false)).toBeNull();
+  });
+});
+
+describe("טעינה מוקדמת של המנוע החדש", () => {
+  it("רק בעבודה במחשב, כשהמנוע החדש נבחר ומותקן", () => {
+    expect(shouldWarmSpeakerEngine("local", "diarizen", true)).toBe(true);
+  });
+
+  it("לא טוענים כשלא ברור אם הוא מותקן, או כשאינו מותקן", () => {
+    expect(shouldWarmSpeakerEngine("local", "diarizen", null)).toBe(false);
+    expect(shouldWarmSpeakerEngine("local", "diarizen", false)).toBe(false);
+  });
+
+  it("לא טוענים כשנבחר מנוע אחר או שיטה אחרת", () => {
+    expect(shouldWarmSpeakerEngine("local", "community-1", true)).toBe(false);
+    expect(shouldWarmSpeakerEngine("browser", "diarizen", true)).toBe(false);
+  });
+});
+
+describe("זיהוי מהיר", () => {
+  const memory = () => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (key: string) => data.get(key) ?? null,
+      setItem: (key: string, value: string) => { data.set(key, value); },
+    };
+  };
+
+  it("כבוי כברירת מחדל — הדיוק קודם", () => {
+    expect(readFastSpeakers(memory())).toBe(false);
+  });
+
+  it("הבחירה נשמרת", () => {
+    const storage = memory();
+    writeFastSpeakers(true, storage);
+    expect(readFastSpeakers(storage)).toBe(true);
+    writeFastSpeakers(false, storage);
+    expect(readFastSpeakers(storage)).toBe(false);
+  });
+
+  it("אחסון חסום אינו מפיל את הדף", () => {
+    const broken = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
+    expect(readFastSpeakers(broken)).toBe(false);
+    expect(() => writeFastSpeakers(true, broken)).not.toThrow();
+  });
+
+  it("נשלח לשרת רק עם המנוע החדש, ורק כשדולק", () => {
+    expect(speakerEngineFields("diarizen", true)).toEqual({ diarizen_fast: "1" });
+    expect(speakerEngineFields("diarizen", false)).toEqual({});
+    expect(speakerEngineFields("community-1", true)).toEqual({});
+  });
+
+  it("ההסבר בעברית, ואומר מה המחיר", () => {
+    expect(fastSpeakersHint(true)).toMatch(/חצי/);
+    expect(fastSpeakersHint(true)).not.toMatch(/[A-Za-z]/);
+    expect(fastSpeakersHint(false)).not.toMatch(/[A-Za-z]/);
   });
 });
