@@ -36,7 +36,7 @@ import {
   type SegmentNote,
 } from "@/utils/diarizationEnhancements";
 
-import { localModeNote, methodLabel } from "@/lib/diarizationNotes";
+import { localModeNote, methodLabel, repairNote, type RepairReport } from "@/lib/diarizationNotes";
 import {
   systemTranscribeFields, appendFields, presetLabel,
   readCompleteTranscription, writeCompleteTranscription,
@@ -77,6 +77,8 @@ interface DiarizationResult {
   duration: number;
   processing_time: number;
   diarization_method: string;
+  /** דיבור שהתמלול הראשון דילג עליו והשרת השלים (רק בעבודה במחשב) */
+  repair?: RepairReport | null;
 }
 
 interface SpeakerStats {
@@ -2055,6 +2057,9 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               {autoMerge && <span className="text-xs">(→ {mergeConsecutiveSegments(result.segments).length} אחרי מיזוג)</span>}
               <span>·</span><span>{formatTime(result.duration)}</span>
               <span>·</span><span data-testid="diarization-method">{methodLabel(result.diarization_method)}</span>
+              {repairNote(result.repair) && (
+                <><span>·</span><span className="text-green-700 dark:text-green-400" data-testid="repair-note">{repairNote(result.repair)}</span></>
+              )}
             </div>
 
             <div className="space-y-3">

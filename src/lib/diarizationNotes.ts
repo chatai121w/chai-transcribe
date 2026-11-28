@@ -51,3 +51,37 @@ export function localModeNote(method?: string | null): string {
   }
   return "זיהוי דוברים במחשב שלך.";
 }
+
+/** מה שהשרת מדווח על השלמת דיבור שהתמלול דילג עליו. */
+export interface RepairReport {
+  regions?: number;
+  repaired_regions?: number;
+  words_before?: number;
+  words_after?: number;
+  failed_clips?: number;
+  loops_fixed?: number;
+  stuck_removed?: number;
+}
+
+/**
+ * הערה למשתמש כשהשרת השלים דיבור שהתמלול הראשון דילג עליו.
+ * null = לא הושלם דבר, ואין מה לומר.
+ */
+export function repairNote(repair?: RepairReport | null): string | null {
+  if (!repair) return null;
+  const parts: string[] = [];
+  const fixed = repair.repaired_regions ?? 0;
+  if (fixed > 0) {
+    const added = Math.max(0, (repair.words_after ?? 0) - (repair.words_before ?? 0));
+    const places = fixed === 1 ? "קטע אחד" : `${fixed} קטעים`;
+    parts.push(added > 0
+      ? `הושלמו ${places} שהתמלול דילג עליהם (${added} מילים נוספו)`
+      : `הושלמו ${places} שהתמלול דילג עליהם`);
+  }
+  // רצף תקוע: המנוע חזר על אותה מילה שוב ושוב, או נתקע בתוך מילה אחת
+  const stuck = (repair.loops_fixed ?? 0) + (repair.stuck_removed ?? 0);
+  if (stuck > 0) {
+    parts.push(stuck === 1 ? "תוקן מקום אחד שבו התמלול נתקע" : `תוקנו ${stuck} מקומות שבהם התמלול נתקע`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}

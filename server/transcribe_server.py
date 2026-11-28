@@ -17,11 +17,13 @@ from transcript_quality import is_degenerate_transcript, lexical_diversity_score
 from speaker_assign import assign_speakers_by_word
 import diarizen_bridge
 from model_cache_policy import plan_model_load
+from speech_holes import repair_sparse_speech
 from transcribe_settings import (
     DIARIZE_DEFAULTS, STREAM_DEFAULTS, build_transcribe_kwargs, resolve_transcribe_settings,
 )
 from transcribe_jobs import jobs as _transcribe_jobs
 import argparse
+import subprocess
 import tempfile
 import time
 import threading
@@ -4957,6 +4959,38 @@ def _free_gpu_mb():
     return None
 
 
+def _repair_missing_speech(get_model, audio_path, raw_segments, speaker_segments, language, beam_size, duration):
+    """משלים דיבור שהתמלול דילג עליו (ראה speech_holes.py). מחזיר (קטעים, דוח).
+
+    כל אזור "דליל" — מדברים שם ויש מעט מדי מילים — נחתך מההקלטה ומתומלל לבדו,
+    בלי גלאי דיבור ובלי רמזים. כך המנוע רואה רק את הקטע הקשה, ואינו מוותר עליו.
+    """
+    def _clip(start, end):
+        with tempfile.TemporaryDirectory(prefix="repair-") as work:
+            clip = os.path.join(work, "clip.wav")
+            cut = subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.2f}", "-to", f"{end:.2f}", "-i", audio_path,
+                 "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", clip],
+                capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if cut.returncode != 0 or not os.path.exists(clip):
+                raise RuntimeError("could not cut the clip")
+            segments, _info = get_model().transcribe(
+                clip, language=language if language != "auto" else None, beam_size=beam_size or 5,
+                word_timestamps=True, vad_filter=False, condition_on_previous_text=False)
+            fresh = []
+            for seg in segments:
+                words = [{"word": w.word.strip(), "start": round(w.start + start, 3),
+                          "end": round(w.end + start, 3), "probability": round(w.probability, 3)}
+                         for w in (seg.words or []) if w.word.strip()]
+                fresh.append({"text": seg.text.strip(), "start": round(seg.start + start, 3),
+                              "end": round(seg.end + start, 3), "words": words,
+                              "avg_logprob": seg.avg_logprob, "no_speech_prob": seg.no_speech_prob,
+                              "compression_ratio": seg.compression_ratio})
+            return fresh
+
+    return repair_sparse_speech(raw_segments, speaker_segments, _clip, duration=duration)
+
+
 def _can_run_pyannote(model_id, hf_token):
     """אפשר להפעיל את מודל הדוברים אם יש מפתח, או אם המודל כבר במחשב."""
     return bool(hf_token) or _pyannote_local_path(model_id) is not None
@@ -4990,6 +5024,8 @@ def diarize_stream():
     pyannote_model_id = request.form.get("pyannote_model", DEFAULT_PYANNOTE_MODEL).strip() or DEFAULT_PYANNOTE_MODEL
     # "זיהוי מהיר": חצי מזמן זיהוי הדוברים (ראה FAST_SEGMENTATION_STEP בגשר)
     diarizen_fast = str(request.form.get("diarizen_fast", "0")).strip().lower() in ("1", "true", "yes")
+    # השלמת דיבור שהתמלול דילג עליו — דולק תמיד, אלא אם ביקשו במפורש לכבות
+    repair_missing = str(request.form.get("repair_missing_speech", "1")).strip().lower() not in ("0", "false", "no")
     # התמלול כאן משתמש באותן הגדרות כמו התמלול הרגיל של המערכת: המנוע שנבחר,
     # רמת הדיוק, המילים המיוחדות, רמז הפתיחה ולשון הקודש. ההבדל היחיד הוא
     # בברירת המחדל כשלא נשלח כלום — רציף ובלי הקשר (ראה DIARIZE_DEFAULTS).
@@ -5189,6 +5225,38 @@ def diarize_stream():
                     # לא ליפול בשקט: המשתמש צריך לדעת שקיבל את השיטה הפשוטה
                     yield f"data: {json.dumps({'type': 'progress', 'stage': 'מודל הדוברים נכשל — ממשיך בשיטת הפסקות השקט', 'percent': 80, 'warning': str(e)[:200]})}\n\n"
 
+            # ── השלמת דיבור שהתמלול דילג עליו ──
+            # מנוע הדוברים יודע מתי מדברים, בלי קשר לתמלול. אזור שבו מדברים ויש
+            # מעט מדי מילים מתומלל מחדש לבדו (ראה speech_holes.py).
+            repair_report = None
+            if repair_missing and speaker_segments and diarization_method in {"pyannote", "diarizen"}:
+                yield _sse_progress("בודק שהתמלול לא דילג על דיבור...", 84)
+                fix = {}
+
+                def _get_model():
+                    # מנוע התמלול אולי פונה כדי לפנות מקום לזיהוי הדוברים — נטען שוב
+                    return load_model(resolved, compute_type_override=tx_settings.compute_type)
+
+                def _run_repair():
+                    try:
+                        fix["result"] = _repair_missing_speech(
+                            _get_model, tmp_path, raw_segments, speaker_segments, language,
+                            tx_settings.beam_size, float(getattr(info, "duration", 0) or 0) or None)
+                    except BaseException as thread_err:  # מועבר לחוט הראשי
+                        fix["error"] = thread_err
+
+                fix_worker = threading.Thread(target=_run_repair, daemon=True)
+                fix_worker.start()
+                while fix_worker.is_alive():
+                    fix_worker.join(timeout=3.0)
+                    if fix_worker.is_alive():
+                        yield _sse_progress("משלים קטעים שהתמלול דילג עליהם...", 84)
+                if "error" in fix:
+                    _log.warning(f"Missing-speech repair failed: {fix['error']} — keeping the transcript as is")
+                else:
+                    raw_segments, repair_report = fix["result"]
+                    _log.info(f"Missing-speech repair: {repair_report}")
+
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'מקצה דוברים לקטעים...', 'percent': 85})}\n\n"
 
             # Assign speakers — לכל מילה, לא לכל קטע. קטע של חצי דקה מכיל
@@ -5221,7 +5289,7 @@ def diarize_stream():
             elapsed = time.time() - start
             full_text = " ".join(s["text"] for s in raw_segments)
 
-            yield f"data: {json.dumps({'type': 'done', 'text': full_text, 'segments': raw_segments, 'speakers': list(seen_speakers.values()), 'speaker_count': speaker_counter, 'duration': round(info.duration, 2), 'language': info.language, 'model': resolved, 'processing_time': round(elapsed, 2), 'diarization_method': diarization_method})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'text': full_text, 'segments': raw_segments, 'speakers': list(seen_speakers.values()), 'speaker_count': speaker_counter, 'duration': round(info.duration, 2), 'language': info.language, 'model': resolved, 'processing_time': round(elapsed, 2), 'diarization_method': diarization_method, 'repair': repair_report})}\n\n"
 
         except Exception as e:
             _log.error(f"Diarize-stream error: {e}\n{_tb_module.format_exc()}")
@@ -5549,6 +5617,17 @@ def diarize():
                 _log.warning("pyannote.audio not installed — falling back to silence-gap heuristic")
             except Exception as e:
                 _log.warning(f"pyannote diarization failed: {e} — falling back to silence-gap heuristic")
+
+        # השלמת דיבור שהתמלול דילג עליו — ראה speech_holes.py וההסבר בנתיב הזורם
+        if (speaker_segments and diarization_method in {"pyannote", "diarizen"}
+                and str(request.form.get("repair_missing_speech", "1")).strip().lower() not in ("0", "false", "no")):
+            try:
+                raw_segments, repair_report = _repair_missing_speech(
+                    lambda: load_model(resolved), tmp_path, raw_segments, speaker_segments, language, 5,
+                    float(getattr(info, "duration", 0) or 0) or None)
+                _log.info(f"Missing-speech repair: {repair_report}")
+            except Exception as repair_err:
+                _log.warning(f"Missing-speech repair failed: {repair_err} — keeping the transcript as is")
 
         # Assign speakers to segments
         if speaker_segments and diarization_method in {"pyannote", "diarizen"}:

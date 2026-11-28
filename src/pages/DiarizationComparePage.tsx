@@ -1691,7 +1691,7 @@ const DiarizationComparePage = () => {
       if (engine === 'whisperx' && qualityByEngine.whisperx === 'accurate') {
         hfToken = (cloudKeys.huggingface_key || '').trim();
         if (!hfToken) {
-          toast({ title: 'אין HuggingFace Token', description: 'WhisperX יפעל ללא pyannote (Fast)' });
+          toast({ title: 'אין מפתח להורדת מודלים', description: 'זיהוי הדוברים ירוץ בשיטה הפשוטה והמהירה, בלי מודל הדוברים.' });
         }
       }
 

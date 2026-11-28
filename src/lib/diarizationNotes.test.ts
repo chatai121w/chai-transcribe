@@ -74,3 +74,42 @@ describe("ההסבר שבתחתית הדף", () => {
     }
   });
 });
+
+describe("הערה על דיבור שהושלם", () => {
+  it("כשלא הושלם דבר — אין הערה", async () => {
+    const { repairNote } = await import("./diarizationNotes");
+    expect(repairNote(null)).toBeNull();
+    expect(repairNote(undefined)).toBeNull();
+    expect(repairNote({ regions: 2, repaired_regions: 0 })).toBeNull();
+  });
+
+  it("קטע אחד, עם מספר המילים שנוספו", async () => {
+    const { repairNote } = await import("./diarizationNotes");
+    expect(repairNote({ regions: 1, repaired_regions: 1, words_before: 4, words_after: 62 }))
+      .toBe("הושלמו קטע אחד שהתמלול דילג עליהם (58 מילים נוספו)");
+  });
+
+  it("כמה קטעים", async () => {
+    const { repairNote } = await import("./diarizationNotes");
+    const note = repairNote({ regions: 3, repaired_regions: 3, words_before: 20, words_after: 110 });
+    expect(note).toContain("3 קטעים");
+    expect(note).toContain("90 מילים");
+    expect(note).not.toMatch(/[A-Za-z]/);
+  });
+});
+
+describe("הערה על מקום שבו התמלול נתקע", () => {
+  it("רצף תקוע שתוקן מוזכר, גם בלי קטעים שהושלמו", async () => {
+    const { repairNote } = await import("./diarizationNotes");
+    expect(repairNote({ repaired_regions: 0, loops_fixed: 1 })).toBe("תוקן מקום אחד שבו התמלול נתקע");
+    expect(repairNote({ loops_fixed: 1, stuck_removed: 2 })).toBe("תוקנו 3 מקומות שבהם התמלול נתקע");
+  });
+
+  it("שני הסוגים יחד", async () => {
+    const { repairNote } = await import("./diarizationNotes");
+    const note = repairNote({ repaired_regions: 2, words_before: 5, words_after: 60, loops_fixed: 1 });
+    expect(note).toContain("2 קטעים");
+    expect(note).toContain("נתקע");
+    expect(note).not.toMatch(/[A-Za-z]/);
+  });
+});

@@ -1033,7 +1033,7 @@ const Settings = () => {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="huggingface">HuggingFace Token</Label>
+              <Label htmlFor="huggingface" title="HuggingFace Token">מפתח להורדת מודלים</Label>
               <div className="relative flex gap-1">
                 <Input
                   id="huggingface"

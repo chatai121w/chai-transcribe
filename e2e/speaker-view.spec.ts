@@ -33,6 +33,8 @@ const DONE_EVENT = {
   model: 'ivrit-ai/whisper-large-v3-ct2',
   processing_time: 4.2,
   diarization_method: 'diarizen',
+  // השרת השלים שני קטעים שהתמלול הראשון דילג עליהם
+  repair: { regions: 2, repaired_regions: 2, words_before: 12, words_after: 86, loops_fixed: 0 },
 };
 
 const sse = (events: unknown[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
@@ -98,6 +100,11 @@ test.describe('זיהוי דוברים — תצוגה, צבעים וסינון',
     expect(sentForm).toMatch(/name="fast_mode"\r?\n\r?\n0/);
     expect(sentForm).toMatch(/name="no_condition_on_previous"\r?\n\r?\n1/);
     expect(sentForm).toContain('name="preset"');
+
+    // ההערה על דיבור שהושלם מופיעה ליד שיטת הזיהוי
+    await page.getByRole('tab', { name: 'סטטיסטיקות' }).click();
+    await expect(page.getByTestId('repair-note')).toContainText('הושלמו 2 קטעים');
+    await expect(page.getByTestId('repair-note')).toContainText('74 מילים');
 
     await transcriptTab.click();
 
