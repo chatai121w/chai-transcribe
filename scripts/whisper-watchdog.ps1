@@ -21,6 +21,15 @@ param(
     [string]$Model = "ivrit-ai/whisper-large-v3-turbo-ct2",
     # Give a starting server time to load its model before judging it dead.
     [int]$StartupGraceSeconds = 180,
+    # כמה בדיקות כושלות ברצף נדרשות לפני שהורגים שרת שהתהליך שלו חי.
+    #
+    # עד 29.11.2026 בדיקה אחת שלא נענתה תוך 5 שניות הספיקה, והשרת נהרג מיד —
+    # גם באמצע תמלול. כשהמחשב עמוס (תמלול כבד, בנייה שרצה במקביל) בדיקה בודדת
+    # מתעכבת בקלות, והמשתמש איבד עבודה: זה קרה ב-27.11, פעמיים ב-28.11 וב-29.11.
+    # שרת שעסוק אינו שרת תקוע. רק שתיקה רצופה של כדקה וחצי נחשבת תקיעה.
+    [int]$FailuresBeforeRestart = 3,
+    # כמה זמן לחכות לתשובה של בדיקת התקינות
+    [int]$HealthTimeoutSeconds = 10,
     # האם לטעון את המנוע לכרטיס המסך כבר בהפעלה.
     #
     # ברירת המחדל היא לא, והסיבה מעשית: המשימה הזאת רצה בכל כניסה
@@ -62,7 +71,7 @@ function Get-PythonExe {
 
 function Test-ServerHealthy {
     try {
-        $r = Invoke-RestMethod -Uri "http://localhost:$Port/health" -TimeoutSec 5 -ErrorAction Stop
+        $r = Invoke-RestMethod -Uri "http://localhost:$Port/health" -TimeoutSec $HealthTimeoutSeconds -ErrorAction Stop
         return $r.status -eq "ok"
     } catch {
         return $false
@@ -135,6 +144,7 @@ Resolve-WhisperPort
 Write-WatchdogLog "Watchdog started — checking port $Port every ${IntervalSeconds}s"
 
 $startedAt = $null
+$failedChecks = 0
 while ($true) {
     $runningElsewhere = Find-RunningWhisperPort
     if ($null -ne $runningElsewhere -and $runningElsewhere -ne $Port) {
@@ -146,17 +156,27 @@ while ($true) {
         if ($null -ne $startedAt) {
             Write-WatchdogLog "Server is healthy again"
             $startedAt = $null
+        } elseif ($failedChecks -gt 0) {
+            Write-WatchdogLog "Server answered again after $failedChecks missed check(s) — it was busy, not stuck"
         }
+        $failedChecks = 0
     } else {
+        $failedChecks++
         $proc = Get-ServerProcess
         if ($null -ne $startedAt -and ((Get-Date) - $startedAt).TotalSeconds -lt $StartupGraceSeconds -and $proc) {
             # Still loading its model — not dead, just slow.
         } elseif ($proc -and $null -eq $startedAt) {
-            # Process exists but is not answering: it is wedged, not starting.
-            Write-WatchdogLog "Process alive but /health not answering — restarting" "WARN"
-            $proc | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-            Start-Sleep -Seconds 2
-            if (Start-WhisperServer) { $startedAt = Get-Date }
+            if ($failedChecks -lt $FailuresBeforeRestart) {
+                # התהליך חי ולא ענה: כנראה עסוק. לא הורגים על סמך בדיקה אחת.
+                Write-WatchdogLog "Process alive but /health not answering ($failedChecks of $FailuresBeforeRestart) — waiting, it may be busy" "WARN"
+            } else {
+                # Process exists but has not answered for several checks in a row: it is wedged.
+                Write-WatchdogLog "Process alive but /health not answering for $failedChecks checks in a row — restarting" "WARN"
+                $proc | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+                Start-Sleep -Seconds 2
+                if (Start-WhisperServer) { $startedAt = Get-Date }
+                $failedChecks = 0
+            }
         } else {
             if ($null -eq $startedAt) { Write-WatchdogLog "Server is down" "WARN" }
             if (-not (Test-LocalPortAvailable -Port $Port)) {

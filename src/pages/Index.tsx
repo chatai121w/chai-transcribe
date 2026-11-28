@@ -12,6 +12,7 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GuidedTabs, TabGuideButton } from "@/components/guide/GuidedTabs";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { toast } from "@/hooks/use-toast";
+import { repairNote } from "@/lib/diarizationNotes";
 import { supabase } from "@/integrations/supabase/client";
 import { useLocalTranscription } from "@/hooks/useLocalTranscription";
 import { useLocalServer, type TranscriptionStats, type CudaOptions, type PartialTranscript } from "@/hooks/useLocalServer";
@@ -1464,6 +1465,9 @@ const Index = () => {
       setTranscriptFromEngine(result.text);
       setWordTimings(timings);
       if (result.stats) setLastStats(result.stats);
+      // השרת השלים דיבור שהתמלול הראשון דילג עליו — אומרים זאת למשתמש
+      const repairMessage = repairNote(result.repair);
+      if (repairMessage) toast({ title: "התמלול נבדק והושלם", description: repairMessage });
 
       // Cloud save mode: 'immediate' (default), 'text-only' (no audio upload), 'skip' (local only)
       const cloudSaveMode = preferences.cuda_cloud_save || 'immediate';

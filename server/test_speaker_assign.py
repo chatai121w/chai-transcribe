@@ -84,6 +84,20 @@ class AssignByWordTests(unittest.TestCase):
 
         self.assertEqual([s["speaker"] for s in out], ["A"])
 
+    def test_one_word_interjection_inside_another_speakers_talk_is_kept(self):
+        """ "נכון," של דובר אחר באמצע דברי המרצה, בלי הפסקה — זה אדם אמיתי.
+
+        כלל ישן ("מילה יתומה") החזיר מילה כזאת לדובר שמסביב. נמדד מול תנועת
+        השפתיים: 0 מתוך 8 — טעה בכל פעם. הכלל הוסר, והבדיקה הזאת שומרת שלא יחזור.
+        """
+        seg = segment("זה הדין בבניין. נכון, וזה הדין באוהל.", 0.0)
+        # "נכון," (1.2–1.5) נאמרת בידי ב', בין שני משפטים של א'
+        turns = [turn("A", 0.0, 1.17), turn("B", 1.17, 1.55), turn("A", 1.55, 4.0)]
+        out = assign_speakers_by_word([seg], turns)
+
+        self.assertEqual([(s["speaker"], s["text"]) for s in out],
+                         [("A", "זה הדין בבניין."), ("B", "נכון,"), ("A", "וזה הדין באוהל.")])
+
     def test_short_interjection_after_pause_is_kept(self):
         """ "כן" קצר של דובר אחר, אחרי הפסקה — זה אדם אמיתי, לא רעש."""
         first = segment("זה ההסבר שלי.", 0.0)

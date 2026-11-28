@@ -1008,7 +1008,8 @@ def show_lessons(args):
         g = r.get("git") or {}
         print()
         print("-" * 78)
-        print(f"  {r['stamp']}   {r['label']}")
+        name = r.get("label") or r.get("name") or r.get("title") or "(רשומה בלי שם)"
+        print(f"  {r.get('stamp') or r.get('timestamp') or '?'}   {name}")
         print(f"  תוצאה במספרים: {score}"
               + (f"   ·   נקודת שמירה {g['commit']}" if g.get("commit") else ""))
         print("-" * 78)

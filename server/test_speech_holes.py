@@ -7,6 +7,7 @@ from server.speech_holes import (
     collapse_loops,
     drop_stuck_words,
     find_repetition_loops,
+    may_need_repair,
     find_sparse_regions,
     looks_trustworthy,
     plan_clips,
@@ -372,6 +373,73 @@ class StuckWordTests(unittest.TestCase):
         self.assertGreaterEqual(report["repaired_regions"], 1)
         self.assertNotIn("טוטוטוטוטוטוטוטו", words)
         self.assertGreater(len([w for w in words if w.startswith("חדש")]), 40)
+
+
+
+class PrecheckTests(unittest.TestCase):
+    """הבדיקה המקדימה הזולה. היא רק חוסכת זמן — אסור לה לפספס משהו שהבדיקה המלאה מוצאת."""
+
+    def test_dense_speech_needs_no_check(self):
+        self.assertFalse(may_need_repair([talk(0, 60)], 60.0))
+
+    def test_a_long_gap_needs_a_check(self):
+        self.assertTrue(may_need_repair([talk(0, 10), talk(30, 40)], 40.0))
+
+    def test_a_few_stretched_words_need_a_check(self):
+        stretched = {"text": "", "start": 12.0, "end": 28.0,
+                     "words": [word("הרב", 13, 13.5), word("אני", 17, 17.4), word("לא", 21, 21.3)]}
+        self.assertTrue(may_need_repair([talk(0, 10), stretched, talk(30, 40)], 40.0))
+
+    def test_a_loop_or_a_stuck_word_needs_a_check(self):
+        self.assertTrue(may_need_repair([talk(0, 10), stuck(10.0), talk(19, 30)], 30.0))
+        stuck_word = {"text": "", "start": 0.0, "end": 5.0, "words": [word("טוטוטוטוטוטוטוטו", 0.0, 5.0)]}
+        self.assertTrue(may_need_repair([stuck_word], 5.0))
+
+    def test_silence_at_the_end_of_the_recording_needs_a_check(self):
+        """אחרי המילה האחרונה אולי עוד מדברים — רק הבדיקה המלאה יודעת."""
+        self.assertTrue(may_need_repair([talk(0, 10)], 40.0))
+
+    def test_no_words_at_all_means_nothing_to_repair(self):
+        self.assertFalse(may_need_repair([], 30.0))
+
+    def test_precheck_never_misses_what_the_full_check_finds(self):
+        """בכל מצב שבו הבדיקה המלאה מוצאת אזור דליל, גם המקדימה אומרת "לבדוק"."""
+        cases = [
+            ([talk(0, 10), talk(30, 40)], [turn("A", 0, 10), turn("B", 12, 28), turn("A", 30, 40)], 40.0),
+            ([talk(0, 10), talk(17, 27)], [turn("A", 0, 27)], 27.0),
+            ([talk(5, 15)], [turn("A", 0, 15)], 15.0),
+            ([talk(0, 10)], [turn("A", 0, 20)], 20.0),
+        ]
+        for segments, turns, duration in cases:
+            if find_sparse_regions(segments, turns):
+                self.assertTrue(may_need_repair(segments, duration), (segments[0]["start"], duration))
+
+    def test_precheck_agrees_with_the_full_check_on_many_random_recordings(self):
+        """אלף הקלטות אקראיות: בכל פעם שהבדיקה המלאה מוצאת אזור דליל, המקדימה חייבת לומר "לבדוק"."""
+        import random
+        rng = random.Random(20261129)
+        found = 0
+        for _ in range(1000):
+            segments, turns, t = [], [], rng.uniform(0, 3)
+            for _ in range(rng.randint(1, 6)):
+                length = rng.uniform(2, 20)
+                turns.append(turn("A", t, t + length))
+                if rng.random() < 0.7:                      # דיבור שתומלל
+                    segments.append(talk(t, t + length))
+                elif rng.random() < 0.5:                    # דיבור שנשארו ממנו מילים בודדות
+                    words = [word("מילה", t + k * rng.uniform(2.5, 5), t + k * 4 + 0.4)
+                             for k in range(int(length // 4) + 1)]
+                    words = sorted((w for w in words if w["start"] < t + length), key=lambda w: w["start"])
+                    if words:
+                        segments.append({"text": "", "start": words[0]["start"], "end": words[-1]["end"], "words": words})
+                t += length + rng.uniform(0, 4)
+            if not segments:
+                continue
+            segments.sort(key=lambda seg: seg["start"])
+            if find_sparse_regions(segments, turns):
+                found += 1
+                self.assertTrue(may_need_repair(segments, t))
+        self.assertGreater(found, 100, "הבדיקה חייבת לכלול הרבה מקרים שבהם באמת יש אזור דליל")
 
 
 if __name__ == "__main__":

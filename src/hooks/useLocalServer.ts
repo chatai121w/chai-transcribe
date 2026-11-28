@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { appendCudaOptions } from '@/lib/systemTranscribeOptions';
 import { debugLog } from '@/lib/debugLogger';
+import type { RepairReport } from '@/lib/diarizationNotes';
 import { getApiKey } from '@/lib/keyCrypto';
 import { fetchLocalServer, isLoopbackUrl, normalizeServerUrl } from '@/lib/serverConfig';
 import { getLauncherHealth } from '@/lib/localServerLauncher';
@@ -24,6 +25,8 @@ export interface ServerTranscriptionResult {
   model?: string;
   processing_time?: number;
   stats?: TranscriptionStats;
+  /** דיבור שהתמלול הראשון דילג עליו והשרת השלים */
+  repair?: RepairReport | null;
 }
 
 export interface ModelUpdateInfo {
@@ -630,6 +633,7 @@ export const useLocalServer = () => {
               language: evt.language,
               model: evt.model,
               processing_time: evt.processing_time,
+              repair: evt.repair ?? null,
               stats: evt.rtf != null ? {
                 rtf: evt.rtf,
                 file_size: evt.file_size,
@@ -840,6 +844,7 @@ export const useLocalServer = () => {
               language: evt.language,
               model: evt.model,
               processing_time: evt.processing_time,
+              repair: evt.repair ?? null,
               stats: evt.rtf != null ? {
                 rtf: evt.rtf,
                 file_size: evt.file_size,
@@ -1079,6 +1084,7 @@ export const useLocalServer = () => {
               language: evt.language,
               model: evt.model,
               processing_time: evt.processing_time,
+              repair: evt.repair ?? null,
             };
           } else if (evt.type === 'error') {
             throw new Error(evt.error || 'שגיאה בתמלול');

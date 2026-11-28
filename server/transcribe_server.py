@@ -17,7 +17,7 @@ from transcript_quality import is_degenerate_transcript, lexical_diversity_score
 from speaker_assign import assign_speakers_by_word
 import diarizen_bridge
 from model_cache_policy import plan_model_load
-from speech_holes import repair_sparse_speech
+from speech_holes import may_need_repair, repair_sparse_speech
 from transcribe_settings import (
     DIARIZE_DEFAULTS, STREAM_DEFAULTS, build_transcribe_kwargs, resolve_transcribe_settings,
 )
@@ -1920,6 +1920,8 @@ def transcribe_stream():
     # האם להריץ כמשימה עם מספר במקום בחיבור חי. נקרא כאן, ולא בתוך
     # הפולט, מפני ששם כבר אין גישה לבקשה.
     background = (request.form.get("background", "0") or "0").strip().lower() in ("1", "true", "yes")
+    # השלמת דיבור שהתמלול דילג עליו — דולק תמיד, אלא אם ביקשו במפורש לכבות
+    repair_missing = (request.form.get("repair_missing_speech", "1") or "1").strip().lower() not in ("0", "false", "no")
 
     suffix = _safe_suffix(audio_filename)
     known_duration = session_duration or _probe_audio_duration(tmp_path)
@@ -2107,6 +2109,7 @@ def transcribe_stream():
 
             all_text_parts = []
             all_word_timings = []
+            repair_segments = []   # אותם קטעים, במבנה שהשלמת הדיבור החסר צריכה
             segment_count = 0
             prev_seg_end = start_from  # Track previous segment end for paragraph detection
             last_progress_log = 0
@@ -2145,11 +2148,54 @@ def transcribe_stream():
                     _log.info(f"[{request_id}] progress={progress}% segments={segment_count} words={len(all_word_timings)} elapsed={elapsed_so_far:.1f}s")
                     last_progress_log = progress
 
+                repair_segments.append({"text": seg_text, "start": round(segment.start + start_from, 3),
+                                        "end": round(seg_end_in_original, 3), "words": seg_words})
                 yield f"data: {json.dumps({'type': 'segment', 'text': seg_text, 'words': seg_words, 'progress': progress, 'segEnd': round(seg_end_in_original, 2), 'paragraphBreak': is_paragraph_break})}\n\n"
                 prev_seg_end = segment.end
 
-            elapsed = time.time() - start
             full_text = " ".join(all_text_parts)
+
+            # ── השלמת דיבור שהתמלול דילג עליו ──
+            # מנוע התמלול מוותר לפעמים על רוב חלון של חצי דקה, או נתקע על אותה
+            # מילה. גלאי הדיבור יודע מתי מדברים; אזור שבו מדברים ויש מעט מדי
+            # מילים מתומלל מחדש לבדו (ראה speech_holes.py). בהמשך תמלול שנקטע
+            # (start_from) מדלגים, כי שם הזמנים יחסיים לקובץ חתוך.
+            repair_report = None
+            # בדיקה מקדימה זולה: כשבכל חלון יש מספיק מילים ואין רצף תקוע, אין מה
+            # להשלים — ומדלגים על איתור הדיבור, שעולה כמה שניות.
+            if (repair_missing and start_from == 0 and all_word_timings
+                    and may_need_repair(repair_segments, duration)):
+                fix = {}
+
+                def _run_repair():
+                    try:
+                        speech = _vad_speech_segments(transcribe_path)
+                        fix["result"] = _repair_missing_speech(
+                            lambda: load_model(resolved, compute_type_override=compute_type_req),
+                            transcribe_path, repair_segments, speech, language, beam_size, duration)
+                    except BaseException as thread_err:  # מועבר לחוט הראשי
+                        fix["error"] = thread_err
+
+                fix_worker = threading.Thread(target=_run_repair, daemon=True)
+                fix_worker.start()
+                while fix_worker.is_alive():
+                    fix_worker.join(timeout=3.0)
+                    if fix_worker.is_alive():
+                        # שומר על החיבור חי; האתר מתעלם מסוג אירוע שאינו מכיר
+                        yield f"data: {json.dumps({'type': 'repairing', 'message': 'בודק שהתמלול לא דילג על דיבור'})}\n\n"
+                if "error" in fix:
+                    _log.warning(f"[{request_id}] Missing-speech repair failed: {fix['error']} — keeping the transcript as is")
+                else:
+                    fixed_segments, repair_report = fix["result"]
+                    _log.info(f"[{request_id}] Missing-speech repair: {repair_report}")
+                    changed = (repair_report.get("repaired_regions", 0) + repair_report.get("loops_fixed", 0)
+                               + repair_report.get("stuck_removed", 0))
+                    if changed:
+                        all_word_timings = [w for seg in fixed_segments for w in (seg.get("words") or [])]
+                        full_text = " ".join(str(seg.get("text", "")).strip() for seg in fixed_segments
+                                             if str(seg.get("text", "")).strip())
+
+            elapsed = time.time() - start
 
             rtf = round(elapsed / duration, 2) if duration > 0 else 0
             _log.info(f"[{request_id}] DONE: {elapsed:.1f}s processing, {len(all_word_timings)} words, {duration:.1f}s audio, RTF={rtf}")
@@ -2167,6 +2213,7 @@ def transcribe_stream():
                 'compute_type': compute_type_req or ('float16' if get_device() == 'cuda' else 'int8'),
                 'beam_size': beam_size or (1 if fast_mode else 5),
                 'fast_mode': fast_mode,
+                'repair': repair_report,
             }
             yield f"data: {json.dumps(stats)}\n\n"
 
@@ -4989,6 +5036,22 @@ def _repair_missing_speech(get_model, audio_path, raw_segments, speaker_segments
             return fresh
 
     return repair_sparse_speech(raw_segments, speaker_segments, _clip, duration=duration)
+
+
+def _vad_speech_segments(audio_path):
+    """מתי יש דיבור בהקלטה, לפי גלאי הדיבור.
+
+    בתמלול הרגיל אין מנוע דוברים שיגיד מתי מדברים, אז גלאי הדיבור הוא השופט
+    הבלתי תלוי של השלמת הדיבור החסר (ראה speech_holes.py). נבדק על שיעור של
+    14 וחצי דקות: הוא מאתר את אותם שלושה מקומות חסרים שמנוע הדוברים מאתר.
+    """
+    from faster_whisper.audio import decode_audio
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    audio = decode_audio(audio_path, sampling_rate=16000)
+    stamps = get_speech_timestamps(
+        audio, VadOptions(threshold=0.5, min_silence_duration_ms=500, speech_pad_ms=200))
+    return [{"speaker": "speech", "start": s["start"] / 16000.0, "end": s["end"] / 16000.0} for s in stamps]
 
 
 def _can_run_pyannote(model_id, hf_token):

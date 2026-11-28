@@ -179,6 +179,44 @@ def collapse_loops(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [w for index, w in enumerate(words) if index not in drop]
 
 
+def may_need_repair(raw_segments: list[dict[str, Any]], duration: float | None = None) -> bool:
+    """בדיקה מקדימה זולה: האם בכלל ייתכן שיש מה להשלים או לתקן.
+
+    איתור הדיבור (גלאי הדיבור או מנוע הדוברים) עולה זמן. אפשר לדלג עליו כשברור
+    מראש שאין אזור דליל: חלון של 6 שניות נחשב דליל רק אם יש בו פחות מ-0.8 מילים
+    לשניית **דיבור**, ויש בו לכל היותר 6 שניות דיבור — כלומר לכל היותר 4 מילים.
+    אם בכל חלון יש 5 מילים ומעלה, ואין רצף תקוע, אין מה לבדוק.
+    """
+    words = sorted(_all_words(raw_segments), key=lambda w: float(w["start"]))
+    if not words:
+        return False
+    if any(is_stuck_word(w) for w in words) or _find_loops(words):
+        return True
+    # קטע בלי זמני מילים אי אפשר למדוד — משאירים את ההחלטה לבדיקה המלאה
+    if any(not (seg.get("words") or []) and str(seg.get("text", "")).strip() for seg in raw_segments):
+        return True
+    middles = [_word_middle(w) for w in words]
+    end = float(duration) if duration else float(words[-1]["end"])
+    enough = int(MIN_WORDS_PER_SPEECH_SEC * WINDOW_SEC) + 1      # 5 מילים: מעל זה החלון אינו יכול להיות דליל
+    # הבדיקה המלאה סופרת בחלונות של 6 שניות שאינם מתחילים בשנייה עגולה. כל חלון
+    # כזה מכיל חלון של 5 שניות שמתחיל בשנייה עגולה; אם בכל חלון של 5 יש מספיק
+    # מילים, גם בכל חלון של 6 יש. כך הבדיקה המקדימה לעולם אינה מפספסת.
+    span = WINDOW_SEC - HOP_SEC
+    low = 0
+    t = 0.0
+    while t + (MIN_SPEECH_SEC - HOP_SEC) <= end:
+        while low < len(middles) and middles[low] < t:
+            low += 1
+        scan, count = low, 0
+        while scan < len(middles) and middles[scan] < t + span and count < enough:
+            count += 1
+            scan += 1
+        if count < enough:
+            return True
+        t += HOP_SEC
+    return False
+
+
 def is_stuck_word(word: dict[str, Any]) -> bool:
     """מילה אחת שהיא בעצם הברה שחוזרת ("טוטוטוטוטו") — המנוע נתקע בתוך מילה."""
     text = str(word.get("word", "")).strip()
