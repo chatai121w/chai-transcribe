@@ -15,6 +15,7 @@ import json
 import hashlib
 from transcript_quality import is_degenerate_transcript, lexical_diversity_score
 from speaker_assign import assign_speakers_by_word
+import diarizen_bridge
 from transcribe_jobs import jobs as _transcribe_jobs
 import argparse
 import tempfile
@@ -1260,6 +1261,7 @@ def health():
         "uptime_seconds": int(uptime),
         "result_cache_size": len(_result_cache),
         "ffmpeg_available": _check_ffmpeg(),
+        "diarizen_available": diarizen_bridge.is_available(),
     })
 
 
@@ -4969,6 +4971,17 @@ def _load_pyannote_pipeline(model_id, hf_token):
         return PyannotePipeline.from_pretrained(model_id, use_auth_token=hf_token)
 
 
+def _free_gpu_mb():
+    """כמה זיכרון פנוי בכרטיס המסך, במגה. None אם אין כרטיס או שאי אפשר למדוד."""
+    try:
+        if _has_torch and torch.cuda.is_available():
+            free_bytes, _total = torch.cuda.mem_get_info()
+            return free_bytes / (1024 * 1024)
+    except Exception:
+        pass
+    return None
+
+
 def _can_run_pyannote(model_id, hf_token):
     """אפשר להפעיל את מודל הדוברים אם יש מפתח, או אם המודל כבר במחשב."""
     return bool(hf_token) or _pyannote_local_path(model_id) is not None
@@ -5013,6 +5026,12 @@ def diarize_stream():
     def _fmt_clock(seconds):
         total = int(max(0, seconds))
         return f"{total // 60}:{total % 60:02d}"
+
+    def _sse_progress(stage, percent, warning=None):
+        payload = {"type": "progress", "stage": stage, "percent": percent}
+        if warning:
+            payload["warning"] = warning
+        return "data: " + json.dumps(payload) + "\n\n"
 
     def generate():
         try:
@@ -5090,7 +5109,51 @@ def diarize_stream():
             speaker_segments = None
             diarization_method = "silence-gap"
 
-            if diarization_engine in {"auto", "pyannote"} and _can_run_pyannote(pyannote_model_id, hf_token):
+            def _heartbeat(worker, label):
+                """מחכה לחוט עבודה ושולח בינתיים "עדיין עובד" עם הזמן שעבר."""
+                began = time.time()
+                while worker.is_alive():
+                    worker.join(timeout=3.0)
+                    if worker.is_alive():
+                        waited = time.time() - began
+                        # מתקרבים ל-84% בלי להגיע אליו עד שהעבודה באמת נגמרת
+                        pct = 60 + int(24 * (1 - 1 / (1 + waited / 60.0)))
+                        yield _sse_progress(f"{label}… עברו {_fmt_clock(waited)}", pct)
+
+            # ── המנוע החדש (DiariZen): רץ כתוכנית נפרדת, ראה diarizen_bridge.py ──
+            if diarization_engine == "diarizen":
+                if not diarizen_bridge.is_available():
+                    yield _sse_progress("המנוע החדש אינו מותקן — ממשיך במודל הרגיל", 58, warning="diarizen-missing")
+                else:
+                    # מפנים זיכרון שהתמלול כבר לא צריך, ואז מודדים כמה באמת פנוי
+                    _cleanup_gpu_memory()
+                    free_mb = _free_gpu_mb()
+                    on_cpu = diarizen_bridge.choose_device(free_mb) == "cpu"
+                    label = ("מזהה מי דיבר מתי על המעבד, כי כרטיס המסך תפוס — זה ייקח יותר זמן"
+                             if on_cpu else "מזהה מי דיבר מתי במנוע החדש")
+                    yield _sse_progress(label + "...", 60)
+                    dz = {}
+
+                    def _run_diarizen():
+                        try:
+                            dz["result"] = diarizen_bridge.run_diarizen(
+                                tmp_path, num_speakers=expected_speakers, free_gpu_mb=free_mb)
+                        except BaseException as thread_err:  # מועבר לחוט הראשי
+                            dz["error"] = thread_err
+
+                    dz_worker = threading.Thread(target=_run_diarizen, daemon=True)
+                    dz_worker.start()
+                    yield from _heartbeat(dz_worker, label)
+                    if "error" in dz:
+                        _log.warning(f"DiariZen failed: {dz['error']} — falling back to pyannote")
+                        yield _sse_progress("המנוע החדש נכשל — ממשיך במודל הרגיל", 60, warning=str(dz["error"])[:200])
+                    else:
+                        speaker_segments = dz["result"]["turns"]
+                        diarization_method = "diarizen"
+                        _log.info(f"DiariZen: {len(speaker_segments)} turns, device={dz['result'].get('device')}, "
+                                  f"peak_gpu_mb={dz['result'].get('peak_gpu_mb')}, seconds={dz['result'].get('seconds')}")
+
+            if speaker_segments is None and diarization_engine in {"auto", "pyannote", "diarizen"} and _can_run_pyannote(pyannote_model_id, hf_token):
                 yield f"data: {json.dumps({'type': 'progress', 'stage': 'מזהה מי דיבר מתי...', 'percent': 60})}\n\n"
                 try:
                     # זיהוי הדוברים לוקח דקה ויותר ואינו מדווח התקדמות משלו.
@@ -5111,15 +5174,8 @@ def diarize_stream():
                             holder["error"] = thread_err
 
                     worker = threading.Thread(target=_run_pyannote, daemon=True)
-                    diar_started = time.time()
                     worker.start()
-                    while worker.is_alive():
-                        worker.join(timeout=3.0)
-                        if worker.is_alive():
-                            waited = time.time() - diar_started
-                            # מתקרבים ל-84% בלי להגיע אליו עד שהעבודה באמת נגמרת
-                            pct = 60 + int(24 * (1 - 1 / (1 + waited / 60.0)))
-                            yield f"data: {json.dumps({'type': 'progress', 'stage': f'מזהה מי דיבר מתי… עברו {_fmt_clock(waited)}', 'percent': pct})}\n\n"
+                    yield from _heartbeat(worker, "מזהה מי דיבר מתי")
                     if "error" in holder:
                         raise holder["error"]
                     diarization = holder["result"]
@@ -5138,7 +5194,7 @@ def diarize_stream():
 
             # Assign speakers — לכל מילה, לא לכל קטע. קטע של חצי דקה מכיל
             # בדרך כלל כמה דוברים, ושיוך של הקטע כולו לדובר אחד מוחק אותם.
-            if speaker_segments and diarization_method == "pyannote":
+            if speaker_segments and diarization_method in {"pyannote", "diarizen"}:
                 raw_segments = assign_speakers_by_word(raw_segments, speaker_segments)
             else:
                 current_speaker = 0
@@ -5211,7 +5267,7 @@ def diarize():
     whisperx_model = request.form.get("whisperx_model", "large-v3").strip() or "large-v3"
     pyannote_model_id = request.form.get("pyannote_model", DEFAULT_PYANNOTE_MODEL).strip() or DEFAULT_PYANNOTE_MODEL
 
-    allowed_engines = {"auto", "whisperx", "pyannote", "silence-gap"}
+    allowed_engines = {"auto", "whisperx", "pyannote", "silence-gap", "diarizen"}
     if diarization_engine not in allowed_engines:
         return jsonify({"error": f"Unsupported diarization_engine: {diarization_engine}", "supported": sorted(allowed_engines)}), 400
 
@@ -5458,7 +5514,17 @@ def diarize():
         speaker_segments = None
         diarization_method = "silence-gap"
 
-        if diarization_engine in {"auto", "pyannote"} and _can_run_pyannote(pyannote_model_id, hf_token):
+        if diarization_engine == "diarizen" and diarizen_bridge.is_available():
+            try:
+                _cleanup_gpu_memory()
+                dz_result = diarizen_bridge.run_diarizen(
+                    tmp_path, num_speakers=expected_speakers, free_gpu_mb=_free_gpu_mb())
+                speaker_segments = dz_result["turns"]
+                diarization_method = "diarizen"
+            except Exception as dz_err:
+                _log.warning(f"DiariZen failed: {dz_err} — falling back to pyannote")
+
+        if speaker_segments is None and diarization_engine in {"auto", "pyannote", "diarizen"} and _can_run_pyannote(pyannote_model_id, hf_token):
             try:
                 _log.info(f"Using pyannote.audio for speaker diarization (model={pyannote_model_id})")
                 pipe = _load_pyannote_pipeline(pyannote_model_id, hf_token)
@@ -5479,7 +5545,7 @@ def diarize():
                 _log.warning(f"pyannote diarization failed: {e} — falling back to silence-gap heuristic")
 
         # Assign speakers to segments
-        if speaker_segments and diarization_method == "pyannote":
+        if speaker_segments and diarization_method in {"pyannote", "diarizen"}:
             # לכל מילה, לא לכל קטע — ראה speaker_assign.py
             raw_segments = assign_speakers_by_word(raw_segments, speaker_segments)
         else:

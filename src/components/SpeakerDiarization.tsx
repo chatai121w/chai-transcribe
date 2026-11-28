@@ -37,6 +37,10 @@ import {
 } from "@/utils/diarizationEnhancements";
 
 import { localModeNote, methodLabel } from "@/lib/diarizationNotes";
+import {
+  SPEAKER_MODELS, localEngineParams, pyannoteModelId, readPreferredSpeakerModel,
+  writePreferredSpeakerModel, speakerModelInfo, unavailableNote, type SpeakerModel,
+} from "@/lib/speakerEngines";
 
 const SyncAudioPlayer = lazy(() => import("@/components/SyncAudioPlayer").then(m => ({ default: m.SyncAudioPlayer })));
 
@@ -197,7 +201,21 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
   const [isProcessing, setIsProcessing] = useState(false);
   const [minGap, setMinGap] = useState(1.5);
   const [hfToken, setHfToken] = useState("");
-  const [pyannoteModel, setPyannoteModel] = useState<'3.1' | 'community-1'>('community-1');
+  const [pyannoteModel, setPyannoteModel] = useState<SpeakerModel>(() => readPreferredSpeakerModel());
+  // האם המנוע החדש מותקן בשרת. null = עוד לא ידוע.
+  const [diarizenAvailable, setDiarizenAvailable] = useState<boolean | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${serverUrl}/health`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data.diarizen_available === 'boolean') {
+          setDiarizenAvailable(data.diarizen_available);
+        }
+      })
+      .catch(() => undefined); // שרת כבוי — פשוט לא יודעים, ואין מה להציג
+    return () => { cancelled = true; };
+  }, [serverUrl]);
   const [activeSpeakerFilter, setActiveSpeakerFilter] = useState<string | null>(null);
   const [speakerNames, setSpeakerNames] = useState<Record<string, string>>({});
   const [speakerRoles, setSpeakerRoles] = useState<Record<string, string>>({});
@@ -776,14 +794,15 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
             מפתח. קודם האתר הכריח את שיטת הפסקות השקט בכל פעם שהשדה היה
             ריק — גם כשהמודל האמיתי היה זמין.
           */
-          formData.append("diarization_engine", "auto");
-          formData.append("pyannote_model", pyannoteModel === 'community-1' ? 'pyannote/speaker-diarization-community-1' : 'pyannote/speaker-diarization-3.1');
+          const engine = localEngineParams(pyannoteModel);
+          formData.append("diarization_engine", engine.diarization_engine);
+          formData.append("pyannote_model", engine.pyannote_model);
         }
         if (effectiveMode === 'whisperx') {
           formData.append("use_whisperx", "1");
           formData.append("diarization_engine", "whisperx");
           if (hfToken.trim()) {
-            formData.append("pyannote_model", pyannoteModel === 'community-1' ? 'pyannote/speaker-diarization-community-1' : 'pyannote/speaker-diarization-3.1');
+            formData.append("pyannote_model", pyannoteModelId(pyannoteModel));
           }
         }
 
@@ -1448,12 +1467,27 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               <span className="text-sm text-muted-foreground w-8">{minGap}</span>
             </div>
             <div className="flex items-center gap-4">
-              <Label className="text-sm whitespace-nowrap min-w-[100px]">מודל pyannote</Label>
-              <div className="flex gap-1 flex-1">
-                <Button variant={pyannoteModel === 'community-1' ? 'default' : 'outline'} size="sm" className="text-xs flex-1" onClick={() => setPyannoteModel('community-1')}>Community-1 🆕</Button>
-                <Button variant={pyannoteModel === '3.1' ? 'default' : 'outline'} size="sm" className="text-xs flex-1" onClick={() => setPyannoteModel('3.1')}>v3.1 (קלאסי)</Button>
+              <Label className="text-sm whitespace-nowrap min-w-[100px]">מנוע הדוברים</Label>
+              <div className="flex gap-1 flex-1" data-testid="speaker-model-picker">
+                {SPEAKER_MODELS.map((item) => (
+                  <Button
+                    key={item.id}
+                    variant={pyannoteModel === item.id ? 'default' : 'outline'}
+                    size="sm"
+                    className="text-xs flex-1"
+                    title={item.hint}
+                    data-testid={`speaker-model-${item.id}`}
+                    data-selected={pyannoteModel === item.id ? 'true' : 'false'}
+                    onClick={() => { setPyannoteModel(item.id); writePreferredSpeakerModel(item.id); }}
+                  >
+                    {item.label}
+                  </Button>
+                ))}
               </div>
             </div>
+            <p className="text-xs text-muted-foreground" data-testid="speaker-model-hint">
+              {unavailableNote(pyannoteModel, diarizenAvailable) ?? speakerModelInfo(pyannoteModel).hint}
+            </p>
             <div className="flex items-center gap-4">
               <Label className="text-sm whitespace-nowrap min-w-[100px]">HuggingFace Token</Label>
               <div className="flex-1 flex items-center gap-2">

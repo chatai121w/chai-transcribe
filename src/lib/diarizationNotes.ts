@@ -15,6 +15,7 @@ export function isSilenceGapMethod(method?: string | null): boolean {
 /** מודל דוברים אמיתי השתתף בזיהוי. */
 export function usedSpeakerModel(method?: string | null): boolean {
   const value = (method ?? "").toLowerCase();
+  if (value === "diarizen") return true;
   return value.includes("pyannote") && !value.endsWith("silence-gap");
 }
 
@@ -22,6 +23,7 @@ export function usedSpeakerModel(method?: string | null): boolean {
 export function methodLabel(method?: string | null): string {
   const value = (method ?? "").toLowerCase();
   if (!value) return "";
+  if (value === "diarizen") return "המנוע החדש";
   if (value === "pyannote") return "מודל דוברים";
   if (value === "whisperx+pyannote") return "יישור מילים + מודל דוברים";
   if (value === "whisperx+silence-gap") return "יישור מילים + הפסקות שקט";
@@ -40,6 +42,9 @@ export function localModeNote(method?: string | null): string {
   if (isSilenceGapMethod(method) && !usedSpeakerModel(method)) {
     return "שים לב: מודל הדוברים לא הופעל, והחלוקה נעשתה לפי הפסקות שקט בלבד — זו שיטה חלשה בהרבה. "
       + "כדי להפעיל את המודל צריך שהוא יהיה מותקן במחשב, או להזין מפתח גישה שיאפשר להוריד אותו.";
+  }
+  if ((method ?? "").toLowerCase() === "diarizen") {
+    return "הדוברים זוהו במנוע החדש, וכל מילה שויכה לדובר שלה.";
   }
   if (usedSpeakerModel(method)) {
     return "הדוברים זוהו במודל דוברים, וכל מילה שויכה לדובר שלה.";

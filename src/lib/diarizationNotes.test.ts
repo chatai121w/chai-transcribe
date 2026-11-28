@@ -21,6 +21,15 @@ describe("זיהוי השיטה שבה זוהו הדוברים", () => {
   });
 });
 
+describe("המנוע החדש", () => {
+  it("נחשב מודל דוברים אמיתי, ויש לו שם משלו", () => {
+    expect(usedSpeakerModel("diarizen")).toBe(true);
+    expect(isSilenceGapMethod("diarizen")).toBe(false);
+    expect(methodLabel("diarizen")).toBe("המנוע החדש");
+    expect(localModeNote("diarizen")).toMatch(/מנוע החדש/);
+  });
+});
+
 describe("שם השיטה בעברית", () => {
   it("כל שיטה מוכרת מקבלת שם בעברית, בלי אנגלית", () => {
     for (const method of ["pyannote", "whisperx+pyannote", "whisperx+silence-gap", "silence-gap", "loaded", "background"]) {

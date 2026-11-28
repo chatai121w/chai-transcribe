@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
+import { localEngineParams, pyannoteModelId, type SpeakerModel } from "@/lib/speakerEngines";
 import { supabase } from '@/integrations/supabase/client';
 import { toast } from '@/hooks/use-toast';
 import { diarizeInBrowser, type DiarizationProgress } from '@/utils/browserDiarization';
@@ -54,7 +55,7 @@ interface QueueConfig {
    * בה במפורש. בלי זה השרת מחליט לבד, ומפעיל את מודל הדוברים אם הוא זמין.
    */
   localEngine?: 'auto' | 'silence-gap';
-  pyannoteModel: '3.1' | 'community-1';
+  pyannoteModel: SpeakerModel;
   expectedSpeakers: number;
   cloudApiKey: string;
   autoSaveToCloud: boolean;
@@ -374,8 +375,9 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
         if (mode === 'local') {
           const localHf = config.hfToken?.trim() || '';
           // "auto": השרת מפעיל את מודל הדוברים גם בלי מפתח, אם הוא כבר במחשב
-          formData.append("diarization_engine", config.localEngine === 'silence-gap' ? "silence-gap" : "auto");
-          formData.append("pyannote_model", config.pyannoteModel === '3.1' ? 'pyannote/speaker-diarization-3.1' : 'pyannote/speaker-diarization-community-1');
+          const engine = localEngineParams(config.pyannoteModel, config.localEngine === 'silence-gap');
+          formData.append("diarization_engine", engine.diarization_engine);
+          formData.append("pyannote_model", engine.pyannote_model);
           if (localHf) formData.append("hf_token", localHf);
         }
         if (mode === 'whisperx') {
@@ -384,7 +386,7 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
           const wxHf = config.hfToken?.trim() || '';
           if (wxHf) {
             formData.append("hf_token", wxHf);
-            formData.append("pyannote_model", config.pyannoteModel === '3.1' ? 'pyannote/speaker-diarization-3.1' : 'pyannote/speaker-diarization-community-1');
+            formData.append("pyannote_model", pyannoteModelId(config.pyannoteModel));
           }
         }
         updateJob(jobId, { progress: 20, progressStage: 'מתחיל עיבוד בשרת...' });
