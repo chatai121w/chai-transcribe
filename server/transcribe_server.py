@@ -14,6 +14,7 @@ import sys
 import json
 import hashlib
 from transcript_quality import is_degenerate_transcript, lexical_diversity_score
+from speaker_assign import assign_speakers_by_word
 from transcribe_jobs import jobs as _transcribe_jobs
 import argparse
 import tempfile
@@ -4939,12 +4940,38 @@ def align_text_to_audio_stream():
     })
 
 
+def _pyannote_local_path(model_id):
+    """הנתיב של מודל הדוברים במחשב, אם הוא כבר הורד. אחרת None.
+
+    מפתח הגישה נחוץ רק כדי *להוריד* את המודל. אחרי שהוא במחשב אפשר
+    לטעון אותו ישירות מהתיקייה — בלי מפתח ובלי רשת. עד עכשיו השרת סירב
+    להפעיל את המודל בלי מפתח גם כשהוא כבר היה במחשב, ונפל בשקט לשיטה
+    הפשוטה של הפסקות שקט.
+    """
+    try:
+        from huggingface_hub import snapshot_download
+        return snapshot_download(model_id, local_files_only=True)
+    except Exception:
+        return None
+
+
 def _load_pyannote_pipeline(model_id, hf_token):
     from pyannote.audio import Pipeline as PyannotePipeline
+    local_path = _pyannote_local_path(model_id)
+    if local_path:
+        try:
+            return PyannotePipeline.from_pretrained(local_path)
+        except Exception as local_err:
+            _log.warning(f"pyannote local load failed ({local_err}) — trying the hub")
     try:
         return PyannotePipeline.from_pretrained(model_id, token=hf_token)
     except TypeError:
         return PyannotePipeline.from_pretrained(model_id, use_auth_token=hf_token)
+
+
+def _can_run_pyannote(model_id, hf_token):
+    """אפשר להפעיל את מודל הדוברים אם יש מפתח, או אם המודל כבר במחשב."""
+    return bool(hf_token) or _pyannote_local_path(model_id) is not None
 
 
 def _iter_pyannote_tracks(output):
@@ -4973,6 +5000,8 @@ def diarize_stream():
     diarization_engine = request.form.get("diarization_engine", "auto").strip().lower()
     expected_speakers = max(0, int(request.form.get("expected_speakers", "0") or 0))
     pyannote_model_id = request.form.get("pyannote_model", DEFAULT_PYANNOTE_MODEL).strip() or DEFAULT_PYANNOTE_MODEL
+    # "fast" = תמלול בגושים במקביל (מהיר פי כמה, אבל מפספס מילים בקטעים צפופים)
+    fast_transcribe = request.form.get("transcribe_mode", "accurate").strip().lower() == "fast"
 
     resolved = MODEL_REGISTRY.get(model_id, model_id)
     suffix = _safe_suffix(audio_file.filename)
@@ -4981,10 +5010,14 @@ def diarize_stream():
         audio_file.save(tmp)
         tmp_path = tmp.name
 
+    def _fmt_clock(seconds):
+        total = int(max(0, seconds))
+        return f"{total // 60}:{total % 60:02d}"
+
     def generate():
         try:
             start = time.time()
-            yield f"data: {json.dumps({'type': 'progress', 'stage': 'טוען מודל...', 'percent': 5})}\n\n"
+            yield f"data: {json.dumps({'type': 'progress', 'stage': 'טוען את מנוע התמלול...', 'percent': 5})}\n\n"
 
             model = load_model(resolved)
 
@@ -4992,13 +5025,30 @@ def diarize_stream():
             hebrew_prompt = "תמלול שיחה בעברית." if language == "he" else None
 
             def _run(m):
-                from faster_whisper import BatchedInferencePipeline
-                pipeline = BatchedInferencePipeline(model=m)
-                return pipeline.transcribe(
+                lang_arg = language if language != "auto" else None
+                if fast_transcribe:
+                    # השיטה המהירה: תמלול בגושים של חצי דקה במקביל.
+                    from faster_whisper import BatchedInferencePipeline
+                    pipeline = BatchedInferencePipeline(model=m)
+                    return pipeline.transcribe(
+                        tmp_path,
+                        language=lang_arg,
+                        word_timestamps=True,
+                        batch_size=auto_batch_size(),
+                        initial_prompt=hebrew_prompt,
+                    )
+                # ברירת המחדל: תמלול רציף. נמדד על שיעור של 14 וחצי דקות עם
+                # כמה דוברים: השיטה בגושים החזירה 1,750 מילים, כי בקטעים
+                # צפופים היא חותכת את הפלט מוקדם; הרציפה החזירה 1,896.
+                # בלי "הקשר מהקטע הקודם" המנוע גם לא נתקע על הברה חוזרת
+                # (קרה בפועל כשדובר חיקה צפצוף, ונבלעה חצי דקה).
+                return m.transcribe(
                     tmp_path,
-                    language=language if language != "auto" else None,
+                    language=lang_arg,
                     word_timestamps=True,
-                    batch_size=auto_batch_size(),
+                    vad_filter=True,
+                    vad_parameters=dict(min_silence_duration_ms=500, speech_pad_ms=200),
+                    condition_on_previous_text=False,
                     initial_prompt=hebrew_prompt,
                 )
 
@@ -5011,9 +5061,11 @@ def diarize_stream():
                 else:
                     raise
 
-            yield f"data: {json.dumps({'type': 'progress', 'stage': 'בונה קטעים...', 'percent': 50})}\n\n"
-
+            # התמלול מתקדם תוך כדי המעבר על הקטעים, ולכן אפשר לדווח כמה
+            # מההקלטה כבר תומלל — במקום לעמוד על אותו אחוז לאורך כל השלב.
             raw_segments = []
+            total_sec = float(getattr(info, "duration", 0) or 0)
+            last_reported = 15
             for seg in segments_raw:
                 words = []
                 if seg.words:
@@ -5026,6 +5078,11 @@ def diarize_stream():
                     "end": round(seg.end, 3),
                     "words": words,
                 })
+                if total_sec > 0:
+                    pct = 15 + int(min(1.0, seg.end / total_sec) * 40)
+                    if pct >= last_reported + 2:
+                        last_reported = pct
+                        yield f"data: {json.dumps({'type': 'progress', 'stage': f'מתמלל… {_fmt_clock(seg.end)} מתוך {_fmt_clock(total_sec)}', 'percent': pct})}\n\n"
 
             yield f"data: {json.dumps({'type': 'progress', 'stage': f'מעבד {len(raw_segments)} קטעים...', 'percent': 55})}\n\n"
 
@@ -5033,13 +5090,39 @@ def diarize_stream():
             speaker_segments = None
             diarization_method = "silence-gap"
 
-            if hf_token and diarization_engine in {"auto", "pyannote"}:
-                yield f"data: {json.dumps({'type': 'progress', 'stage': 'מריץ זיהוי דוברים (pyannote)...', 'percent': 65})}\n\n"
+            if diarization_engine in {"auto", "pyannote"} and _can_run_pyannote(pyannote_model_id, hf_token):
+                yield f"data: {json.dumps({'type': 'progress', 'stage': 'מזהה מי דיבר מתי...', 'percent': 60})}\n\n"
                 try:
-                    pipe = _load_pyannote_pipeline(pyannote_model_id, hf_token)
-                    if _has_torch and torch.cuda.is_available():
-                        pipe.to(torch.device("cuda"))
-                    diarization = pipe(_load_pyannote_waveform(tmp_path), **({"num_speakers": expected_speakers} if expected_speakers else {}))
+                    # זיהוי הדוברים לוקח דקה ויותר ואינו מדווח התקדמות משלו.
+                    # מריצים אותו בחוט נפרד ושולחים בינתיים "עדיין עובד" עם
+                    # הזמן שעבר, כדי שהמסך לא ייראה תקוע.
+                    holder = {}
+
+                    def _run_pyannote():
+                        try:
+                            pipe = _load_pyannote_pipeline(pyannote_model_id, hf_token)
+                            if _has_torch and torch.cuda.is_available():
+                                pipe.to(torch.device("cuda"))
+                            holder["result"] = pipe(
+                                _load_pyannote_waveform(tmp_path),
+                                **({"num_speakers": expected_speakers} if expected_speakers else {}),
+                            )
+                        except BaseException as thread_err:  # מועבר לחוט הראשי
+                            holder["error"] = thread_err
+
+                    worker = threading.Thread(target=_run_pyannote, daemon=True)
+                    diar_started = time.time()
+                    worker.start()
+                    while worker.is_alive():
+                        worker.join(timeout=3.0)
+                        if worker.is_alive():
+                            waited = time.time() - diar_started
+                            # מתקרבים ל-84% בלי להגיע אליו עד שהעבודה באמת נגמרת
+                            pct = 60 + int(24 * (1 - 1 / (1 + waited / 60.0)))
+                            yield f"data: {json.dumps({'type': 'progress', 'stage': f'מזהה מי דיבר מתי… עברו {_fmt_clock(waited)}', 'percent': pct})}\n\n"
+                    if "error" in holder:
+                        raise holder["error"]
+                    diarization = holder["result"]
                     speaker_segments = []
                     for turn, _, speaker in _iter_pyannote_tracks(diarization):
                         speaker_segments.append({"speaker": speaker, "start": round(turn.start, 3), "end": round(turn.end, 3)})
@@ -5048,19 +5131,15 @@ def diarize_stream():
                     _log.warning("pyannote.audio not installed — falling back to silence-gap")
                 except Exception as e:
                     _log.warning(f"pyannote failed: {e} — falling back to silence-gap")
+                    # לא ליפול בשקט: המשתמש צריך לדעת שקיבל את השיטה הפשוטה
+                    yield f"data: {json.dumps({'type': 'progress', 'stage': 'מודל הדוברים נכשל — ממשיך בשיטת הפסקות השקט', 'percent': 80, 'warning': str(e)[:200]})}\n\n"
 
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'מקצה דוברים לקטעים...', 'percent': 85})}\n\n"
 
-            # Assign speakers
+            # Assign speakers — לכל מילה, לא לכל קטע. קטע של חצי דקה מכיל
+            # בדרך כלל כמה דוברים, ושיוך של הקטע כולו לדובר אחד מוחק אותם.
             if speaker_segments and diarization_method == "pyannote":
-                for seg in raw_segments:
-                    best_speaker, best_overlap = "SPEAKER_00", 0
-                    for sp in speaker_segments:
-                        overlap = min(seg["end"], sp["end"]) - max(seg["start"], sp["start"])
-                        if overlap > best_overlap:
-                            best_overlap = overlap
-                            best_speaker = sp["speaker"]
-                    seg["speaker"] = best_speaker
+                raw_segments = assign_speakers_by_word(raw_segments, speaker_segments)
             else:
                 current_speaker = 0
                 for i, seg in enumerate(raw_segments):
@@ -5379,7 +5458,7 @@ def diarize():
         speaker_segments = None
         diarization_method = "silence-gap"
 
-        if hf_token and diarization_engine in {"auto", "pyannote"}:
+        if diarization_engine in {"auto", "pyannote"} and _can_run_pyannote(pyannote_model_id, hf_token):
             try:
                 _log.info(f"Using pyannote.audio for speaker diarization (model={pyannote_model_id})")
                 pipe = _load_pyannote_pipeline(pyannote_model_id, hf_token)
@@ -5401,16 +5480,8 @@ def diarize():
 
         # Assign speakers to segments
         if speaker_segments and diarization_method == "pyannote":
-            # Map each whisper segment to the pyannote speaker with largest overlap
-            for seg in raw_segments:
-                best_speaker = "SPEAKER_00"
-                best_overlap = 0
-                for sp in speaker_segments:
-                    overlap = min(seg["end"], sp["end"]) - max(seg["start"], sp["start"])
-                    if overlap > best_overlap:
-                        best_overlap = overlap
-                        best_speaker = sp["speaker"]
-                seg["speaker"] = best_speaker
+            # לכל מילה, לא לכל קטע — ראה speaker_assign.py
+            raw_segments = assign_speakers_by_word(raw_segments, speaker_segments)
         else:
             # Silence-gap heuristic: detect speaker changes based on gaps between segments
             current_speaker = 0
@@ -5940,7 +6011,11 @@ def main():
         serve(app, listen=f'0.0.0.0:{args.port} [::1]:{args.port}', threads=_threads,
               channel_timeout=WAITRESS_CHANNEL_TIMEOUT,
               recv_bytes=WAITRESS_RECV_BYTES,
-              send_bytes=65536, url_scheme='http',
+              # send_bytes הוא הסף שמתחתיו השרת *לא שולח* בזמן שהבקשה רצה.
+              # הערך הקודם (65536) החזיק כל עדכון התקדמות קטן עד שנצברו
+              # 64 אלף תווים — ולכן מסכי ההתקדמות עמדו על 0% דקות ארוכות
+              # בזמן שהשרת עבד. 1 = לשלוח כל עדכון מיד (ברירת המחדל של waitress).
+              send_bytes=1, url_scheme='http',
               connection_limit=200,
               cleanup_interval=30)
     except ImportError:

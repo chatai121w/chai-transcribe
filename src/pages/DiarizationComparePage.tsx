@@ -1686,9 +1686,7 @@ const DiarizationComparePage = () => {
       let hfToken = '';
       if (engine === 'local' && qualityByEngine.local === 'accurate') {
         hfToken = (cloudKeys.huggingface_key || '').trim();
-        if (!hfToken) {
-          toast({ title: 'אין HuggingFace Token', description: 'ממשיך במצב Fast (silence-gap)' });
-        }
+        // אין צורך להתריע: אם מודל הדוברים כבר במחשב, השרת מפעיל אותו גם בלי מפתח
       }
       if (engine === 'whisperx' && qualityByEngine.whisperx === 'accurate') {
         hfToken = (cloudKeys.huggingface_key || '').trim();
@@ -1702,6 +1700,8 @@ const DiarizationComparePage = () => {
         serverUrl: (cloudKeys.whisper_server_url || '/whisper').trim().replace(/\/$/, ''),
         minGap: 1.5,
         hfToken,
+        // מי שבחר "מהיר" מקבל את שיטת הפסקות השקט, כמו שהיה
+        localEngine: engine === 'local' && qualityByEngine.local !== 'accurate' ? 'silence-gap' : 'auto',
         pyannoteModel: 'community-1',
         expectedSpeakers: 0,
         cloudApiKey: apiKeyMap[engine] || '',

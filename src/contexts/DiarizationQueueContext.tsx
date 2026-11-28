@@ -49,6 +49,11 @@ interface QueueConfig {
   serverUrl: string;
   minGap: number;
   hfToken: string;
+  /**
+   * "silence-gap" מכריח את השיטה המהירה (ניחוש לפי הפסקות שקט), למי שבחר
+   * בה במפורש. בלי זה השרת מחליט לבד, ומפעיל את מודל הדוברים אם הוא זמין.
+   */
+  localEngine?: 'auto' | 'silence-gap';
   pyannoteModel: '3.1' | 'community-1';
   expectedSpeakers: number;
   cloudApiKey: string;
@@ -368,11 +373,10 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
         }
         if (mode === 'local') {
           const localHf = config.hfToken?.trim() || '';
-          formData.append("diarization_engine", localHf ? "pyannote" : "silence-gap");
-          if (localHf) {
-            formData.append("hf_token", localHf);
-            formData.append("pyannote_model", config.pyannoteModel === '3.1' ? 'pyannote/speaker-diarization-3.1' : 'pyannote/speaker-diarization-community-1');
-          }
+          // "auto": השרת מפעיל את מודל הדוברים גם בלי מפתח, אם הוא כבר במחשב
+          formData.append("diarization_engine", config.localEngine === 'silence-gap' ? "silence-gap" : "auto");
+          formData.append("pyannote_model", config.pyannoteModel === '3.1' ? 'pyannote/speaker-diarization-3.1' : 'pyannote/speaker-diarization-community-1');
+          if (localHf) formData.append("hf_token", localHf);
         }
         if (mode === 'whisperx') {
           formData.append("use_whisperx", "1");
@@ -568,6 +572,7 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
       serverUrl: config.serverUrl || '/whisper',
       minGap: config.minGap ?? 1.5,
       hfToken: config.hfToken || '',
+      localEngine: config.localEngine || 'auto',
       pyannoteModel: config.pyannoteModel || 'community-1',
       expectedSpeakers: config.expectedSpeakers ?? 0,
       cloudApiKey: config.cloudApiKey || '',
@@ -590,6 +595,7 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
         serverUrl: config.serverUrl || '/whisper',
         minGap: config.minGap ?? 1.5,
         hfToken: config.hfToken || '',
+        localEngine: config.localEngine || 'auto',
         pyannoteModel: config.pyannoteModel || 'community-1',
         expectedSpeakers: config.expectedSpeakers ?? 0,
         cloudApiKey: config.cloudApiKey || '',

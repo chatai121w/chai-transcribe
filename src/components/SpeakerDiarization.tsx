@@ -36,6 +36,8 @@ import {
   type SegmentNote,
 } from "@/utils/diarizationEnhancements";
 
+import { localModeNote, methodLabel } from "@/lib/diarizationNotes";
+
 const SyncAudioPlayer = lazy(() => import("@/components/SyncAudioPlayer").then(m => ({ default: m.SyncAudioPlayer })));
 
 interface DiarizedSegment {
@@ -768,10 +770,14 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
         if (expectedSpeakers > 0) formData.append("expected_speakers", expectedSpeakers.toString());
         if (hfToken.trim()) formData.append("hf_token", hfToken.trim());
         if (effectiveMode === 'local') {
-          formData.append("diarization_engine", hfToken.trim() ? "pyannote" : "silence-gap");
-          if (hfToken.trim()) {
-            formData.append("pyannote_model", pyannoteModel === 'community-1' ? 'pyannote/speaker-diarization-community-1' : 'pyannote/speaker-diarization-3.1');
-          }
+          /*
+            "auto" ולא הכרעה כאן לפי המפתח: המפתח נחוץ רק כדי להוריד את
+            מודל הדוברים. אם המודל כבר במחשב, השרת מפעיל אותו גם בלי
+            מפתח. קודם האתר הכריח את שיטת הפסקות השקט בכל פעם שהשדה היה
+            ריק — גם כשהמודל האמיתי היה זמין.
+          */
+          formData.append("diarization_engine", "auto");
+          formData.append("pyannote_model", pyannoteModel === 'community-1' ? 'pyannote/speaker-diarization-community-1' : 'pyannote/speaker-diarization-3.1');
         }
         if (effectiveMode === 'whisperx') {
           formData.append("use_whisperx", "1");
@@ -800,7 +806,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
           setResult(finalResult);
           setStreamingSegments([]);
           setStreamProgress(null);
-          toast({ title: "זיהוי דוברים הושלם", description: `${finalResult.speaker_count} דוברים זוהו (${finalResult.diarization_method})` });
+          toast({ title: "זיהוי דוברים הושלם", description: `${finalResult.speaker_count} דוברים זוהו (${methodLabel(finalResult.diarization_method)})` });
           return;
         }
 
@@ -853,7 +859,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
           // Clean up partial progress
           localStorage.removeItem('diarize_partial_segments');
           localStorage.removeItem('diarize_partial_file');
-          toast({ title: "זיהוי דוברים הושלם", description: `${finalResult.speaker_count} דוברים זוהו (${finalResult.diarization_method})` });
+          toast({ title: "זיהוי דוברים הושלם", description: `${finalResult.speaker_count} דוברים זוהו (${methodLabel(finalResult.diarization_method)})` });
         } else {
           throw new Error("השרת לא החזיר תוצאה מלאה");
         }
@@ -1032,7 +1038,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
   const downloadAsText = () => {
     if (!result) return;
     const segs = autoMerge ? mergeConsecutiveSegments(result.segments) : result.segments;
-    const header = `זיהוי דוברים — ${result.speaker_count} דוברים | ${formatTime(result.duration)} | ${result.diarization_method}\n`;
+    const header = `זיהוי דוברים — ${result.speaker_count} דוברים | ${formatTime(result.duration)} | ${methodLabel(result.diarization_method)}\n`;
     const statsSection = speakerStats.map(s => {
       const role = speakerRoles[s.label];
       const roleStr = role ? ` [${SPEAKER_ROLE_OPTIONS.find(r => r.value === role)?.label || role}]` : '';
@@ -1699,7 +1705,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
                   </>
                 )}
                 {job.status === 'completed' && job.result && (
-                  <span className="text-[10px] text-green-600">✅ {job.result.speaker_count} דוברים · {job.result.diarization_method}{job.cloudSaveId ? ' · ☁ נשמר' : ''}</span>
+                  <span className="text-[10px] text-green-600">✅ {job.result.speaker_count} דוברים · {methodLabel(job.result.diarization_method)}{job.cloudSaveId ? ' · ☁ נשמר' : ''}</span>
                 )}
                 {job.status === 'error' && (
                   <span className="text-[10px] text-destructive">❌ {job.error}</span>
@@ -1909,7 +1915,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               <span>·</span><span>{result.segments.length} קטעים</span>
               {autoMerge && <span className="text-xs">(→ {mergeConsecutiveSegments(result.segments).length} אחרי מיזוג)</span>}
               <span>·</span><span>{formatTime(result.duration)}</span>
-              <span>·</span><span>{result.diarization_method}</span>
+              <span>·</span><span data-testid="diarization-method">{methodLabel(result.diarization_method)}</span>
             </div>
 
             <div className="space-y-3">
@@ -2442,7 +2448,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
       )}
 
       <p className="text-xs text-muted-foreground mt-3">
-        {mode === 'local' ? 'זיהוי דוברים מקומי. לזיהוי מדויק יותר, הזן HuggingFace Token.'
+        {mode === 'local' ? localModeNote(result?.diarization_method)
           : mode === 'openai' ? 'זיהוי דוברים דרך OpenAI Whisper עם חותמות זמן מדויקות.'
           : mode === 'whisperx' ? 'WhisperX — תמלול + זיהוי דוברים משולב באיכות גבוהה.'
           : `זיהוי דוברים דרך ${mode === 'assemblyai' ? 'AssemblyAI' : mode === 'deepgram' ? 'Deepgram' : mode} בענן.`
