@@ -1594,7 +1594,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               {transcribePrefs.cuda_hotwords ? ' · עם המילים המיוחדות שלך' : ''}
             </p>
             <div className="flex items-center gap-4">
-              <Label className="text-sm whitespace-nowrap min-w-[100px]">HuggingFace Token</Label>
+              <Label className="text-sm whitespace-nowrap min-w-[100px]" title="HuggingFace Token">מפתח להורדת מודלים</Label>
               <div className="flex-1 flex items-center gap-2">
                 <Input value={hfToken} onChange={e => setHfToken(e.target.value)} onBlur={() => { if (hfToken.trim()) saveCloudKeys({ huggingface_key: hfToken.trim() }); }}
                   type="password" placeholder="hf_... (נשמר אוטומטית בענן)" className="flex-1 text-sm" />
