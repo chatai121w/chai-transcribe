@@ -63,6 +63,9 @@ LOOP_MIN_REPEATS = {1: 6, 2: 4, 3: 4, 4: 3}
 LOOP_KEEP_REPEATS = 2
 
 _STUCK = re.compile(r"(.{1,3})\1{5,}")
+# תווי כיוון בלתי נראים. כשהמנוע מתמלל קטע קצר לבדו הוא מוסיף אותם לפעמים
+# (כמו בכתוביות), והם משבשים חיפוש, השוואה וייצוא.
+_DIRECTION_MARKS = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
 
 Span = tuple[float, float]
@@ -243,14 +246,19 @@ def drop_stuck_words(raw_segments: list[dict[str, Any]]) -> tuple[list[dict[str,
 def plan_clips(regions: list[Span], duration: float | None = None) -> list[tuple[Span, Span]]:
     """לכל אזור: (האזור עצמו, הקטע שיתומלל — עם שוליים). אזור ארוך מחולק."""
     plan: list[tuple[Span, Span]] = []
+    longest = MAX_CLIP_SEC - 2 * PAD_SEC
     for start, end in regions:
-        cursor = start
-        while end - cursor > MAX_CLIP_SEC - 2 * PAD_SEC:
-            piece_end = cursor + MAX_CLIP_SEC - 2 * PAD_SEC
-            plan.append(((cursor, piece_end), _padded(cursor, piece_end, duration)))
-            cursor = piece_end
-        if end - cursor > 0.5:
-            plan.append(((cursor, end), _padded(cursor, end, duration)))
+        length = end - start
+        if length <= 0.5:
+            continue
+        # אזור ארוך מחולק לחלקים **שווים**. חלוקה ל"מלא ועוד שארית" השאירה זנב של
+        # שתיים-שלוש שניות, שמתומלל רע לבדו: בשיעור נשאר כך חור בסוף דקה 5.
+        pieces = max(1, int(-(-length // longest)))
+        size = length / pieces
+        for index in range(pieces):
+            piece_start = start + index * size
+            piece_end = end if index == pieces - 1 else start + (index + 1) * size
+            plan.append(((piece_start, piece_end), _padded(piece_start, piece_end, duration)))
     return plan
 
 
@@ -279,6 +287,23 @@ def looks_trustworthy(segment: dict[str, Any]) -> bool:
 
 def _norm(word: dict[str, Any]) -> str:
     return _PUNCT.sub("", str(word.get("word", ""))).strip()
+
+
+def clean_recovered_words(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """מנקה מילים שהגיעו מתמלול מחדש של קטע קצר.
+
+    בקטע קצר עם כמה דוברים המנוע כותב לפעמים בסגנון כתוביות: תווי כיוון בלתי
+    נראים, ומקף בתחילת כל אמירה ("-שלום לכם"). המילים נשארות; הסימונים יורדים.
+    """
+    cleaned: list[dict[str, Any]] = []
+    for word in words:
+        text = _DIRECTION_MARKS.sub("", str(word.get("word", ""))).strip()
+        while text[:1] in "-–—" and len(text) > 1:      # מקף של דו-שיח לפני מילה
+            text = text[1:].lstrip()
+        if not text or all(ch in "-–—" for ch in text):
+            continue
+        cleaned.append(word if text == word.get("word") else {**word, "word": text})
+    return cleaned
 
 
 def _trim_seams(fresh: list[dict[str, Any]], before: list[dict[str, Any]],
@@ -367,9 +392,10 @@ def repair_sparse_speech(
         inside = [w for w in existing if region[0] <= _word_middle(w) <= region[1]]
         fresh: list[dict[str, Any]] | None = None
         try:
-            candidate = [w for seg in transcribe_clip(clip[0], clip[1]) if looks_trustworthy(seg)
-                         for w in (seg.get("words") or [])
-                         if str(w.get("word", "")).strip() and region[0] <= _word_middle(w) <= region[1]]
+            candidate = clean_recovered_words(
+                [w for seg in transcribe_clip(clip[0], clip[1]) if looks_trustworthy(seg)
+                 for w in (seg.get("words") or [])
+                 if str(w.get("word", "")).strip() and region[0] <= _word_middle(w) <= region[1]])
             if candidate and not _find_loops(candidate):
                 before = [w for w in existing if _word_middle(w) < region[0]]
                 after = [w for w in existing if _word_middle(w) > region[1]]
@@ -404,9 +430,10 @@ def repair_sparse_speech(
             except Exception:
                 report["failed_clips"] += 1
                 continue
-            candidate = [w for seg in fresh_segments if looks_trustworthy(seg)
-                         for w in (seg.get("words") or [])
-                         if str(w.get("word", "")).strip() and region[0] <= _word_middle(w) <= region[1]]
+            candidate = clean_recovered_words(
+                [w for seg in fresh_segments if looks_trustworthy(seg)
+                 for w in (seg.get("words") or [])
+                 if str(w.get("word", "")).strip() and region[0] <= _word_middle(w) <= region[1]])
             if _find_loops(candidate):
                 candidate = collapse_loops(candidate)
             candidate = _trim_seams(candidate, before, after)

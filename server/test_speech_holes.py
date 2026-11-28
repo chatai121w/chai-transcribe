@@ -4,6 +4,7 @@ import unittest
 from server.speech_holes import (
     MAX_CLIP_SEC,
     PAD_SEC,
+    clean_recovered_words,
     collapse_loops,
     drop_stuck_words,
     find_repetition_loops,
@@ -104,7 +105,16 @@ class PlanClipsTests(unittest.TestCase):
         self.assertEqual(plan[0][0][0], 0.0)
         self.assertEqual(plan[-1][0][1], 70.0)
         for (first, _), (second, _) in zip(plan, plan[1:]):
-            self.assertEqual(first[1], second[0])
+            self.assertAlmostEqual(first[1], second[0])
+
+    def test_a_long_region_is_split_into_equal_parts_without_a_short_tail(self):
+        """27 שניות = שני חלקים של 13.5, ולא 25 ועוד זנב של 2 שמתומלל רע לבדו."""
+        plan = plan_clips([(303.0, 330.0)])
+        self.assertEqual(len(plan), 2)
+        lengths = [region[1] - region[0] for region, _ in plan]
+        self.assertAlmostEqual(lengths[0], 13.5)
+        self.assertAlmostEqual(lengths[1], 13.5)
+        self.assertEqual(plan[-1][0][1], 330.0)
 
 
 class TrustTests(unittest.TestCase):
@@ -440,6 +450,46 @@ class PrecheckTests(unittest.TestCase):
                 found += 1
                 self.assertTrue(may_need_repair(segments, t))
         self.assertGreater(found, 100, "הבדיקה חייבת לכלול הרבה מקרים שבהם באמת יש אזור דליל")
+
+
+
+class CleanRecoveredWordsTests(unittest.TestCase):
+    """בקטע קצר המנוע כותב לפעמים בסגנון כתוביות: תווי כיוון ומקפי דו-שיח."""
+
+    def test_invisible_direction_marks_are_removed(self):
+        out = clean_recovered_words([word("\u202bהאוהל", 0, 0.4), word("מחבר\u200f", 0.5, 0.9)])
+        self.assertEqual([w["word"] for w in out], ["האוהל", "מחבר"])
+
+    def test_dialogue_dash_before_a_word_is_removed(self):
+        out = clean_recovered_words([word("-שלום", 0, 0.4), word("\u202b -עומדים", 0.5, 0.9), word("–נו?", 1, 1.2)])
+        self.assertEqual([w["word"] for w in out], ["שלום", "עומדים", "נו?"])
+
+    def test_a_lone_dash_or_an_empty_token_is_dropped(self):
+        out = clean_recovered_words([word("-", 0, 0.1), word("\u202b", 0.2, 0.3), word("כן", 0.4, 0.6)])
+        self.assertEqual([w["word"] for w in out], ["כן"])
+
+    def test_a_dash_inside_a_word_is_kept(self):
+        out = clean_recovered_words([word("תל-אביב", 0, 0.5), word("בר-אילן.", 0.6, 1.0)])
+        self.assertEqual([w["word"] for w in out], ["תל-אביב", "בר-אילן."])
+
+    def test_times_are_kept_and_clean_words_are_not_copied(self):
+        clean = word("רגיל", 1.0, 1.4)
+        dirty = word("\u202bמסומן", 2.0, 2.5)
+        out = clean_recovered_words([clean, dirty])
+        self.assertIs(out[0], clean)
+        self.assertEqual((out[1]["start"], out[1]["end"]), (2.0, 2.5))
+
+    def test_recovered_text_reaches_the_transcript_clean(self):
+        segments = [talk(0, 10, "לפני"), talk(30, 40, "אחרי")]
+        fresh = talk(12.5, 27.5, "חדש")
+        fresh["words"][0] = word("\u202b -חדש0", 12.5, 12.9)
+        fresh["avg_logprob"] = -0.3
+        out, report = repair_sparse_speech(segments, [turn("A", 0, 40)], lambda a, b: [fresh], duration=40.0)
+        text = " ".join(s["text"] for s in out)
+        self.assertEqual(report["repaired_regions"], 1)
+        self.assertIn("חדש0", text)
+        self.assertNotIn("\u202b", text)
+        self.assertNotIn("-חדש0", text)
 
 
 if __name__ == "__main__":
