@@ -73,6 +73,8 @@ let activeUserId: string | null = null;
 let inflightFetch: Promise<void> | null = null;
 let lastFetchAt = 0;
 const FETCH_COOLDOWN_MS = 4000;
+/** כמה תמלולים נטענים מהענן ברשימה (החדשים ביותר). */
+const CLOUD_LIST_LIMIT = 100;
 const transcriptAudioUploads = new Map<string, Promise<string>>();
 
 function transcriptsEqual(a: CloudTranscript[], b: CloudTranscript[]): boolean {
@@ -106,7 +108,7 @@ async function doFetch(userId: string, force = false) {
         .from('transcripts')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(100);
+        .limit(CLOUD_LIST_LIMIT);
 
       if (error) throw error;
       const cloud = (data as CloudTranscript[]) || [];
@@ -125,7 +127,9 @@ async function doFetch(userId: string, force = false) {
         const cloudIds = new Set(cloud.map(t => t.id));
         // שומר על השמע המקומי ועל עריכות שממתינות להעלאה — ראה storeCloudTranscripts
         await storeCloudTranscripts(cloud as unknown as CloudTranscriptRow[]);
-        await reconcileDeletedTranscripts(userId, cloudIds);
+        // רשימה שהגיעה לגבול אינה שלמה: תמלול ישן ממנה לא נמחק, הוא רק מחוץ לחלון
+        const cloudWindowStart = cloud.length >= CLOUD_LIST_LIMIT ? cloud[cloud.length - 1].created_at : null;
+        await reconcileDeletedTranscripts(userId, cloudIds, cloudWindowStart);
         debugLog.info('Cloud', `Synced ${cloud.length} transcripts to local DB`);
       }
     } catch (err) {

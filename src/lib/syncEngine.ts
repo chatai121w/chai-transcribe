@@ -465,14 +465,38 @@ export async function saveApiKeysLocally(keys: Omit<LocalApiKeys, '_dirty'>): Pr
 
 // ─── Cloud delete detection ──────────────────────────────────────
 // Handles records deleted in cloud but still in local DB
-export async function reconcileDeletedTranscripts(userId: string, cloudIds: Set<string>): Promise<void> {
-  if (!(await isDbAvailable())) return;
-  const localIds = await db.transcripts
-    .where('user_id').equals(userId)
-    .and(t => !t._dirty && !t._deleted && !t.local_only)
-    .primaryKeys();
 
-  const toDelete = localIds.filter(id => !cloudIds.has(id));
+/*
+  אילו רשומות מקומיות נמחקו בענן.
+
+  רשימת הענן נטענת עד מספר מוגבל של תמלולים (החדשים ביותר). כשהיא מגיעה לגבול,
+  תמלול ישן יותר שחסר ברשימה לא נמחק — הוא פשוט מחוץ לחלון. בלי ההבחנה הזאת,
+  מי שיש לו יותר תמלולים מהגבול היה מאבד בכל טעינה את העותק המקומי של הישנים,
+  כולל השמע ששמור רק במחשב.
+  cloudWindowStart הוא זמן היצירה של התמלול הישן ביותר ברשימה שהגיעה לגבול;
+  null אומר שהרשימה שלמה.
+*/
+export function idsDeletedInCloud(
+  localRows: Array<Pick<LocalTranscript, 'id' | 'created_at' | '_dirty' | '_deleted' | 'local_only'>>,
+  cloudIds: Set<string>,
+  cloudWindowStart: string | null = null,
+): string[] {
+  const windowStart = cloudWindowStart ? new Date(cloudWindowStart).getTime() : null;
+  return localRows
+    .filter(row => !row._dirty && !row._deleted && !row.local_only)
+    .filter(row => !cloudIds.has(row.id))
+    .filter(row => windowStart === null || new Date(row.created_at).getTime() >= windowStart)
+    .map(row => row.id);
+}
+
+export async function reconcileDeletedTranscripts(
+  userId: string,
+  cloudIds: Set<string>,
+  cloudWindowStart: string | null = null,
+): Promise<void> {
+  if (!(await isDbAvailable())) return;
+  const localRows = await db.transcripts.where('user_id').equals(userId).toArray();
+  const toDelete = idsDeletedInCloud(localRows, cloudIds, cloudWindowStart);
   if (toDelete.length > 0) {
     await db.transcripts.bulkDelete(toDelete);
     debugLog.info('Sync', `Removed ${toDelete.length} locally that were deleted from cloud`);

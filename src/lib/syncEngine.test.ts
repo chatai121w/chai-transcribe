@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LocalTranscript } from './localDb';
-import { cloudIsNewer, cloudRowForLocal, localCopyIsCurrent, withPendingLocalEdits } from './syncEngine';
+import { cloudIsNewer, cloudRowForLocal, idsDeletedInCloud, localCopyIsCurrent, withPendingLocalEdits } from './syncEngine';
 
 function local(overrides: Partial<LocalTranscript> = {}): LocalTranscript {
   return {
@@ -113,5 +113,38 @@ describe('הרשימה המוצגת: הענן ומעליו עריכות שממת
     const list = withPendingLocalEdits(cloud, [localOnly, deleted]);
     expect(list).toHaveLength(1);
     expect(list[0].title).toBe('שם בענן');
+  });
+});
+
+describe('אילו רשומות מקומיות נמחקו בענן', () => {
+  const row = (id: string, created_at: string, extra: Partial<LocalTranscript> = {}) => local({ id, created_at, ...extra });
+
+  it('רשימה שלמה: מה שחסר בענן נמחק', () => {
+    const rows = [row('a', '2026-11-01T10:00:00Z'), row('b', '2026-10-01T10:00:00Z')];
+    expect(idsDeletedInCloud(rows, new Set(['a']))).toEqual(['b']);
+  });
+
+  it('רשימה שהגיעה לגבול: תמלול ישן מהחלון אינו נמחק, רק מי שחסר בתוך החלון', () => {
+    const rows = [
+      row('new-in-cloud', '2026-11-20T10:00:00Z'),
+      row('deleted-in-cloud', '2026-11-10T10:00:00Z'),
+      row('older-than-window', '2026-01-05T10:00:00Z'),
+    ];
+    const deleted = idsDeletedInCloud(rows, new Set(['new-in-cloud']), '2026-11-01T00:00:00Z');
+    expect(deleted).toEqual(['deleted-in-cloud']);
+  });
+
+  it('השוואת הזמנים אינה תלויה בכתיב שלהם', () => {
+    const rows = [row('edge', '2026-11-01T02:00:00+02:00')];
+    expect(idsDeletedInCloud(rows, new Set(), '2026-11-01T00:00:00.000Z')).toEqual(['edge']);
+  });
+
+  it('עריכה ממתינה, תמלול שסומן למחיקה ותמלול "במחשב בלבד" לעולם אינם נמחקים כאן', () => {
+    const rows = [
+      row('pending', '2026-11-01T10:00:00Z', { _dirty: true }),
+      row('marked', '2026-11-01T10:00:00Z', { _deleted: true }),
+      row('private', '2026-11-01T10:00:00Z', { local_only: true }),
+    ];
+    expect(idsDeletedInCloud(rows, new Set())).toEqual([]);
   });
 });
