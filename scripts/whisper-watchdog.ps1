@@ -1,4 +1,4 @@
-# ===========================================
+﻿# ===========================================
 #  Whisper server watchdog
 # ===========================================
 #  Keeps the local transcription server alive. It is started once and then
@@ -110,6 +110,33 @@ function Get-ServerProcess {
         Where-Object { $_.CommandLine -like "*transcribe_server*" -and $_.CommandLine -like "*--port $Port*" }
 }
 
+# עותקים של השרת שהשומר הזה הפעיל ועדיין חיים.
+#
+# ב-29.11.2026 הדיסק החיצוני הפסיק להגיב, והשרת נתקע בהפעלה כשניסה לקרוא ממנו.
+# השומר ראה שהשער תפוס, הסיק ש"תוכנה אחרת" תופסת אותו, ועבר לשער הבא — כל שלוש
+# וחצי דקות, 16 פעמים, עד שהמחשב נחנק. העותקים התקועים גם לא נסגרו בפקודה.
+# הכלל מעכשיו: כל עוד עותק שהפעלנו עדיין חי, לא מפעילים עותק נוסף, ולא משנה
+# מה מצב השער. הבדיקה היא לפי מספר התהליך, כי שאילתה על כל התהליכים במחשב
+# נתקעת בעצמה כשהמחשב עמוס.
+$script:startedPids = @()
+
+function Get-LiveStartedCopies {
+    $script:startedPids = @($script:startedPids | Where-Object {
+        $null -ne (Get-Process -Id $_ -ErrorAction SilentlyContinue)
+    })
+    return $script:startedPids.Count
+}
+
+$script:lastStuckNotice = [datetime]::MinValue
+function Write-StuckNotice {
+    param([string]$Message)
+    # פעם בעשר דקות, כדי שהיומן לא יתמלא באותה שורה
+    if (((Get-Date) - $script:lastStuckNotice).TotalMinutes -ge 10) {
+        Write-WatchdogLog $Message "ERROR"
+        $script:lastStuckNotice = Get-Date
+    }
+}
+
 function Start-WhisperServer {
     $python = Get-PythonExe
     if (-not $python) {
@@ -131,12 +158,14 @@ function Start-WhisperServer {
 
     $preloadArg = if ($PreloadModel) { "" } else { " --no-preload" }
     Write-WatchdogLog "Starting server on port $Port (model: $Model, preload: $($PreloadModel.IsPresent))"
-    Start-Process -FilePath $python `
+    $started = Start-Process -FilePath $python `
         -ArgumentList "`"$script`" --port $Port --model `"$Model`"$preloadArg" `
         -WorkingDirectory $projectRoot `
         -WindowStyle Hidden `
         -RedirectStandardOutput $serverLog `
-        -RedirectStandardError $serverErr
+        -RedirectStandardError $serverErr `
+        -PassThru
+    if ($started) { $script:startedPids += $started.Id }
     return $true
 }
 
@@ -163,8 +192,23 @@ while ($true) {
     } else {
         $failedChecks++
         $proc = Get-ServerProcess
-        if ($null -ne $startedAt -and ((Get-Date) - $startedAt).TotalSeconds -lt $StartupGraceSeconds -and $proc) {
+        $liveCopies = Get-LiveStartedCopies
+        if ($null -ne $startedAt -and ((Get-Date) - $startedAt).TotalSeconds -lt $StartupGraceSeconds -and ($proc -or $liveCopies -gt 0)) {
             # Still loading its model — not dead, just slow.
+        } elseif ($null -ne $startedAt -and $liveCopies -gt 0) {
+            # עותק שהפעלנו עדיין חי ולא עלה בזמן. מנסים לסגור אותו; עותק חדש יופעל רק
+            # אחרי שהוא באמת נעלם. אם הוא לא נסגר — הוא תקוע בתוך המערכת (בדרך כלל
+            # על דיסק שלא מגיב), ועותק נוסף רק יתקע גם הוא.
+            $script:startedPids | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+            $proc | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+            Start-Sleep -Seconds 3
+            if ((Get-LiveStartedCopies) -gt 0) {
+                Write-StuckNotice "Server did not come up and its process will not close ($($script:startedPids -join ', ')) — NOT starting another copy. Usual cause: a disk that stopped responding (check the external drive)."
+            } else {
+                Write-WatchdogLog "Server did not come up within $StartupGraceSeconds seconds — closed it and starting again" "WARN"
+                if (Start-WhisperServer) { $startedAt = Get-Date }
+                $failedChecks = 0
+            }
         } elseif ($proc -and $null -eq $startedAt) {
             if ($failedChecks -lt $FailuresBeforeRestart) {
                 # התהליך חי ולא ענה: כנראה עסוק. לא הורגים על סמך בדיקה אחת.
@@ -177,6 +221,8 @@ while ($true) {
                 if (Start-WhisperServer) { $startedAt = Get-Date }
                 $failedChecks = 0
             }
+        } elseif ($liveCopies -gt 0) {
+            Write-StuckNotice "A server copy started earlier is still alive ($($script:startedPids -join ', ')) — NOT starting another copy."
         } else {
             if ($null -eq $startedAt) { Write-WatchdogLog "Server is down" "WARN" }
             if (-not (Test-LocalPortAvailable -Port $Port)) {

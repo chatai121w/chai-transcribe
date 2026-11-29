@@ -17,6 +17,7 @@ from transcript_quality import is_degenerate_transcript, lexical_diversity_score
 from speaker_assign import assign_speakers_by_word
 import diarizen_bridge
 from model_cache_policy import estimate_vram_mb, plan_model_load
+from background_value import BackgroundValue
 from speech_holes import may_need_repair, repair_sparse_speech
 from transcribe_settings import (
     DIARIZE_DEFAULTS, STREAM_DEFAULTS, build_transcribe_kwargs, resolve_transcribe_settings,
@@ -1241,11 +1242,8 @@ def _patch_feature_extractor(model, model_id: str):
 
 
 # Cached downloaded-model list (refreshed on load/download, not on every health check)
-_downloaded_models_cache: list[str] | None = None
-
-def _refresh_downloaded_models_cache():
-    """Refresh the cached list of downloaded models."""
-    global _downloaded_models_cache
+def _scan_downloaded_models():
+    """סורק את מחסן המודלים ומחזיר אילו מנועים כבר במחשב. עלול להיתקע על דיסק שלא מגיב."""
     # No cache_dir: the models live in the shared Hugging Face store, and a
     # private folder here meant the server reported nothing as downloaded and
     # then fetched gigabytes it already had.
@@ -1263,14 +1261,24 @@ def _refresh_downloaded_models_cache():
                     downloaded.append(model_id)
             except Exception:
                 pass
-    _downloaded_models_cache = downloaded
     return downloaded
+
+
+# הסריקה רצה ברקע, ולא בתוך בקשת התקינות: ב-29.11.2026 חלק מהמודלים היו בדיסק
+# חיצוני שהפסיק להגיב, הסריקה נתקעה, וכל בקשות התקינות נתקעו אחריה
+# (ראה background_value.py). עכשיו השרת עונה תמיד; אם הסריקה לא הסתיימה תוך שלוש
+# שניות, הרשימה חוזרת ריקה והשדה downloaded_models_ready מסמן שהיא עוד לא מוכנה.
+_downloaded_models = BackgroundValue(_scan_downloaded_models, wait_seconds=3.0, name="downloaded-models-scan")
+
+
+def _refresh_downloaded_models_cache():
+    """מבקש סריקה מחדש (אחרי הורדה או מחיקה של מודל). הסריקה רצה ברקע."""
+    _downloaded_models.refresh()
+
 
 def get_downloaded_models():
     """Return cached list of downloaded models (cheap for /health polling)."""
-    if _downloaded_models_cache is None:
-        return _refresh_downloaded_models_cache()
-    return _downloaded_models_cache
+    return _downloaded_models.get([])
 
 
 @app.route("/health", methods=["GET"])
@@ -1289,6 +1297,7 @@ def health():
         "current_model": _current_model_id,
         "cached_models": list(_model_cache.keys()),
         "downloaded_models": downloaded,
+        "downloaded_models_ready": _downloaded_models.ready,
         "available_models": list(MODEL_REGISTRY.keys()),
         "model_loading": _model_loading,
         "model_loading_id": _model_loading_id,
