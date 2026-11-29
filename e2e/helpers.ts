@@ -69,6 +69,8 @@ export async function mockSupabase(page: Page, options?: {
   apiKeys?: Record<string, string>;
   isAdmin?: boolean;
 }) {
+  // גם בדיקות שמייבאות את test ישירות עוברות כאן, ולכן המגן מופעל גם מכאן
+  await shieldRealServer(page);
   const {
     authenticated = true,
     transcripts = MOCK_TRANSCRIPTS,
@@ -480,6 +482,32 @@ export async function waitForAppBoot(page: Page, timeoutMs = 30_000): Promise<vo
 }
 
 /**
+ * מגן על שרת התמלול האמיתי מפני בדיקות הדפדפן.
+ *
+ * שרת הפיתוח מעביר כל בקשה ל-/whisper אל השרת האמיתי שרץ במחשב. בדיקה שלוחצת
+ * על "כבה שרת" או "טען מודל", ושכחה לדמות את הבקשה, פעלה לכן על השרת האמיתי:
+ * ב-29.11.2026 הוא נסגר כך ארבע פעמים בשעה אחת, בכל הרצה של הבדיקות, וטען מנוע
+ * של כמה ג'יגה לכרטיס המסך. מי שתמלל באותו רגע היה מאבד את העבודה.
+ *
+ * כאן הבקשות ההרסניות נענות בתשובה מדומה, לכל הבדיקות. בדיקה שמדמה אותן בעצמה
+ * ממשיכה לעבוד כרגיל: הדמיה שנרשמת מאוחר יותר קודמת לזו.
+ * הבדיקות החיות (PLAYWRIGHT_SUITE=live) צריכות את השרת האמיתי, ולכן אינן מוגנות.
+ */
+export async function shieldRealServer(page: Page): Promise<void> {
+  if (process.env.PLAYWRIGHT_SUITE === 'live') return;
+  await page.route(/\/(whisper\/shutdown|__api\/stop-server)(\?.*)?$/, (route) =>
+    route.fulfill({ status: 200, json: { status: 'blocked-in-tests', ok: true } }));
+  await page.route(/\/whisper\/(preload-stream)(\?.*)?$/, (route) =>
+    route.fulfill({
+      status: 200,
+      headers: { 'Content-Type': 'text/event-stream' },
+      body: 'data: {"type":"status","status":"ready","elapsed":0.1,"message":"Model ready"}\n\n',
+    }));
+  await page.route(/\/whisper\/(load-model|unload-models)(\?.*)?$/, (route) =>
+    route.fulfill({ status: 200, json: { status: 'blocked-in-tests', ok: true } }));
+}
+
+/**
  * Extended test fixture that provides common helpers.
  */
 export const test = base.extend<{
@@ -490,6 +518,7 @@ export const test = base.extend<{
    * אחד, ולא בכל אחת ממאתיים הקריאות לניווט שפזורות בבדיקות.
    */
   page: async ({ page }, provide) => {
+    await shieldRealServer(page);
     const navigate = page.goto.bind(page);
     (page as unknown as { goto: typeof page.goto }).goto = async (url, options) => {
       const response = await navigate(url, options);
