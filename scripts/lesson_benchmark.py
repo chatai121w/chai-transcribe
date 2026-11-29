@@ -1,0 +1,175 @@
+# -*- coding: utf-8 -*-
+"""מדידת התמלול על שיעורים מלאים עם תמלול ייחוס — דרך השרת, כמו שהאתר עובד.
+
+מבחן הקטעים הקצרים (server_transcribe_check.py) מודד 30 קטעים של עברית רגילה.
+הכלי הזה מודד שיעורים שלמים: כל קובץ שמע בתיקיית המבחן נשלח לשרת, והטקסט שחזר
+מיושר מילה מול מילה לתמלול הייחוס. התוצאה נשמרת שיעור אחר שיעור, כך שהרצה
+שנקטעה ממשיכה מאיפה שעצרה.
+
+תיקיית מבחן מכילה לכל שיעור קובץ שמע וקובץ ‎.txt‎ באותו שם, ו-index.json שמתאר
+כל שיעור (שם, קבוצה). ראה benchmark_private/daf-yomi/fetch_eval.py.
+
+שימוש:
+    python scripts/lesson_benchmark.py --set daf-yomi --save מהיר \\
+        --model ivrit-ai/whisper-large-v3-turbo-ct2 --compute-type int8_float16
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import subprocess
+import sys
+import time
+
+from rapidfuzz.distance import Levenshtein
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "scripts"))
+from regression_check import normalise, wilson  # noqa: E402
+
+AUDIO_EXTENSIONS = (".mp3", ".wav", ".m4a", ".flac", ".ogg", ".opus")
+
+
+def score_words(reference: list[str], hypothesis: list[str]) -> dict:
+    """יישור מילה מול מילה. מחזיר כמה מילות ייחוס נמצאו נכונות, וכמה מכל סוג שגיאה.
+
+    correct הוא מספר מילות הייחוס שהופיעו במקומן. שיעור השגיאה הוא
+    (החלפות + השמטות + תוספות) חלקי מספר מילות הייחוס — ההגדרה המקובלת.
+    """
+    hits = substitutions = deletions = insertions = 0
+    for tag, ref_start, ref_end, hyp_start, hyp_end in Levenshtein.opcodes(reference, hypothesis):
+        if tag == "equal":
+            hits += ref_end - ref_start
+        elif tag == "replace":
+            substitutions += ref_end - ref_start
+        elif tag == "delete":
+            deletions += ref_end - ref_start
+        elif tag == "insert":
+            insertions += hyp_end - hyp_start
+    words = len(reference)
+    errors = substitutions + deletions + insertions
+    return {"words": words, "correct": hits, "substitutions": substitutions, "deletions": deletions,
+            "insertions": insertions, "error_rate": round(100 * errors / words, 2) if words else 0.0}
+
+
+def gpu_state() -> str:
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=power.draw,clocks.gr,utilization.gpu,temperature.gpu,memory.used",
+             "--format=csv,noheader"], capture_output=True, text=True, timeout=10).stdout.strip()
+        return out.splitlines()[0] if out else ""
+    except Exception:
+        return ""
+
+
+def audio_seconds(path: str) -> float:
+    try:
+        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
+                             capture_output=True, text=True, timeout=30).stdout.strip()
+        return float(out)
+    except Exception:
+        return 0.0
+
+
+def find_audio(folder: str, lesson: str) -> str | None:
+    for extension in AUDIO_EXTENSIONS:
+        path = os.path.join(folder, lesson + extension)
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def summarise(rows: list[dict]) -> dict:
+    totals = {key: sum(row["score"][key] for row in rows) for key in ("words", "correct", "substitutions", "deletions", "insertions")}
+    errors = totals["substitutions"] + totals["deletions"] + totals["insertions"]
+    percent, low, high = wilson(totals["correct"], totals["words"]) if totals["words"] else (0.0, 0.0, 0.0)
+    audio = sum(row["audio_seconds"] for row in rows)
+    took = sum(row["seconds"] for row in rows)
+    return {**totals, "error_rate": round(100 * errors / totals["words"], 2) if totals["words"] else 0.0,
+            "percent": round(percent, 2), "ci": [round(low, 2), round(high, 2)], "lessons": len(rows),
+            "audio_seconds": round(audio), "seconds": round(took), "speed": round(audio / took, 1) if took else 0.0}
+
+
+def main() -> int:
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--set", required=True, help="שם תיקיית המבחן בתוך benchmark_private")
+    parser.add_argument("--save", required=True, help="שם המדידה")
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--compute-type", required=True)
+    parser.add_argument("--only", help="להריץ רק קבוצה אחת (לפי השדה set ב-index.json)")
+    parser.add_argument("--limit", type=int, default=0)
+    parser.add_argument("--field", action="append", default=[], help="שדה נוסף לבקשה, בצורת שם=ערך")
+    args = parser.parse_args()
+
+    from server_transcribe_check import transcribe  # אותה פנייה לשרת כמו במבחן הקצר
+
+    folder = os.path.join(HERE, "benchmark_private", args.set)
+    index = json.load(io.open(os.path.join(folder, "index.json"), encoding="utf-8"))
+    if args.only:
+        index = [item for item in index if item.get("set") == args.only]
+    index.sort(key=lambda item: item.get("ref_words", 0))      # הקצרים קודם: תוצאה ראשונה מהר
+    if args.limit:
+        index = index[:args.limit]
+
+    out_dir = os.path.join(folder, "runs", args.save)
+    os.makedirs(out_dir, exist_ok=True)
+    fields = {"language": "he", "model": args.model, "compute_type": args.compute_type}
+    for item in args.field:
+        key, _, value = item.partition("=")
+        fields[key] = value
+
+    rows = []
+    for item in index:
+        lesson = item["lesson"]
+        saved = os.path.join(out_dir, lesson + ".json")
+        if os.path.exists(saved):
+            row = json.load(io.open(saved, encoding="utf-8"))
+            if row.get("fields") == fields:
+                rows.append(row)
+                print(f"  (כבר נמדד) {lesson}: {row['score']['correct']}/{row['score']['words']}")
+                continue
+        audio = find_audio(folder, lesson)
+        if not audio:
+            print(f"  אין קובץ שמע ל-{lesson}")
+            continue
+        reference = normalise(io.open(os.path.join(folder, lesson + ".txt"), encoding="utf-8").read())
+        duration = audio_seconds(audio)
+        began = time.time()
+        result = transcribe(audio, fields)
+        took = time.time() - began
+        if str(result.get("model")) != args.model:
+            print(f"⚠ השרת השתמש במנוע אחר ממה שהתבקש: {result.get('model')}")
+            return 2
+        text = result.get("text", "")
+        row = {"lesson": lesson, "set": item.get("set"), "teacher": item.get("teacher"), "fields": fields,
+               "score": score_words(reference, normalise(text)), "audio_seconds": round(duration, 1),
+               "seconds": round(took, 1), "repair": result.get("repair"), "gpu": gpu_state(), "text": text}
+        with io.open(saved, "w", encoding="utf-8") as handle:
+            json.dump(row, handle, ensure_ascii=False, indent=1)
+        rows.append(row)
+        score = row["score"]
+        print(f"  {lesson} ({item.get('teacher')}): {score['correct']}/{score['words']} נכונות, "
+              f"שגיאה {score['error_rate']}% | {duration / 60:.1f} דקות שמע ב-{took:.0f} שניות "
+              f"(פי {duration / took:.1f}) | כרטיס: {row['gpu']}")
+
+    if not rows:
+        print("לא נמדד אף שיעור")
+        return 2
+    summary = {"label": args.save, "set": args.set, "fields": fields, "all": summarise(rows),
+               "groups": {group: summarise([row for row in rows if row.get("set") == group])
+                          for group in sorted({str(row.get("set")) for row in rows})},
+               "lessons": [{key: row[key] for key in ("lesson", "set", "teacher", "score", "audio_seconds", "seconds")} for row in rows]}
+    with io.open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as handle:
+        json.dump(summary, handle, ensure_ascii=False, indent=1)
+    for name, part in [("הכול", summary["all"]), *summary["groups"].items()]:
+        print(f"{args.save} · {name}: {part['correct']}/{part['words']} מילים נכונות ({part['percent']}%, "
+              f"רווח סמך {part['ci'][0]} עד {part['ci'][1]}), שיעור שגיאה {part['error_rate']}%, "
+              f"{part['lessons']} שיעורים, מהירות פי {part['speed']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
