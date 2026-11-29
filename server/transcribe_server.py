@@ -16,7 +16,7 @@ import hashlib
 from transcript_quality import is_degenerate_transcript, lexical_diversity_score
 from speaker_assign import assign_speakers_by_word
 import diarizen_bridge
-from model_cache_policy import plan_model_load
+from model_cache_policy import estimate_vram_mb, plan_model_load
 from speech_holes import may_need_repair, repair_sparse_speech
 from transcribe_settings import (
     DIARIZE_DEFAULTS, STREAM_DEFAULTS, build_transcribe_kwargs, resolve_transcribe_settings,
@@ -1048,6 +1048,15 @@ def auto_batch_size() -> int:
     return 8
 
 
+def _model_weights_bytes(model_id: str) -> int | None:
+    """גודל קובץ המשקולות של מנוע שכבר נמצא במחשב. None אם אינו ידוע — אז לא מעריכים."""
+    try:
+        folder = model_id if os.path.isdir(model_id) else faster_whisper.utils.download_model(model_id, local_files_only=True)
+        return os.path.getsize(os.path.join(folder, "model.bin"))
+    except Exception:
+        return None
+
+
 def load_model(model_id: str, compute_type_override: str | None = None) -> faster_whisper.WhisperModel:
     """Load or retrieve cached Whisper model.
     compute_type_override: 'float16', 'int8_float16', 'int8', or None (auto)
@@ -1057,9 +1066,17 @@ def load_model(model_id: str, compute_type_override: str | None = None) -> faste
     device = get_device()
     # לא מחזיקים שני עותקים של אותו מנוע בכרטיס המסך (ראה model_cache_policy.py):
     # עותק קיים משמש שוב, ועותק בדיוק-חישוב אחר מפונה לפני שטוענים חדש.
+    default_compute_type = "int8_float16" if device == "cuda" else "int8"
+    # מנוע אחר נשאר בכרטיס רק אם יש מקום לשניהם: בלי זה, מעבר ממנוע למנוע בכרטיס
+    # של 8 גיגה גלש לזיכרון הרגיל של המחשב, וטעינה של 9 שניות ארכה 751.
+    free_mb = needed_mb = None
+    if device == "cuda" and _model_cache:
+        free_mb = _free_gpu_mb()
+        needed_mb = estimate_vram_mb(_model_weights_bytes(model_id), compute_type_override or default_compute_type)
     plan = plan_model_load(
         list(_model_cache.keys()), model_id, compute_type_override,
-        "int8_float16" if device == "cuda" else "int8", _model_last_used,
+        default_compute_type, _model_last_used,
+        free_mb=int(free_mb) if free_mb is not None else None, needed_mb=needed_mb,
     )
     compute_type = plan.compute_type
     cache_key = plan.key
@@ -1074,7 +1091,8 @@ def load_model(model_id: str, compute_type_override: str | None = None) -> faste
             _model_cache.pop(stale_key, None)
             _model_last_used.pop(stale_key, None)
         _cleanup_gpu_memory()
-        _log.info(f"Replaced duplicate copy of {model_id} ({', '.join(plan.evict)}) with {compute_type}")
+        _log.info(f"Made room for {model_id} ({compute_type}): evicted {', '.join(plan.evict)} "
+                  f"(free before: {free_mb if free_mb is None else int(free_mb)} MB, needed: {needed_mb} MB)")
 
     # Check if this model needs conversion from HuggingFace format
     actual_path = model_id
