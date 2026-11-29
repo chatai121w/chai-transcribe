@@ -54,6 +54,32 @@ def score_words(reference: list[str], hypothesis: list[str]) -> dict:
             "insertions": insertions, "error_rate": round(100 * errors / words, 2) if words else 0.0}
 
 
+def make_qwen_transcriber(model_path: str, dtype_name: str, batch_size: int):
+    """מנוע ניסיוני ממשפחת Qwen3-ASR, נטען ישירות ולא דרך השרת. מחזיר פונקציה: נתיב שמע ← תוצאה.
+
+    מיועד למדידה לפני שמחליטים אם לחבר מנוע חדש למערכת. מריצים מתוך הסביבה הנפרדת:
+        .venv-qwen/Scripts/python scripts/lesson_benchmark.py --engine qwen --model <תיקייה> --compute-type bfloat16 ...
+
+    הזיכרון של התהליך בכרטיס המסך מוגבל, כדי שחריגה תיכשל בשגיאה במקום לגלוש
+    לזיכרון הרגיל של המחשב ולתקוע אותו.
+    """
+    import torch
+    from qwen_asr import Qwen3ASRModel
+    from qwen_asr.inference import utils as qwen_utils
+
+    if "Hebrew" not in qwen_utils.SUPPORTED_LANGUAGES:      # החבילה הכללית אינה מכירה עברית; המנוע המכויל כן
+        qwen_utils.SUPPORTED_LANGUAGES.append("Hebrew")
+    torch.cuda.set_per_process_memory_fraction(0.8)
+    model = Qwen3ASRModel.from_pretrained(model_path, dtype=getattr(torch, dtype_name), device_map="cuda:0",
+                                          max_inference_batch_size=batch_size, max_new_tokens=512)
+
+    def transcribe(audio_path: str, _fields: dict) -> dict:
+        result = model.transcribe(audio=audio_path, language="Hebrew")[0]
+        return {"text": result.text, "model": model_path, "repair": None}
+
+    return transcribe
+
+
 def gpu_state() -> str:
     try:
         out = subprocess.run(
@@ -62,6 +88,39 @@ def gpu_state() -> str:
         return out.splitlines()[0] if out else ""
     except Exception:
         return ""
+
+
+# מתחת לזה לא מתחילים שיעור נוסף. ב-29.11.2026 מדידה ארוכה רצה כשהזיכרון של המחשב
+# היה מלא ב-82% וכרטיס המסך ב-7.3 מתוך 8 גיגה, והמחשב נתקע. עדיף שהמדידה תעצור
+# בעצמה ותמשיך אחר כך (היא שומרת שיעור אחר שיעור) מאשר שתפיל את המחשב.
+MIN_FREE_RAM_GB = 4.0
+MIN_FREE_GPU_MB = 600
+
+
+def free_memory() -> tuple[float | None, float | None]:
+    """(זיכרון פנוי במחשב בגיגה, זיכרון פנוי בכרטיס המסך במגה). None למה שאי אפשר למדוד."""
+    ram = gpu = None
+    try:
+        import psutil
+        ram = psutil.virtual_memory().available / (1024 ** 3)
+    except Exception:
+        pass
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10).stdout.strip()
+        gpu = float(out.splitlines()[0])
+    except Exception:
+        pass
+    return ram, gpu
+
+
+def reason_to_stop(free_ram_gb: float | None, free_gpu_mb: float | None) -> str | None:
+    """למה לא להתחיל עכשיו שיעור נוסף, או None אם יש מקום. מה שלא נמדד אינו עוצר."""
+    if free_ram_gb is not None and free_ram_gb < MIN_FREE_RAM_GB:
+        return f"במחשב נשארו רק {free_ram_gb:.1f} גיגה זיכרון פנוי (צריך לפחות {MIN_FREE_RAM_GB:.0f})"
+    if free_gpu_mb is not None and free_gpu_mb < MIN_FREE_GPU_MB:
+        return f"בכרטיס המסך נשארו רק {free_gpu_mb:.0f} מגה פנויים (צריך לפחות {MIN_FREE_GPU_MB})"
+    return None
 
 
 def audio_seconds(path: str) -> float:
@@ -102,9 +161,10 @@ def main() -> int:
     parser.add_argument("--only", help="להריץ רק קבוצה אחת (לפי השדה set ב-index.json)")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--field", action="append", default=[], help="שדה נוסף לבקשה, בצורת שם=ערך")
+    parser.add_argument("--engine", choices=("server", "qwen"), default="server",
+                        help="server: דרך שרת התמלול (ברירת מחדל). qwen: מנוע ניסיוני שנטען ישירות")
+    parser.add_argument("--batch", type=int, default=4, help="גודל מנה למנוע הניסיוני")
     args = parser.parse_args()
-
-    from server_transcribe_check import transcribe  # אותה פנייה לשרת כמו במבחן הקצר
 
     folder = os.path.join(HERE, "benchmark_private", args.set)
     index = json.load(io.open(os.path.join(folder, "index.json"), encoding="utf-8"))
@@ -120,6 +180,12 @@ def main() -> int:
     for item in args.field:
         key, _, value = item.partition("=")
         fields[key] = value
+    if args.engine == "qwen":
+        fields["engine"] = "qwen"
+        fields["batch"] = str(args.batch)
+        transcribe = make_qwen_transcriber(args.model, args.compute_type, args.batch)
+    else:
+        from server_transcribe_check import transcribe  # אותה פנייה לשרת כמו במבחן הקצר
 
     rows = []
     for item in index:
@@ -135,6 +201,10 @@ def main() -> int:
         if not audio:
             print(f"  אין קובץ שמע ל-{lesson}")
             continue
+        stop = reason_to_stop(*free_memory())
+        if stop:
+            print(f"⚠ עוצר לפני {lesson}: {stop}. מה שנמדד נשמר; הרצה חוזרת תמשיך מכאן.")
+            return 3
         reference = normalise(io.open(os.path.join(folder, lesson + ".txt"), encoding="utf-8").read())
         duration = audio_seconds(audio)
         began = time.time()

@@ -127,3 +127,29 @@ def test_fingerprint_changes_when_a_reference_text_changes(tmp_path):
     assert first == reference_fingerprint(str(tmp_path), ["b", "a"])      # הסדר אינו משנה
     (tmp_path / "b.txt").write_text("אמר אביי תיקון", encoding="utf-8")
     assert first != reference_fingerprint(str(tmp_path), ["a", "b"])
+
+
+# ── הבלם: לא מתחילים שיעור נוסף כשאין זיכרון פנוי ─────────────────────────
+
+from lesson_benchmark import MIN_FREE_GPU_MB, MIN_FREE_RAM_GB, reason_to_stop  # noqa: E402
+
+
+def test_enough_memory_means_go():
+    assert reason_to_stop(12.0, 4000) is None
+    assert reason_to_stop(MIN_FREE_RAM_GB, MIN_FREE_GPU_MB) is None
+
+
+def test_low_computer_memory_stops_the_run():
+    reason = reason_to_stop(MIN_FREE_RAM_GB - 0.1, 4000)
+    assert reason and "זיכרון פנוי" in reason
+
+
+def test_low_graphics_memory_stops_the_run():
+    reason = reason_to_stop(12.0, MIN_FREE_GPU_MB - 1)
+    assert reason and "כרטיס המסך" in reason
+
+
+def test_what_cannot_be_measured_does_not_stop_the_run():
+    assert reason_to_stop(None, None) is None
+    assert reason_to_stop(None, 4000) is None
+    assert reason_to_stop(12.0, None) is None
