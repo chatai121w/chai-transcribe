@@ -128,7 +128,9 @@ test.describe('MeetingRecorder — page', () => {
 
     await page.goto('/meeting-recorder', { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('פגישת בדיקה')).toBeVisible({ timeout: 30000 });
-    await expect(page.getByText(/00:12/)).toBeVisible();
+    // אותו זמן מופיע היום פעמיים: בשורת ההקלטה, ובסיכום "סה"כ" שנוסף לספרייה
+    await expect(page.getByText('00:12', { exact: true })).toBeVisible();
+    await expect(page.getByText('סה"כ: 00:12')).toBeVisible();
     await expect(page.getByText(/1 הערות/).first()).toBeVisible();
 
     // Library count badge (in the header)
@@ -388,7 +390,7 @@ test.describe('MeetingRecorder — page', () => {
     await page.goto('/meeting-recorder', { waitUntil: 'domcontentloaded' });
     // Total time 2 minutes → "02:00"
     await expect(page.getByText(/סה"כ:/)).toBeVisible({ timeout: 30000 });
-    await expect(page.getByText(/02:00/)).toBeVisible();
+    await expect(page.getByText('סה"כ: 02:00')).toBeVisible();
   });
 
   test('כפתור "השלך" מסיר הקלטה עזובה מהבאנר', async ({ page }) => {
@@ -426,9 +428,11 @@ test.describe('MeetingRecorder — page', () => {
     await page.goto('/meeting-recorder', { waitUntil: 'domcontentloaded' });
     await expect(page.getByText('הקלטה לביטול')).toBeVisible({ timeout: 30000 });
 
-    // Accept the confirm() dialog and click the X (discard) button
+    // מאשרים את שאלת האישור ולוחצים על כפתור ההשלכה של ההקלטה הזאת.
+    // הבדיקה הקודמת לחצה על "הכפתור הראשון בלי שם" בדף — והכפתור הזה כבר לא היה
+    // כפתור ההשלכה. לכפתור נוסף שם, והבדיקה מצביעה עליו במפורש.
     page.once('dialog', (dialog) => dialog.accept());
-    await page.getByRole('button', { name: '' }).first().click();
+    await page.getByRole('button', { name: 'השלך את ההקלטה הקלטה לביטול' }).click();
 
     // Banner should disappear
     await expect(page.getByText('הקלטה לביטול')).toHaveCount(0, { timeout: 10000 });

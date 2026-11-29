@@ -11,6 +11,12 @@ const protectedRoutes = [
   '/setup',
 ] as const;
 
+// כתובות ישנות שמפנות היום בכוונה למסך אחר. הבדיקה נכנסת בכתובת הישנה,
+// מוודאת שההפניה עובדת, ובודקת את המסך שאליו מגיעים.
+const landsOn: Partial<Record<(typeof protectedRoutes)[number], RegExp>> = {
+  '/benchmark': /\/compare\?tab=enhance$/,
+};
+
 test.describe('מובייל - smoke על כל הראוטים הראשיים', () => {
   test.use({ viewport: { width: 375, height: 812 } });
 
@@ -23,7 +29,10 @@ test.describe('מובייל - smoke על כל הראוטים הראשיים', ()
     test(`טעינת ${route} ללא גלילה אופקית`, async ({ page }) => {
       await injectAuthSession(page);
       await page.goto(route);
-      await expect(page).toHaveURL(new RegExp(route === '/' ? '/$' : route.replace('/', '\\/')), { timeout: 30000 });
+      await expect(page).toHaveURL(
+        landsOn[route] ?? new RegExp(route === '/' ? '/$' : route.replace('/', '\\/')),
+        { timeout: 30000 },
+      );
 
       const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
       const clientWidth = await page.evaluate(() => document.documentElement.clientWidth);

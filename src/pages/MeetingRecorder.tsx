@@ -491,7 +491,13 @@ const MeetingRecorder = () => {
                     <Button size="sm" variant="default" onClick={() => recoverOrphan(o)}>
                       שחזר
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => discardOrphan(o)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => discardOrphan(o)}
+                      aria-label={`השלך את ההקלטה ${o.title}`}
+                      title="השלך את ההקלטה"
+                    >
                       <X className="w-4 h-4" />
                     </Button>
                   </div>
