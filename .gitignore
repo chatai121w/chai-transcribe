@@ -35,6 +35,7 @@ venv-whisper/
 .venv/
 .venv-deepfilter/
 .venv-diarizen/
+.venv-qwen/
 
 # Test audio files
 test_*.wav

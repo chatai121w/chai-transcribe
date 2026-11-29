@@ -168,7 +168,62 @@ def main() -> int:
         print(f"{args.save} · {name}: {part['correct']}/{part['words']} מילים נכונות ({part['percent']}%, "
               f"רווח סמך {part['ci'][0]} עד {part['ci'][1]}), שיעור שגיאה {part['error_rate']}%, "
               f"{part['lessons']} שיעורים, מהירות פי {part['speed']}")
-    return 0
+
+    if args.limit or args.only:
+        print("מדידה חלקית — לא נרשמת בהיסטוריה ולא מושווית מול השיא.")
+        return 0
+    return record_and_compare(args.save, args.set, folder, rows, summary)
+
+
+def reference_fingerprint(folder: str, lessons: list[str]) -> str:
+    """טביעת אצבע של טקסטי הייחוס. מדידות על חומר שונה אינן מושוות זו לזו."""
+    import hashlib
+    digest = hashlib.sha256()
+    for lesson in sorted(lessons):
+        digest.update(lesson.encode("utf-8"))
+        digest.update(io.open(os.path.join(folder, lesson + ".txt"), encoding="utf-8").read().encode("utf-8"))
+    return digest.hexdigest()[:16]
+
+
+def verdict_against_record(correct: int, words: int, best: dict | None, significant) -> tuple[str, int]:
+    """מה להגיד על מדידה מול השיא ההיסטורי. מחזיר (הודעה, קוד יציאה).
+
+    ההשוואה היא תמיד מול הטוב ביותר שנמדד אי פעם על אותו חומר — לא מול המדידה
+    הקודמת. מדידה שעלתה מ-70 ל-75 אחרי שכבר היה 80 היא נסיגה, לא התקדמות.
+    """
+    if not best:
+        return "מדידה ראשונה על החומר הזה — היא השיא.", 0
+    gap = correct - best["correct"]
+    real, diff, noise = significant(best["correct"], words, correct, words)
+    where = f"השיא: {best['correct']}/{words} ('{best['label']}', {best['stamp']})"
+    if gap > 0:
+        note = "" if real else f" — בתוך הרעש ({noise:.2f} נקודות), לא להסיק"
+        return f"✓ שיא חדש: +{gap} מילים ({diff:+.2f} נקודות){note}. {where}", 0
+    if gap == 0:
+        return f"= שווה לשיא. {where}", 0
+    if real:
+        return f"✗ נסיגה מול השיא: {gap} מילים ({diff:+.2f} נקודות, מעבר לרעש של {noise:.2f}). {where}", 1
+    return f"≈ מתחת לשיא ב-{-gap} מילים ({diff:+.2f} נקודות), בתוך הרעש של {noise:.2f}. {where}", 0
+
+
+def record_and_compare(label: str, set_name: str, folder: str, rows: list[dict], summary: dict) -> int:
+    from regression_check import best_ever, read_journal, record_simple, significant
+
+    journal = read_journal()                        # נקרא לפני הרישום, כדי להשוות מול העבר בלבד
+    parts = [("הכול", summary["all"], rows)]
+    parts += [(group, part, [row for row in rows if str(row.get("set")) == group]) for group, part in summary["groups"].items()]
+    status = 0
+    print("מול השיא ההיסטורי:")
+    for name, part, part_rows in parts:
+        benchmark = f"{set_name}:{name}:{reference_fingerprint(folder, [row['lesson'] for row in part_rows])}"
+        best = best_ever(journal, part["words"], benchmark, "torah-lesson")
+        message, code = verdict_against_record(part["correct"], part["words"], best, significant)
+        status = max(status, code)
+        print(f"  {name}: {part['correct']}/{part['words']} ({part['percent']}%) — {message}")
+        record_simple(f"{label} · {set_name} · {name}", "torah-lesson", part["correct"], part["words"], benchmark,
+                      {"fields": summary["fields"], "error_rate": part["error_rate"], "lessons": part["lessons"],
+                       "speed": part["speed"]})
+    return status
 
 
 if __name__ == "__main__":

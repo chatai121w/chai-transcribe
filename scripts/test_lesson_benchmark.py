@@ -68,3 +68,62 @@ def test_summary_adds_lessons_and_weights_by_words():
     assert summary["error_rate"] == 33.33
     assert summary["lessons"] == 2
     assert summary["speed"] == 6.0
+
+
+# ── ההשוואה מול השיא ההיסטורי ──────────────────────────────────────────────
+
+from lesson_benchmark import reference_fingerprint, verdict_against_record  # noqa: E402
+from regression_check import best_ever, significant  # noqa: E402
+
+
+def entry(label, correct, words=50000, benchmark="daf-yomi:הכול:abc"):
+    return {"label": label, "stamp": "2026-11-29 12:00:00", "topic": "torah-lesson", "benchmark": benchmark,
+            "correct": correct, "words": words}
+
+
+def test_first_measurement_is_the_record():
+    message, code = verdict_against_record(40000, 50000, None, significant)
+    assert code == 0 and "ראשונה" in message
+
+
+def test_eighty_then_seventy_then_seventy_five_is_a_regression_not_progress():
+    # בדיוק המקרה שממנו נזהרים: 80, אחר כך 70, אחר כך 75. מול המדידה הקודמת זו
+    # "התקדמות" של 5; מול ההיסטוריה זו נסיגה של 5.
+    journal = [entry("ראשון", 40000), entry("שני", 35000)]
+    best = best_ever(journal, 50000, "daf-yomi:הכול:abc", "torah-lesson")
+    assert best["label"] == "ראשון"
+    message, code = verdict_against_record(37500, 50000, best, significant)
+    assert code == 1
+    assert "נסיגה" in message and "ראשון" in message
+
+
+def test_new_record_is_reported_with_the_old_one():
+    best = entry("קודם", 40000)
+    message, code = verdict_against_record(41000, 50000, best, significant)
+    assert code == 0 and "שיא חדש" in message and "+1000" in message
+
+
+def test_small_drop_inside_the_noise_is_not_called_a_regression():
+    best = entry("קודם", 40000)
+    message, code = verdict_against_record(39950, 50000, best, significant)
+    assert code == 0 and "בתוך הרעש" in message
+
+
+def test_small_gain_inside_the_noise_is_flagged_as_not_conclusive():
+    best = entry("קודם", 40000)
+    message, code = verdict_against_record(40050, 50000, best, significant)
+    assert code == 0 and "לא להסיק" in message
+
+
+def test_measurements_on_different_material_are_not_compared():
+    journal = [entry("חומר אחר", 49000, benchmark="daf-yomi:הכול:zzz"), entry("מספר מילים אחר", 900, words=1000)]
+    assert best_ever(journal, 50000, "daf-yomi:הכול:abc", "torah-lesson") is None
+
+
+def test_fingerprint_changes_when_a_reference_text_changes(tmp_path):
+    (tmp_path / "a.txt").write_text("אמר רבא", encoding="utf-8")
+    (tmp_path / "b.txt").write_text("אמר אביי", encoding="utf-8")
+    first = reference_fingerprint(str(tmp_path), ["a", "b"])
+    assert first == reference_fingerprint(str(tmp_path), ["b", "a"])      # הסדר אינו משנה
+    (tmp_path / "b.txt").write_text("אמר אביי תיקון", encoding="utf-8")
+    assert first != reference_fingerprint(str(tmp_path), ["a", "b"])
