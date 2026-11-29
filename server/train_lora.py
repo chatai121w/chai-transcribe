@@ -171,6 +171,13 @@ def main():
                         help="Fraction of dataset used for evaluation (0 disables eval)")
     parser.add_argument("--max-samples", type=int, default=0,
                         help="If >0, cap dataset to this many rows (useful for smoke tests)")
+    parser.add_argument("--lazy-features", action="store_true",
+                        help="Prepare each clip when it is needed instead of caching all of them on disk first")
+    parser.add_argument("--grad-accum", type=int, default=1,
+                        help="Accumulate gradients over this many batches (small GPU: small batch, larger accumulation)")
+    parser.add_argument("--gpu-memory-fraction", type=float, default=0.0,
+                        help="Cap this process's share of GPU memory (e.g. 0.5). Past the cap it fails with an "
+                             "error instead of spilling into system memory and freezing the machine")
     parser.add_argument("--merge-and-convert", action="store_true",
                         help="After training, merge LoRA into base and convert to CTranslate2 for faster-whisper")
     args = parser.parse_args()
@@ -261,6 +268,11 @@ def main():
         progress.log(f"Loading base model (this can take a minute)…")
         device = "cuda" if torch.cuda.is_available() else "cpu"
         dtype = torch.float16 if device == "cuda" else torch.float32
+        if device == "cuda" and 0 < args.gpu_memory_fraction < 1:
+            # בחלונות, חריגה מזיכרון כרטיס המסך אינה נכשלת: היא גולשת לזיכרון הרגיל,
+            # והמחשב נתקע. עם התקרה, חריגה מסתיימת בשגיאה ברורה.
+            torch.cuda.set_per_process_memory_fraction(args.gpu_memory_fraction)
+            progress.log(f"GPU memory capped at {args.gpu_memory_fraction:.0%} of the card")
         model = WhisperForConditionalGeneration.from_pretrained(args.base_model, torch_dtype=dtype)
         model.config.forced_decoder_ids = None
         model.config.suppress_tokens = []
@@ -294,10 +306,24 @@ def main():
             batch["labels"] = tokenizer(batch["text"]).input_ids
             return batch
 
-        progress.log("Pre-processing audio (mel spectrograms)…")
-        train_ds = train_ds.map(_prepare, remove_columns=train_ds.column_names, num_proc=1)
-        if eval_ds is not None:
-            eval_ds = eval_ds.map(_prepare, remove_columns=eval_ds.column_names, num_proc=1)
+        if args.lazy_features:
+            # הכנה לפי דרישה: כל קטע הופך לתמונת צלילים רק ברגע שהאימון מבקש אותו.
+            # ההכנה מראש שומרת כמגה וחצי לכל קטע — אלפי קטעים ממלאים את הדיסק.
+            def _prepare_on_demand(batch):
+                prepared = [_prepare({"audio": audio, "text": text})
+                            for audio, text in zip(batch["audio"], batch["text"])]
+                return {"input_features": [item["input_features"] for item in prepared],
+                        "labels": [item["labels"] for item in prepared]}
+
+            progress.log("Audio will be prepared on demand (no pre-processing cache)")
+            train_ds = train_ds.with_transform(_prepare_on_demand)
+            if eval_ds is not None:
+                eval_ds = eval_ds.with_transform(_prepare_on_demand)
+        else:
+            progress.log("Pre-processing audio (mel spectrograms)…")
+            train_ds = train_ds.map(_prepare, remove_columns=train_ds.column_names, num_proc=1)
+            if eval_ds is not None:
+                eval_ds = eval_ds.map(_prepare, remove_columns=eval_ds.column_names, num_proc=1)
 
         # ── 5. Data collator ───────────────────────────────────────────
         class DataCollatorSpeechSeq2SeqWithPadding:
@@ -401,7 +427,7 @@ def main():
             output_dir=str(job_dir / "checkpoints"),
             per_device_train_batch_size=args.batch_size,
             per_device_eval_batch_size=max(1, args.batch_size // 2),
-            gradient_accumulation_steps=1,
+            gradient_accumulation_steps=max(1, args.grad_accum),
             learning_rate=args.lr,
             warmup_steps=max(10, int(len(train_ds) * 0.05)),
             num_train_epochs=args.epochs,
