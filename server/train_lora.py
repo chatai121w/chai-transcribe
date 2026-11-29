@@ -148,6 +148,43 @@ def load_manifest(path: str) -> list[dict]:
 
 
 # ─────────────────────────────────────────────────────────────────────
+#  Labels: plain text, or text with the engine's time marks
+# ─────────────────────────────────────────────────────────────────────
+
+# המנוע אינו מסוגל להפיק יותר מ-448 יחידות טקסט לקטע אחד.
+MAX_LABEL_TOKENS = 448
+
+
+def wants_timestamps(key: str, probability: float) -> bool:
+    """האם הקטע הזה יילמד עם סימוני זמן. נקבע לפי הקטע עצמו, ולכן זהה בכל הרצה."""
+    if probability <= 0:
+        return False
+    if probability >= 1:
+        return True
+    bucket = int(hashlib.sha256(str(key).encode("utf-8")).hexdigest()[:8], 16) / 0xFFFFFFFF
+    return bucket < probability
+
+
+def label_ids(text: str, timed_text: str, key: str, probability: float,
+              encode_plain, encode_timed, limit: int = MAX_LABEL_TOKENS) -> list[int]:
+    """יחידות הטקסט שהמנוע לומד להפיק לקטע.
+
+    בתמלול של הקלטה ארוכה המנוע מתקדם לפי סימוני הזמן שהוא עצמו מפיק. אימון רק על
+    טקסט בלי סימונים מקלקל את היכולת הזאת (arXiv 2412.15726), ולכן חלק מהקטעים
+    נלמדים עם הסימונים. קטע שאין לו נוסח מסומן, או שהנוסח המסומן ארוך מדי, נלמד
+    בלי סימונים. נוסח ארוך מדי נחתך, וסימן הסיום נשמר.
+    """
+    if timed_text and wants_timestamps(key, probability):
+        ids = list(encode_timed(timed_text))
+        if len(ids) <= limit:
+            return ids
+    ids = list(encode_plain(text))
+    if len(ids) > limit:
+        ids = ids[: limit - 1] + ids[-1:]
+    return ids
+
+
+# ─────────────────────────────────────────────────────────────────────
 #  Main training entrypoint
 # ─────────────────────────────────────────────────────────────────────
 
@@ -178,6 +215,9 @@ def main():
     parser.add_argument("--gpu-memory-fraction", type=float, default=0.0,
                         help="Cap this process's share of GPU memory (e.g. 0.5). Past the cap it fails with an "
                              "error instead of spilling into system memory and freezing the machine")
+    parser.add_argument("--timestamps-prob", type=float, default=0.0,
+                        help="Share of training clips learned with time marks (needs 'text_timestamps' in the "
+                             "manifest). Keeps long-recording transcription working after training")
     parser.add_argument("--merge-and-convert", action="store_true",
                         help="After training, merge LoRA into base and convert to CTranslate2 for faster-whisper")
     args = parser.parse_args()
@@ -298,32 +338,52 @@ def main():
         progress.log(f"Trainable params: {trainable:,} / {total:,} ({100*trainable/total:.3f}%)")
 
         # ── 4. Preprocess (audio → log-mel; text → label ids) ──────────
-        def _prepare(batch):
+        timed_tokenizer = None
+        if args.timestamps_prob > 0:
+            timed_tokenizer = WhisperTokenizer.from_pretrained(
+                args.base_model, language=args.language, task=args.task, predict_timestamps=True)
+            with_marks = sum(1 for row in train_ds
+                             if row.get("text_timestamps") and wants_timestamps(row["audio"], args.timestamps_prob))
+            progress.log(f"Time marks: {with_marks} of {len(train_ds)} training clips are learned with them")
+            progress.update(clips_with_timestamps=with_marks)
+
+        def _prepare(batch, training=True):
             audio, sampling_rate = librosa.load(batch["audio"], sr=16000, mono=True)
             batch["input_features"] = feature_extractor(
                 audio, sampling_rate=sampling_rate
             ).input_features[0]
-            batch["labels"] = tokenizer(batch["text"]).input_ids
+            # קטעי הבדיקה נשארים תמיד בלי סימונים, כדי שהציון יהיה בר־השוואה.
+            batch["labels"] = label_ids(
+                batch["text"], batch.get("text_timestamps") or "", batch["audio"],
+                args.timestamps_prob if training and timed_tokenizer is not None else 0.0,
+                lambda value: tokenizer(value).input_ids,
+                lambda value: timed_tokenizer(value).input_ids)
             return batch
+
+        def _prepare_eval(batch):
+            return _prepare(batch, training=False)
 
         if args.lazy_features:
             # הכנה לפי דרישה: כל קטע הופך לתמונת צלילים רק ברגע שהאימון מבקש אותו.
             # ההכנה מראש שומרת כמגה וחצי לכל קטע — אלפי קטעים ממלאים את הדיסק.
-            def _prepare_on_demand(batch):
-                prepared = [_prepare({"audio": audio, "text": text})
-                            for audio, text in zip(batch["audio"], batch["text"])]
-                return {"input_features": [item["input_features"] for item in prepared],
-                        "labels": [item["labels"] for item in prepared]}
+            def _on_demand(training):
+                def transform(batch):
+                    timed = batch.get("text_timestamps") or [""] * len(batch["audio"])
+                    prepared = [_prepare({"audio": audio, "text": text, "text_timestamps": marks}, training)
+                                for audio, text, marks in zip(batch["audio"], batch["text"], timed)]
+                    return {"input_features": [item["input_features"] for item in prepared],
+                            "labels": [item["labels"] for item in prepared]}
+                return transform
 
             progress.log("Audio will be prepared on demand (no pre-processing cache)")
-            train_ds = train_ds.with_transform(_prepare_on_demand)
+            train_ds = train_ds.with_transform(_on_demand(True))
             if eval_ds is not None:
-                eval_ds = eval_ds.with_transform(_prepare_on_demand)
+                eval_ds = eval_ds.with_transform(_on_demand(False))
         else:
             progress.log("Pre-processing audio (mel spectrograms)…")
             train_ds = train_ds.map(_prepare, remove_columns=train_ds.column_names, num_proc=1)
             if eval_ds is not None:
-                eval_ds = eval_ds.map(_prepare, remove_columns=eval_ds.column_names, num_proc=1)
+                eval_ds = eval_ds.map(_prepare_eval, remove_columns=eval_ds.column_names, num_proc=1)
 
         # ── 5. Data collator ───────────────────────────────────────────
         class DataCollatorSpeechSeq2SeqWithPadding:

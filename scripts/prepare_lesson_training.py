@@ -31,11 +31,37 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATASET_CACHE = os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub",
                              "datasets--portal-daf-yomi--portal-daf-yomi-whisper-dataset")
 TIMESTAMP_TOKEN = re.compile(r"<\|[^|>]*\|>")
+TIMESTAMP_VALUE = re.compile(r"<\|(\d{1,2}\.\d\d)\|>")
 
 
 def clean_transcript(text: str) -> str:
     """מסיר סימוני זמן (‎<|1.36|>‎) ורווחים כפולים. הטקסט עצמו אינו משתנה."""
     return " ".join(TIMESTAMP_TOKEN.sub(" ", text or "").split())
+
+
+def timed_transcript(text: str) -> str:
+    """הנוסח עם סימוני הזמן — או ריק, אם הסימונים אינם בצורה שהמנוע מכיר.
+
+    המנוע מסמן זמנים בין 0 ל-30 שניות, בקפיצות של שתי מאיות, ובסדר עולה. אימון רק
+    על טקסט בלי סימונים מקלקל את סימון הזמנים בהקלטות ארוכות (arXiv 2412.15726),
+    ולכן הנוסח הזה נשמר לצד הנוסח הנקי, וכלי האימון מלמד חלק מהקטעים איתו.
+    """
+    raw = " ".join((text or "").split())
+    marks = TIMESTAMP_TOKEN.findall(raw)
+    if not marks or not raw.startswith("<|"):
+        return ""
+    values = []
+    for mark in marks:
+        match = TIMESTAMP_VALUE.fullmatch(mark)
+        if not match:
+            return ""
+        hundredths = round(float(match.group(1)) * 100)
+        if not 0 <= hundredths <= 3000 or hundredths % 2:
+            return ""
+        values.append(hundredths)
+    if any(later < earlier for earlier, later in zip(values, values[1:])):
+        return ""
+    return raw
 
 
 def is_held_out(source: str, fraction: float) -> bool:
@@ -67,6 +93,8 @@ def main() -> int:
     parser.add_argument("--out", required=True, help="תיקיית היעד (בתוך benchmark_private)")
     parser.add_argument("--limit", type=int, default=0, help="כמה קטעים לכל היותר (0 = הכול)")
     parser.add_argument("--holdout", type=float, default=0.04, help="חלק השיעורים שמופרש לבדיקה פנימית")
+    parser.add_argument("--min-quality", type=float, default=0.0,
+                        help="לדלג על קטעים שציון האיכות שלהם במאגר נמוך מזה (תמלול שאינו תואם לשמע)")
     parser.add_argument("--benchmark", default=os.path.join(HERE, "benchmark_private", "daf-yomi"))
     args = parser.parse_args()
 
@@ -79,7 +107,7 @@ def main() -> int:
         print("לא נמצאו קובצי מאגר במחסן המשותף")
         return 2
 
-    counts = {"train": 0, "dev": 0, "in_benchmark": 0, "unusable": 0}
+    counts = {"train": 0, "dev": 0, "in_benchmark": 0, "unusable": 0, "with_timestamps": 0, "low_quality": 0}
     sources: dict[str, set[str]] = {"train": set(), "dev": set()}
     seconds = 0.0
     handles = {name: io.open(os.path.join(out, f"{name}.jsonl"), "w", encoding="utf-8") for name in ("train", "dev")}
@@ -95,7 +123,12 @@ def main() -> int:
                     if source in excluded_ids or str(meta.get("entry_id")) in excluded_ids:
                         counts["in_benchmark"] += 1
                         continue
-                    text = clean_transcript(row.get("transcript") or "")
+                    quality = meta.get("quality_score")
+                    if quality is not None and quality < args.min_quality:
+                        counts["low_quality"] += 1
+                        continue
+                    raw_text = row.get("transcript") or ""
+                    text = clean_transcript(raw_text)
                     if not usable(text):
                         counts["unusable"] += 1
                         continue
@@ -109,9 +142,12 @@ def main() -> int:
                     if not os.path.exists(path):
                         with open(path, "wb") as handle:
                             handle.write(audio)
-                    handles[split].write(json.dumps({"audio": path, "text": text, "group_id": source,
+                    timed = timed_transcript(raw_text)
+                    handles[split].write(json.dumps({"audio": path, "text": text, "text_timestamps": timed,
+                                                      "quality": quality, "group_id": source,
                                                       "audio_sha256": digest}, ensure_ascii=False) + "\n")
                     counts[split] += 1
+                    counts["with_timestamps"] += bool(timed)
                     sources[split].add(source)
                 if args.limit and counts["train"] + counts["dev"] >= args.limit:
                     break
@@ -128,7 +164,8 @@ def main() -> int:
     with io.open(os.path.join(out, "summary.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)
     print(f"אימון: {counts['train']} קטעים מ-{len(sources['train'])} שיעורים | בדיקה פנימית: {counts['dev']} קטעים מ-"
-          f"{len(sources['dev'])} שיעורים | הוצאו כי הם במבחן: {counts['in_benchmark']} | לא שמישים: {counts['unusable']}")
+          f"{len(sources['dev'])} שיעורים | הוצאו כי הם במבחן: {counts['in_benchmark']} | לא שמישים: {counts['unusable']}"
+          f" | עם סימוני זמן תקינים: {counts['with_timestamps']} | דולגו בגלל איכות נמוכה: {counts['low_quality']}")
     if overlap:
         print(f"⚠ {len(overlap)} שיעורים מופיעים גם באימון וגם בבדיקה — יש דליפה")
         return 1

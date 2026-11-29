@@ -6,7 +6,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from prepare_lesson_training import benchmark_lesson_ids, clean_transcript, is_held_out, usable  # noqa: E402
+from prepare_lesson_training import (  # noqa: E402
+    benchmark_lesson_ids, clean_transcript, is_held_out, timed_transcript, usable,
+)
 
 
 def test_timestamp_marks_are_removed_and_text_is_kept():
@@ -23,6 +25,23 @@ def test_text_without_marks_is_unchanged_except_for_spacing():
 def test_quotes_abbreviations_and_niqqud_survive():
     raw = '<|0.00|> שנאמר "אשר הונף", בהלכה י"א, אָמַר.<|4.00|>'
     assert clean_transcript(raw) == 'שנאמר "אשר הונף", בהלכה י"א, אָמַר.'
+
+
+def test_timed_version_keeps_the_marks_for_training():
+    raw = "<|0.48|> בחר גחלים טובות.<|1.48|><|2.14|>  ירד ועירן.<|4.04|>"
+    assert timed_transcript(raw) == "<|0.48|> בחר גחלים טובות.<|1.48|><|2.14|> ירד ועירן.<|4.04|>"
+    # קטע שנחתך באמצע משפט מסתיים בסימון פתיחה בלי סגירה — זו צורה תקינה
+    assert timed_transcript("<|0.50|> אמר רבי.<|2.00|><|29.36|>") != ""
+
+
+def test_timed_version_is_dropped_when_the_marks_are_not_what_the_engine_knows():
+    assert timed_transcript("אמר רבי יוחנן") == ""                      # אין סימונים
+    assert timed_transcript("אמר <|1.00|> רבי<|2.00|>") == ""            # לא מתחיל בסימון
+    assert timed_transcript("<|0.00|> אמר<|31.00|>") == ""               # מעבר ל-30 שניות
+    assert timed_transcript("<|0.01|> אמר<|2.00|>") == ""                # לא בקפיצות של שתי מאיות
+    assert timed_transcript("<|5.00|> אמר<|2.00|>") == ""                # הזמן הולך אחורה
+    assert timed_transcript("<|he|> אמר<|2.00|>") == ""                  # סימון שאינו זמן
+    assert timed_transcript(None) == ""
 
 
 def test_a_lesson_is_always_on_the_same_side():
