@@ -946,6 +946,17 @@ const TextEditor = () => {
   useEffect(() => {
     if (transcriptIdRef.current || transcriptId) return;
     if (location.state?.text || !transcripts.length) return;
+    /*
+      טיוטה מקומית קודמת לתמלול מהענן.
+
+      טקסט שנכתב או הודבק בעורך בלי שיוך לתמלול נשמר רק במחשב. בלי הבדיקה הזאת,
+      כניסה חוזרת לעורך החליפה אותו בשקט בתמלול האחרון מהענן, וגם דרסה את
+      הטיוטה השמורה — כלומר עבודה שלא נשמרה נעלמה בטעינה מחדש.
+      התמלול האחרון נטען לבד רק כשאין שום טיוטה.
+    */
+    try {
+      if ((localStorage.getItem('current_editing_text') || '').trim()) return;
+    } catch { /* בלי אחסון אין טיוטה, וממשיכים כרגיל */ }
 
     const latest = [...transcripts].sort(
       (a, b) => new Date(b.updated_at || b.created_at).getTime() - new Date(a.updated_at || a.created_at).getTime()

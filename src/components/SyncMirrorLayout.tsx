@@ -285,14 +285,28 @@ export const SyncMirrorLayout = ({
   const [preciseAlign, setPreciseAlign] = useState<boolean>(() => {
     try { return localStorage.getItem('sync_mirror_precise_align') !== '0'; } catch { return true; }
   });
+  /*
+    עורך ריק חייב להישאר משטח שאפשר לכתוב בו.
+
+    כשאין טקסט אין מה ליישר, ולכן אין טעם במצב "יישור מדויק". עד 29.11.2026
+    טקסט ריק החליף את כל העורך בהודעה "נדרש תמלול עם תזמונים": מי שמחק את כל
+    הטקסט (למשל "בחר הכול" ו"גזור") או פתח עורך חדש נשאר בלי שום מקום להקליד
+    או להדביק. עכשיו, ברגע שהטקסט ריק, העורך עובר לעריכה חופשית ונשאר בה —
+    כדי שהמשטח לא יוחלף באמצע ההקלדה — עד שהמשתמש בוחר מצב בעצמו.
+  */
+  const [startedEmpty, setStartedEmpty] = useState(false);
+  useEffect(() => {
+    if (enableRichEdit && !text.trim()) setStartedEmpty(true);
+  }, [enableRichEdit, text]);
   const togglePreciseAlign = () => {
+    setStartedEmpty(false);
     setPreciseAlign(v => {
       const next = !v;
       try { localStorage.setItem('sync_mirror_precise_align', next ? '1' : '0'); } catch {}
       return next;
     });
   };
-  const effectiveRichEdit = enableRichEdit && !preciseAlign;
+  const effectiveRichEdit = enableRichEdit && (!preciseAlign || startedEmpty || !text.trim());
 
   const [fullEditMode, setFullEditMode] = useState(false);
   const [fullEditWordTarget, setFullEditWordTarget] = useState<{
@@ -1375,7 +1389,8 @@ export const SyncMirrorLayout = ({
   };
 
   // ── Empty state ─────────────────────────────────────────────────────────────
-  if (!displayTimings.length) {
+  // רק כשאין משטח כתיבה (תצוגה לקריאה בלבד). בעורך הטקסט ממשיכים הלאה, אל העורך.
+  if (!displayTimings.length && !effectiveRichEdit) {
     return (
       <div className="p-8 text-center text-muted-foreground text-sm" dir="rtl">
         <AlignRight className="w-10 h-10 mx-auto mb-3 opacity-30" />

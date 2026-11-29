@@ -1,5 +1,19 @@
 import { test, expect, mockSupabase, injectAuthSession, mockLocalServer } from './helpers';
 
+/*
+  הבדיקות כאן בוחנות את מצב "עריכה חופשית" של העורך — משטח כתיבה אחד שמקלידים בו.
+
+  מאז יוני 2026 העורך נפתח כברירת מחדל במצב "יישור מדויק", שבו אין משטח כתיבה:
+  עורכים דרך "עריכה מלאה" או בלחיצה ימנית על מילה. הבדיקות לא עודכנו אז, ולכן
+  עשרים מהן חיפשו משטח כתיבה שאינו מוצג ונכשלו — בלי שום תקלה במערכת.
+  כאן המצב החופשי מופעל במפורש, כמו שמשתמש עושה בלחיצה על "עבור לעריכה חופשית".
+*/
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('sync_mirror_precise_align', '0');
+  });
+});
+
 // ────────────────────────────────────────────────────────────────────────────
 // Helper: seed the editor with text by injecting it into localStorage
 // before navigating so the contentEditable renders text immediately.
@@ -382,15 +396,75 @@ test.describe('כפתור ייצוא', () => {
     const editor = page.locator('[contenteditable="true"]').first();
     await expect(editor).toContainText('טקסט לייצוא', { timeout: 10000 });
 
-    // The export popover button says "ייצא"
-    const exportButton = page.getByText(/ייצא|ייצוא|export/i);
-    if (await exportButton.count() > 0) {
-      await exportButton.first().click();
-      await page.waitForTimeout(500);
-      // Export options: TXT, DOC (Word), PDF, SRT
-      await expect(page.getByRole('button', { name: /PDF/i })).toBeVisible({ timeout: 3000 });
-      await expect(page.getByRole('button', { name: /DOC|Word/i })).toBeVisible();
-    }
+    // הכפתור "ייצוא" שבסרגל העורך — ולא "ייצא ל-Drive" או "ייצוא קטע מעובד", שגם
+    // הם מכילים את המילה. הבדיקה הקודמת לחצה על הראשון שנמצא, וחיפשה כפתורים
+    // במקום פריטי תפריט; התפריט עצמו תקין.
+    await page.getByRole('button', { name: 'ייצוא', exact: true }).first().click();
+    await expect(page.getByRole('menuitem', { name: /PDF/ })).toBeVisible({ timeout: 5000 });
+    await expect(page.getByRole('menuitem', { name: /Word/ }).first()).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: /TXT/ })).toBeVisible();
+  });
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// תקלות אמיתיות שתוקנו ב-29.11.2026 — הבדיקות כאן שומרות שלא יחזרו
+// ────────────────────────────────────────────────────────────────────────────
+test.describe('עורך טקסט - טיוטה ועורך ריק', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockSupabase(page);
+    await injectAuthSession(page);
+    await mockLocalServer(page);
+  });
+
+  test('טיוטה מקומית אינה מוחלפת בתמלול האחרון מהענן', async ({ page }) => {
+    // בענן המדומה יש תמלולים. קודם, כניסה ישירה לעורך החליפה את הטיוטה בתמלול
+    // האחרון מהם, וגם דרסה את הטיוטה השמורה — עבודה שלא נשמרה נעלמה.
+    await seedEditor(page, 'טיוטה שלא נשמרה בענן');
+    await page.goto('/text-editor');
+    const editor = page.locator('[contenteditable="true"]').first();
+    await expect(editor).toContainText('טיוטה שלא נשמרה בענן', { timeout: 15000 });
+    // מחכים שרשימת התמלולים מהענן תגיע, ומוודאים שהטיוטה עדיין שם
+    await page.waitForTimeout(3000);
+    await expect(editor).toContainText('טיוטה שלא נשמרה בענן');
+    await expect(editor).not.toContainText('תמלול שני לבדיקת המערכת');
+    expect(await page.evaluate(() => localStorage.getItem('current_editing_text'))).toBe('טיוטה שלא נשמרה בענן');
+  });
+
+  test('בלי טיוטה, התמלול האחרון מהענן עדיין נטען', async ({ page }) => {
+    await page.goto('/text-editor');
+    await expect(page.getByText('תמלול שני לבדיקת המערכת').first()).toBeVisible({ timeout: 15000 });
+  });
+
+  test('אחרי מחיקת כל הטקסט העורך נשאר, ואפשר להקליד בו', async ({ page }) => {
+    // קודם, טקסט ריק החליף את כל העורך בהודעה "נדרש תמלול עם תזמונים", ולא נשאר
+    // מקום להקליד או להדביק.
+    await seedEditor(page, 'טקסט שיימחק');
+    await page.goto('/text-editor');
+    const editor = page.locator('[contenteditable="true"]').first();
+    await expect(editor).toContainText('טקסט שיימחק', { timeout: 15000 });
+
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+
+    await expect(page.getByText('נדרש תמלול עם תזמונים')).toHaveCount(0);
+    await expect(editor).toBeVisible();
+    await page.keyboard.insertText('טקסט חדש אחרי מחיקה');
+    await expect(editor).toContainText('טקסט חדש אחרי מחיקה');
+  });
+
+  test('גם במצב ברירת המחדל (יישור מדויק), עורך שהתרוקן נשאר ניתן לכתיבה', async ({ page }) => {
+    await seedEditor(page, 'טקסט שיימחק');
+    await page.goto('/text-editor');
+    const editor = page.locator('[contenteditable="true"]').first();
+    await expect(editor).toContainText('טקסט שיימחק', { timeout: 15000 });
+    await editor.click();
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Delete');
+    // חוזרים לברירת המחדל וטוענים מחדש: הטקסט ריק, והעורך חייב עדיין להציע משטח כתיבה
+    await page.evaluate(() => localStorage.setItem('sync_mirror_precise_align', '1'));
+    await expect(page.getByText('נדרש תמלול עם תזמונים')).toHaveCount(0);
+    await expect(page.locator('[contenteditable="true"]').first()).toBeVisible();
   });
 });
 
@@ -548,9 +622,11 @@ test.describe('עורך AI ו-Ollama', () => {
     await ollamaTab.click();
     await page.waitForTimeout(1500);
 
-    // Should see Ollama manager content (connection status or instructions)
-    const content = page.locator('.space-y-4').filter({ hasText: /Ollama|מודל|התחבר/ });
-    await expect(content.first()).toBeVisible({ timeout: 5000 });
+    // התוכן של מסך הניהול. הבדיקה הקודמת חיפשה סימון עיצובי (‎.space-y-4) שהשתנה,
+    // בזמן שהמסך עצמו מוצג כרגיל.
+    const panel = page.getByRole('tabpanel');
+    await expect(panel.getByText('Ollama — מודלים מקומיים')).toBeVisible({ timeout: 10000 });
+    await expect(panel.getByText('כתובת שרת Ollama')).toBeVisible();
   });
 });
 
