@@ -40,13 +40,19 @@ param(
     # הקובץ, ולכן שלוש-עשרה שניות הטעינה מתרחשות בזמן שההעלאה רצה
     # ממילא. המנוע גם משתחרר מעצמו אחרי עשר דקות בלי שימוש, ולכן
     # טעינה מוקדמת רק מקדימה את התפיסה — היא אינה מונעת את השחרור.
-    [switch]$PreloadModel
+    [switch]$PreloadModel,
+    # לבדיקות בלבד (scripts/test_watchdog_stuck_server.py): שרת חלופי, טווח שערים
+    # ותיקיית יומנים נפרדים, כדי שבדיקה של השומר לא תיגע בשרת האמיתי וביומנים שלו.
+    [string]$ServerScript = "",
+    [int]$ScanFrom = 3000,
+    [int]$ScanTo = 3019,
+    [string]$LogDir = ""
 )
 
 $ErrorActionPreference = "Continue"
 $projectRoot = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot "port-utils.ps1")
-$logDir      = Join-Path $projectRoot "logs"
+$logDir      = if ($LogDir) { $LogDir } else { Join-Path $projectRoot "logs" }
 $watchdogLog = Join-Path $logDir "watchdog.log"
 $serverLog   = Join-Path $logDir "whisper-server.log"
 $serverErr   = Join-Path $logDir "whisper-server.err.log"
@@ -79,7 +85,7 @@ function Test-ServerHealthy {
 }
 
 function Find-RunningWhisperPort {
-    foreach ($candidate in 3000..3019) {
+    foreach ($candidate in $ScanFrom..$ScanTo) {
         try {
             $r = Invoke-RestMethod -Uri "http://127.0.0.1:$candidate/health" -TimeoutSec 1 -ErrorAction Stop
             if ($r.status -eq "ok") { return $candidate }
@@ -99,7 +105,7 @@ function Resolve-WhisperPort {
         $script:Port = [int]$runningPort
     } elseif (-not (Test-LocalPortAvailable -Port $Port)) {
         $oldPort = $Port
-        $script:Port = Resolve-AvailablePort -PreferredPort 3000 -MaxAttempts 20
+        $script:Port = Resolve-AvailablePort -PreferredPort $ScanFrom -MaxAttempts ($ScanTo - $ScanFrom + 1)
         Write-WatchdogLog "Port $oldPort is occupied by another application; switching Whisper to $Port" "WARN"
     }
     Save-SelectedPort
@@ -143,7 +149,7 @@ function Start-WhisperServer {
         Write-WatchdogLog "No Python venv found — cannot start the server. Run scripts\setup-venv.ps1" "ERROR"
         return $false
     }
-    $script = Join-Path $projectRoot "server\transcribe_server.py"
+    $script = if ($ServerScript) { $ServerScript } else { Join-Path $projectRoot "server\transcribe_server.py" }
     if (-not (Test-Path $script)) {
         Write-WatchdogLog "Server script missing at $script" "ERROR"
         return $false
