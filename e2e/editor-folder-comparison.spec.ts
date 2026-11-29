@@ -486,7 +486,8 @@ test.describe('עורך טקסט - תיקיות והשוואה', () => {
     const dialog = page.getByTestId('attach-transcript-video-dialog');
     await expect(dialog).toBeVisible();
     await dialog.getByLabel('אנגלית').uncheck();
-    await dialog.locator('input[type="file"]').setInputFiles({
+    // בחלון יש מאז אוקטובר שני שדות קובץ: הסרטון, וקובץ כתוביות מוכן. בוחרים את של הסרטון.
+    await dialog.locator('input[type="file"][accept*="video"]').setInputFiles({
       name: 'lesson.mp4',
       mimeType: 'video/mp4',
       buffer: Buffer.from('mock-video'),
@@ -494,7 +495,9 @@ test.describe('עורך טקסט - תיקיות והשוואה', () => {
     const downloadPromise = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'צור והורד וידאו' }).click();
     const download = await downloadPromise;
-    expect(download.suggestedFilename()).toContain('with-subtitles.mp4');
+    // מאז 25.10.2026 ברירת המחדל למסלול כתוביות היא mkv: בקובץ mp4 הנגן של חלונות
+    // אינו מציג את המסלול כלל. mp4 נשאר לבחירה מפורשת ולצריבה.
+    expect(download.suggestedFilename()).toContain('with-subtitles.mkv');
     expect(muxCalled).toBe(true);
   });
 

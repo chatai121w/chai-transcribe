@@ -36,7 +36,8 @@ test.describe('מעבדת ניקוי קול — AudioCleanLab', () => {
     await expect(page.getByText('ניקוי רעש — RNNoise')).toBeVisible();
     await expect(page.getByText('אקולייזר ומסננים')).toBeVisible();
     await expect(page.getByText('איזון עוצמה').first()).toBeVisible();
-    await expect(page.getByText('שיפור בבינה מלאכותית (שרת)').first()).toBeVisible();
+    // שם השלב הרביעי בלשונית המידע שונה באוגוסט 2026, כשנוסף הניקוי העצבי המקומי
+    await expect(page.getByText('שיפור עצבי מקומי (שרת)').first()).toBeVisible();
 
     const infoTitle = page.getByTestId('audio-info-title');
     const step = page.getByTestId('audio-info-step-1');
@@ -171,7 +172,9 @@ test.describe('מעבדת ניקוי קול — AudioCleanLab', () => {
     await switches.nth(3).click(); // AI ON
 
     // Verify AI is enabled — preset selector should appear
-    await expect(page.getByText('Demucs / DeepFilter / MetricGAN')).toBeVisible({ timeout: 5000 });
+    // בורר מצב השיפור מופיע רק כשהשלב דולק, ומציג את ברירת המחדל שלו.
+    // (הכיתוב הישן "Demucs / DeepFilter / MetricGAN" הוחלף באוגוסט 2026.)
+    await expect(page.getByRole('combobox').filter({ hasText: 'בינה מלאכותית לעברית' })).toBeVisible({ timeout: 5000 });
 
     // Run pipeline — AI stage should fail
     await page.getByText('הפעל תהליך עיבוד').click();

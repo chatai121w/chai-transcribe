@@ -38,7 +38,9 @@ test.describe('ניהול תיקיות - פעולות מהירות לקובץ', 
     await openQuickActions();
     await page.getByTestId(`file-open-compare-${transcript.id}`).click();
     await expect(page).toHaveURL(/\/text-editor$/);
-    await expect(page.getByRole('tab', { name: 'השוואה' })).toHaveAttribute('data-state', 'active');
+    // שם מדויק: בתוך מסך ההשוואה יש היום גם לשונית פנימית "השוואה והכרעה"
+    await expect(page.getByRole('tab', { name: 'השוואה', exact: true })).toHaveAttribute('data-state', 'active');
+    await expect(page.getByRole('tab', { name: 'השוואה והכרעה' })).toHaveAttribute('data-state', 'active');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('current_transcript_id'))).toBe(transcript.id);
   });
 });

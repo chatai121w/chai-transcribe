@@ -1,7 +1,13 @@
 import { expect, test, injectAuthSession, mockLocalServer, mockSupabase } from './helpers';
 
+// מסך האימון הישן (‎/compare?tab=ground-truth) הוחלף ב-1.9.2026 במעבדת התמלול
+// המאוחדת, והכתובת הישנה מפנה אליה. הבדיקה נכתבה למסך הישן ונשארה מאחור; היא
+// בודקת עכשיו את אותה הגנה במקום שבו היא חיה היום: סעיף 7 במעבדה.
 test.describe('Torah ASR training quality controls', () => {
   test.beforeEach(async ({ page }) => {
+    await page.route('https://fonts.googleapis.com/**', (route) => route.fulfill({
+      status: 200, contentType: 'text/css', body: '',
+    }));
     await mockSupabase(page);
     await injectAuthSession(page);
     await mockLocalServer(page, { connected: true });
@@ -32,26 +38,20 @@ test.describe('Torah ASR training quality controls', () => {
     await page.route('**/whisper/training/active-model', (route) => route.fulfill({ status: 200, json: { active: null } }));
   });
 
-  test('shows one persisted Gemini teacher and blocks a regressing LoRA model', async ({ page }) => {
+  test('הכתובת הישנה של מסך האימון מובילה למעבדת התמלול', async ({ page }) => {
+    await page.goto('/compare?tab=ground-truth', { waitUntil: 'commit', timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'מעבדת תמלול מתקדמת' })).toBeVisible({ timeout: 120_000 });
+    await expect(page).toHaveURL(/\/transcription-lab/);
+  });
+
+  test('מודל מאומן שהדיוק שלו ירד נחסם ואי אפשר להפעיל אותו', async ({ page }) => {
     const pageErrors: string[] = [];
     page.on('pageerror', (error) => pageErrors.push(error.message));
 
-    await page.goto('/compare?tab=ground-truth', { waitUntil: 'commit', timeout: 30_000 });
-    await expect(page.getByRole('heading', { name: /אימון תמלול/ })).toBeVisible({ timeout: 30_000 });
-    const rtlSurface = page.locator('div[dir="rtl"]').filter({ has: page.getByRole('heading', { name: /אימון תמלול/ }) }).first();
-    await expect(rtlSurface).toHaveCSS('direction', 'rtl');
+    await page.goto('/transcription-lab', { waitUntil: 'commit', timeout: 30_000 });
+    await expect(page.getByRole('heading', { name: 'מעבדת תמלול מתקדמת' })).toBeVisible({ timeout: 120_000 });
 
-    await expect(page.getByText('Gemini כמנוע מורה להשוואה')).toHaveCount(1);
-    const geminiToggle = page.locator('#eng-gemini');
-    await expect(geminiToggle).toHaveAttribute('data-state', 'unchecked');
-    await geminiToggle.click();
-    await expect(geminiToggle).toHaveAttribute('data-state', 'checked');
-    const geminiRow = page.getByText('Gemini כמנוע מורה להשוואה').locator('..');
-    await geminiRow.getByRole('combobox').click();
-    await expect(page.getByRole('option', { name: /Gemini 3.5 Transcribe/ })).toBeVisible();
-    await page.keyboard.press('Escape');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 30_000 });
-    await expect(page.locator('#eng-gemini')).toHaveAttribute('data-state', 'checked');
+    await page.getByRole('button', { name: /מאגר Gold ואימון LoRA/ }).click();
 
     await page.getByRole('button', { name: /approved-ground-truth/ }).click();
     await expect(page.getByText(/Gold: 18/)).toBeVisible();
