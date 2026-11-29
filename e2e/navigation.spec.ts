@@ -105,7 +105,8 @@ test.describe('דשבורד', () => {
     await injectAuthSession(page);
     await mockLocalServer(page);
     await page.goto('/');
-    await expect(page.getByText('תמלול חדש')).toBeVisible({ timeout: 10000 });
+    // 30 שניות כמו בשאר הבדיקות: בהרצה מלאה ועמוסה 10 שניות לא הספיקו לטעינת הדף
+    await expect(page.getByText('תמלול חדש')).toBeVisible({ timeout: 30000 });
     await expect(page.getByText('עריכת טקסט').first()).toBeVisible();
     await expect(page.getByText('הגדרות').first()).toBeVisible();
   });

@@ -16,6 +16,9 @@
  * IMPLEMENTATION NOTES:
  *  - Routes are added in the order they need to match (specific AFTER generic — Playwright LIFO).
  *  - No catch-all `** /localhost:3000/**` is used — only specific endpoint routes.
+ *  - כל הדמיה תופסת גם את הכתובת הישירה (‎localhost:3000‎) וגם את הכתובת שבה האתר
+ *    פונה לשרת בפועל (‎/whisper‎). עד 29.11.2026 נתפסה רק הישירה, ולכן הבדיקות
+ *    ראו את השרת האמיתי שבמחשב ועברו או נכשלו לפי המצב שלו באותו רגע.
  *    A catch-all registered last would intercept all requests (LIFO) including health, defeating mocks.
  *  - For pure API contract tests (Groups 6-13) we use page.evaluate() which goes through
  *    page.route() interceptors. page.request.get/fetch does NOT go through these interceptors.
@@ -102,7 +105,7 @@ function healthOk(overrides: Record<string, unknown> = {}) {
 
 /** Mock the /health endpoint with the given state */
 async function mockHealth(page: import('@playwright/test').Page, data: Record<string, unknown> = healthOk()) {
-  await page.route('**/localhost:3000/health', (route) => {
+  await page.route('**/{localhost:3000,whisper}/health', (route) => {
     if (route.request().method() === 'OPTIONS') {
       return route.fulfill({ status: 204, headers: CORS_HEADERS });
     }
@@ -116,7 +119,7 @@ async function mockHealth(page: import('@playwright/test').Page, data: Record<st
 
 /** Mock /preload-stream to return instant ready (prevents auto-preload side-effects) */
 async function mockPreloadInstant(page: import('@playwright/test').Page) {
-  await page.route('**/localhost:3000/preload-stream', (route) => {
+  await page.route('**/{localhost:3000,whisper}/preload-stream', (route) => {
     if (route.request().method() === 'OPTIONS') {
       return route.fulfill({ status: 204, headers: CORS_HEADERS });
     }
@@ -130,10 +133,10 @@ async function mockPreloadInstant(page: import('@playwright/test').Page) {
 
 /** Mock /models and /downloaded-models (component may call these on connect) */
 async function mockModelsList(page: import('@playwright/test').Page) {
-  await page.route('**/localhost:3000/models', (route) =>
+  await page.route('**/{localhost:3000,whisper}/models', (route) =>
     route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ models: [], current: null }) })
   );
-  await page.route('**/localhost:3000/downloaded-models', (route) =>
+  await page.route('**/{localhost:3000,whisper}/downloaded-models', (route) =>
     route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ models: [] }) })
   );
 }
@@ -142,7 +145,9 @@ async function mockModelsList(page: import('@playwright/test').Page) {
 async function mockLauncherStart(page: import('@playwright/test').Page, onStart: () => void) {
   await page.route('**/__api/start-server', (route) => {
     onStart();
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: 'started' }) });
+    // מאז אוגוסט שירות ההפעלה חייב להחזיר גם את מספר השער של השרת; בלי זה האתר
+    // מתייחס לתשובה כאל כשל ופונה לשירות ההפעלה האמיתי שבמחשב.
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, message: 'started', port: 3000 }) });
   });
   await page.route('**/localhost:8764/start', (route) => {
     onStart();
@@ -235,7 +240,7 @@ test.describe('1. Health endpoint — שדות וזיהוי מצב', () => {
   });
 
   test('1.4 — שרת לא מחובר: מציג "לא מחובר" + כפתור "הפעל שרת"', async ({ page }) => {
-    await page.route('**/localhost:3000/health', route => route.abort('connectionrefused'));
+    await page.route('**/{localhost:3000,whisper}/health', route => route.abort('connectionrefused'));
 
     await gotoTranscribe(page);
     await selectCuda(page);
@@ -323,7 +328,7 @@ test.describe('3. Preload stream — טעינת מודל ברקע', () => {
       { type: 'progress', message: 'Loading model...' },
       { type: 'status', status: 'ready', model: 'large-v3-turbo', elapsed: 8.3, message: 'Model loaded in 8.3s' },
     ];
-    await page.route('**/localhost:3000/preload-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/preload-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream' }, body: sseBody(preloadEvents) })
     );
 
@@ -342,7 +347,7 @@ test.describe('3. Preload stream — טעינת מודל ברקע', () => {
       { type: 'status', status: 'loading', model: 'large-v3-turbo', message: 'Loading model...' },
       { type: 'status', status: 'error', message: 'CUDA out of memory' },
     ];
-    await page.route('**/localhost:3000/preload-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/preload-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream' }, body: sseBody(preloadEvents) })
     );
 
@@ -441,7 +446,7 @@ test.describe('5. Lifecycle — מחזורי הפעלה/כיבוי', () => {
     let serverRunning = false;
 
     // Health: state-driven (like server-lifecycle.spec.ts)
-    await page.route('**/localhost:3000/health', route => {
+    await page.route('**/{localhost:3000,whisper}/health', route => {
       if (serverRunning) {
         return route.fulfill({
           status: 200, contentType: 'application/json',
@@ -471,11 +476,11 @@ test.describe('5. Lifecycle — מחזורי הפעלה/כיבוי', () => {
 
     // Routes registered in LIFO-safe order: catch-all last? No — just no catch-all.
     // Specific routes only, registered before navigation.
-    await page.route('**/localhost:3000/health', route =>
+    await page.route('**/{localhost:3000,whisper}/health', route =>
       route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(healthOk()) })
     );
     // Shutdown — registered AFTER health so checked FIRST in LIFO:
-    await page.route('**/localhost:3000/shutdown', route => {
+    await page.route('**/{localhost:3000,whisper}/shutdown', route => {
       shutdownCalled = true;
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'shutting_down' }) });
     });
@@ -496,7 +501,7 @@ test.describe('5. Lifecycle — מחזורי הפעלה/כיבוי', () => {
   });
 
   test('5.3 — שגיאת הפעלה: 500 מ-start-server מציג toast', async ({ page }) => {
-    await page.route('**/localhost:3000/health', route => route.abort('connectionrefused'));
+    await page.route('**/{localhost:3000,whisper}/health', route => route.abort('connectionrefused'));
     await page.route('**/__api/start-server', route =>
       route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'Process crashed' }) })
     );
@@ -513,14 +518,14 @@ test.describe('5. Lifecycle — מחזורי הפעלה/כיבוי', () => {
   test('5.4 — מחזור מלא: start → stop → disconnected', async ({ page }) => {
     let serverRunning = false;
 
-    await page.route('**/localhost:3000/health', route => {
+    await page.route('**/{localhost:3000,whisper}/health', route => {
       if (serverRunning) {
         return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(healthOk()) });
       }
       return route.abort('connectionrefused');
     });
     await mockLauncherStart(page, () => { serverRunning = true; });
-    await page.route('**/localhost:3000/shutdown', route => {
+    await page.route('**/{localhost:3000,whisper}/shutdown', route => {
       serverRunning = false;
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ status: 'shutting_down' }) });
     });
@@ -581,7 +586,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
       },
       default: 'balanced',
     };
-    await page.route('**/localhost:3000/presets', route =>
+    await page.route('**/{localhost:3000,whisper}/presets', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify(presets) })
     );
 
@@ -620,7 +625,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
       stats: { total_requests: 5, errors: 0, avg_rtf: 0.24 },
       recent_requests: [],
     };
-    await page.route('**/localhost:3000/debug', route =>
+    await page.route('**/{localhost:3000,whisper}/debug', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify(debugData) })
     );
 
@@ -641,7 +646,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
       { type: 'info', duration: 2.0, language: 'he', start_from: 0 },
       { type: 'done', text: 'בדיקה', wordTimings: [], duration: 2.0, processing_time: 0.5, rtf: 0.25, fast_mode: true },
     ];
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream', ...CORS_HEADERS }, body: sseBody(events) })
     );
 
@@ -652,7 +657,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
   });
 
   test('6.6 — /transcribe-stream: אין קובץ → 400', async ({ page }) => {
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 400, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ error: 'No file or stage_id provided' }) })
     );
 
@@ -663,7 +668,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
   });
 
   test('6.7 — /transcribe-stream: קובץ גדול → 413', async ({ page }) => {
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 413, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ error: 'File too large: 520.0 MB (max 500 MB)' }) })
     );
 
@@ -675,7 +680,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
 
   test('6.8 — /stage-audio: מחזיר stage_id', async ({ page }) => {
     const stageResp = { stage_id: 'aaaa-bbbb-cccc-dddd', filename: 'test.wav', file_size: 16044 };
-    await page.route('**/localhost:3000/stage-audio', route =>
+    await page.route('**/{localhost:3000,whisper}/stage-audio', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify(stageResp) })
     );
 
@@ -693,7 +698,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
       { type: 'info', duration: 3.0, language: 'he', start_from: 0 },
       { type: 'done', text: 'שלום', wordTimings: [], duration: 3.0, processing_time: 0.7, rtf: 0.23, fast_mode: true },
     ];
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream', ...CORS_HEADERS }, body: sseBody(events) })
     );
 
@@ -703,7 +708,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
   });
 
   test('6.10 — /unload-models: מחזיר status:ok + count', async ({ page }) => {
-    await page.route('**/localhost:3000/unload-models', route =>
+    await page.route('**/{localhost:3000,whisper}/unload-models', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ status: 'ok', unloaded: 2 }) })
     );
 
@@ -716,7 +721,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
   });
 
   test('6.11 — /warmup: מחזיר status:ok + warmup_time', async ({ page }) => {
-    await page.route('**/localhost:3000/warmup', route =>
+    await page.route('**/{localhost:3000,whisper}/warmup', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ status: 'ok', warmup_time: 0.34 }) })
     );
 
@@ -729,7 +734,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
   });
 
   test('6.12 — /shutdown: מחזיר status:shutting_down', async ({ page }) => {
-    await page.route('**/localhost:3000/shutdown', route =>
+    await page.route('**/{localhost:3000,whisper}/shutdown', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ status: 'shutting_down' }) })
     );
 
@@ -740,7 +745,7 @@ test.describe('6. Endpoints API — ולידציית חוזה', () => {
   });
 
   test('6.13 — /load-model: מחזיר status:loaded', async ({ page }) => {
-    await page.route('**/localhost:3000/load-model', route =>
+    await page.route('**/{localhost:3000,whisper}/load-model', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ status: 'loaded', model: 'large-v3-turbo' }) })
     );
 
@@ -767,7 +772,7 @@ test.describe('7. Rate limiting + error codes', () => {
   });
 
   test('7.1 — 429 rate limit: error ב-JSON', async ({ page }) => {
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 429, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ error: 'Rate limit exceeded', limit: '30 requests per 60s' }) })
     );
 
@@ -779,7 +784,7 @@ test.describe('7. Rate limiting + error codes', () => {
   });
 
   test('7.2 — 401 unauthorized: X-API-Key חסר', async ({ page }) => {
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 401, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ error: 'Invalid or missing API key' }) })
     );
 
@@ -814,7 +819,7 @@ test.describe('8. Concurrency — GPU lock', () => {
     const events = [
       { type: 'error', error: 'Server busy — GPU lock timeout. Try again later.', error_type: 'TimeoutError', request_id: 'xyz999' },
     ];
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream', ...CORS_HEADERS }, body: sseBody(events) })
     );
 
@@ -840,7 +845,7 @@ test.describe('9. YouTube endpoint — ולידציה', () => {
   });
 
   test('9.1 — URL לא חוקי → 400', async ({ page }) => {
-    await page.route('**/localhost:3000/youtube-transcribe', route => {
+    await page.route('**/{localhost:3000,whisper}/youtube-transcribe', route => {
       const body = route.request().postData() || '';
       if (!body.includes('youtube.com')) {
         return route.fulfill({ status: 400, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ error: 'Invalid YouTube URL' }) });
@@ -855,7 +860,7 @@ test.describe('9. YouTube endpoint — ולידציה', () => {
   });
 
   test('9.2 — URL ריק → 400', async ({ page }) => {
-    await page.route('**/localhost:3000/youtube-transcribe', route =>
+    await page.route('**/{localhost:3000,whisper}/youtube-transcribe', route =>
       route.fulfill({ status: 400, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ error: 'No URL provided' }) })
     );
 
@@ -893,7 +898,7 @@ test.describe('10. Diarization — פיצול דוברים', () => {
       processing_time: 1.8,
       diarization_method: 'silence-gap',
     };
-    await page.route('**/localhost:3000/diarize', route =>
+    await page.route('**/{localhost:3000,whisper}/diarize', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify(diarizationResp) })
     );
 
@@ -911,7 +916,7 @@ test.describe('10. Diarization — פיצול דוברים', () => {
   });
 
   test('10.2 — /diarize: אין קובץ → 400', async ({ page }) => {
-    await page.route('**/localhost:3000/diarize', route =>
+    await page.route('**/{localhost:3000,whisper}/diarize', route =>
       route.fulfill({ status: 400, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ error: 'No file provided' }) })
     );
 
@@ -942,7 +947,7 @@ test.describe('11. Setup scan — בדיקת מערכת', () => {
       models: { current: null, downloaded: ['large-v3-turbo'] },
       server: { uptime_seconds: 45, port: 3000 },
     };
-    await page.route('**/localhost:3000/setup/scan', route =>
+    await page.route('**/{localhost:3000,whisper}/setup/scan', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify(scanResp) })
     );
 
@@ -978,7 +983,7 @@ test.describe('12. פרמטרים ידניים — API contract', () => {
       { type: 'info', duration: 2.0, language: 'he', start_from: 0 },
       { type: 'done', text: 'בדיקה ידנית', wordTimings: [], duration: 2.0, processing_time: 0.4, rtf: 0.2, fast_mode: true, beam_size: 1 },
     ];
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream', ...CORS_HEADERS }, body: sseBody(events) })
     );
 
@@ -998,7 +1003,7 @@ test.describe('12. פרמטרים ידניים — API contract', () => {
       { type: 'info', duration: 60.0, language: 'he', start_from: 30 },
       { type: 'done', text: 'המשך', wordTimings: [], duration: 60.0, processing_time: 5.0, rtf: 0.167, fast_mode: true, start_from: 30 },
     ];
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream', ...CORS_HEADERS }, body: sseBody(events) })
     );
 
@@ -1019,7 +1024,7 @@ test.describe('12. פרמטרים ידניים — API contract', () => {
       { type: 'segment', text: 'אחרי הפסקה.', words: [], progress: 80, segEnd: 16.0, paragraphBreak: true },
       { type: 'done', text: 'משפט ראשון. אחרי הפסקה.', wordTimings: [], duration: 20.0, processing_time: 3.5, rtf: 0.175, fast_mode: true },
     ];
-    await page.route('**/localhost:3000/transcribe-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream', ...CORS_HEADERS }, body: sseBody(events) })
     );
 
@@ -1029,7 +1034,7 @@ test.describe('12. פרמטרים ידניים — API contract', () => {
   });
 
   test('12.4 — /transcribe-live: מחזיר text ו-processing_time', async ({ page }) => {
-    await page.route('**/localhost:3000/transcribe-live', route =>
+    await page.route('**/{localhost:3000,whisper}/transcribe-live', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'application/json', ...CORS_HEADERS }, body: JSON.stringify({ text: 'תמלול חי', wordTimings: [], processing_time: 0.12, audio_duration: 3.0 }) })
     );
 
@@ -1062,7 +1067,7 @@ test.describe('13. preload-stream SSE — חוזה', () => {
       { type: 'progress', message: 'Loading model into GPU...' },
       { type: 'status', status: 'ready', model: 'large-v3-turbo', elapsed: 7.2, message: 'Model loaded in 7.2s' },
     ];
-    await page.route('**/localhost:3000/preload-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/preload-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream', ...CORS_HEADERS }, body: sseBody(preloadEvents) })
     );
 
@@ -1077,7 +1082,7 @@ test.describe('13. preload-stream SSE — חוזה', () => {
     const preloadEvents = [
       { type: 'status', status: 'ready', model: 'large-v3-turbo', message: 'Model already loaded', elapsed: 0 },
     ];
-    await page.route('**/localhost:3000/preload-stream', route =>
+    await page.route('**/{localhost:3000,whisper}/preload-stream', route =>
       route.fulfill({ status: 200, headers: { 'Content-Type': 'text/event-stream', ...CORS_HEADERS }, body: sseBody(preloadEvents) })
     );
 

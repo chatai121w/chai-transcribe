@@ -87,7 +87,10 @@ test.describe('העותק המקומי של התמלולים — עדכון מה
           : { ...item, title: otherTitle, updated_at: `2026-10-01T10:00:00.${String(otherTitle.length).padStart(3, '0')}Z` }),
       });
     });
-    await page.goto('/text-editor');
+    // מסך התיקיות ולא העורך: העורך שומר את התמלול הפתוח מעצמו זמן קצר אחרי הטעינה,
+    // ואם הטעינה החוזרת נופלת בדיוק על השמירה הזאת, הרשומה נשארת "ממתינה להעלאה"
+    // והעדכון מהענן מדלג עליה בצדק. כך נכשלה הבדיקה פעם אחת בהרצה מלאה ועמוסה.
+    await page.goto('/folders');
     // מחכים שהרשימה מהענן תישמר בעותק המקומי
     await expect.poll(async () => (await readLocalRow(page))?.title, { timeout: 30_000 }).toBe('שם ראשון בענן');
     await storeLocalAudio(page);
@@ -137,7 +140,10 @@ test.describe('העותק המקומי של התמלולים — עדכון מה
     expect(row?.title, 'העריכה המקומית נדרסה בגרסה הישנה שבענן').toBe('שם שנערך בלי רשת');
     expect(row?.dirty).toBe(true);
     expect(row?.hasAudio).toBe(true);
-    await expect(page.getByText('שם שנערך בלי רשת').first()).toBeVisible();
+    // ועל המסך: העורך פותח את התמלול האחרון, ומציג את השם שנערך ולא את הישן שבענן
+    await page.goto('/text-editor');
+    await expect(page.getByText('שם שנערך בלי רשת').first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText('שם ראשון בענן')).toHaveCount(0);
   });
 
   test('הסנכרון מעלה לענן עריכה שממתינה, ולא מעלה תמלול ששמור במחשב בלבד', async ({ page }) => {

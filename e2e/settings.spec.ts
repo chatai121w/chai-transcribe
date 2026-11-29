@@ -40,7 +40,8 @@ test.describe('הגדרות - דף ראשי', () => {
     await saveButton.click();
 
     // Should show success toast
-    await expect(page.getByText(/נשמר|success|הצלחה/i)).toBeVisible({ timeout: 5000 });
+    // ההודעה עצמה, ולא כל טקסט בדף שמכיל "נשמר" — יש כזה גם בהסבר של שדה אחר
+    await expect(page.getByText(/מפתח Gemini נשמר בענן/)).toBeVisible({ timeout: 15000 });
   });
 
   test('טאב ערכות נושא מוצג', async ({ page }) => {
