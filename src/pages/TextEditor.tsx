@@ -80,6 +80,7 @@ import { editTranscriptCloud } from "@/utils/editTranscriptApi";
 import { toast } from "@/hooks/use-toast";
 import { useCloudPreferences } from "@/hooks/useCloudPreferences";
 import { useCloudTranscripts } from "@/hooks/useCloudTranscripts";
+import { editorHasUnsavedChanges } from "@/lib/editorAutosave";
 import { useUndoRedo } from "@/hooks/useUndoRedo";
 import { useCloudVersions } from "@/hooks/useCloudVersions";
 import { useOllama, isOllamaModel } from "@/hooks/useOllama";
@@ -1016,6 +1017,37 @@ const TextEditor = () => {
   const cloudSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const localSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   latestTextRef.current = text;
+
+  /*
+    שמירה לענן רק כשיש מה לשמור — ראה editorAutosave.
+    השמירה ממתינה שלוש שניות אחרי ההקלדה האחרונה. מה שממתין נשמר כאן, כדי שיציאה
+    מהמסך בתוך שלוש השניות האלה תשמור אותו מיד במקום לבטל אותו.
+  */
+  const transcriptsRef = useRef(transcripts);
+  transcriptsRef.current = transcripts;
+  const pendingCloudSaveRef = useRef<{ id: string; text: string } | null>(null);
+  const saveEditedTextIfChanged = useCallback((id: string, editedText: string) => {
+    const stored = transcriptsRef.current.find((item) => item.id === id);
+    if (!editorHasUnsavedChanges(editedText, wordTimingsRef.current.length, stored)) return;
+    void updateTranscript(id, { edited_text: editedText, word_timings: wordTimingsRef.current });
+    debugLog.info('TextEditor', 'Auto-saved edited_text to cloud');
+  }, [updateTranscript]);
+
+  useEffect(() => {
+    const flushPendingCloudSave = () => {
+      const pending = pendingCloudSaveRef.current;
+      if (!pending) return;
+      pendingCloudSaveRef.current = null;
+      saveEditedTextIfChanged(pending.id, pending.text);
+    };
+    // סגירת הלשונית או טעינה מחדש: הכתיבה לעותק המקומי מספיקה להסתיים, והסנכרון
+    // ברקע מעלה אותה לענן בכניסה הבאה גם אם הבקשה עצמה נקטעה.
+    window.addEventListener('pagehide', flushPendingCloudSave);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingCloudSave);
+      flushPendingCloudSave();   // מעבר למסך אחר בתוך האתר
+    };
+  }, [saveEditedTextIfChanged]);
   latestVersionsRef.current = versions;
 
   // A refresh can happen before the debounced save fires. Persist the latest
@@ -1049,16 +1081,14 @@ const TextEditor = () => {
       }
     }, 500);
     // Debounce save edited_text to cloud (3s after last change)
+    pendingCloudSaveRef.current = null;
     if (transcriptIdRef.current && text) {
+      const scheduledFor = transcriptIdRef.current;
+      pendingCloudSaveRef.current = { id: scheduledFor, text };
       if (cloudSaveTimerRef.current) clearTimeout(cloudSaveTimerRef.current);
       cloudSaveTimerRef.current = setTimeout(() => {
-        if (transcriptIdRef.current) {
-          updateTranscript(transcriptIdRef.current, {
-            edited_text: text,
-            word_timings: wordTimingsRef.current,
-          });
-          debugLog.info('TextEditor', 'Auto-saved edited_text to cloud');
-        }
+        pendingCloudSaveRef.current = null;
+        if (transcriptIdRef.current === scheduledFor) saveEditedTextIfChanged(scheduledFor, text);
       }, 3000);
     }
     return () => {
