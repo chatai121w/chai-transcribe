@@ -11,6 +11,9 @@ import {
   updateTranscriptLocally,
   deleteTranscriptLocally,
   reconcileDeletedTranscripts,
+  storeCloudTranscripts,
+  withPendingLocalEdits,
+  type CloudTranscriptRow,
 } from '@/lib/syncEngine';
 
 export interface CloudTranscript {
@@ -111,7 +114,7 @@ async function doFetch(userId: string, force = false) {
       const localOnly = local
         .filter((transcript) => transcript.local_only)
         .map((transcript) => transcript as CloudTranscript);
-      const visibleTranscripts = [...localOnly, ...cloud]
+      const visibleTranscripts = [...localOnly, ...withPendingLocalEdits(cloud, local)]
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
       if (!transcriptsEqual(state.transcripts, visibleTranscripts)) {
         setState({ transcripts: visibleTranscripts });
@@ -120,25 +123,8 @@ async function doFetch(userId: string, force = false) {
       // 3) Mirror cloud → local DB
       if (await isDbAvailable()) {
         const cloudIds = new Set(cloud.map(t => t.id));
-        const dirtyIds = new Set(
-          (await db.transcripts.where('_dirty').equals(1).primaryKeys()).map(String)
-        );
-        const toSync = cloud
-          .filter(t => !dirtyIds.has(t.id))
-          .map(t => ({
-            ...t,
-            tags: t.tags || [],
-            notes: t.notes || '',
-            title: t.title || '',
-            folder: t.folder || '',
-            category: t.category || '',
-            is_favorite: t.is_favorite || false,
-            _dirty: false,
-            _deleted: false,
-          }));
-        if (toSync.length > 0) {
-          await db.transcripts.bulkPut(toSync);
-        }
+        // שומר על השמע המקומי ועל עריכות שממתינות להעלאה — ראה storeCloudTranscripts
+        await storeCloudTranscripts(cloud as unknown as CloudTranscriptRow[]);
         await reconcileDeletedTranscripts(userId, cloudIds);
         debugLog.info('Cloud', `Synced ${cloud.length} transcripts to local DB`);
       }
@@ -173,14 +159,7 @@ function startRealtime(userId: string) {
         const newItem = payload.new as CloudTranscript;
         if (state.transcripts.some(t => t.id === newItem.id)) return;
         setState({ transcripts: [newItem, ...state.transcripts] });
-        if (await isDbAvailable()) {
-          await db.transcripts.put({
-            ...newItem, tags: newItem.tags || [], notes: newItem.notes || '',
-            title: newItem.title || '', folder: newItem.folder || '',
-            category: newItem.category || '', is_favorite: newItem.is_favorite || false,
-            _dirty: false, _deleted: false,
-          });
-        }
+        await storeCloudTranscripts([newItem as unknown as CloudTranscriptRow]);
       })
     .on('postgres_changes',
       { event: 'UPDATE', schema: 'public', table: 'transcripts' },
@@ -189,17 +168,7 @@ function startRealtime(userId: string) {
         const cur = state.transcripts.find(t => t.id === updated.id);
         if (cur && cur.updated_at === updated.updated_at) return;
         setState({ transcripts: state.transcripts.map(t => t.id === updated.id ? updated : t) });
-        if (await isDbAvailable()) {
-          const existing = await db.transcripts.get(updated.id);
-          if (!existing?._dirty) {
-            await db.transcripts.put({
-              ...updated, tags: updated.tags || [], notes: updated.notes || '',
-              title: updated.title || '', folder: updated.folder || '',
-              category: updated.category || '', is_favorite: updated.is_favorite || false,
-              _dirty: false, _deleted: false,
-            });
-          }
-        }
+        await storeCloudTranscripts([updated as unknown as CloudTranscriptRow]);
       })
     .on('postgres_changes',
       { event: 'DELETE', schema: 'public', table: 'transcripts' },

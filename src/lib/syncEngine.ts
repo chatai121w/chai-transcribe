@@ -51,6 +51,89 @@ export async function syncAll(userId: string): Promise<void> {
 
 // ─── Transcripts ─────────────────────────────────────────────────
 
+/*
+  כתיבה של רשומות מהענן לעותק המקומי — מקום אחד לכל המסלולים (טעינת הרשימה,
+  המשיכה התקופתית, ועדכון בזמן אמת).
+
+  מסד הנתונים של הדפדפן מחליף רשומה שלמה בכל כתיבה. הענן אינו מכיר את מה שקיים
+  רק במחשב, ולכן כתיבה של רשומת הענן כמו שהיא מחקה בכל טעינה את השמע ששמור
+  במחשב; המשיכה התקופתית, שבנתה רשומה מרשימת שדות קבועה, מחקה גם את שיוך
+  התיקייה. כאן שומרים את השמע המקומי, לא נוגעים ברשומה שממתינה להעלאה, ולא
+  כותבים מחדש רשומה שלא השתנתה (כתיבה חוזרת של רשומה עם שמע מעתיקה את כל השמע).
+*/
+export type CloudTranscriptRow = { id: string; updated_at?: string | null } & Record<string, unknown>;
+
+/** רשומה מהענן, מוכנה לשמירה במחשב, בלי לאבד את השמע ששמור רק בו. */
+export function cloudRowForLocal(row: CloudTranscriptRow, existing?: LocalTranscript | null): LocalTranscript {
+  const record = {
+    ...row,
+    tags: (row.tags as string[] | null) || [],
+    notes: (row.notes as string | null) || '',
+    title: (row.title as string | null) || '',
+    folder: (row.folder as string | null) || '',
+    category: (row.category as string | null) || '',
+    is_favorite: Boolean(row.is_favorite),
+    _dirty: false,
+    _deleted: false,
+  } as unknown as LocalTranscript;
+  if (existing?.audio_blob) record.audio_blob = existing.audio_blob;
+  return record;
+}
+
+/** האם העותק המקומי כבר זהה לענן, כך שאין מה לכתוב. */
+export function localCopyIsCurrent(row: CloudTranscriptRow, existing?: LocalTranscript | null): boolean {
+  if (!existing || existing._deleted || !row.updated_at) return false;
+  return existing.updated_at === row.updated_at
+    && (existing.folder_id ?? null) === ((row.folder_id as string | null | undefined) ?? null)
+    && (existing.audio_file_path ?? null) === ((row.audio_file_path as string | null | undefined) ?? null);
+}
+
+/** האם הגרסה שבענן חדשה מהגרסה המקומית. */
+export function cloudIsNewer(cloudUpdatedAt?: string | null, localUpdatedAt?: string | null): boolean {
+  if (!cloudUpdatedAt) return false;
+  if (!localUpdatedAt) return true;
+  return new Date(cloudUpdatedAt).getTime() > new Date(localUpdatedAt).getTime();
+}
+
+/**
+ * הרשימה שמוצגת למשתמש: מה שבענן, ומעליו עריכות מקומיות שעוד לא עלו.
+ * בלי זה, עריכה שנעשתה בלי חיבור לרשת נעלמת מהמסך ברגע שהרשימה נטענת מהענן,
+ * עד שההעלאה ברקע מסתיימת.
+ */
+export function withPendingLocalEdits<T extends { id: string; updated_at?: string | null }>(cloud: T[], local: LocalTranscript[]): T[] {
+  const pending = local.filter(t => t._dirty === true && !t._deleted && !t.local_only);
+  if (pending.length === 0) return cloud;
+  const pendingById = new Map(pending.map(t => [t.id, t]));
+  const cloudIds = new Set(cloud.map(row => row.id));
+  const merged = cloud.map(row => {
+    const edit = pendingById.get(row.id);
+    if (!edit || cloudIsNewer(row.updated_at, edit.updated_at)) return row;
+    return { ...row, ...edit } as unknown as T;
+  });
+  // תמלול שהשמירה שלו בענן נכשלה: קיים רק במחשב, ועדיין צריך להופיע
+  const unsaved = pending.filter(t => !cloudIds.has(t.id)) as unknown as T[];
+  return [...unsaved, ...merged];
+}
+
+/** כותב רשומות מהענן לעותק המקומי. מחזיר כמה רשומות נכתבו בפועל. */
+export async function storeCloudTranscripts(rows: CloudTranscriptRow[]): Promise<number> {
+  if (!rows.length || !(await isDbAvailable())) return 0;
+  let written = 0;
+  await db.transaction('rw', db.transcripts, async () => {
+    const existing = await db.transcripts.bulkGet(rows.map(row => row.id));
+    const toWrite: LocalTranscript[] = [];
+    rows.forEach((row, index) => {
+      const local = existing[index];
+      if (local?._dirty) return;                   // עריכה מקומית שעוד לא עלתה לענן קודמת
+      if (localCopyIsCurrent(row, local)) return;
+      toWrite.push(cloudRowForLocal(row, local));
+    });
+    if (toWrite.length > 0) await db.transcripts.bulkPut(toWrite);
+    written = toWrite.length;
+  });
+  return written;
+}
+
 /** Pull transcripts from cloud → local DB */
 export async function syncTranscriptsDown(userId: string): Promise<void> {
   if (!(await isDbAvailable())) return;
@@ -67,37 +150,11 @@ export async function syncTranscriptsDown(userId: string): Promise<void> {
 
   if (error || !data?.length) return;
 
-  await db.transaction('rw', db.transcripts, db.syncMeta, async () => {
-    for (const row of data) {
-      const existing = await db.transcripts.get(row.id);
-      // Don't overwrite locally dirty records
-      if (existing?._dirty) continue;
-
-      await db.transcripts.put({
-        id: row.id,
-        user_id: row.user_id,
-        text: row.text,
-        engine: row.engine,
-        tags: row.tags || [],
-        notes: row.notes || '',
-        title: row.title || '',
-        folder: row.folder || '',
-        category: row.category || '',
-        is_favorite: row.is_favorite || false,
-        audio_file_path: row.audio_file_path,
-        word_timings: row.word_timings as any || null,
-        edited_text: row.edited_text || null,
-        created_at: row.created_at,
-        updated_at: row.updated_at,
-        _dirty: false,
-        _deleted: false,
-      });
-    }
-    await db.syncMeta.put({
-      id: 'transcripts',
-      last_synced_at: new Date().toISOString(),
-      last_cloud_updated_at: data[data.length - 1].updated_at,
-    });
+  await storeCloudTranscripts(data as unknown as CloudTranscriptRow[]);
+  await db.syncMeta.put({
+    id: 'transcripts',
+    last_synced_at: new Date().toISOString(),
+    last_cloud_updated_at: data[data.length - 1].updated_at,
   });
 
   debugLog.info('Sync', `Pulled ${data.length} transcripts from cloud`);
@@ -115,15 +172,39 @@ async function pushDirtyTranscripts(userId: string): Promise<void> {
   }
 
   // Handle inserts/updates
-  const dirty = await db.transcripts.where('_dirty').equals(1).toArray();
-  for (const t of dirty) {
-    const { id, audio_blob, _dirty, _deleted, word_timings, ...row } = t;
-    const { error } = await supabase
+  /*
+    הסימון "ממתין להעלאה" נשמר כערך אמת/שקר, וערך כזה אינו נכנס לאינדקס של מסד
+    הנתונים של הדפדפן. החיפוש הקודם דרך האינדקס (‎equals(1)‎) לא מצא אף רשומה,
+    ולכן עריכה שנעשתה בלי חיבור לרשת מעולם לא עלתה לענן. כאן קוראים את השדה עצמו.
+    תמלול שסומן "במחשב הזה בלבד" אינו עולה לענן לעולם.
+  */
+  const dirty = await db.transcripts
+    .filter(t => t._dirty === true && !t._deleted && !t.local_only)
+    .toArray();
+  if (dirty.length > 0) {
+    const { data: cloudRows, error: lookupError } = await supabase
       .from('transcripts')
-      .upsert({ id, ...row, word_timings: word_timings as any ?? null, updated_at: new Date().toISOString() } as any, { onConflict: 'id' });
+      .select('id, updated_at')
+      .in('id', dirty.map(t => t.id));
+    if (lookupError) return; // אין חיבור לענן — ננסה בסבב הבא
+    const cloudUpdatedAt = new Map((cloudRows || []).map(r => [r.id, r.updated_at as string | null]));
 
-    if (!error) {
-      await db.transcripts.update(id, { _dirty: false });
+    for (const t of dirty) {
+      // הגרסה בענן חדשה יותר (נערכה ממכשיר אחר): היא קובעת, והעותק המקומי יתעדכן ממנה
+      if (cloudIsNewer(cloudUpdatedAt.get(t.id), t.updated_at)) {
+        await db.transcripts.update(t.id, { _dirty: false });
+        continue;
+      }
+      const { id, audio_blob, local_only, _dirty, _deleted, word_timings, ...row } = t;
+      const { error } = await supabase
+        .from('transcripts')
+        .upsert({ id, ...row, word_timings: word_timings as any ?? null, updated_at: new Date().toISOString() } as any, { onConflict: 'id' });
+
+      if (!error) {
+        await db.transcripts.update(id, { _dirty: false });
+      } else {
+        debugLog.warn('Sync', `Upload of pending transcript ${id} failed`, error.message);
+      }
     }
   }
 
