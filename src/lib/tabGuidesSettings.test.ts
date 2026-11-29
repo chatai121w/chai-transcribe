@@ -86,6 +86,7 @@ describe('איפוס הכל', () => {
 describe('המתג הראשי', () => {
   it('כבוי מונע הצגה גם ממסך שלא נראה', () => {
     const id = allTabGuides()[0].id;
+    setGuidesDisabledEverywhere(false);
     expect(shouldShowGuide(id)).toBe(true);
     setGuidesDisabledEverywhere(true);
     expect(shouldShowGuide(id)).toBe(false);
@@ -98,14 +99,23 @@ describe('המתג הראשי', () => {
     expect(shouldShowGuide(id)).toBe(true);
   });
 
-  it('ברירת המחדל היא דלוק', () => {
+  it('ברירת המחדל היא כבוי — עד שהמשתמש מדליק', () => {
+    expect(isGuideDisabledEverywhere()).toBe(true);
+    setGuidesDisabledEverywhere(false);
     expect(isGuideDisabledEverywhere()).toBe(false);
+  });
+
+  it('"הצג הכול מחדש" מדליק במפורש, ולא מחזיר לברירת המחדל הכבויה', () => {
+    resetAllGuides();
+    expect(isGuideDisabledEverywhere()).toBe(false);
+    expect(shouldShowGuide(allTabGuides()[0].id)).toBe(true);
   });
 });
 
 describe('ביטול סימון של מסך בודד', () => {
   it('מחזיר מסך יחיד להצגה', () => {
     const id = allTabGuides()[0].id;
+    setGuidesDisabledEverywhere(false);
     markGuideSeen(id);
     expect(wasGuideSeen(id)).toBe(true);
     unmarkGuideSeen(id);

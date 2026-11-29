@@ -12,7 +12,7 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GuidedTabs, TabGuideButton } from "@/components/guide/GuidedTabs";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { toast } from "@/hooks/use-toast";
-import { repairNote } from "@/lib/diarizationNotes";
+import { repairNote, transcriptionDoneMessage } from "@/lib/diarizationNotes";
 import { supabase } from "@/integrations/supabase/client";
 import { useLocalTranscription } from "@/hooks/useLocalTranscription";
 import { useLocalServer, type TranscriptionStats, type CudaOptions, type PartialTranscript } from "@/hooks/useLocalServer";
@@ -1465,9 +1465,9 @@ const Index = () => {
       setTranscriptFromEngine(result.text);
       setWordTimings(timings);
       if (result.stats) setLastStats(result.stats);
-      // השרת השלים דיבור שהתמלול הראשון דילג עליו — אומרים זאת למשתמש
+      // השרת השלים דיבור שהתמלול הראשון דילג עליו. זה נכנס להודעת ההצלחה שבהמשך,
+      // ולא להודעה נפרדת: האתר מציג הודעה אחת בכל רגע, והודעה נפרדת נדרסה מיד.
       const repairMessage = repairNote(result.repair);
-      if (repairMessage) toast({ title: "התמלול נבדק והושלם", description: repairMessage });
 
       // Cloud save mode: 'immediate' (default), 'text-only' (no audio upload), 'skip' (local only)
       const cloudSaveMode = preferences.cuda_cloud_save || 'immediate';
@@ -1509,10 +1509,9 @@ const Index = () => {
         beamSize: result.stats?.beam_size,
         model: result.model,
       });
-      const statsInfo = result.stats ? ` | RTF=${result.stats.rtf} | ${result.stats.compute_type}` : '';
       toast({
-        title: "הצלחה!",
-        description: `תמלול GPU הושלם ב-${result.processing_time || '?'}s${statsInfo} — עובר לעריכת טקסט`,
+        title: repairMessage ? "התמלול נבדק והושלם" : "הצלחה!",
+        description: transcriptionDoneMessage(result.processing_time, repairMessage),
       });
       if (timings.length > 0) localStorage.setItem('last_word_timings', JSON.stringify(timings));
       setTimeout(() => {

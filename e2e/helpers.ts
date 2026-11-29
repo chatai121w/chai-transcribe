@@ -266,6 +266,10 @@ export async function mockLocalServer(page: Page, options?: {
   stagedProgress?: boolean;
   /** השהיה בין שלב לשלב, באלפיות שנייה. */
   stageDelayMs?: number;
+  /** דוח על דיבור שהשרת השלים, כפי שהשרת האמיתי מצרף לאירוע הסיום. */
+  repair?: Record<string, number>;
+  /** נקרא עם גוף הבקשה שהאתר שלח לתמלול. */
+  onTranscribeRequest?: (body: string) => void;
 }) {
   const {
     connected = false,
@@ -275,6 +279,8 @@ export async function mockLocalServer(page: Page, options?: {
     durationSec = 5,
     stagedProgress = false,
     stageDelayMs = 400,
+    repair,
+    onTranscribeRequest,
   } = options ?? {};
 
   // Mock both direct localhost:3000 AND the Vite /whisper proxy path
@@ -321,8 +327,10 @@ export async function mockLocalServer(page: Page, options?: {
   for (const pattern of transcribePatterns) {
     await page.route(pattern, async (route) => {
       if (!connected) return route.abort('connectionrefused');
+      onTranscribeRequest?.(route.request().postData() ?? '');
       // Return a simple SSE mock with a done event
       const words = JSON.stringify(wordTimings);
+      const repairPart = repair ? `,"repair":${JSON.stringify(repair)}` : '';
 
       /*
         השהיה לפני התשובה.
@@ -341,13 +349,40 @@ export async function mockLocalServer(page: Page, options?: {
         `data: {"type":"preprocessing","duration":${durationSec},"message":"Preparing audio and VAD"}\n\n`,
         `data: {"type":"info","duration":${durationSec}}\n\n`,
         `data: {"type":"segment","text":${JSON.stringify(text)},"progress":100,"words":${words}}\n\n`,
-        `data: {"type":"done","text":${JSON.stringify(text)},"duration":${durationSec},"language":"he","model":"${model}","processing_time":1.2,"wordTimings":${words}}\n\n`,
+        `data: {"type":"done","text":${JSON.stringify(text)},"duration":${durationSec},"language":"he","model":"${model}","processing_time":1.2,"wordTimings":${words}${repairPart}}\n\n`,
       ].join('');
       return route.fulfill({
         status: 200,
         headers: { 'Content-Type': 'text/event-stream' },
         body: sseBody,
       });
+    });
+  }
+
+  /*
+    טעינת המנוע מראש והעלאת הקובץ לשרת.
+
+    שתי הבקשות האלה לא היו מדומות, ולכן בדיקות הדפדפן פנו לשרת התמלול האמיתי:
+    הוא טען מנוע של כמה ג'יגה לכרטיס המסך בזמן הבדיקות, והתוצאה של הבדיקה הייתה
+    תלויה במה שרץ במחשב. עכשיו שתיהן נענות כאן, מיד.
+  */
+  const preloadPatterns = ['**/localhost:3000/preload-stream', '**/whisper/preload-stream'];
+  for (const pattern of preloadPatterns) {
+    await page.route(pattern, async (route) => {
+      if (!connected) return route.abort('connectionrefused');
+      return route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+        body: 'data: {"type":"status","status":"ready","elapsed":0.1,"message":"Model ready"}\n\n',
+      });
+    });
+  }
+
+  const stagePatterns = ['**/localhost:3000/stage-audio', '**/whisper/stage-audio'];
+  for (const pattern of stagePatterns) {
+    await page.route(pattern, async (route) => {
+      if (!connected) return route.abort('connectionrefused');
+      return route.fulfill({ status: 200, json: { stage_id: 'stage-e2e' } });
     });
   }
 

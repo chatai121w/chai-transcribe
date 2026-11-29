@@ -85,3 +85,17 @@ export function repairNote(repair?: RepairReport | null): string | null {
   }
   return parts.length ? parts.join(" · ") : null;
 }
+
+/**
+ * הודעת הסיום של תמלול רגיל, בעברית בלבד.
+ *
+ * אם השרת השלים דיבור שדילגו עליו, זה נאמר כאן — באותה הודעה. הודעה נפרדת
+ * נדרסה מיד, כי האתר מציג הודעה אחת בכל רגע.
+ */
+export function transcriptionDoneMessage(processingSeconds?: number | null, repairMessage?: string | null): string {
+  const seconds = typeof processingSeconds === "number" && Number.isFinite(processingSeconds)
+    ? Math.round(processingSeconds)
+    : null;
+  const took = seconds === null ? "התמלול הושלם" : `התמלול הושלם ב-${seconds} שניות`;
+  return repairMessage ? `${took}. ${repairMessage}. עובר לעריכת הטקסט.` : `${took}. עובר לעריכת הטקסט.`;
+}

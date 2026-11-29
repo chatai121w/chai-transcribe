@@ -817,12 +817,36 @@ function writeFlag(key: string, value: boolean): void {
   }
 }
 
+/*
+  ברירת המחדל: מסכי ההסבר כבויים.
+
+  המשתמש ביקש (29.11.2026) שההסברים לא יופיעו, ושהבחירה תישמר עד שישנה אותה.
+  עד אז הם היו דולקים כברירת מחדל, והכיבוי נשמר רק בדפדפן שבו סומן — כך שבכל
+  מכשיר או דפדפן חדש הם קפצו שוב בכל לשונית.
+
+  עכשיו יש שלושה מצבים: "1" — כבוי במפורש; "0" — דלוק במפורש (המשתמש הדליק
+  במסך ההגדרות); וכשאין ערך בכלל — כבוי. כך מי שלא ביקש הסברים לא רואה אותם
+  בשום מכשיר, ומי שהדליק — הבחירה שלו נשמרת.
+*/
+export const GUIDES_DISABLED_BY_DEFAULT = true;
+
 export function isGuideDisabledEverywhere(): boolean {
-  return readFlag(DISABLED_ALL);
+  try {
+    const value = window.localStorage.getItem(DISABLED_ALL);
+    if (value === null) return GUIDES_DISABLED_BY_DEFAULT;
+    return value === '1';
+  } catch {
+    return GUIDES_DISABLED_BY_DEFAULT;
+  }
 }
 
 export function setGuidesDisabledEverywhere(disabled: boolean): void {
-  writeFlag(DISABLED_ALL, disabled);
+  try {
+    // נכתב ערך מפורש גם להדלקה: היעדר ערך פירושו "ברירת המחדל", כלומר כבוי
+    window.localStorage.setItem(DISABLED_ALL, disabled ? '1' : '0');
+  } catch {
+    // אין אחסון. הבחירה לא תישמר, וזה מקובל.
+  }
 }
 
 export function wasGuideSeen(id: string): boolean {
@@ -849,7 +873,8 @@ export function resetAllGuides(): void {
       if (k && k.startsWith(SEEN_PREFIX)) keys.push(k);
     }
     keys.forEach((k) => window.localStorage.removeItem(k));
-    window.localStorage.removeItem(DISABLED_ALL);
+    // "הצג הכול מחדש" היא בקשה מפורשת להדליק — ולא חזרה לברירת המחדל הכבויה
+    window.localStorage.setItem(DISABLED_ALL, '0');
   } catch {
     // אין אחסון, ואין מה לאפס.
   }

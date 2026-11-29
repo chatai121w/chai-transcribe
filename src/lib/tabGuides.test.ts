@@ -72,8 +72,41 @@ describe('מרשם ההדרכות', () => {
   });
 });
 
-describe('מתי ההדרכה מוצגת', () => {
+describe('ברירת המחדל: ההסברים כבויים', () => {
   const ID = 'voice-studio/read';
+
+  it('בדפדפן שלא נבחר בו דבר, אף הסבר אינו מוצג', () => {
+    expect(isGuideDisabledEverywhere()).toBe(true);
+    for (const g of allTabGuides()) {
+      expect(shouldShowGuide(g.id), g.id).toBe(false);
+    }
+  });
+
+  it('הדלקה מפורשת נשמרת, ואינה נעלמת בטעינה הבאה', () => {
+    setGuidesDisabledEverywhere(false);
+    expect(window.localStorage.getItem('tabGuide.disabledAll')).toBe('0');
+    expect(isGuideDisabledEverywhere()).toBe(false);
+    expect(shouldShowGuide(ID)).toBe(true);
+  });
+
+  it('כיבוי מפורש נשמר', () => {
+    setGuidesDisabledEverywhere(false);
+    setGuidesDisabledEverywhere(true);
+    expect(window.localStorage.getItem('tabGuide.disabledAll')).toBe('1');
+    expect(shouldShowGuide(ID)).toBe(false);
+  });
+
+  it('מי שכיבה בעבר (ערך ישן) נשאר כבוי', () => {
+    window.localStorage.setItem('tabGuide.disabledAll', '1');
+    expect(isGuideDisabledEverywhere()).toBe(true);
+  });
+});
+
+describe('מתי ההדרכה מוצגת (כשההסברים דלוקים)', () => {
+  const ID = 'voice-studio/read';
+
+  // ההסברים כבויים כברירת מחדל; הבדיקות כאן בוחנות את ההתנהגות אחרי שהמשתמש הדליק
+  beforeEach(() => setGuidesDisabledEverywhere(false));
 
   it('מוצגת בפעם הראשונה', () => {
     expect(shouldShowGuide(ID)).toBe(true);
@@ -170,10 +203,11 @@ describe('כשאין אחסון בדפדפן', () => {
     expect(() => resetAllGuides()).not.toThrow();
   });
 
-  it('ההדרכה פשוט תוצג שוב — מטריד, אבל לא שבור', () => {
+  it('בלי אחסון חלה ברירת המחדל: ההסברים כבויים, ושום דבר אינו קורס', () => {
     breakStorage();
     markGuideSeen('voice-studio/read');
-    expect(shouldShowGuide('voice-studio/read')).toBe(true);
+    expect(isGuideDisabledEverywhere()).toBe(true);
+    expect(shouldShowGuide('voice-studio/read')).toBe(false);
   });
 });
 

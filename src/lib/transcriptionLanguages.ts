@@ -19,6 +19,14 @@ export type ManualTranscriptionLanguage = typeof TRANSCRIPTION_LANGUAGES[number]
 export type SourceLanguage = "auto" | ManualTranscriptionLanguage;
 
 export const DEFAULT_MULTILINGUAL_CUDA_MODEL = "large-v3-turbo";
+/**
+ * המנוע לעברית כשהמשתמש לא בחר מנוע. זהה לברירת המחדל שמוצגת בבורר המנועים.
+ *
+ * עד 29.11.2026 לא נשלח מנוע בכלל במצב הזה, והשרת השתמש במה שהיה טעון אצלו —
+ * כך שאותה הקלטה תומללה במנועים שונים לפי מה שרץ קודם בשרת, בזמן שהמסך הציג
+ * תמיד את ברירת המחדל. עכשיו מה שמוצג הוא מה שנשלח.
+ */
+export const DEFAULT_HEBREW_CUDA_MODEL = "ivrit-ai/whisper-large-v3-turbo-ct2";
 
 export function isSourceLanguage(value: unknown): value is SourceLanguage {
   return value === "auto" || TRANSCRIPTION_LANGUAGES.some(({ code }) => code === value);
@@ -57,7 +65,7 @@ export function resolveCudaModel(
   language: SourceLanguage,
   preferredModel?: string | null,
 ): string | undefined {
-  if (language === "he") return preferredModel || undefined;
+  if (language === "he") return preferredModel || DEFAULT_HEBREW_CUDA_MODEL;
   if (language === "yi" && isYiddishOptimizedModel(preferredModel)) return preferredModel || undefined;
   if (preferredModel && !isHebrewOptimizedModel(preferredModel) && !isYiddishOptimizedModel(preferredModel)) {
     return preferredModel;

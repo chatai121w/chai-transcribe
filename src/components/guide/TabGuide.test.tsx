@@ -3,7 +3,7 @@ import { render, screen, cleanup, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import TabGuide from './TabGuide';
 import {
-  getTabGuide, isGuideDisabledEverywhere, wasGuideSeen,
+  getTabGuide, isGuideDisabledEverywhere, setGuidesDisabledEverywhere, wasGuideSeen,
 } from '@/lib/tabGuides';
 
 const GUIDE = getTabGuide('voice-studio/read')!;
@@ -98,6 +98,7 @@ describe('מסך ההדרכה', () => {
 
     it('בלי סימון, הביטול הגורף אינו מופעל', async () => {
       const user = userEvent.setup();
+      setGuidesDisabledEverywhere(false);     // ההסברים דלוקים במפורש; סגירה רגילה אינה מכבה אותם
       render(<TabGuide guide={GUIDE} open onClose={() => {}} />);
       await user.click(screen.getByRole('button', { name: /הבנתי/ }));
       expect(isGuideDisabledEverywhere()).toBe(false);

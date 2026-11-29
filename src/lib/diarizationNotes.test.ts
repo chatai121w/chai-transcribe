@@ -113,3 +113,27 @@ describe("הערה על מקום שבו התמלול נתקע", () => {
     expect(note).not.toMatch(/[A-Za-z]/);
   });
 });
+
+describe("הודעת הסיום של תמלול רגיל", () => {
+  it("בלי השלמה: זמן ומעבר לעורך, בעברית בלבד", async () => {
+    const { transcriptionDoneMessage } = await import("./diarizationNotes");
+    const message = transcriptionDoneMessage(42.46, null);
+    expect(message).toBe("התמלול הושלם ב-42 שניות. עובר לעריכת הטקסט.");
+    expect(message).not.toMatch(/[A-Za-z]/);
+  });
+
+  it("עם השלמה: ההשלמה באותה הודעה, כדי שלא תידרס", async () => {
+    const { transcriptionDoneMessage, repairNote } = await import("./diarizationNotes");
+    const note = repairNote({ repaired_regions: 2, words_before: 12, words_after: 86 });
+    const message = transcriptionDoneMessage(10, note);
+    expect(message).toContain("התמלול הושלם ב-10 שניות");
+    expect(message).toContain("הושלמו 2 קטעים שהתמלול דילג עליהם (74 מילים נוספו)");
+    expect(message).not.toMatch(/[A-Za-z]/);
+  });
+
+  it("בלי זמן ידוע אין מספר מומצא", async () => {
+    const { transcriptionDoneMessage } = await import("./diarizationNotes");
+    expect(transcriptionDoneMessage(undefined)).toBe("התמלול הושלם. עובר לעריכת הטקסט.");
+    expect(transcriptionDoneMessage(Number.NaN)).toBe("התמלול הושלם. עובר לעריכת הטקסט.");
+  });
+});

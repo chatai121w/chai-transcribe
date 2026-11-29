@@ -261,6 +261,44 @@ test.describe('תמלול עם מנוע CUDA (מוק)', () => {
     });
   });
 
+  test('המנוע נשלח במפורש, והודעה מופיעה כשהשרת השלים דיבור שדילגו עליו', async ({ page }) => {
+    let sent = '';
+    await mockSupabase(page);
+    await injectAuthSession(page);
+    await page.addInitScript(() => {
+      localStorage.setItem('transcript_engine', 'local-server');
+      localStorage.setItem('transcript_sourceLanguage', 'he');
+      localStorage.removeItem('preferred_local_model');
+    });
+    await mockLocalServer(page, {
+      connected: true,
+      repair: { regions: 2, repaired_regions: 2, words_before: 12, words_after: 86, loops_fixed: 0 },
+      onTranscribeRequest: (body) => { if (body) sent = body; },
+    });
+    await page.goto('/transcribe');
+
+    await page.locator('input[type="file"]').first().setInputFiles({
+      name: 'lesson.wav', mimeType: 'audio/wav', buffer: createTestAudioBuffer(),
+    });
+    const startButton = page.getByRole('button', { name: /תמלל|התחל|start/i });
+    await expect.poll(async () => {
+      if (!sent && await startButton.count() > 0) {
+        await startButton.first().click({ timeout: 2000 }).catch(() => {});
+      }
+      return sent.length;
+    }, { timeout: 30_000 }).toBeGreaterThan(0);
+
+    // גם בלי מנוע שמור, המנוע נשלח במפורש — ולא "מה שהשרת יבחר"
+    expect(sent).toMatch(/name="model"\r?\n\r?\nivrit-ai\/whisper-large-v3-turbo-ct2/);
+
+    // ההודעה על ההשלמה היא חלק מהודעת הסיום עצמה. האתר מציג הודעה אחת בכל רגע,
+    // והודעה נפרדת על ההשלמה נדרסה מיד בידי הודעת "הצלחה!" — כך נתפסה התקלה.
+    const done = page.getByText(/הושלמו 2 קטעים שהתמלול דילג עליהם \(74 מילים נוספו\)/).first();
+    await expect(done).toBeVisible({ timeout: 20_000 });
+    await expect(done).toContainText('התמלול הושלם');
+    await expect(page.getByText('התמלול נבדק והושלם').first()).toBeVisible();
+  });
+
   test('סטטוס שרת CUDA מוצג', async ({ page }) => {
     await mockSupabase(page);
     await injectAuthSession(page);
