@@ -3,6 +3,7 @@ import { ACTION_PROMPTS, TONE_PROMPTS } from "@/lib/prompts";
 import { preservesTranscriptWords, requiresExactWordPreservation } from "@/lib/transcriptFormatting";
 import { getGpuShareMode, waitUntilWhisperIdle } from "@/lib/gpuShareMode";
 import { buildHebrewGuardPrefix, isHebrewOnlyEnabled, containsForeignScript } from "@/lib/hebrewGuard";
+import { probeOllama } from "@/lib/ollamaProbe";
 
 const DEFAULT_OLLAMA_URL = "http://localhost:11434";
 
@@ -85,35 +86,26 @@ export function useOllama() {
     setIsChecking(true);
     setConnectionError(null);
     try {
+      // בדיקה אחת משותפת לכל הרכיבים שבמסך — ראה ollamaProbe
       const baseUrl = getOllamaUrl();
-      const fallbackUrls = baseUrl.includes('localhost')
-        ? [baseUrl, baseUrl.replace('localhost', '127.0.0.1')]
-        : [baseUrl];
-
-      for (const url of fallbackUrls) {
-        try {
-          const res = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(5000) });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const data = await res.json();
-          setModels(data.models || []);
-          setIsConnected(true);
-          setConnectionError(null);
-          if (url !== baseUrl) setOllamaUrl(url);
-          return true;
-        } catch {
-          // Try next URL
-        }
+      const probe = await probeOllama<OllamaModel>(baseUrl);
+      if (probe.ok) {
+        setModels(probe.models);
+        setIsConnected(true);
+        setConnectionError(null);
+        if (probe.url !== baseUrl) setOllamaUrl(probe.url);
+        return true;
       }
-
-      throw new Error('CONNECTION_FAILED');
-    } catch (err) {
       setIsConnected(false);
       setModels([]);
-      if (err instanceof Error && err.name === 'TimeoutError') {
-        setConnectionError('נגמר זמן ההמתנה לחיבור (Timeout). בדוק ש-ollama serve רץ.');
-      } else {
-        setConnectionError('לא ניתן להתחבר ל-Ollama. ודא שהשירות רץ וש-CORS מוגדר (OLLAMA_ORIGINS=*).');
-      }
+      setConnectionError(probe.timedOut
+        ? 'נגמר זמן ההמתנה לחיבור (Timeout). בדוק ש-ollama serve רץ.'
+        : 'לא ניתן להתחבר ל-Ollama. ודא שהשירות רץ וש-CORS מוגדר (OLLAMA_ORIGINS=*).');
+      return false;
+    } catch {
+      setIsConnected(false);
+      setModels([]);
+      setConnectionError('לא ניתן להתחבר ל-Ollama. ודא שהשירות רץ וש-CORS מוגדר (OLLAMA_ORIGINS=*).');
       return false;
     } finally {
       setIsChecking(false);
