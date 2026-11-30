@@ -34,7 +34,6 @@ const COMPARE_MODELS = [
   { value: 'anthropic/claude-opus-5-5', label: 'Claude Opus 5.5' },
   { value: 'anthropic/claude-sonnet-5-5', label: 'Claude Sonnet 5.5' },
   { value: 'anthropic/claude-haiku-5-5', label: 'Claude Haiku 5.5' },
-  { value: 'anthropic/claude-3.5-sonnet', label: 'Claude 3.5 Sonnet' },
   { value: 'cohere/aya-expanse-32b', label: 'Aya Expanse 32B' },
   { value: 'cohere/command-r-plus', label: 'Command R+' },
   { value: 'deepseek/deepseek-chat', label: 'DeepSeek V3' },

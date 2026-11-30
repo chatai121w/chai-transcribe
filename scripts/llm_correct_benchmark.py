@@ -28,55 +28,33 @@
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
 import io
 import json
 import os
-import re
 import sys
 import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "scripts"))
+sys.path.insert(0, os.path.join(HERE, "server"))
 from lesson_benchmark import score_words, summarise, record_and_compare  # noqa: E402
 from regression_check import normalise  # noqa: E402
+# הליבה — חיתוך לקטעים, פנייה לממשק ומחירון — נמצאת בשרת, כדי שמה שנמדד כאן
+# יהיה בדיוק מה שרץ כשלוחצים על הכפתור באתר.
+from text_correction import (  # noqa: E402,F401
+    MissingKey, PRICES, api_key as _server_api_key, correct_chunk, correct_text,
+    cost_in_dollars, make_client, split_into_chunks,
+)
 
 PROMPT_PATH = os.path.join(HERE, "scripts", "prompts", "תיקון_שיעור_גמרא.md")
-KEY_FILE = os.path.join(HERE, ".env.anthropic.local")
-
-# מחיר לכל מיליון יחידות טקסט, בדולר: (נכנס, יוצא). מתוך מחירון הממשק.
-PRICES = {
-    "claude-haiku-5-5": (0.10, 0.50),
-    "claude-sonnet-5-5": (2.00, 10.00),
-    "claude-opus-5-5": (4.00, 20.00),
-    "claude-fable-5-2": (8.00, 40.00),
-}
-
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
-
-# איך מבקשים ממודל לא לחשוב. כל דור של מודלים מצפה לצורה אחרת, והשרת אומר
-# במפורש איזו — לכן מנסים לפי הסדר עד שאחת מתקבלת, וזוכרים מה עבד לכל מודל.
-# זה חשוב בכסף: כשהחשיבה דלוקה, המודל הבינוני ייצר 8,000 יחידות חשיבה על
-# קטע של 672 מילים והחזיר אפס טקסט. אחרי הכיבוי — 246 מילים תוקנו, במחצית המחיר.
-THINKING_SHAPES_LIST = [
-    {"thinking": {"type": "between_tools"}},                                    # דור חדש
-    {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},     # חזק: רק מאמץ נמוך
-    {"thinking": {"type": "disabled"}},                                         # דור ישן
-]
-THINKING_SHAPES: dict[str, int] = {}
 
 
 def api_key() -> str:
-    """המפתח מהקובץ המקומי המוסתר, או ממשתנה הסביבה. לא מוצג ולא נרשם בשום מקום."""
-    if os.path.exists(KEY_FILE):
-        for line in io.open(KEY_FILE, encoding="utf-8-sig"):
-            name, _, value = line.partition("=")
-            if name.strip() == "ANTHROPIC_API_KEY" and value.strip():
-                return value.strip()
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    if not key:
-        raise SystemExit("אין מפתח גישה. הרץ:  & .\\scripts\\set_anthropic_key.ps1")
-    return key
+    """המפתח מהקובץ המקומי המוסתר. בכלי שורת הפקודה — עוצרים עם הודעה ברורה."""
+    try:
+        return _server_api_key()
+    except MissingKey as error:
+        raise SystemExit(str(error))
 
 
 TABLE_HEADING = "### 📋 Known ASR Substitution Patterns"
@@ -108,108 +86,6 @@ def build_prompt(topic: str, reference_text: str, with_table: bool = True,
     first, _, rest = template.partition("{}")
     second, _, tail = rest.partition("{}")
     return first + (topic or "לא ידוע") + second + (reference_text or "לא ידוע") + tail
-
-
-def split_into_chunks(text: str, target_words: int) -> list[str]:
-    """חותך את התמלול לקטעים בגבול משפט, בגודל מבוקש בערך.
-
-    חיתוך באמצע משפט היה גורם למודל להשלים או לקצץ בקצוות, וכל תוספת או השמטה
-    נספרת כשגיאה. לכן החיתוך תמיד אחרי נקודה, סימן שאלה או קריאה.
-    """
-    sentences: list[str] = []
-    for part in SENTENCE_END.split(text.strip()):
-        if not part.strip():
-            continue
-        # הגנה: שיעור בלי פיסוק היה נשאר קטע אחד ענק, התשובה הייתה נחתכת באמצע,
-        # ומאות מילים היו נספרות כהשמטות. משפט שחורג פי שניים נחתך לפי מילים.
-        words = part.split()
-        if len(words) > target_words * 2:
-            for start in range(0, len(words), target_words):
-                sentences.append(" ".join(words[start:start + target_words]))
-        else:
-            sentences.append(part)
-
-    chunks: list[str] = []
-    current: list[str] = []
-    count = 0
-    for sentence in sentences:
-        words = len(sentence.split())
-        if current and count + words > target_words:
-            chunks.append(" ".join(current))
-            current, count = [], 0
-        current.append(sentence)
-        count += words
-    if current:
-        chunks.append(" ".join(current))
-    return chunks or [text]
-
-
-def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int) -> tuple[str, int, int]:
-    """שולח קטע אחד לתיקון ומחזיר (הטקסט המתוקן, יחידות נכנסות, יחידות יוצאות).
-
-    התשובה מתקבלת בזרימה, כי קטע ארוך עלול לחרוג מזמן ההמתנה של בקשה רגילה.
-
-    שתי הגדרות נקבעו אחרי מדידה, לא מראש:
-
-    1. החשיבה הפנימית מכובה. זו משימה מכנית — להחליף מילה משובשת במילה הנכונה —
-       ולא דורשת הסקה. כשהיא הייתה דלוקה, המודל הבינוני ייצר 8,000 יחידות חשיבה
-       על קטע של 672 מילים והוציא אפס טקסט: שלושת הקטעים נקטעו והתוצאה הייתה
-       אפס שיפור, בעלות של דולר.
-
-    2. ההנחיה נשמרת בזיכרון השרת. היא זהה בכל הקטעים (כ-1,500 יחידות), ושמירה
-       בזיכרון מוזילה את הקריאות החוזרות בכ-90 אחוז.
-    """
-    pieces: list[str] = []
-    cached_system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
-    final = None
-    for index in range(THINKING_SHAPES.get(model, 0), len(THINKING_SHAPES_LIST)):
-        shape = THINKING_SHAPES_LIST[index]
-        try:
-            with client.messages.stream(model=model, max_tokens=max_tokens, system=cached_system,
-                                        messages=[{"role": "user", "content": chunk}], **shape) as stream:
-                for text in stream.text_stream:
-                    pieces.append(text)
-                final = stream.get_final_message()
-            THINKING_SHAPES[model] = index          # נזכר מה עבד, כדי לא לנסות שוב לשווא
-            break
-        except Exception as error:
-            if "thinking" not in str(error) or index == len(THINKING_SHAPES_LIST) - 1:
-                raise
-            pieces.clear()
-    if final is None:
-        raise RuntimeError("לא התקבלה תשובה")
-    usage = final.usage
-    fixed = "".join(pieces).strip()
-    # תשובה שנקטעה בגלל תקרת האורך חסרה את סופה. להשתמש בה היה נספר כמאות
-    # השמטות ונראה כאילו התיקון הרע. במקרה כזה מחזירים את המקור ומתריעים.
-    if getattr(final, "stop_reason", None) == "max_tokens":
-        print(f"  ⚠ תשובה נקטעה בגלל תקרת האורך — הקטע הזה נשאר ללא תיקון "
-              f"({len(chunk.split())} מילים נכנסו). כדאי להקטין את --chunk-words.")
-        return chunk, usage.input_tokens, usage.output_tokens
-    return fixed, usage.input_tokens, usage.output_tokens
-
-
-def correct_text(client, model: str, system: str, text: str, target_words: int,
-                 workers: int, max_tokens: int) -> tuple[str, int, int, int]:
-    """מתקן תמלול שלם. מחזיר (הטקסט, יחידות נכנסות, יחידות יוצאות, מספר הקטעים)."""
-    chunks = split_into_chunks(text, target_words)
-    results: list[str] = [""] * len(chunks)
-    totals = [0, 0]
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        jobs = {pool.submit(correct_chunk, client, model, system, chunk, max_tokens): index
-                for index, chunk in enumerate(chunks)}
-        for job in concurrent.futures.as_completed(jobs):
-            index = jobs[job]
-            fixed, went_in, came_out = job.result()
-            results[index] = fixed or chunks[index]
-            totals[0] += went_in
-            totals[1] += came_out
-    return " ".join(part for part in results if part), totals[0], totals[1], len(chunks)
-
-
-def cost_in_dollars(model: str, went_in: int, came_out: int) -> float:
-    price_in, price_out = PRICES.get(model, (0.0, 0.0))
-    return went_in / 1_000_000 * price_in + came_out / 1_000_000 * price_out
 
 
 def main() -> int:
@@ -279,8 +155,7 @@ def main() -> int:
         print("זו הערכה בלבד. המספר האמיתי נמדד בהרצה ונרשם בתוצאה.")
         return 0
 
-    import anthropic
-    client = anthropic.Anthropic(api_key=api_key())
+    client = make_client(api_key())
     os.makedirs(out_dir, exist_ok=True)
 
     rows = []
@@ -304,9 +179,13 @@ def main() -> int:
                               path=args.prompt)
 
         began = time.time()
-        fixed, went_in, came_out, chunks = correct_text(
-            client, args.model, system, before.get("text", ""),
-            args.chunk_words, args.workers, args.max_tokens)
+        outcome = correct_text(client, args.model, system, before.get("text", ""),
+                               args.chunk_words, args.workers, args.max_tokens)
+        fixed, went_in, came_out, chunks = (outcome["text"], outcome["tokens_in"],
+                                            outcome["tokens_out"], outcome["chunks"])
+        if outcome["truncated"]:
+            print(f"  ⚠ {outcome['truncated']} קטעים נקטעו בגלל תקרת האורך ונשארו ללא תיקון. "
+                  f"כדאי להקטין את --chunk-words.")
         took = time.time() - began
         money = cost_in_dollars(args.model, went_in, came_out)
         spent += money

@@ -1,0 +1,102 @@
+/**
+ * עריכת טקסט במודלי קלוד — דרך שרת התמלול המקומי.
+ *
+ * למה לא דרך הענן של האתר: נתיב הענן יודע לדבר רק עם גוגל. כשמבקשים ממנו
+ * מודל אחר, מסד הנתונים מחליף אותו בשקט במודל של גוגל — מי שבחר "קלוד" קיבל
+ * מודל אחר בלי לדעת. לכן כל בקשה למודל של קלוד מנותבת לכאן, ואם השרת המקומי
+ * כבוי המשתמש מקבל הודעה ברורה במקום תוצאה ממודל אחר.
+ *
+ * המפתח של קלוד נשאר במחשב (בקובץ מקומי שהשרת קורא) ואינו עובר דרך הדפדפן.
+ */
+import { buildHebrewGuardPrefix } from '@/lib/hebrewGuard';
+import { getApiKey } from '@/lib/keyCrypto';
+import { ACTION_PROMPTS, TONE_PROMPTS } from '@/lib/prompts';
+import { fetchLocalServer, getServerUrl } from '@/lib/serverConfig';
+
+export interface ClaudeEditParams {
+  text: string;
+  action: string;
+  model: string;
+  customPrompt?: string;
+  toneStyle?: string;
+  targetLanguage?: string;
+  signal?: AbortSignal;
+}
+
+export interface ClaudeEditResult {
+  text: string;
+  /** כמה קטעים נקטעו בגלל תקרת האורך ונשארו ללא תיקון */
+  truncated: number;
+  dollars: number;
+}
+
+export function isClaudeModel(model?: string | null): boolean {
+  return !!model && /(^|[/:])claude-/i.test(model);
+}
+
+/** השם כפי שהשרת מכיר אותו: בלי "cloud:" ובלי "anthropic/". */
+export function claudeModelId(model: string): string {
+  return model.replace(/^cloud:/, '').replace(/^anthropic\//, '');
+}
+
+/**
+ * ההנחיה שתישלח. לתיקון שיעור תורה נשלח הנוסח שנמדד, בדיוק כפי שהוא — בלי
+ * תוספות לפניו או אחריו, כי כל תוספת היא שינוי שלא נמדד.
+ */
+export function claudeSystemPrompt(params: Pick<ClaudeEditParams, 'action' | 'customPrompt' | 'toneStyle' | 'targetLanguage'>): string {
+  const { action, customPrompt, toneStyle, targetLanguage } = params;
+  if (action === 'fix_torah_lesson') return ACTION_PROMPTS.fix_torah_lesson;
+
+  let base: string;
+  if ((action === 'custom' || action === 'translate') && customPrompt) base = customPrompt;
+  else if (action === 'tone') base = TONE_PROMPTS[toneStyle || 'formal'] || TONE_PROMPTS.formal;
+  else base = ACTION_PROMPTS[action] || ACTION_PROMPTS.improve;
+
+  const guard = buildHebrewGuardPrefix(action);
+  let prompt = guard ? `${guard}\n${base}` : base;
+  if (targetLanguage) prompt += `\nהחזר את הטקסט בשפה: ${targetLanguage}`;
+  return `${prompt}\nהחזר את הטקסט הסופי בלבד, ללא הסברים.`;
+}
+
+/**
+ * רק תיקון שיעור תורה נחתך לקטעים — כך הוא נמדד. שאר הפעולות נשלחות שלמות,
+ * כי חיתוך היה מוחק את חלוקת הפסקאות הקיימת או שובר סיכום.
+ */
+export function claudeUsesChunks(action: string): boolean {
+  return action === 'fix_torah_lesson';
+}
+
+export async function editWithLocalClaude(params: ClaudeEditParams): Promise<ClaudeEditResult> {
+  const serverKey = getApiKey('whisper_api_key');
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (serverKey) headers['X-API-Key'] = serverKey;
+
+  let response: Response;
+  try {
+    response = await fetchLocalServer(`${getServerUrl()}/claude-edit`, {
+      method: 'POST',
+      headers,
+      signal: params.signal,
+      body: JSON.stringify({
+        text: params.text,
+        system: claudeSystemPrompt(params),
+        model: claudeModelId(params.model),
+        chunked: claudeUsesChunks(params.action),
+      }),
+    });
+  } catch (error) {
+    if (params.signal?.aborted) throw error;
+    throw new Error('מודלי קלוד פועלים דרך שרת התמלול המקומי, והוא אינו זמין. הפעל את השרת ונסה שוב, או בחר מנוע אחר.');
+  }
+
+  let data: { text?: string; error?: string; truncated?: number; dollars?: number } = {};
+  try { data = await response.json(); } catch { /* תשובה שאינה בפורמט הצפוי */ }
+
+  if (response.status === 404) {
+    throw new Error('שרת התמלול המקומי פועל בגרסה ישנה שאינה מכירה את קלוד. הפעל אותו מחדש ונסה שוב.');
+  }
+  if (!response.ok || !data.text) {
+    throw new Error(data.error || `הפנייה לקלוד נכשלה (קוד ${response.status})`);
+  }
+  return { text: data.text, truncated: data.truncated ?? 0, dollars: data.dollars ?? 0 };
+}

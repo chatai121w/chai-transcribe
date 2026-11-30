@@ -1,0 +1,131 @@
+/**
+ * בדיקות לניתוב מודלי קלוד דרך השרת המקומי.
+ *
+ * הדבר החשוב ביותר שנבדק: בקשה למודל של קלוד לעולם אינה מגיעה לענן של האתר.
+ * הענן מחליף בשקט כל מודל שאינו של גוגל במודל של גוגל, ולכן מי שבחר קלוד היה
+ * מקבל מודל אחר בלי לדעת.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const fetchLocalServer = vi.fn();
+const rpc = vi.fn();
+const invoke = vi.fn();
+
+vi.mock('@/lib/serverConfig', () => ({
+  fetchLocalServer: (...args: unknown[]) => fetchLocalServer(...args),
+  getServerUrl: () => 'http://127.0.0.1:3000',
+}));
+vi.mock('@/lib/keyCrypto', () => ({ getApiKey: () => '' }));
+vi.mock('@/integrations/supabase/client', () => ({
+  supabase: { rpc: (...args: unknown[]) => rpc(...args), functions: { invoke: (...args: unknown[]) => invoke(...args) } },
+}));
+vi.mock('sonner', () => ({ toast: { warning: vi.fn(), error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
+
+import { ACTION_PROMPTS } from '@/lib/prompts';
+import { editTranscriptCloud } from '@/utils/editTranscriptApi';
+import { claudeModelId, claudeSystemPrompt, claudeUsesChunks, isClaudeModel } from './claudeLocal';
+
+const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
+const sentBody = () => JSON.parse(fetchLocalServer.mock.calls[0][1].body);
+
+beforeEach(() => {
+  fetchLocalServer.mockReset();
+  rpc.mockReset();
+  invoke.mockReset();
+  localStorage.clear();
+});
+
+describe('זיהוי מודל של קלוד', () => {
+  it('מזהה בכל צורות הכתיבה שבאתר', () => {
+    for (const name of ['claude-opus-5-5', 'cloud:claude-fable-5-2', 'anthropic/claude-haiku-5-5']) {
+      expect(isClaudeModel(name)).toBe(true);
+    }
+  });
+
+  it('אינו מזהה מודלים אחרים', () => {
+    for (const name of ['gemini-2.5-flash', 'google/gemini-2.5-pro', 'gpt-5', 'ollama:gemma3:4b', '', undefined, null]) {
+      expect(isClaudeModel(name)).toBe(false);
+    }
+  });
+
+  it('מנקה את הקידומות לשם שהשרת מכיר', () => {
+    expect(claudeModelId('cloud:claude-fable-5-2')).toBe('claude-fable-5-2');
+    expect(claudeModelId('anthropic/claude-opus-5-5')).toBe('claude-opus-5-5');
+  });
+});
+
+describe('ההנחיה שנשלחת', () => {
+  it('לתיקון שיעור תורה — בדיוק הנוסח שנמדד, בלי שום תוספת', () => {
+    localStorage.setItem('hebrew_only_output_enabled', 'true');   // גם כשהשומר על עברית דלוק
+    expect(claudeSystemPrompt({ action: 'fix_torah_lesson' })).toBe(ACTION_PROMPTS.fix_torah_lesson);
+  });
+
+  it('לפעולה רגילה — ההנחיה של הפעולה, עם בקשה להחזיר רק את הטקסט', () => {
+    const prompt = claudeSystemPrompt({ action: 'summarize' });
+    expect(prompt).toContain(ACTION_PROMPTS.summarize);
+    expect(prompt).toContain('ללא הסברים');
+  });
+
+  it('להנחיה אישית — ההנחיה של המשתמש', () => {
+    expect(claudeSystemPrompt({ action: 'custom', customPrompt: 'כתוב בחרוזים' })).toContain('כתוב בחרוזים');
+  });
+
+  it('רק תיקון שיעור תורה נחתך לקטעים', () => {
+    expect(claudeUsesChunks('fix_torah_lesson')).toBe(true);
+    for (const action of ['summarize', 'improve', 'split_paragraphs', 'custom']) {
+      expect(claudeUsesChunks(action)).toBe(false);
+    }
+  });
+});
+
+describe('ניתוב בקשת העריכה', () => {
+  it('מודל של קלוד הולך לשרת המקומי, ולא לענן', async () => {
+    fetchLocalServer.mockResolvedValue(ok({ text: 'אמר הברייתא', truncated: 0, dollars: 0.01 }));
+
+    const result = await editTranscriptCloud({ text: 'אמר אברייסה', action: 'fix_torah_lesson', model: 'claude-fable-5-2' });
+
+    expect(result).toBe('אמר הברייתא');
+    expect(fetchLocalServer.mock.calls[0][0]).toBe('http://127.0.0.1:3000/claude-edit');
+    expect(sentBody()).toEqual({
+      text: 'אמר אברייסה',
+      system: ACTION_PROMPTS.fix_torah_lesson,
+      model: 'claude-fable-5-2',
+      chunked: true,
+    });
+    expect(rpc).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('כשהשרת המקומי כבוי — הודעה ברורה, ולא נפילה שקטה למודל אחר בענן', async () => {
+    fetchLocalServer.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await expect(editTranscriptCloud({ text: 'טקסט', action: 'fix_torah_lesson', model: 'cloud:claude-opus-5-5' }))
+      .rejects.toThrow(/שרת התמלול המקומי/);
+    expect(rpc).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('שגיאה מהשרת מוצגת למשתמש כלשונה', async () => {
+    fetchLocalServer.mockResolvedValue({ ok: false, status: 503, json: async () => ({ error: 'אין מפתח גישה לקלוד במחשב' }) });
+
+    await expect(editTranscriptCloud({ text: 'טקסט', action: 'improve', model: 'anthropic/claude-haiku-5-5' }))
+      .rejects.toThrow('אין מפתח גישה לקלוד במחשב');
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it('שרת בגרסה ישנה מזוהה, והמשתמש מתבקש להפעיל אותו מחדש', async () => {
+    fetchLocalServer.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
+
+    await expect(editTranscriptCloud({ text: 'טקסט', action: 'improve', model: 'claude-opus-5-5' }))
+      .rejects.toThrow(/גרסה ישנה/);
+  });
+
+  it('מודל של גוגל ממשיך לענן כרגיל, ואינו נוגע בשרת המקומי', async () => {
+    rpc.mockReturnValue(Promise.resolve({ data: { text: 'תוצאה מהענן' }, error: null }));
+
+    const result = await editTranscriptCloud({ text: 'טקסט', action: 'fix_errors', model: 'gemini-2.5-flash' });
+
+    expect(result).toBe('תוצאה מהענן');
+    expect(fetchLocalServer).not.toHaveBeenCalled();
+  });
+});

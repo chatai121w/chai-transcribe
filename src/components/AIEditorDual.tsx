@@ -95,7 +95,6 @@ const CLOUD_MODELS = [
   { value: 'claude-opus-5-5', label: 'Claude Opus 5.5', apiModel: 'anthropic/claude-opus-5-5', local: false },
   { value: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', apiModel: 'anthropic/claude-sonnet-5-5', local: false },
   { value: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', apiModel: 'anthropic/claude-haiku-5-5', local: false },
-  { value: 'claude-sonnet', label: 'Claude 3.5 Sonnet', apiModel: 'anthropic/claude-3.5-sonnet', local: false },
   { value: 'claude-haiku', label: 'Claude 3 Haiku', apiModel: 'anthropic/claude-3-haiku', local: false },
   // Cohere
   { value: 'command-r', label: 'Command R', apiModel: 'cohere/command-r', local: false },

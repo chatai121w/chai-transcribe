@@ -6242,6 +6242,15 @@ def main():
         print("  🎓 LoRA training routes registered (/training/*)")
     except Exception as e:
         print(f"  ⚠️ Training routes not loaded: {e}")
+
+    # תיקון טקסט בעזרת קלוד, עם המפתח המקומי. הנתיב מוציא כסף, ולכן הוא פתוח
+    # רק מהמחשב הזה — אלא אם השרת כולו מוגן במפתח שרת, והבקשה כבר עברה אותו.
+    try:
+        from text_correction import register_text_correction_routes  # type: ignore
+        register_text_correction_routes(app, key_is_enforced=lambda: bool(_api_key))
+        print("  ✍️ Text correction route registered (/claude-edit)")
+    except Exception as e:
+        print(f"  ⚠️ Text correction route not loaded: {e}")
     print()
 
 

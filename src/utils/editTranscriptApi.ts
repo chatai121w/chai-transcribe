@@ -11,6 +11,7 @@ import {
   isGeminiModel,
 } from "@/lib/personalGemini";
 import { toast } from "sonner";
+import { editWithLocalClaude, isClaudeModel } from "@/lib/claudeLocal";
 
 interface EditTranscriptParams {
   text: string;
@@ -32,6 +33,18 @@ export async function editTranscriptCloud(params: EditTranscriptParams): Promise
   const { text, model, toneStyle, targetLanguage, signal } = params;
   let { action, customPrompt } = params;
   let forceLovableGateway = false;
+
+  // ── מודלי קלוד: דרך השרת המקומי בלבד ──
+  // נתיב הענן שבהמשך יודע לדבר רק עם גוגל, ומחליף בשקט כל מודל אחר במודל של
+  // גוגל. כדי שמי שבחר קלוד יקבל קלוד — או הודעה ברורה שהשרת כבוי — הבקשה
+  // מנותבת כאן, לפני כל שינוי בהנחיה, ואינה ממשיכה לענן בשום מקרה.
+  if (model && isClaudeModel(model)) {
+    const result = await editWithLocalClaude({ ...params, model });
+    if (result.truncated > 0) {
+      toast.warning(`${result.truncated} קטעים היו ארוכים מדי ונשארו ללא תיקון`);
+    }
+    return result.text;
+  }
 
   // Quick transcript actions are local UI names. Route them as explicit prompts
   // so older cloud functions do not reject them as unknown actions.

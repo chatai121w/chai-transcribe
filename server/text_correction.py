@@ -1,0 +1,281 @@
+# -*- coding: utf-8 -*-
+"""תיקון טקסט בעזרת מודל שפה של קלוד — הליבה שנמדדה, ונתיב בשרת המקומי.
+
+למה זה כאן ולא בענן של האתר: נתיב הענן יודע לדבר רק עם גוגל. כשמבקשים ממנו
+מודל אחר, מסד הנתונים מחליף אותו בשקט במודל של גוגל — כלומר מי שבחר "קלוד"
+קיבל מודל אחר בלי לדעת. לכן מודלי קלוד עוברים דרך השרת המקומי, עם המפתח
+ששמור במחשב (‎.env.anthropic.local‎) ואינו עולה לשום ענן.
+
+זו אותה ליבה שכלי המדידה scripts/llm_correct_benchmark.py משתמש בה, ולכן מה
+שנמדד הוא מה שרץ. על 11 שיעורי המבחן (50,169 מילים) שיעור השגיאה ירד מ-19.82%
+ל-7.54% במודל היקר, ול-10.15% במודל החזק.
+
+שלושה דברים נקבעו אחרי מדידה, ואין לשנות אותם בלי למדוד שוב:
+  1. החשיבה הפנימית מכובה או במאמץ נמוך (ראה THINKING_SHAPES_LIST).
+  2. תמלול ארוך נחתך לקטעים של כ-700 מילים, תמיד בגבול משפט.
+  3. תשובה שנקטעה בגלל תקרת האורך אינה נכנסת לתוצאה — הקטע חוזר כמקור.
+
+הנתיב מוציא כסף מחשבון המשתמש, ולכן הוא פתוח רק לבקשות מהמחשב הזה עצמו.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import io
+import os
+import re
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+KEY_FILE = os.path.join(ROOT, ".env.anthropic.local")
+
+# מחיר לכל מיליון יחידות טקסט, בדולר: (נכנס, יוצא). מתוך מחירון הממשק.
+PRICES = {
+    "claude-haiku-5-5": (0.10, 0.50),
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-opus-5-5": (4.00, 20.00),
+    "claude-fable-5-2": (8.00, 40.00),
+}
+
+SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+# איך מבקשים ממודל לא לחשוב. כל דור של מודלים מצפה לצורה אחרת, והשרת אומר
+# במפורש איזו — לכן מנסים לפי הסדר עד שאחת מתקבלת, וזוכרים מה עבד לכל מודל.
+# זה חשוב בכסף: כשהחשיבה דלוקה, המודל הבינוני ייצר 8,000 יחידות חשיבה על
+# קטע של 672 מילים והחזיר אפס טקסט. אחרי הכיבוי — 246 מילים תוקנו, במחצית המחיר.
+THINKING_SHAPES_LIST = [
+    {"thinking": {"type": "between_tools"}},                                    # דור חדש
+    {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},     # חזק: רק מאמץ נמוך
+    {"thinking": {"type": "disabled"}},                                         # דור ישן
+]
+THINKING_SHAPES: dict[str, int] = {}
+
+CHUNK_WORDS = 700          # גודל הקטע שנמדד
+CHUNK_MAX_TOKENS = 8000    # תקרת התשובה לקטע, כפי שנמדד
+WHOLE_MAX_TOKENS = 16000   # תקרה לבקשה אחת שאינה נחתכת (סיכום, ניסוח)
+MAX_TEXT_CHARS = 400_000   # הגנה מפני בקשה ענקית בטעות
+
+
+class MissingKey(RuntimeError):
+    """אין מפתח גישה במחשב."""
+
+
+def api_key() -> str:
+    """המפתח מהקובץ המקומי המוסתר, או ממשתנה הסביבה. לא מוצג ולא נרשם בשום מקום."""
+    if os.path.exists(KEY_FILE):
+        for line in io.open(KEY_FILE, encoding="utf-8-sig"):
+            name, _, value = line.partition("=")
+            if name.strip() == "ANTHROPIC_API_KEY" and value.strip():
+                return value.strip()
+    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not key:
+        raise MissingKey("אין מפתח גישה לקלוד במחשב. הרץ:  & .\\scripts\\set_anthropic_key.ps1")
+    return key
+
+
+def make_client(key: str):
+    """יוצר את הלקוח של ממשק קלוד. מופרד כדי שבדיקות יוכלו להחליף אותו."""
+    import anthropic
+    return anthropic.Anthropic(api_key=key)
+
+
+def split_into_chunks(text: str, target_words: int) -> list[str]:
+    """חותך את התמלול לקטעים בגבול משפט, בגודל מבוקש בערך.
+
+    חיתוך באמצע משפט היה גורם למודל להשלים או לקצץ בקצוות, וכל תוספת או השמטה
+    נספרת כשגיאה. לכן החיתוך תמיד אחרי נקודה, סימן שאלה או קריאה.
+    """
+    sentences: list[str] = []
+    for part in SENTENCE_END.split(text.strip()):
+        if not part.strip():
+            continue
+        # הגנה: שיעור בלי פיסוק היה נשאר קטע אחד ענק, התשובה הייתה נחתכת באמצע,
+        # ומאות מילים היו נספרות כהשמטות. משפט שחורג פי שניים נחתך לפי מילים.
+        words = part.split()
+        if len(words) > target_words * 2:
+            for start in range(0, len(words), target_words):
+                sentences.append(" ".join(words[start:start + target_words]))
+        else:
+            sentences.append(part)
+
+    chunks: list[str] = []
+    current: list[str] = []
+    count = 0
+    for sentence in sentences:
+        words = len(sentence.split())
+        if current and count + words > target_words:
+            chunks.append(" ".join(current))
+            current, count = [], 0
+        current.append(sentence)
+        count += words
+    if current:
+        chunks.append(" ".join(current))
+    return chunks or [text]
+
+
+def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int) -> tuple[str, int, int, bool]:
+    """שולח קטע אחד ומחזיר (הטקסט, יחידות נכנסות, יחידות יוצאות, האם נקטע).
+
+    התשובה מתקבלת בזרימה, כי קטע ארוך עלול לחרוג מזמן ההמתנה של בקשה רגילה.
+    ההנחיה נשמרת בזיכרון השרת של הממשק: היא זהה בכל הקטעים, ושמירה בזיכרון
+    מוזילה את הקריאות החוזרות בכ-90 אחוז.
+
+    אם התשובה נקטעה בגלל תקרת האורך — מוחזר הקטע המקורי, עם סימון. תשובה חסרה
+    הייתה נספרת כמאות השמטות ונראית כאילו התיקון הרע.
+    """
+    pieces: list[str] = []
+    cached_system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    final = None
+    for index in range(THINKING_SHAPES.get(model, 0), len(THINKING_SHAPES_LIST)):
+        shape = THINKING_SHAPES_LIST[index]
+        try:
+            with client.messages.stream(model=model, max_tokens=max_tokens, system=cached_system,
+                                        messages=[{"role": "user", "content": chunk}], **shape) as stream:
+                for text in stream.text_stream:
+                    pieces.append(text)
+                final = stream.get_final_message()
+            THINKING_SHAPES[model] = index          # נזכר מה עבד, כדי לא לנסות שוב לשווא
+            break
+        except Exception as error:
+            if "thinking" not in str(error) or index == len(THINKING_SHAPES_LIST) - 1:
+                raise
+            pieces.clear()
+    if final is None:
+        raise RuntimeError("לא התקבלה תשובה")
+    usage = final.usage
+    if getattr(final, "stop_reason", None) == "max_tokens":
+        return chunk, usage.input_tokens, usage.output_tokens, True
+    return "".join(pieces).strip(), usage.input_tokens, usage.output_tokens, False
+
+
+def correct_text(client, model: str, system: str, text: str, target_words: int = CHUNK_WORDS,
+                 workers: int = 4, max_tokens: int = CHUNK_MAX_TOKENS) -> dict:
+    """מתקן תמלול שלם, קטע אחר קטע. מחזיר את הטקסט, הצריכה, ומספר הקטעים שנקטעו."""
+    chunks = split_into_chunks(text, target_words)
+    results: list[str] = [""] * len(chunks)
+    went_in = came_out = truncated = 0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        jobs = {pool.submit(correct_chunk, client, model, system, chunk, max_tokens): index
+                for index, chunk in enumerate(chunks)}
+        for job in concurrent.futures.as_completed(jobs):
+            index = jobs[job]
+            fixed, tokens_in, tokens_out, cut = job.result()
+            results[index] = fixed or chunks[index]
+            went_in += tokens_in
+            came_out += tokens_out
+            truncated += bool(cut)
+    return {"text": " ".join(part for part in results if part), "tokens_in": went_in,
+            "tokens_out": came_out, "chunks": len(chunks), "truncated": truncated}
+
+
+def cost_in_dollars(model: str, went_in: int, came_out: int) -> float:
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))
+    return went_in / 1_000_000 * price_in + came_out / 1_000_000 * price_out
+
+
+# ── הנתיב בשרת ────────────────────────────────────────────────────────
+
+LOOPBACK = ("127.0.0.1", "::1")
+LOCAL_NAMES = ("localhost", "127.0.0.1", "::1")
+FORWARDED_HEADERS = ("X-Forwarded-For", "Cf-Connecting-Ip", "Cf-Ray", "X-Real-Ip", "Forwarded")
+
+
+def _host_name(value: str) -> str:
+    """שם המחשב מתוך כתובת או כותרת, בלי שיטה, בלי יציאה ובלי סוגריים."""
+    name = (value or "").strip().lower()
+    if "://" in name:
+        name = name.split("://", 1)[1]
+    name = name.split("/", 1)[0]
+    if name.startswith("["):                       # כתובת מהדור החדש: [::1]:3000
+        return name[1:].split("]", 1)[0]
+    return name.rsplit(":", 1)[0] if name.count(":") == 1 else name
+
+
+def extra_allowed_origins() -> tuple[str, ...]:
+    """אתרים נוספים שהמשתמש אישר במפורש, מופרדים בפסיק, במשתנה הסביבה."""
+    raw = os.environ.get("CLAUDE_EDIT_ALLOWED_ORIGINS", "")
+    return tuple(item.strip().lower().rstrip("/") for item in raw.split(",") if item.strip())
+
+
+def comes_from_this_computer(remote_addr: str | None, headers) -> bool:
+    """האם הבקשה באה מהאתר כשהוא פתוח על המחשב הזה עצמו.
+
+    הנתיב מוציא כסף, ולכן ארבע בדיקות — כל אחת סוגרת פרצה אחרת:
+
+    1. הכתובת מקומית. מחשב אחר ברשת נדחה.
+    2. אין כותרת העברה. כשהשרת נחשף דרך מנהרה לאינטרנט, תוכנת המנהרה רצה על
+       המחשב, וכל בקשה מהעולם נראית מקומית. מנהרות מוסיפות כותרות כאלה.
+    3. הבקשה פנתה לשם מקומי. שרת ההגשה מוחק חלק מכותרות ההעברה לפני שהקוד
+       רואה אותן (כך התגלה בבדיקה מול השרת האמיתי), אבל בקשה דרך מנהרה פונה
+       לשם הציבורי של המנהרה, ולא ל-localhost.
+    4. הדף שממנו נשלחה הבקשה מקומי. השרת מרשה לדפים מכמה אתרים ציבוריים לפנות
+       אליו לצורך תמלול; בלי הבדיקה הזאת, דף זר שפתוח בדפדפן של המשתמש היה יכול
+       לפנות לכאן ולהוציא את כספו. בקשה בלי דף מקור (כלי שורת פקודה) מותרת.
+    """
+    if remote_addr not in LOOPBACK:
+        return False
+    if any(headers.get(name) for name in FORWARDED_HEADERS):
+        return False
+    if _host_name(headers.get("Host", "")) not in LOCAL_NAMES:
+        return False
+    origin = (headers.get("Origin") or "").strip().lower().rstrip("/")
+    if origin and origin != "null":
+        return _host_name(origin) in LOCAL_NAMES or origin in extra_allowed_origins()
+    return origin != "null"
+
+
+def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
+    """מוסיף לשרת את הנתיב ‎/claude-edit‎.
+
+    key_is_enforced: מחזיר אמת כשהשרת כולו דורש מפתח שרת, והבקשה כבר עברה את
+    הבדיקה הזאת. רק אז מותרת גם בקשה שלא מהמחשב הזה.
+    """
+    from flask import jsonify, request
+
+    clients: dict[str, object] = {}
+
+    @app.route("/claude-edit", methods=["POST"])
+    def claude_edit():
+        if not key_is_enforced() and not comes_from_this_computer(request.remote_addr, request.headers):
+            return jsonify({"error": "מודלי קלוד זמינים רק כשהאתר פתוח מהמחשב הזה עצמו "
+                                     "(בכתובת localhost), ולא דרך אתר ציבורי או מנהרה."}), 403
+
+        data = request.get_json(silent=True) or {}
+        text = str(data.get("text") or "").strip()
+        system = str(data.get("system") or "").strip()
+        model = str(data.get("model") or "").strip().replace("anthropic/", "")
+        chunked = bool(data.get("chunked"))
+
+        if not text:
+            return jsonify({"error": "לא התקבל טקסט"}), 400
+        if not system:
+            return jsonify({"error": "לא התקבלה הנחיה"}), 400
+        if len(text) > MAX_TEXT_CHARS:
+            return jsonify({"error": "הטקסט ארוך מדי לבקשה אחת"}), 413
+        if model not in PRICES:
+            return jsonify({"error": f"מודל לא מוכר: {model}", "models": sorted(PRICES)}), 400
+
+        try:
+            key = api_key()
+        except MissingKey as error:
+            return jsonify({"error": str(error), "missing_key": True}), 503
+
+        try:
+            client = clients.get(key) or make_client(key)
+            clients[key] = client
+            if chunked:
+                result = correct_text(client, model, system, text)
+            else:
+                fixed, went_in, came_out, cut = correct_chunk(client, model, system, text, WHOLE_MAX_TOKENS)
+                if cut:
+                    return jsonify({"error": "התשובה נקטעה בגלל אורכה. נסה טקסט קצר יותר."}), 502
+                result = {"text": fixed, "tokens_in": went_in, "tokens_out": came_out,
+                          "chunks": 1, "truncated": 0}
+        except Exception as error:      # שגיאה מהממשק: מפתח פסול, עומס, יתרה
+            return jsonify({"error": f"הפנייה לקלוד נכשלה: {str(error)[:300]}"}), 502
+
+        if not result["text"]:
+            return jsonify({"error": "התקבלה תשובה ריקה"}), 502
+        dollars = cost_in_dollars(model, result["tokens_in"], result["tokens_out"])
+        return jsonify({"text": result["text"], "model": model, "chunks": result["chunks"],
+                        "truncated": result["truncated"],
+                        "tokens": {"in": result["tokens_in"], "out": result["tokens_out"]},
+                        "dollars": round(dollars, 4)})

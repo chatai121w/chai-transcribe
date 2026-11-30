@@ -61,11 +61,12 @@ export function useTranscriptFormatting() {
     { value: 'cloud:auto', label: 'ענן אוטומטי' },
     { value: 'cloud:gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
     { value: 'cloud:gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
-    // מודלי קלוד, לפי מה שנמדד על שיעורי תורה (שיעור שגיאה אחרי תיקון):
-    { value: 'cloud:claude-fable-5-2', label: 'Claude Fable 5.2 — הטוב ביותר לשיעורי תורה (7.5%)' },
-    { value: 'cloud:claude-opus-5-5', label: 'Claude Opus 5.5 — חזק (10.2%)' },
-    { value: 'cloud:claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — בינוני (13.5%)' },
-    { value: 'cloud:claude-haiku-5-5', label: 'Claude Haiku 5.5 — זול ומהיר (16.6%)' },
+    // מודלי קלוד רצים דרך שרת התמלול המקומי (ראה claudeLocal.ts), לא דרך הענן.
+    // המספר: שיעור השגיאה שנמדד על שיעורי תורה אחרי תיקון (לפני: 19.8%).
+    { value: 'cloud:claude-fable-5-2', label: 'קלוד Fable 5.2 — הטוב ביותר לשיעורי תורה, שגיאה 7.5% (שרת מקומי)' },
+    { value: 'cloud:claude-opus-5-5', label: 'קלוד Opus 5.5 — חזק, שגיאה 10.2% (שרת מקומי)' },
+    { value: 'cloud:claude-sonnet-5-5', label: 'קלוד Sonnet 5.5 — בינוני, שגיאה 13.5% (שרת מקומי)' },
+    { value: 'cloud:claude-haiku-5-5', label: 'קלוד Haiku 5.5 — זול ומהיר, שגיאה 16.6% (שרת מקומי)' },
     ...ollama.models
       .filter((model) => !/embedding|translate/i.test(model.name))
       .map((model) => ({ value: `ollama:${model.name}`, label: model.name })),
