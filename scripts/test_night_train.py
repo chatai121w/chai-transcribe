@@ -7,7 +7,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from night_train import (  # noqa: E402
-    battery_needs_stop, hours_until, is_out_of_memory, parse_gpu_state, summary_text, training_budget,
+    battery_needs_stop, hours_until, is_out_of_memory, parse_gpu_state, resources_ready,
+    summary_text, training_budget,
 )
 
 
@@ -92,3 +93,9 @@ def test_the_summary_warns_when_the_card_was_throttled_all_night():
 def test_no_throttle_warning_when_the_card_ran_at_a_fair_speed():
     samples = [{"gpu": {"power_w": 30.0, "clock_mhz": 1400.0}, "battery": 80.0}] * 5
     assert "חנוק" not in summary_text(DONE, (2, 8), samples)
+
+
+def test_training_waits_for_both_the_card_and_the_computer_memory():
+    assert resources_ready(6500, 8.0, 6000, 5.0)
+    assert not resources_ready(2600, 8.0, 6000, 5.0)     # הכרטיס תפוס
+    assert not resources_ready(6500, 4.2, 6000, 5.0)     # הזיכרון תפוס — כך נכשלה ההפעלה הראשונה

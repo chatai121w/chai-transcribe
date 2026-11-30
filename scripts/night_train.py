@@ -212,9 +212,6 @@ def preflight(args) -> list[str]:
     free_disk = shutil.disk_usage(HERE).free / 2 ** 30
     if free_disk < args.min_disk_gb:
         problems.append(f"בכונן נשארו {free_disk:.1f} גיגה, נדרשים לפחות {args.min_disk_gb:.0f}")
-    ram = free_ram_gb()
-    if ram < args.min_ram_gb:
-        problems.append(f"זיכרון פנוי {ram:.1f} גיגה, נדרשים לפחות {args.min_ram_gb:.0f}. לסגור תוכנות כבדות")
     percent, plugged = battery_state()
     if plugged is False:
         problems.append("המחשב אינו מחובר לחשמל")
@@ -223,21 +220,32 @@ def preflight(args) -> list[str]:
     return problems
 
 
-def wait_for_gpu(args) -> bool:
-    """ממתין עד שיש מספיק זיכרון פנוי בכרטיס. אינו סוגר ואינו נוגע בתוכנות אחרות."""
+def resources_ready(gpu_free_mb: float, ram_free_gb: float, need_gpu_mb: float, need_ram_gb: float) -> bool:
+    """האם יש מספיק זיכרון פנוי — גם בכרטיס המסך וגם במחשב — כדי להתחיל."""
+    return gpu_free_mb >= need_gpu_mb and ram_free_gb >= need_ram_gb
+
+
+def wait_for_resources(args) -> bool:
+    """ממתין עד שיש מספיק זיכרון פנוי בכרטיס ובמחשב. אינו סוגר ואינו נוגע בתוכנות אחרות.
+
+    שני המשאבים מתפנים יחד כשהמשתמש סוגר את תוכנות השרטוט, ולכן ממתינים לשניהם
+    ולא נכשלים על אחד מהם בבדיקה המקדימה.
+    """
     deadline = time.time() + args.wait_minutes * 60
     told = 0.0
     while True:
-        state = gpu_state()
-        free = state.get("free_mb") or 0
-        if free >= args.min_gpu_free_mb:
-            say(f"הכרטיס פנוי: {free:.0f} מגה פנויים.")
+        gpu_free = gpu_state().get("free_mb") or 0
+        ram = free_ram_gb()
+        if resources_ready(gpu_free, ram, args.min_gpu_free_mb, args.min_ram_gb):
+            say(f"יש מקום: {gpu_free:.0f} מגה פנויים בכרטיס, {ram:.1f} גיגה זיכרון פנוי.")
             return True
         if time.time() >= deadline:
-            say(f"הכרטיס לא התפנה תוך {args.wait_minutes} דקות ({free:.0f} מגה פנויים בלבד). מוותר.")
+            say(f"המשאבים לא התפנו תוך {args.wait_minutes} דקות "
+                f"(כרטיס: {gpu_free:.0f} מגה, זיכרון: {ram:.1f} גיגה). מוותר.")
             return False
         if time.time() - told >= 300:
-            say(f"ממתין שהכרטיס יתפנה: {free:.0f} מגה פנויים, נדרשים {args.min_gpu_free_mb}. "
+            say(f"ממתין: בכרטיס {gpu_free:.0f} מגה פנויים (נדרשים {args.min_gpu_free_mb}), "
+                f"זיכרון {ram:.1f} גיגה (נדרשים {args.min_ram_gb:.0f}). "
                 f"כדי להתחיל — לסגור את רוויט, אוטוקאד וטווינמושן.")
             told = time.time()
         time.sleep(30)
@@ -313,11 +321,11 @@ def main() -> int:
         for problem in problems:
             say("  • " + problem)
         return 2
-    say("הבדיקות המקדימות עברו: חומר, מנוע, מקום בכונן, זיכרון וחשמל.")
+    say("הבדיקות המקדימות עברו: חומר, מנוע, מקום בכונן וחשמל.")
 
     keep_awake(True)
     try:
-        if not wait_for_gpu(args):
+        if not wait_for_resources(args):
             return 3
         total = hours_until(dt.datetime.now(), args.until)
         if training_budget(total) < 0.5:
