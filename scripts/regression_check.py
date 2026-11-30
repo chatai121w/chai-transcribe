@@ -1115,7 +1115,7 @@ def check_before(args):
         mark = "!! נפסל" if v == "נפסל" else ("אומץ" if v == "אומץ" else "לא הוכרע")
         print()
         print("  " + "-" * 74)
-        print(f"  {mark}   {r['label']}   ({r['stamp']})")
+        print(f"  {mark}   {r.get('label') or 'ללא שם'}   ({r.get('stamp') or 'ללא תאריך'})")
         print(f"  התאמה {score:.0%} · מילים משותפות: {', '.join(shared[:8])}")
         if r.get("correct") is not None:
             print(f"  נמדד: {r['correct']}/{r['words']} ({r['percent']}%)")
