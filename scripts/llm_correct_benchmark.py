@@ -79,10 +79,28 @@ def api_key() -> str:
     return key
 
 
-def build_prompt(topic: str, reference_text: str) -> str:
+TABLE_HEADING = "### 📋 Known ASR Substitution Patterns"
+
+
+def drop_table(template: str) -> str:
+    """מוציא מההנחיה את טבלת 68 השיבושים, ומשאיר את שאר הכללים.
+
+    נועד למדידה: בלי זה אי אפשר לדעת אם הטבלה באמת תורמת, או שהמודל היה מגיע
+    לאותה תוצאה מהכללים הכלליים לבדם.
+    """
+    start = template.find(TABLE_HEADING)
+    if start < 0:
+        return template
+    end = template.find("\n---", start)
+    return template[:start] + (template[end:] if end > 0 else "")
+
+
+def build_prompt(topic: str, reference_text: str, with_table: bool = True) -> str:
     """ההנחיה, עם נושא השיעור וטקסט הדף במקומם. ההנחיה עצמה נשמרת בקובץ נפרד."""
     template = io.open(PROMPT_PATH, encoding="utf-8").read()
     template = template.split("-->", 1)[1].lstrip() if "-->" in template else template
+    if not with_table:
+        template = drop_table(template)
     first, _, rest = template.partition("{}")
     second, _, tail = rest.partition("{}")
     return first + (topic or "לא ידוע") + second + (reference_text or "לא ידוע") + tail
@@ -203,6 +221,8 @@ def main() -> int:
     parser.add_argument("--chunk-words", type=int, default=700, help="גודל קטע מבוקש, במילים")
     parser.add_argument("--workers", type=int, default=4, help="כמה קטעים נשלחים במקביל")
     parser.add_argument("--max-tokens", type=int, default=8000)
+    parser.add_argument("--no-table", action="store_true",
+                        help="להריץ בלי טבלת השיבושים — כדי למדוד כמה היא תורמת")
     parser.add_argument("--dry-run", action="store_true",
                         help="רק להראות כמה קטעים ומה ההערכה — בלי לשלוח ובלי לשלם")
     args = parser.parse_args()
@@ -224,6 +244,8 @@ def main() -> int:
         return 2
 
     fields = {"מקור": args.source, "model": args.model, "chunk_words": str(args.chunk_words)}
+    if args.no_table:
+        fields["טבלה"] = "בלי"
     out_dir = os.path.join(folder, "runs", args.save)
 
     if args.dry_run:
@@ -271,7 +293,7 @@ def main() -> int:
             continue
         before = json.load(io.open(origin, encoding="utf-8"))
         reference = normalise(io.open(os.path.join(folder, lesson + ".txt"), encoding="utf-8").read())
-        system = build_prompt(item.get("teacher") or "", "")
+        system = build_prompt(item.get("teacher") or "", "", with_table=not args.no_table)
 
         began = time.time()
         fixed, went_in, came_out, chunks = correct_text(
