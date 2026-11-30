@@ -188,6 +188,30 @@ def label_ids(text: str, timed_text: str, key: str, probability: float,
 #  Main training entrypoint
 # ─────────────────────────────────────────────────────────────────────
 
+def planned_warmup_steps(clips: int, batch_size: int, grad_accum: int, epochs: int) -> int:
+    """כמה צעדי חימום: עשירית מצעדי העדכון המתוכננים, ולפחות אחד.
+
+    קודם החימום חושב לפי מספר הקטעים (5 אחוז מהם). זה נכון רק כשכל קטע הוא צעד.
+    בכרטיס קטן עובדים במנה של 2 עם צבירה של 8, כלומר 16 קטעים לצעד עדכון אחד:
+    2,898 קטעים הם 181 צעדים בלבד, והחימום הישן (144 צעדים) היה בולע 80 אחוז
+    מהאימון בקצב לימוד נמוך מדי.
+    """
+    per_step = max(1, batch_size) * max(1, grad_accum)
+    steps_per_epoch = max(1, -(-max(0, clips) // per_step))
+    return max(1, int(steps_per_epoch * max(1, epochs) * 0.1))
+
+
+def should_stop_now(started_at: float, now: float, max_hours: float, stop_file_exists: bool) -> bool:
+    """האם לעצור את האימון בצורה מסודרת: עבר הזמן שהוקצב, או שהתבקשה עצירה.
+
+    אימון לילה חייב להסתיים עם תוצאה גם אם לא הספיק את כל החומר. עצירה מסודרת
+    ממשיכה להערכה, לשמירה ולהמרה — בניגוד להריגת התהליך, שמשאירה בלי כלום.
+    """
+    if stop_file_exists:
+        return True
+    return max_hours > 0 and (now - started_at) >= max_hours * 3600
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True, help="Path to manifest.jsonl")
@@ -218,6 +242,9 @@ def main():
     parser.add_argument("--timestamps-prob", type=float, default=0.0,
                         help="Share of training clips learned with time marks (needs 'text_timestamps' in the "
                              "manifest). Keeps long-recording transcription working after training")
+    parser.add_argument("--max-hours", type=float, default=0.0,
+                        help="Stop training gracefully after this many hours (0 = no limit); evaluation, "
+                             "saving and conversion still run. A file named STOP in the job folder does the same")
     parser.add_argument("--merge-and-convert", action="store_true",
                         help="After training, merge LoRA into base and convert to CTranslate2 for faster-whisper")
     args = parser.parse_args()
@@ -316,6 +343,12 @@ def main():
         model = WhisperForConditionalGeneration.from_pretrained(args.base_model, torch_dtype=dtype)
         model.config.forced_decoder_ids = None
         model.config.suppress_tokens = []
+        # השפה והמשימה נקבעות בהגדרות ההפקה של המודל, כדי שכל הערכה — לפני האימון,
+        # בסוף כל סבב ובסיום — תופק באותם תנאים בדיוק. בלי זה ההערכה שבתוך האימון
+        # מזהה שפה בעצמה, והמספר שלה אינו בר־השוואה למספר שלפני האימון.
+        model.generation_config.language = args.language
+        model.generation_config.task = args.task
+        model.generation_config.forced_decoder_ids = None
         if device == "cuda":
             model = model.to(device)
 
@@ -425,40 +458,20 @@ def main():
                 metrics["term_recall"] = recall
             return metrics
 
-        # ── 7. Baseline eval (WER/CER before training) ─────────────────
-        if eval_ds is not None:
-            progress.log("Running baseline evaluation (WER/CER before training)…")
-            try:
-                model.eval()
-                base_preds, base_refs = [], []
-                with torch.no_grad():
-                    for row in eval_ds:
-                        inp = torch.tensor(row["input_features"]).unsqueeze(0).to(device).to(dtype)
-                        gen = model.generate(input_features=inp, max_new_tokens=225, language=args.language, task=args.task)
-                        base_preds.append(tokenizer.decode(gen[0], skip_special_tokens=True))
-                        labels = list(row["labels"])
-                        labels = [t for t in labels if t != -100]
-                        base_refs.append(tokenizer.decode(labels, skip_special_tokens=True))
-                wer_before = 100 * metric_wer.compute(predictions=base_preds, references=base_refs)
-                cer_before = 100 * metric_cer.compute(predictions=base_preds, references=base_refs)
-                term_recall_before, eval_term_count = _term_recall(base_refs, base_preds, target_terms)
-                progress.log(f"Baseline  WER={wer_before:.2f}%  CER={cer_before:.2f}%")
-                progress.update(
-                    wer_before=wer_before,
-                    cer_before=cer_before,
-                    term_recall_before=term_recall_before,
-                    eval_term_count=eval_term_count,
-                )
-            except Exception as e:
-                progress.log(f"Baseline eval skipped: {e}")
-
         # ── 8. Trainer + progress callback ─────────────────────────────
         class ProgressCallback(TrainerCallback):
             def on_train_begin(self, args_, state, control, **kw):
+                self.started_at = time.time()
                 progress.update(status="training", total_steps=state.max_steps or 0)
                 progress.log(f"Training started — {state.max_steps} steps planned")
 
             def on_step_end(self, args_, state, control, **kw):
+                if should_stop_now(self.started_at, time.time(), args.max_hours, (job_dir / "STOP").exists()):
+                    if not control.should_training_stop:
+                        progress.log(f"Stopping gracefully at step {state.global_step} "
+                                     f"(time budget reached or STOP requested)")
+                        progress.update(stopped_early=True, stopped_at_step=state.global_step)
+                    control.should_training_stop = True
                 if state.max_steps:
                     pct = (state.global_step / state.max_steps) * 100
                 else:
@@ -489,7 +502,7 @@ def main():
             per_device_eval_batch_size=max(1, args.batch_size // 2),
             gradient_accumulation_steps=max(1, args.grad_accum),
             learning_rate=args.lr,
-            warmup_steps=max(10, int(len(train_ds) * 0.05)),
+            warmup_steps=planned_warmup_steps(len(train_ds), args.batch_size, args.grad_accum, args.epochs),
             num_train_epochs=args.epochs,
             fp16=device == "cuda",
             eval_strategy="epoch" if eval_ds is not None else "no",
@@ -513,6 +526,25 @@ def main():
             processing_class=processor.feature_extractor,
             callbacks=[ProgressCallback()],
         )
+
+        # ── 7. מדידה לפני האימון ───────────────────────────────────────
+        # נעשית באותו כלי, על אותם קטעים ובאותן הגדרות כמו המדידה שאחרי האימון.
+        # קודם היא נעשתה בלולאה נפרדת עם הגדרות הפקה אחרות, והמספרים לא היו
+        # ברי־השוואה.
+        if eval_ds is not None:
+            progress.log("Running baseline evaluation (WER/CER before training)…")
+            try:
+                before = trainer.evaluate()
+                wer_before, cer_before = before.get("eval_wer"), before.get("eval_cer")
+                progress.log(f"Baseline  WER={wer_before:.2f}%  CER={cer_before:.2f}%")
+                progress.update(
+                    wer_before=wer_before,
+                    cer_before=cer_before,
+                    term_recall_before=before.get("eval_term_recall"),
+                    eval_term_count=before.get("eval_term_count", 0),
+                )
+            except Exception as e:
+                progress.log(f"Baseline eval skipped: {e}")
 
         # ── 9. Train ───────────────────────────────────────────────────
         trainer.train()
@@ -566,6 +598,11 @@ def main():
                 conv.convert(output_dir=str(ct2_dir), quantization="float16" if device == "cuda" else "int8", force=True)
                 progress.update(ct2_model_path=str(ct2_dir))
                 progress.log(f"CT2 model ready at {ct2_dir}")
+                # הקובץ הממוזג הוא שלב ביניים של כ-1.6 גיגה. אחרי המרה מוצלחת אין בו
+                # צורך: התוספת עצמה שמורה, וממנה אפשר לשחזר אותו. הכונן הראשי כמעט מלא.
+                import shutil
+                shutil.rmtree(merged_dir, ignore_errors=True)
+                progress.log("Removed the intermediate merged model to save disk space")
             except Exception as e:
                 progress.log(f"Merge/convert failed (adapter still saved): {e}")
 

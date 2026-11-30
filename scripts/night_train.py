@@ -1,0 +1,364 @@
+# -*- coding: utf-8 -*-
+"""אימון לילה של המנוע על שיעורי גמרא — מהפעלה אחת ועד תוצאה בבוקר.
+
+התסריט נועד לרוץ בלי השגחה, ולכן כל מה שעלול להשתבש נבדק מראש או מטופל:
+
+  לפני שמתחילים
+    * יש מספיק מקום בכונן, מספיק זיכרון, והמחשב מחובר לחשמל.
+    * חומר האימון והמנוע כבר במחשב — שום דבר אינו מורד באמצע הלילה.
+    * כרטיס המסך פנוי. אם תוכנות אחרות מחזיקות אותו, התסריט ממתין עד שייסגרו,
+      ואינו נוגע בהן.
+
+  בזמן האימון
+    * המחשב אינו נרדם.
+    * תקרת זיכרון על הכרטיס: חריגה מסתיימת בשגיאה, ולא בתקיעה של כל המחשב.
+    * אם המנה אינה נכנסת לזיכרון — ניסיון חוזר במנה קטנה יותר.
+    * מצב הכרטיס והסוללה נרשם כל שתי דקות. במחשב הזה המטען אינו מספיק לכרטיס
+      בעומס מלא, והסוללה מתרוקנת גם בחיבור לחשמל; אם היא יורדת מתחת לסף, האימון
+      נעצר בצורה מסודרת ושומר את מה שהושג.
+    * בשעה שנקבעה האימון נעצר בצורה מסודרת, גם אם לא סיים את כל החומר.
+
+  בסוף
+    * מדידה לפני ואחרי על שיעורים שלא השתתפו באימון, באותם תנאים בדיוק.
+    * המנוע החדש נשמר לצד המנוע הרגיל, שאינו משתנה.
+    * סיכום בעברית בקובץ ‎תוצאה.txt‎ בתיקיית הריצה.
+
+שימוש:
+    python scripts/night_train.py --until 06:30
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import datetime as dt
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA_DIR = os.path.join(HERE, "benchmark_private", "daf-yomi-train")
+JOBS_DIR = os.path.join(HERE, "server", "lora_runs", "jobs")
+BASE_MODEL = "ivrit-ai/whisper-large-v3-turbo"
+HF_HUB = os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub")
+
+# מנה וצבירה: קודם מנה של 2, ואם הזיכרון אינו מספיק — מנה של 1. המכפלה זהה (16),
+# כך שהאימון עצמו שקול ורק המהירות משתנה.
+BATCH_PLANS = [(2, 8), (1, 16)]
+# זמן שמור למדידה שלפני האימון, להערכה הסופית, לשמירה ולהמרה. על כרטיס חנוק כל
+# מדידה של 102 קטעי הבדיקה עלולה לקחת כ-20 דקות.
+FINISH_RESERVE_HOURS = 1.0
+
+
+# ── חישובים טהורים (נבדקים בבדיקות) ───────────────────────────────────
+
+def hours_until(now: dt.datetime, clock: str) -> float:
+    """כמה שעות מעכשיו ועד השעה הנקובה (‎HH:MM‎), בפעם הבאה שהיא מגיעה."""
+    hour, minute = (int(part) for part in clock.split(":"))
+    target = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if target <= now:
+        target += dt.timedelta(days=1)
+    return (target - now).total_seconds() / 3600
+
+
+def training_budget(total_hours: float, reserve: float = FINISH_RESERVE_HOURS) -> float:
+    """כמה מהזמן מוקצה לאימון עצמו, אחרי הזמן השמור לסיום."""
+    return max(0.0, total_hours - reserve)
+
+
+def parse_gpu_state(line: str) -> dict:
+    """שורה אחת של כלי הכרטיס ← מילון. מחזיר ריק אם הפלט אינו כצפוי."""
+    names = ("free_mb", "used_mb", "total_mb", "power_w", "clock_mhz", "temp_c", "util_pct")
+    parts = [part.strip() for part in line.strip().split(",")]
+    if len(parts) != len(names):
+        return {}
+    state = {}
+    for name, part in zip(names, parts):
+        try:
+            state[name] = float(part.split()[0])
+        except (ValueError, IndexError):
+            state[name] = None
+    return state
+
+
+def is_out_of_memory(error_text: str) -> bool:
+    text = (error_text or "").lower()
+    return "out of memory" in text or "cuda oom" in text or "outofmemoryerror" in text
+
+
+def battery_needs_stop(percent: float | None, plugged: bool | None, floor: float) -> bool:
+    """לעצור רק כשיש קריאה אמינה והסוללה באמת נמוכה. בלי קריאה — לא עוצרים."""
+    if percent is None:
+        return False
+    return percent < floor
+
+
+def summary_text(progress: dict, plan: tuple[int, int], samples: list[dict]) -> str:
+    """הסיכום שייקרא בבוקר. בעברית, עם מספרים מוחלטים ועם מה שלא נבדק."""
+    lines = ["סיכום אימון הלילה", "=" * 40]
+    status = progress.get("status")
+    if status != "done":
+        lines.append(f"האימון לא הסתיים כראוי. מצב: {status}.")
+        if progress.get("error"):
+            lines.append(f"השגיאה: {str(progress['error'])[:400]}")
+        return "\n".join(lines)
+
+    before, after = progress.get("wer_before"), progress.get("wer_after")
+    lines.append(f"קטעי אימון: {progress.get('dataset_size', '?')} | "
+                 f"קטעי בדיקה שלא השתתפו באימון: {progress.get('eval_sample_count', '?')}")
+    lines.append(f"צעדי עדכון שבוצעו: {progress.get('current_step', '?')} מתוך {progress.get('total_steps', '?')} "
+                 f"(מנה {plan[0]}, צבירה {plan[1]})")
+    if progress.get("stopped_early"):
+        lines.append("האימון נעצר בצורה מסודרת לפני סוף החומר (הזמן נגמר או שהתבקשה עצירה).")
+    if before is not None and after is not None:
+        change = after - before
+        lines.append("")
+        lines.append(f"שיעור שגיאה במילים לפני האימון: {before:.2f}%")
+        lines.append(f"שיעור שגיאה במילים אחרי האימון:  {after:.2f}%")
+        if change < -0.5:
+            lines.append(f"שיפור של {-change:.2f} נקודות.")
+        elif change > 0.5:
+            lines.append(f"נסיגה של {change:.2f} נקודות — המנוע החדש גרוע יותר על קטעי הבדיקה.")
+        else:
+            lines.append("אין שינוי של ממש (פחות מחצי נקודה).")
+    else:
+        lines.append("לא התקבלה מדידה של לפני ואחרי.")
+
+    if progress.get("ct2_model_path"):
+        lines.append("")
+        lines.append(f"המנוע החדש (בצורה שהשרת מריץ): {progress['ct2_model_path']}")
+    lines.append(f"התוספת עצמה: {progress.get('adapter_path', '?')}")
+
+    powers = [row["gpu"].get("power_w") for row in samples if row.get("gpu") and row["gpu"].get("power_w")]
+    clocks = [row["gpu"].get("clock_mhz") for row in samples if row.get("gpu") and row["gpu"].get("clock_mhz")]
+    charges = [row["battery"] for row in samples if row.get("battery") is not None]
+    if powers:
+        lines.append("")
+        lines.append(f"כרטיס המסך בזמן האימון: הספק ממוצע {sum(powers) / len(powers):.0f} ואט, "
+                     f"תדר ממוצע {sum(clocks) / max(1, len(clocks)):.0f} מגהרץ.")
+        if clocks and sum(clocks) / len(clocks) < 600:
+            lines.append("הכרטיס היה חנוק רוב הזמן (פחות מחמישית מהמהירות שלו), ולכן האימון כיסה מעט חומר.")
+            lines.append("זו מגבלה של המחשב והמטען, לא של השיטה. על כרטיס שכור אותו אימון מהיר בהרבה.")
+    if charges:
+        lines.append(f"סוללה: התחילה ב-{charges[0]:.0f}% והסתיימה ב-{charges[-1]:.0f}%.")
+
+    lines.append("")
+    lines.append("מה עדיין לא נבדק: המנוע החדש לא נמדד על 11 שיעורי המבחן המלאים ולא על")
+    lines.append("מבחן העברית הרגילה. עד אז אין להחליף בו את המנוע שבשימוש.")
+    return "\n".join(lines)
+
+
+# ── מצב המחשב ─────────────────────────────────────────────────────────
+
+def gpu_state() -> dict:
+    try:
+        out = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.free,memory.used,memory.total,power.draw,clocks.gr,"
+                           "temperature.gpu,utilization.gpu", "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=20).stdout
+        return parse_gpu_state(out.splitlines()[0]) if out.strip() else {}
+    except Exception:
+        return {}
+
+
+def battery_state() -> tuple[float | None, bool | None]:
+    try:
+        import psutil
+        battery = psutil.sensors_battery()
+        return (battery.percent, battery.power_plugged) if battery else (None, None)
+    except Exception:
+        return None, None
+
+
+def free_ram_gb() -> float:
+    import psutil
+    return psutil.virtual_memory().available / 2 ** 30
+
+
+def keep_awake(on: bool) -> None:
+    """מונע מהמחשב להירדם בזמן האימון. סגירת המכסה עדיין מרדימה אותו."""
+    try:
+        flags = 0x80000000 | (0x00000001 if on else 0)      # רציף + המערכת נדרשת
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+    except Exception:
+        pass
+
+
+def model_in_store(name: str) -> bool:
+    folder = os.path.join(HF_HUB, "models--" + name.replace("/", "--"), "snapshots")
+    if not os.path.isdir(folder):
+        return False
+    return any(os.path.exists(os.path.join(folder, snap, "model.safetensors")) for snap in os.listdir(folder))
+
+
+def say(text: str) -> None:
+    print(f"[{dt.datetime.now():%H:%M:%S}] {text}", flush=True)
+
+
+# ── המהלך עצמו ────────────────────────────────────────────────────────
+
+def preflight(args) -> list[str]:
+    """כל מה שחייב להיות תקין לפני שמתחילים. מחזיר רשימת בעיות (ריקה = תקין)."""
+    problems = []
+    for name in ("train.jsonl", "dev.jsonl"):
+        if not os.path.exists(os.path.join(DATA_DIR, name)):
+            problems.append(f"חסר קובץ חומר האימון {name}. להריץ קודם: scripts/prepare_lesson_training.py")
+    if not model_in_store(args.base_model):
+        problems.append(f"המנוע {args.base_model} אינו במחסן המשותף בצורה שמתאימה לאימון")
+    free_disk = shutil.disk_usage(HERE).free / 2 ** 30
+    if free_disk < args.min_disk_gb:
+        problems.append(f"בכונן נשארו {free_disk:.1f} גיגה, נדרשים לפחות {args.min_disk_gb:.0f}")
+    ram = free_ram_gb()
+    if ram < args.min_ram_gb:
+        problems.append(f"זיכרון פנוי {ram:.1f} גיגה, נדרשים לפחות {args.min_ram_gb:.0f}. לסגור תוכנות כבדות")
+    percent, plugged = battery_state()
+    if plugged is False:
+        problems.append("המחשב אינו מחובר לחשמל")
+    if not gpu_state():
+        problems.append("כרטיס המסך אינו מגיב לכלי הבדיקה שלו")
+    return problems
+
+
+def wait_for_gpu(args) -> bool:
+    """ממתין עד שיש מספיק זיכרון פנוי בכרטיס. אינו סוגר ואינו נוגע בתוכנות אחרות."""
+    deadline = time.time() + args.wait_minutes * 60
+    told = 0.0
+    while True:
+        state = gpu_state()
+        free = state.get("free_mb") or 0
+        if free >= args.min_gpu_free_mb:
+            say(f"הכרטיס פנוי: {free:.0f} מגה פנויים.")
+            return True
+        if time.time() >= deadline:
+            say(f"הכרטיס לא התפנה תוך {args.wait_minutes} דקות ({free:.0f} מגה פנויים בלבד). מוותר.")
+            return False
+        if time.time() - told >= 300:
+            say(f"ממתין שהכרטיס יתפנה: {free:.0f} מגה פנויים, נדרשים {args.min_gpu_free_mb}. "
+                f"כדי להתחיל — לסגור את רוויט, אוטוקאד וטווינמושן.")
+            told = time.time()
+        time.sleep(30)
+
+
+def monitor(job_dir: str, stop: threading.Event, samples: list[dict], battery_floor: float) -> None:
+    """רושם כל שתי דקות את מצב הכרטיס והסוללה, ומבקש עצירה אם הסוללה נמוכה מדי."""
+    path = os.path.join(job_dir, "night_log.jsonl")
+    while not stop.wait(120):
+        percent, plugged = battery_state()
+        row = {"time": dt.datetime.now().isoformat(timespec="seconds"), "gpu": gpu_state(),
+               "battery": percent, "plugged": plugged, "ram_free_gb": round(free_ram_gb(), 1)}
+        samples.append(row)
+        try:
+            with io.open(path, "a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+        if battery_needs_stop(percent, plugged, battery_floor):
+            say(f"הסוללה ירדה ל-{percent:.0f}%. מבקש מהאימון לעצור בצורה מסודרת ולשמור את מה שהושג.")
+            io.open(os.path.join(job_dir, "STOP"), "w").close()
+
+
+def run_training(args, job_name: str, plan: tuple[int, int], hours: float) -> tuple[int, dict]:
+    job_dir = os.path.join(JOBS_DIR, job_name)
+    os.makedirs(job_dir, exist_ok=True)
+    stop_file = os.path.join(job_dir, "STOP")
+    if os.path.exists(stop_file):
+        os.remove(stop_file)
+    command = [sys.executable, os.path.join(HERE, "server", "train_lora.py"),
+               "--dataset", os.path.join(DATA_DIR, "train.jsonl"),
+               "--eval-dataset", os.path.join(DATA_DIR, "dev.jsonl"),
+               "--base-model", args.base_model, "--job-name", job_name, "--output-dir", JOBS_DIR,
+               "--epochs", str(args.epochs), "--batch-size", str(plan[0]), "--grad-accum", str(plan[1]),
+               "--lazy-features", "--timestamps-prob", str(args.timestamps_prob),
+               "--gpu-memory-fraction", str(args.gpu_fraction), "--max-hours", f"{hours:.3f}",
+               "--merge-and-convert"]
+    if args.clips:
+        command += ["--max-samples", str(args.clips)]
+    env = {**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONIOENCODING": "utf-8"}   # שום הורדה באמצע הלילה
+    with io.open(os.path.join(job_dir, "stdout.log"), "a", encoding="utf-8") as log:
+        code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=HERE).returncode
+    try:
+        progress = json.load(io.open(os.path.join(job_dir, "progress.json"), encoding="utf-8"))
+    except Exception:
+        progress = {"status": "failed", "error": "לא נוצר קובץ התקדמות"}
+    return code, progress
+
+
+def main() -> int:
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--until", default="06:30", help="השעה שבה הכול צריך להיות גמור, בצורת HH:MM")
+    parser.add_argument("--base-model", default=BASE_MODEL)
+    parser.add_argument("--epochs", type=int, default=3, help="כמה מעברים על החומר מתוכננים (הזמן עלול לקצר)")
+    parser.add_argument("--clips", type=int, default=0, help="כמה קטעי אימון לכל היותר (0 = כל מה שהוכן)")
+    parser.add_argument("--timestamps-prob", type=float, default=0.4)
+    parser.add_argument("--gpu-fraction", type=float, default=0.8, help="תקרת הזיכרון בכרטיס לתהליך האימון")
+    parser.add_argument("--min-gpu-free-mb", type=int, default=6000)
+    parser.add_argument("--min-ram-gb", type=float, default=5.0)
+    parser.add_argument("--min-disk-gb", type=float, default=6.0)
+    parser.add_argument("--battery-floor", type=float, default=12.0, help="מתחת לאחוז הזה האימון נעצר ושומר")
+    parser.add_argument("--wait-minutes", type=int, default=360, help="כמה זמן להמתין שהכרטיס יתפנה")
+    parser.add_argument("--job-name", default="")
+    args = parser.parse_args()
+
+    job_name = args.job_name or f"night-{dt.datetime.now():%Y%m%d-%H%M}"
+    say(f"אימון לילה '{job_name}'. הכול אמור להיות גמור עד {args.until}.")
+
+    problems = preflight(args)
+    if problems:
+        say("אי אפשר להתחיל:")
+        for problem in problems:
+            say("  • " + problem)
+        return 2
+    say("הבדיקות המקדימות עברו: חומר, מנוע, מקום בכונן, זיכרון וחשמל.")
+
+    keep_awake(True)
+    try:
+        if not wait_for_gpu(args):
+            return 3
+        total = hours_until(dt.datetime.now(), args.until)
+        if training_budget(total) < 0.5:
+            say(f"נשארו רק {total:.1f} שעות עד {args.until} — לא מספיק לאימון של ממש. לא מתחיל.")
+            return 4
+
+        job_dir = os.path.join(JOBS_DIR, job_name)
+        os.makedirs(job_dir, exist_ok=True)
+        samples: list[dict] = []
+        stop = threading.Event()
+        watcher = threading.Thread(target=monitor, args=(job_dir, stop, samples, args.battery_floor), daemon=True)
+        watcher.start()
+
+        progress, used_plan, code = {}, BATCH_PLANS[0], 1
+        for plan in BATCH_PLANS:
+            hours = training_budget(hours_until(dt.datetime.now(), args.until))
+            if hours < 0.3:
+                say("לא נשאר זמן לניסיון נוסף.")
+                break
+            used_plan = plan
+            say(f"מתחיל אימון: מנה {plan[0]}, צבירה {plan[1]}, עד {hours:.1f} שעות. "
+                f"ההתקדמות נרשמת ב-{os.path.join(job_dir, 'stdout.log')}")
+            code, progress = run_training(args, job_name, plan, hours)
+            if code == 0 and progress.get("status") == "done":
+                break
+            if is_out_of_memory(str(progress.get("error"))):
+                say("הזיכרון בכרטיס לא הספיק למנה הזאת. מנסה מנה קטנה יותר.")
+                continue
+            say("האימון נכשל מסיבה שאינה זיכרון. לא מנסה שוב.")
+            break
+
+        stop.set()
+        text = summary_text(progress, used_plan, samples)
+        with io.open(os.path.join(job_dir, "תוצאה.txt"), "w", encoding="utf-8") as handle:
+            handle.write(text + "\n")
+        print()
+        print(text)
+        return 0 if progress.get("status") == "done" else 1
+    finally:
+        keep_awake(False)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

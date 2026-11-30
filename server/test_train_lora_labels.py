@@ -6,7 +6,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from train_lora import MAX_LABEL_TOKENS, label_ids, wants_timestamps  # noqa: E402
+from train_lora import (  # noqa: E402
+    MAX_LABEL_TOKENS, label_ids, planned_warmup_steps, should_stop_now, wants_timestamps,
+)
 
 
 def plain(text):
@@ -58,3 +60,33 @@ def test_a_plain_version_that_is_too_long_is_cut_but_keeps_the_end_mark():
     text = " ".join(["מילה"] * 600)
     ids = label_ids(text, "", "a", 0.0, plain, timed)
     assert len(ids) == MAX_LABEL_TOKENS and ids[0] == 1 and ids[-1] == 2
+
+
+# ── חימום ─────────────────────────────────────────────────────────────
+
+def test_warmup_is_a_tenth_of_the_update_steps_not_of_the_clips():
+    # 2,898 קטעים במנה של 2 עם צבירה של 8 הם 182 צעדי עדכון. החישוב הישן נתן 144
+    # צעדי חימום — 80 אחוז מהאימון. הנכון: עשירית.
+    assert planned_warmup_steps(2898, 2, 8, 1) == 18
+    assert planned_warmup_steps(2898, 2, 8, 2) == 36
+
+
+def test_warmup_is_never_zero_and_never_crashes_on_odd_input():
+    assert planned_warmup_steps(4, 2, 2, 1) == 1
+    assert planned_warmup_steps(0, 2, 8, 1) == 1
+    assert planned_warmup_steps(100, 0, 0, 0) == 10
+
+
+# ── עצירה מסודרת ──────────────────────────────────────────────────────
+
+def test_training_runs_freely_when_no_limit_was_set():
+    assert not should_stop_now(started_at=0, now=999_999, max_hours=0, stop_file_exists=False)
+
+
+def test_training_stops_once_the_time_budget_is_used_up():
+    assert not should_stop_now(started_at=0, now=3599, max_hours=1, stop_file_exists=False)
+    assert should_stop_now(started_at=0, now=3600, max_hours=1, stop_file_exists=False)
+
+
+def test_a_stop_request_wins_even_with_time_left():
+    assert should_stop_now(started_at=0, now=10, max_hours=8, stop_file_exists=True)
