@@ -54,6 +54,17 @@ PRICES = {
 
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
+# איך מבקשים ממודל לא לחשוב. כל דור של מודלים מצפה לצורה אחרת, והשרת אומר
+# במפורש איזו — לכן מנסים לפי הסדר עד שאחת מתקבלת, וזוכרים מה עבד לכל מודל.
+# זה חשוב בכסף: כשהחשיבה דלוקה, המודל הבינוני ייצר 8,000 יחידות חשיבה על
+# קטע של 672 מילים והחזיר אפס טקסט. אחרי הכיבוי — 246 מילים תוקנו, במחצית המחיר.
+THINKING_SHAPES_LIST = [
+    {"thinking": {"type": "between_tools"}},                                    # דור חדש
+    {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},     # חזק: רק מאמץ נמוך
+    {"thinking": {"type": "disabled"}},                                         # דור ישן
+]
+THINKING_SHAPES: dict[str, int] = {}
+
 
 def api_key() -> str:
     """המפתח מהקובץ המקומי המוסתר, או ממשתנה הסביבה. לא מוצג ולא נרשם בשום מקום."""
@@ -115,13 +126,36 @@ def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int) 
     """שולח קטע אחד לתיקון ומחזיר (הטקסט המתוקן, יחידות נכנסות, יחידות יוצאות).
 
     התשובה מתקבלת בזרימה, כי קטע ארוך עלול לחרוג מזמן ההמתנה של בקשה רגילה.
+
+    שתי הגדרות נקבעו אחרי מדידה, לא מראש:
+
+    1. החשיבה הפנימית מכובה. זו משימה מכנית — להחליף מילה משובשת במילה הנכונה —
+       ולא דורשת הסקה. כשהיא הייתה דלוקה, המודל הבינוני ייצר 8,000 יחידות חשיבה
+       על קטע של 672 מילים והוציא אפס טקסט: שלושת הקטעים נקטעו והתוצאה הייתה
+       אפס שיפור, בעלות של דולר.
+
+    2. ההנחיה נשמרת בזיכרון השרת. היא זהה בכל הקטעים (כ-1,500 יחידות), ושמירה
+       בזיכרון מוזילה את הקריאות החוזרות בכ-90 אחוז.
     """
     pieces: list[str] = []
-    with client.messages.stream(model=model, max_tokens=max_tokens, system=system,
-                                messages=[{"role": "user", "content": chunk}]) as stream:
-        for text in stream.text_stream:
-            pieces.append(text)
-        final = stream.get_final_message()
+    cached_system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    final = None
+    for index in range(THINKING_SHAPES.get(model, 0), len(THINKING_SHAPES_LIST)):
+        shape = THINKING_SHAPES_LIST[index]
+        try:
+            with client.messages.stream(model=model, max_tokens=max_tokens, system=cached_system,
+                                        messages=[{"role": "user", "content": chunk}], **shape) as stream:
+                for text in stream.text_stream:
+                    pieces.append(text)
+                final = stream.get_final_message()
+            THINKING_SHAPES[model] = index          # נזכר מה עבד, כדי לא לנסות שוב לשווא
+            break
+        except Exception as error:
+            if "thinking" not in str(error) or index == len(THINKING_SHAPES_LIST) - 1:
+                raise
+            pieces.clear()
+    if final is None:
+        raise RuntimeError("לא התקבלה תשובה")
     usage = final.usage
     fixed = "".join(pieces).strip()
     # תשובה שנקטעה בגלל תקרת האורך חסרה את סופה. להשתמש בה היה נספר כמאות
