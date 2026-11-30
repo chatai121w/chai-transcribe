@@ -96,6 +96,10 @@ const CLOUD_MODELS = [
   { value: 'openai/gpt-4o', label: '☁️ GPT-4o' },
   { value: 'openai/gpt-4o-mini', label: '☁️ GPT-4o Mini' },
   // Anthropic
+  { value: 'anthropic/claude-fable-5-2', label: '☁️ Claude Fable 5.2' },
+  { value: 'anthropic/claude-opus-5-5', label: '☁️ Claude Opus 5.5' },
+  { value: 'anthropic/claude-sonnet-5-5', label: '☁️ Claude Sonnet 5.5' },
+  { value: 'anthropic/claude-haiku-5-5', label: '☁️ Claude Haiku 5.5' },
   { value: 'anthropic/claude-3.5-sonnet', label: '☁️ Claude 3.5 Sonnet' },
   { value: 'anthropic/claude-3-haiku', label: '☁️ Claude 3 Haiku' },
   // Cohere

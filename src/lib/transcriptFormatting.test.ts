@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  keepsTranscriptLength,
   chooseTranscriptFormattingModel,
   preservesTranscriptWords,
   splitExportParagraphs,
@@ -38,5 +39,41 @@ describe('transcript formatting safety', () => {
     const paragraphs = splitExportParagraphs(Array.from({ length: 12 }, () => sentence).join(' '));
     expect(paragraphs.length).toBeGreaterThan(1);
     expect(paragraphs.join(' ').replace(/\s+/g, ' ')).toBe(Array.from({ length: 12 }, () => sentence).join(' '));
+  });
+});
+
+describe('שומר האורך בתיקון שיבושי שיעור תורה', () => {
+  const words = (count: number) => Array.from({ length: count }, (_, index) => `מילה${index}`).join(' ');
+
+  it('מאשר תיקון שמחליף מילים בלי לשנות את האורך', () => {
+    expect(keepsTranscriptLength('אמר אברייסה דרבי', 'אמר הברייתא דרבי')).toBe(true);
+  });
+
+  it('מאשר איחוד ופיצול מילים בשיעור קטן', () => {
+    // שלוש מילים משובשות הופכות לשתיים נכונות — תיקון אמיתי, לא השמטה
+    expect(keepsTranscriptLength(words(100), words(93))).toBe(true);
+    expect(keepsTranscriptLength(words(100), words(108))).toBe(true);
+  });
+
+  it('פוסל תשובה שנקטעה באמצע', () => {
+    expect(keepsTranscriptLength(words(100), words(60))).toBe(false);
+  });
+
+  it('פוסל ניסוח מחדש שמנפח את הטקסט', () => {
+    expect(keepsTranscriptLength(words(100), words(140))).toBe(false);
+  });
+
+  it('פוסל תשובה ריקה', () => {
+    expect(keepsTranscriptLength(words(100), '')).toBe(false);
+  });
+
+  it('אינו נופל על טקסט מקור ריק', () => {
+    expect(keepsTranscriptLength('', '')).toBe(true);
+    expect(keepsTranscriptLength('', 'משהו')).toBe(false);
+  });
+
+  it('הסובלנות ניתנת לשינוי', () => {
+    expect(keepsTranscriptLength(words(100), words(80), 0.25)).toBe(true);
+    expect(keepsTranscriptLength(words(100), words(80), 0.05)).toBe(false);
   });
 });

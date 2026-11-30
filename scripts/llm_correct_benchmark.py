@@ -95,9 +95,13 @@ def drop_table(template: str) -> str:
     return template[:start] + (template[end:] if end > 0 else "")
 
 
-def build_prompt(topic: str, reference_text: str, with_table: bool = True) -> str:
-    """ההנחיה, עם נושא השיעור וטקסט הדף במקומם. ההנחיה עצמה נשמרת בקובץ נפרד."""
-    template = io.open(PROMPT_PATH, encoding="utf-8").read()
+def build_prompt(topic: str, reference_text: str, with_table: bool = True,
+                 path: str | None = None) -> str:
+    """ההנחיה, עם נושא השיעור וטקסט הדף במקומם. ההנחיה עצמה נשמרת בקובץ נפרד.
+
+    אפשר להצביע על קובץ הנחיה אחר, כדי למדוד נוסח חלופי מול הנוסח שנמדד.
+    """
+    template = io.open(path or PROMPT_PATH, encoding="utf-8").read()
     template = template.split("-->", 1)[1].lstrip() if "-->" in template else template
     if not with_table:
         template = drop_table(template)
@@ -221,6 +225,7 @@ def main() -> int:
     parser.add_argument("--chunk-words", type=int, default=700, help="גודל קטע מבוקש, במילים")
     parser.add_argument("--workers", type=int, default=4, help="כמה קטעים נשלחים במקביל")
     parser.add_argument("--max-tokens", type=int, default=8000)
+    parser.add_argument("--prompt", help="קובץ הנחיה חלופי, למדידת נוסח אחר")
     parser.add_argument("--no-table", action="store_true",
                         help="להריץ בלי טבלת השיבושים — כדי למדוד כמה היא תורמת")
     parser.add_argument("--dry-run", action="store_true",
@@ -246,6 +251,8 @@ def main() -> int:
     fields = {"מקור": args.source, "model": args.model, "chunk_words": str(args.chunk_words)}
     if args.no_table:
         fields["טבלה"] = "בלי"
+    if args.prompt:
+        fields["הנחיה"] = os.path.basename(args.prompt)
     out_dir = os.path.join(folder, "runs", args.save)
 
     if args.dry_run:
@@ -293,7 +300,8 @@ def main() -> int:
             continue
         before = json.load(io.open(origin, encoding="utf-8"))
         reference = normalise(io.open(os.path.join(folder, lesson + ".txt"), encoding="utf-8").read())
-        system = build_prompt(item.get("teacher") or "", "", with_table=not args.no_table)
+        system = build_prompt(item.get("teacher") or "", "", with_table=not args.no_table,
+                              path=args.prompt)
 
         began = time.time()
         fixed, went_in, came_out, chunks = correct_text(

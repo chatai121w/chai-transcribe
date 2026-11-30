@@ -19,6 +19,19 @@ export function preservesTranscriptWords(source: string, formatted: string): boo
     && sourceWords.every((word, index) => word === formattedWords[index]);
 }
 
+/**
+ * שומר למי שמתקן שיבושים: שם מותר לשנות מילים, אבל אסור שהטקסט יתקצר או
+ * יתארך בהרבה. במדידה, כל מילה שנמחקה או נוספה נספרה כשגיאה, ותשובה שנקטעה
+ * באמצע הורידה מאות מילים בבת אחת. סטייה של עד עשירית נחשבת תקינה, כי תיקון
+ * אמיתי מאחד ומפצל מילים (שלוש מילים משובשות הופכות לשתיים נכונות).
+ */
+export function keepsTranscriptLength(source: string, formatted: string, tolerance = 0.1): boolean {
+  const before = transcriptWords(source).length;
+  const after = transcriptWords(formatted).length;
+  if (!before) return !after;
+  return Math.abs(after - before) / before <= tolerance;
+}
+
 export function requiresExactWordPreservation(action: string): boolean {
   return FORMAT_ONLY_ACTIONS.has(action);
 }

@@ -4,11 +4,12 @@ import { useOllama } from '@/hooks/useOllama';
 import { editTranscriptCloud } from '@/utils/editTranscriptApi';
 import {
   chooseTranscriptFormattingModel,
+  keepsTranscriptLength,
   preservesTranscriptWords,
   requiresExactWordPreservation,
 } from '@/lib/transcriptFormatting';
 
-export type TranscriptFormattingAction = 'fix_errors' | 'split_paragraphs' | 'fix_and_split';
+export type TranscriptFormattingAction = 'fix_errors' | 'split_paragraphs' | 'fix_and_split' | 'fix_torah_lesson';
 
 export function useTranscriptFormatting() {
   const ollama = useOllama();
@@ -46,6 +47,12 @@ export function useTranscriptFormatting() {
     if (requiresExactWordPreservation(action) && !preservesTranscriptWords(text, result)) {
       throw new Error('התוצאה נפסלה כי המנוע שינה או השמיט מילים');
     }
+    // תיקון שיבושים משנה מילים בכוונה, ולכן אין לדרוש ממנו מילים זהות. אבל
+    // טקסט שהתקצר או התארך בהרבה מעיד על תשובה שנקטעה או על ניסוח מחדש —
+    // ושניהם מורידים את הדיוק. במדידה זה היה ההבדל בין שיפור לנזק.
+    if (action === 'fix_torah_lesson' && !keepsTranscriptLength(text, result)) {
+      throw new Error('התוצאה נפסלה כי אורך הטקסט השתנה בהרבה — ייתכן שהתשובה נקטעה');
+    }
     return result;
   }, [ollama, selected]);
 
@@ -54,6 +61,11 @@ export function useTranscriptFormatting() {
     { value: 'cloud:auto', label: 'ענן אוטומטי' },
     { value: 'cloud:gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
     { value: 'cloud:gemini-2.5-pro', label: 'Gemini 2.5 Pro' },
+    // מודלי קלוד, לפי מה שנמדד על שיעורי תורה (שיעור שגיאה אחרי תיקון):
+    { value: 'cloud:claude-fable-5-2', label: 'Claude Fable 5.2 — הטוב ביותר לשיעורי תורה (7.5%)' },
+    { value: 'cloud:claude-opus-5-5', label: 'Claude Opus 5.5 — חזק (10.2%)' },
+    { value: 'cloud:claude-sonnet-5-5', label: 'Claude Sonnet 5.5 — בינוני (13.5%)' },
+    { value: 'cloud:claude-haiku-5-5', label: 'Claude Haiku 5.5 — זול ומהיר (16.6%)' },
     ...ollama.models
       .filter((model) => !/embedding|translate/i.test(model.name))
       .map((model) => ({ value: `ollama:${model.name}`, label: model.name })),

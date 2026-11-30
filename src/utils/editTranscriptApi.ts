@@ -35,7 +35,7 @@ export async function editTranscriptCloud(params: EditTranscriptParams): Promise
 
   // Quick transcript actions are local UI names. Route them as explicit prompts
   // so older cloud functions do not reject them as unknown actions.
-  if (['fix_errors', 'split_paragraphs', 'fix_and_split'].includes(action)) {
+  if (['fix_errors', 'split_paragraphs', 'fix_and_split', 'fix_torah_lesson'].includes(action)) {
     customPrompt = ACTION_PROMPTS[action];
     action = 'custom';
   }

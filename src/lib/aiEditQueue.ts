@@ -96,6 +96,11 @@ function getModelApi(modelValue: string): string {
     'gpt-5.2': 'openai/gpt-5.2',
     'gpt-4o': 'openai/gpt-4o',
     'gpt-4o-mini': 'openai/gpt-4o-mini',
+    'claude-fable-5-2': 'anthropic/claude-fable-5-2',
+    'claude-opus-5-5': 'anthropic/claude-opus-5-5',
+    'claude-sonnet-5-5': 'anthropic/claude-sonnet-5-5',
+    'claude-haiku-5-5': 'anthropic/claude-haiku-5-5',
+    // שמות ישנים, נשארים כדי שבחירות שנשמרו אצל משתמשים ימשיכו לעבוד
     'claude-4-sonnet': 'anthropic/claude-sonnet-4',
     'claude-3.5-sonnet': 'anthropic/claude-3.5-sonnet',
     'claude-3.5-haiku': 'anthropic/claude-3.5-haiku',
