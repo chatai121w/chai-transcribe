@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.join(HERE, "server"))
 from lesson_benchmark import score_words, summarise, record_and_compare  # noqa: E402
 from regression_check import normalise  # noqa: E402
 from lesson_benchmark import summary_file_name  # noqa: E402
+from second_witness import clean_answer, parallel_parts, with_witness  # noqa: E402
 # הליבה — חיתוך לקטעים, פנייה לממשק ומחירון — נמצאת בשרת, כדי שמה שנמדד כאן
 # יהיה בדיוק מה שרץ כשלוחצים על הכפתור באתר.
 from text_correction import (  # noqa: E402,F401
@@ -109,6 +110,8 @@ def main() -> int:
                         help="להוסיף להנחיה את נוסח הדף הנלמד, ממאגר ספריא (לפי השדה daf של כל שיעור)")
     parser.add_argument("--daf-source", choices=("ארמית", "ביאור", "שניהם"), default="ארמית",
                         help="איזה נוסח של הדף להוסיף: הגמרא עצמה, הביאור העברי, או שניהם")
+    parser.add_argument("--second-from", dest="second",
+                        help="שם ריצה שמורה של מנוע אחר: התמלול שלה ניתן למתקן כעד נוסף (רק עם --batch)")
     parser.add_argument("--batch", action="store_true",
                         help="עיבוד לא דחוף בחצי מחיר: התשובות מגיעות אחרי דקות עד שעה")
     parser.add_argument("--dry-run", action="store_true",
@@ -141,6 +144,14 @@ def main() -> int:
         fields["טקסט הדף"] = "ספריא" if args.daf_source == "ארמית" else f"ספריא, {args.daf_source}"
     if args.batch:
         fields["עיבוד"] = "לא דחוף"
+    if args.second:
+        if not args.batch:
+            print("--second-from עובד רק יחד עם --batch")
+            return 2
+        if not os.path.isdir(os.path.join(folder, "runs", args.second)):
+            print(f"אין ריצה שמורה בשם '{args.second}'")
+            return 2
+        fields["עד שני"] = args.second
     out_dir = os.path.join(folder, "runs", args.save)
 
     if args.dry_run:
@@ -182,7 +193,7 @@ def main() -> int:
     batched: dict[str, dict] = {}
     if args.batch:
         # כל הקטעים של כל השיעורים שעוד לא נמדדו נשלחים יחד, ונאספים כשהעיבוד מסתיים
-        jobs, plan = [], {}
+        jobs, plan, plain = [], {}, {}
         for item in index:
             lesson = item["lesson"]
             saved = os.path.join(out_dir, lesson + ".json")
@@ -194,7 +205,19 @@ def main() -> int:
             chunks = split_into_chunks(json.load(io.open(origin, encoding="utf-8")).get("text", ""), args.chunk_words)
             system = system_for(item)
             plan[lesson] = len(chunks)
-            jobs += [(f"{lesson}--{number}", system, chunk) for number, chunk in enumerate(chunks)]
+            messages = chunks
+            if args.second:
+                # לכל קטע מצורף הקטע המקביל מהתמלול של המנוע השני
+                other = os.path.join(folder, "runs", args.second, lesson + ".json")
+                if os.path.exists(other):
+                    parts = parallel_parts(chunks, json.load(io.open(other, encoding="utf-8")).get("text", ""))
+                    messages = [with_witness(chunk, part) for chunk, part in zip(chunks, parts)]
+                else:
+                    print(f"  אין תמלול שני ל-{lesson}; השיעור הזה יתוקן בלי עד נוסף")
+            for number, (chunk, message) in enumerate(zip(chunks, messages)):
+                key = f"{lesson}--{number}"
+                plain[key] = chunk
+                jobs.append((key, system, message))
         if jobs:
             # קטע אחד נשלח קודם במסלול הרגיל: כך נקבעת צורת הבקשה שהמודל הזה מקבל
             first_key, first_system, first_chunk = jobs[0]
@@ -204,6 +227,12 @@ def main() -> int:
             print(f"  נשלחים {len(jobs) - 1} קטעים לעיבוד לא דחוף...")
             batched.update(correct_in_batch(client, args.model, jobs[1:], args.max_tokens,
                                             say=lambda text: print("  " + text)))
+            if args.second:
+                # קטע שנקטע או שנכשל חוזר מהשרת כמו שנשלח, כלומר עם שני התמלולים.
+                # כאן הוא מוחלף בקטע הראשי לבדו, וסימוני הקטעים מוסרים מכל תשובה.
+                for key, chunk in plain.items():
+                    part = batched[key]
+                    part["text"] = chunk if part["truncated"] else clean_answer(part["text"], chunk)
         for lesson, count in plan.items():
             parts = [batched[f"{lesson}--{number}"] for number in range(count)]
             batched[lesson] = {"text": " ".join(part["text"] for part in parts if part["text"]),
