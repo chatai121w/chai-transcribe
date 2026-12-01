@@ -2384,6 +2384,7 @@ export const SyncMirrorLayout = ({
                     onWordCorrected={onWordCorrected}
                     textAlign={sharedTextAlign}
                     onTextAlignChange={setSharedTextAlign}
+                    wordTimings={wordTimings}
                   />
                 </div>
               )}

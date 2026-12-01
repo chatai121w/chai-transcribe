@@ -1,3 +1,4 @@
+import { buildSubtitleSegments as sharedSubtitleSegments, formatSrtTime } from "@/lib/srtExport";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -126,13 +127,7 @@ export const ExportButton = ({ text, title = "תמלול", disabled, wordTimings
     toast({ title: "JSON הורד בהצלחה" });
   };
 
-  const formatTimeSRT = (seconds: number) => {
-    const h = Math.floor(seconds / 3600);
-    const m = Math.floor((seconds % 3600) / 60);
-    const s = Math.floor(seconds % 60);
-    const ms = Math.round((seconds % 1) * 1000);
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
-  };
+  const formatTimeSRT = formatSrtTime;
 
   const formatTimeVTT = (seconds: number) => {
     const h = Math.floor(seconds / 3600);
@@ -142,22 +137,8 @@ export const ExportButton = ({ text, title = "תמלול", disabled, wordTimings
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
   };
 
-  const buildSubtitleSegments = () => {
-    if (!wordTimings || wordTimings.length === 0) return [];
-    const segments: Array<{ start: number; end: number; text: string }> = [];
-    let segWords: typeof wordTimings = [];
-    for (const w of wordTimings) {
-      segWords.push(w);
-      if (segWords.length >= 8 || (segments.length > 0 && w.end - segWords[0].start > 5)) {
-        segments.push({ start: segWords[0].start, end: segWords[segWords.length - 1].end, text: segWords.map(sw => sw.word).join(' ') });
-        segWords = [];
-      }
-    }
-    if (segWords.length > 0) {
-      segments.push({ start: segWords[0].start, end: segWords[segWords.length - 1].end, text: segWords.map(sw => sw.word).join(' ') });
-    }
-    return segments;
-  };
+  // אותו חישוב שמשמש את כל המסכים (ראה srtExport), כדי שלא יהיו שני ייצואים שונים
+  const buildSubtitleSegments = () => sharedSubtitleSegments(wordTimings);
 
   const exportToSRT = async () => {
     const segments = buildSubtitleSegments();

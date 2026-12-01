@@ -8,6 +8,8 @@ import { SyncMirrorLayout } from "@/components/SyncMirrorLayout";
 import { TranscriptFolderDialog } from "@/components/TranscriptFolderDialog";
 import { RetranscribeDialog } from "@/components/RetranscribeDialog";
 import { TorahLessonFixPanel } from "@/components/TorahLessonFixPanel";
+import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
+import { originalNeedsBackup } from "@/lib/originalBackup";
 import { useFolderTree } from "@/hooks/useFolderTree";
 import { AttachTranscriptToVideoDialog } from "@/components/AttachTranscriptToVideoDialog";
 import { debugLog } from "@/lib/debugLogger";
@@ -1789,7 +1791,12 @@ const TextEditor = () => {
       ...replacementTimings,
       ...currentTimings.slice(wordIndex + 1),
     ];
-    const nextText = next.map((w) => w.word).join(' ');
+    // מוחלפת רק המילה עצמה, כך שמעברי השורה והפסקאות נשארים. בנייה מחדש של כל הטקסט
+    // עם רווחים מחקה את כל חלוקת הפסקאות בתיקון הראשון (ראה wordReplaceText).
+    const keptLayout = visibleWords.length === currentTimings.length
+      ? replaceWordKeepingLayout(latestTextRef.current, wordIndex, replacementWords)
+      : null;
+    const nextText = keptLayout ?? next.map((w) => w.word).join(' ');
     wordTimingsRef.current = next;
     wordTimingsRevisionRef.current += 1;
     setWordTimings(next);
@@ -2116,6 +2123,23 @@ const TextEditor = () => {
       return;
     }
 
+    // לפני שמחליפים את המקור הוא נשמר כגרסה. בלי זה מה שהמנוע כתב נמחק, והשיעור
+    // אינו יכול לשמש עוד למדידה או לאימון (ראה originalBackup).
+    const stored = transcripts.find((item) => item.id === id);
+    const originalText = stored?.text || originalTextRef.current || '';
+    if (originalNeedsBackup(originalText, editedText, cloudVersions.map((version) => version.text))) {
+      const kept = await saveCloudVersion(originalText, 'original', stored?.engine || null,
+        'התמלול המקורי, נשמר לפני החלפה', { transcriptId: id, wordTimings: stored?.word_timings ?? null });
+      if (!kept) {
+        toast({
+          title: 'השמירה נעצרה',
+          description: 'לא הצלחתי לשמור את התמלול המקורי כגרסה, ולכן לא החלפתי אותו. הטקסט הערוך שלך נשאר שמור.',
+          variant: 'destructive',
+        });
+        return;
+      }
+    }
+
     const syncedTimings = buildSyncedTimings(editedText);
     await updateTranscript(id, {
       text: editedText,
@@ -2133,7 +2157,7 @@ const TextEditor = () => {
       title: 'נשמר והוחלף במקור ✅',
       description: syncedTimings ? 'הטקסט והסנכרון לנגן עודכנו במקור' : 'הטקסט במקור עודכן',
     });
-  }, [buildSyncedTimings, saveCloudVersion, transcriptId, updateTranscript]);
+  }, [buildSyncedTimings, cloudVersions, saveCloudVersion, transcriptId, transcripts, updateTranscript]);
 
   const handleDuplicateAndSave = useCallback(async (
     editedText: string,

@@ -31,6 +31,8 @@ import { cn } from "@/lib/utils";
 import { spellCheckText, type SuspectWord, type SpellSuggestion } from "@/utils/hebrewSpellCheck";
 import { learnFromCorrections, type CorrectionEntry } from "@/utils/correctionLearning";
 import { WordContextMenu } from "@/components/WordContextMenu";
+import { buildSrt, type TimedWord } from "@/lib/srtExport";
+import { deleteWordRange, isDeleteRequest } from "@/lib/deleteWordRange";
 
 interface RichTextEditorProps {
   text: string;
@@ -44,6 +46,8 @@ interface RichTextEditorProps {
    *  columns) instead of running execCommand on the local selection. */
   textAlign?: 'right' | 'left' | 'center' | 'justify';
   onTextAlignChange?: (align: 'right' | 'left' | 'center' | 'justify') => void;
+  /** תזמוני המילים האמיתיים, לייצוא כתוביות. בלעדיהם לא נוצר קובץ כתוביות. */
+  wordTimings?: TimedWord[] | null;
 }
 
 const sanitize = (html: string): string => DOMPurify.sanitize(html, {
@@ -67,7 +71,7 @@ const stripHtml = (html: string): string => {
   return div.innerText || '';
 };
 
-export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveReplaceOriginal, onDuplicateSave, textAlign, onTextAlignChange }: RichTextEditorProps) => {
+export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveReplaceOriginal, onDuplicateSave, textAlign, onTextAlignChange, wordTimings }: RichTextEditorProps) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const [showFormatBar, setShowFormatBar] = useState(false);
   const [textColor, setTextColor] = useState("#000000");
@@ -437,6 +441,16 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     const originalWord = contextWord;
     if (!range || !originalWord || !correctedWord.trim() || correctedWord.trim() === originalWord) return;
 
+    // "מחק מילה": התפריט שולח סימן פנימי. בלי הטיפול הזה הסימן עצמו נכתב בטקסט במקום המילה.
+    if (isDeleteRequest(correctedWord)) {
+      deleteWordRange(range);
+      contextWordRangeRef.current = null;
+      setContextWord('');
+      syncContent();
+      toast({ title: "המילה נמחקה", description: `"${originalWord}"` });
+      return;
+    }
+
     const doc = range.startContainer.ownerDocument ?? document;
     const replacement = doc.createTextNode(correctedWord.trim());
     range.deleteContents();
@@ -494,21 +508,16 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
   };
 
   const handleExportSRT = () => {
-    const words = plainText.split(/\s+/).filter(w => w);
-    const segmentSize = 10;
-    let srtContent = '';
-    for (let i = 0; i < words.length; i += segmentSize) {
-      const seg = words.slice(i, i + segmentSize).join(' ');
-      const idx = Math.floor(i / segmentSize);
-      const startSec = idx * 5;
-      const endSec = (idx + 1) * 5;
-      const fmt = (s: number) => {
-        const h = String(Math.floor(s / 3600)).padStart(2, '0');
-        const m = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
-        const sc = String(s % 60).padStart(2, '0');
-        return `${h}:${m}:${sc},000`;
-      };
-      srtContent += `${idx + 1}\n${fmt(startSec)} --> ${fmt(endSec)}\n${seg}\n\n`;
+    // כתוביות נבנות רק מהתזמונים האמיתיים. עד 01.12.2026 הכפתור הזה המציא זמנים
+    // (עשר מילים לכל חמש שניות), והקובץ נראה תקין ולא היה מסונכרן לשום דבר.
+    const srtContent = buildSrt(wordTimings);
+    if (!srtContent) {
+      toast({
+        title: "אין תזמונים אמיתיים",
+        description: "כתוביות נבנות מהזמנים שבהם המילים נאמרו. תמלל בשרת המקומי או סנכרן את הטקסט לשמע, ואז ייצא שוב.",
+        variant: "destructive",
+      });
+      return;
     }
     const blob = new Blob([srtContent], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
