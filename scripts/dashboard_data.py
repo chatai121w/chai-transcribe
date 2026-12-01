@@ -130,9 +130,18 @@ def describe_run(label: str, fields: dict, trained_names: dict[str, str]) -> dic
     if model in CORRECTORS:
         corrector, dollars = CORRECTORS[model]
         engine = RUN_ENGINES.get(source) or trained_names.get(source) or source
-        cost = round(dollars * SHEKELS_PER_DOLLAR / LESSON_HOURS, 2)
+        # תיקון שקיבל גם תמלול של מנוע שני הוא שיטה אחרת, ולכן אסור שייראה בלוח כמו התיקון הרגיל
+        second = str(fields.get("עד שני") or "")
+        if second:
+            witness = RUN_ENGINES.get(second) or trained_names.get(second) or second
+            engine = f"{engine}, ועד שני: {witness}"
+        cost = dollars * SHEKELS_PER_DOLLAR / LESSON_HOURS
+        settings = ""
+        if fields.get("עיבוד") == "לא דחוף":
+            cost /= 2
+            settings = "עיבוד לא דחוף, בחצי מחיר"
         return {"name": name, "track": "מנוע + תיקון", "engine": engine, "corrector": corrector,
-                "cost_per_hour": cost, "settings": ""}
+                "cost_per_hour": round(cost, 2), "settings": settings}
     engine = ENGINES.get(model) or trained_names.get(model) or trained_names.get(name) or name
     return {"name": name, "track": "מנוע לבדו", "engine": engine, "corrector": "בלי", "cost_per_hour": 0,
             "settings": settings_note(fields)}

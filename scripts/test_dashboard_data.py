@@ -346,3 +346,21 @@ def test_a_measurement_with_other_settings_is_labelled_and_does_not_replace_the_
     assert rows[1]["what"] == "מהיר + לשון הקודש · תמלול רציף" and rows[1]["verdict"] == "שיא חדש"
     table = {row["engine"]: row for row in engines_table(rows, {}, set(), "המהיר הרגיל")}
     assert table["מהיר + לשון הקודש"]["lessons_correct"] == 42654              # השורה של המנוע: בהגדרות הרגילות
+
+
+def test_a_correction_with_a_second_witness_is_not_shown_under_the_old_record_name():
+    names = {"מהיר-אחרי-אימון-לילה": "מהיר + לשון הקודש"}
+    alone = describe_run("א · daf-yomi · הכול", {"מקור": "מדויק", "model": "claude-fable-5-2"}, names)
+    both = describe_run("ב · daf-yomi · הכול", {"מקור": "מדויק", "model": "claude-fable-5-2",
+                                               "עד שני": "מהיר-אחרי-אימון-לילה"}, names)
+    assert both["engine"] != alone["engine"]              # אחרת שתי שיטות שונות נראות בלוח כאותה מדידה
+    assert "המדויק הרגיל" in both["engine"] and "מהיר + לשון הקודש" in both["engine"]
+    assert both["corrector"] == alone["corrector"] and both["track"] == alone["track"]
+
+
+def test_slow_processing_is_shown_at_half_the_cost():
+    now = describe_run("א · daf-yomi · הכול", {"מקור": "מדויק", "model": "claude-fable-5-2"}, {})
+    later = describe_run("ב · daf-yomi · הכול", {"מקור": "מדויק", "model": "claude-fable-5-2",
+                                                "עיבוד": "לא דחוף"}, {})
+    assert later["cost_per_hour"] == round(now["cost_per_hour"] / 2, 2)
+    assert "חצי מחיר" in later["settings"] and now["settings"] == ""
