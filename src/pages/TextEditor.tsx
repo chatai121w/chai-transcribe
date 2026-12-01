@@ -7,6 +7,7 @@ import { GuidedTabs, TabGuideButton } from "@/components/guide/GuidedTabs";
 import { SyncMirrorLayout } from "@/components/SyncMirrorLayout";
 import { TranscriptFolderDialog } from "@/components/TranscriptFolderDialog";
 import { RetranscribeDialog } from "@/components/RetranscribeDialog";
+import { TorahLessonFixPanel } from "@/components/TorahLessonFixPanel";
 import { useFolderTree } from "@/hooks/useFolderTree";
 import { AttachTranscriptToVideoDialog } from "@/components/AttachTranscriptToVideoDialog";
 import { debugLog } from "@/lib/debugLogger";
@@ -2391,6 +2392,13 @@ const TextEditor = () => {
               </Button>
               {renderAiModelSelect('split_paragraphs', 'פסקאות')}
             </div>
+            {/* תיקון שיעור תורה, כולל "דיוק מרבי" כשיש תמלול נוסף של אותה הקלטה. התוצאה נשמרת כגרסה. */}
+            <TorahLessonFixPanel
+              text={text}
+              versions={compareVersions}
+              disabled={!!aiAction}
+              onResult={(fixed, label) => addVersion(fixed, 'ai-fix', label)}
+            />
             {/* Nikud — split button: main action uses the chosen style, caret picks style */}
             <div className="inline-flex">
               <Button

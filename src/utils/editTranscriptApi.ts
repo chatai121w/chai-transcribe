@@ -20,6 +20,8 @@ interface EditTranscriptParams {
   customPrompt?: string;
   toneStyle?: string;
   targetLanguage?: string;
+  /** תמלול שני של אותה הקלטה ("דיוק מרבי"). נתמך רק במודלי קלוד, דרך השרת המקומי. */
+  secondText?: string;
   signal?: AbortSignal;
   personalGeminiTimeoutMs?: number;
 }
@@ -44,6 +46,12 @@ export async function editTranscriptCloud(params: EditTranscriptParams): Promise
       toast.warning(`${result.truncated} קטעים היו ארוכים מדי ונשארו ללא תיקון`);
     }
     return result.text;
+  }
+
+  // תמלול שני נמדד רק עם מודלי קלוד. מודל אחר היה מתעלם ממנו בשקט, והמשתמש היה
+  // חושב שקיבל "דיוק מרבי" — לכן עוצרים כאן בהודעה ברורה.
+  if (params.secondText?.trim()) {
+    throw new Error('דיוק מרבי (תיקון משני תמלולים) פועל רק עם מודל של קלוד. בחר מודל של קלוד ברשימה שליד הכפתור.');
   }
 
   // Quick transcript actions are local UI names. Route them as explicit prompts

@@ -1,0 +1,104 @@
+/**
+ * בדיקות לכפתור "תיקון שיעור תורה" שבעורך, כולל מצב "דיוק מרבי".
+ *
+ * מה שחשוב כאן: בלי תמלול נוסף הכפתור מתנהג בדיוק כמו שנמדד; עם תמלול נוסף —
+ * הוא נשלח רק אם המשתמש בחר בו; ותוצאה שנפסלה אינה נכנסת לעורך.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+
+const run = vi.fn();
+const toastCalls: Array<Record<string, unknown>> = [];
+
+vi.mock('@/hooks/useTranscriptFormatting', () => ({
+  useTranscriptFormatting: () => ({
+    run,
+    selected: () => 'cloud:claude-fable-5-2',
+    saveSelection: vi.fn(),
+    options: [{ value: 'cloud:claude-fable-5-2', label: 'קלוד' }],
+  }),
+}));
+vi.mock('@/hooks/use-toast', () => ({
+  toast: (args: Record<string, unknown>) => { toastCalls.push(args); },
+}));
+// רשימת הבחירה של ספריית הממשק אינה נפתחת בסביבת הבדיקה, ולכן מוחלפת כאן ברשימה רגילה
+vi.mock('@/components/ui/select', () => ({
+  Select: ({ value, onValueChange, children }: { value: string; onValueChange: (value: string) => void; children: React.ReactNode }) => (
+    <select value={value} onChange={(event) => onValueChange(event.target.value)} data-testid="select">{children}</select>
+  ),
+  SelectTrigger: () => null,
+  SelectValue: () => null,
+  SelectContent: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  SelectItem: ({ value, children }: { value: string; children: React.ReactNode }) => <option value={value}>{children}</option>,
+}));
+
+import { TorahLessonFixPanel } from './TorahLessonFixPanel';
+
+const MAIN = 'אמר רבי אלעזר הלכה כדברי חכמים בכל מקום ואין חולקים על זה';
+const OTHER = 'אמר רבי אליעזר הלכה כדברי חכמים בכל מקום ואין חולקים על זה';
+const VERSIONS = [{ id: 'v1', text: OTHER, engineLabel: 'מהיר + לשון הקודש', timestamp: new Date(2026, 11, 1) }];
+
+beforeEach(() => {
+  run.mockReset();
+  toastCalls.length = 0;
+});
+
+describe('תיקון שיעור תורה בעורך', () => {
+  it('בלי תמלול נוסף: נשלח רק הטקסט, כמו שנמדד, והתוצאה חוזרת עם שם לגרסה', async () => {
+    run.mockResolvedValue('טקסט מתוקן');
+    const onResult = vi.fn();
+    render(<TorahLessonFixPanel text={MAIN} onResult={onResult} />);
+
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith('טקסט מתוקן', 'תיקון שיעור תורה'));
+    expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson');
+  });
+
+  it('בלי תמלול נוסף אין בכלל בחירה של דיוק מרבי', () => {
+    render(<TorahLessonFixPanel text={MAIN} onResult={vi.fn()} />);
+    expect(screen.queryByText(/דיוק מרבי/)).toBeNull();
+  });
+
+  it('תמלול נוסף קיים מוצע, אבל אינו נשלח עד שהמשתמש בוחר בו', async () => {
+    run.mockResolvedValue('טקסט מתוקן');
+    render(<TorahLessonFixPanel text={MAIN} versions={VERSIONS} onResult={vi.fn()} />);
+    expect(screen.getByText('דיוק מרבי, עם: מהיר + לשון הקודש')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+
+    await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson'));
+  });
+
+  it('כשהמשתמש בוחר דיוק מרבי, התמלול השני נשלח והגרסה נקראת בהתאם', async () => {
+    run.mockResolvedValue('טקסט מתוקן');
+    const onResult = vi.fn();
+    render(<TorahLessonFixPanel text={MAIN} versions={VERSIONS} onResult={onResult} />);
+
+    const selects = screen.getAllByTestId('select');
+    await userEvent.selectOptions(selects[selects.length - 1], 'v1');
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+
+    await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson', { secondText: OTHER }));
+    expect(onResult).toHaveBeenCalledWith('טקסט מתוקן', 'תיקון שיעור תורה, דיוק מרבי (עד שני: מהיר + לשון הקודש)');
+  });
+
+  it('תוצאה שנפסלה אינה חוזרת לעורך, והמשתמש מקבל הודעה', async () => {
+    run.mockRejectedValue(new Error('התוצאה נפסלה כי אורך הטקסט השתנה בהרבה'));
+    const onResult = vi.fn();
+    render(<TorahLessonFixPanel text={MAIN} onResult={onResult} />);
+
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+
+    await waitFor(() => expect(toastCalls.length).toBe(1));
+    expect(toastCalls[0].variant).toBe('destructive');
+    expect(onResult).not.toHaveBeenCalled();
+  });
+
+  it('בלי טקסט לא נשלח דבר', async () => {
+    render(<TorahLessonFixPanel text="   " onResult={vi.fn()} />);
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+    expect(run).not.toHaveBeenCalled();
+  });
+});

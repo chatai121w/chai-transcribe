@@ -26,9 +26,11 @@ export function useTranscriptFormatting() {
     patchTabSettings({ aiTaskModels: { ...selections, [action]: model } });
   }, [patchTabSettings, selections]);
 
-  const run = useCallback(async (text: string, action: TranscriptFormattingAction): Promise<string> => {
+  const run = useCallback(async (text: string, action: TranscriptFormattingAction, extra?: { secondText?: string }): Promise<string> => {
     const selectedModel = selected(action);
-    const useCloud = selectedModel.startsWith('cloud:') || (!ollama.isConnected && selectedModel === 'auto');
+    const secondText = action === 'fix_torah_lesson' ? (extra?.secondText || '').trim() : '';
+    // תמלול שני עובר רק דרך מסלול הענן (שמנתב מודלי קלוד לשרת המקומי). מנוע מקומי אחר אינו מכיר אותו.
+    const useCloud = !!secondText || selectedModel.startsWith('cloud:') || (!ollama.isConnected && selectedModel === 'auto');
     let result: string;
     if (!useCloud && ollama.isConnected && ollama.models.length) {
       const model = selectedModel.startsWith('ollama:')
@@ -42,7 +44,7 @@ export function useTranscriptFormatting() {
       const model = selectedModel === 'auto' || selectedModel === 'cloud:auto'
         ? undefined
         : selectedModel.replace(/^cloud:/, '');
-      result = await editTranscriptCloud({ text, action, model });
+      result = await editTranscriptCloud({ text, action, model, ...(secondText ? { secondText } : {}) });
     }
     if (requiresExactWordPreservation(action) && !preservesTranscriptWords(text, result)) {
       throw new Error('התוצאה נפסלה כי המנוע שינה או השמיט מילים');

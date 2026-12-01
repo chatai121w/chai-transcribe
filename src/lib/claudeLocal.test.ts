@@ -23,7 +23,7 @@ vi.mock('sonner', () => ({ toast: { warning: vi.fn(), error: vi.fn(), info: vi.f
 
 import { ACTION_PROMPTS } from '@/lib/prompts';
 import { editTranscriptCloud } from '@/utils/editTranscriptApi';
-import { claudeModelId, claudeSystemPrompt, claudeUsesChunks, isClaudeModel } from './claudeLocal';
+import { claudeModelId, claudeSystemPrompt, claudeUsesChunks, editWithLocalClaude, isClaudeModel } from './claudeLocal';
 
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body });
 const sentBody = () => JSON.parse(fetchLocalServer.mock.calls[0][1].body);
@@ -127,5 +127,52 @@ describe('ניתוב בקשת העריכה', () => {
 
     expect(result).toBe('תוצאה מהענן');
     expect(fetchLocalServer).not.toHaveBeenCalled();
+  });
+});
+
+describe('תמלול שני כעד נוסף (דיוק מרבי)', () => {
+  it('עם תמלול שני נשלחים הנוסח שנמדד לשני תמלולים והתמלול עצמו', async () => {
+    fetchLocalServer.mockResolvedValue(ok({ text: 'אמר רבי אליעזר', truncated: 0, dollars: 0.01 }));
+
+    await editTranscriptCloud({ text: 'אמר רבי אלעזר', action: 'fix_torah_lesson', model: 'claude-fable-5-2', secondText: ' אמר רבי אליעזר ' });
+
+    expect(sentBody()).toEqual({
+      text: 'אמר רבי אלעזר',
+      system: ACTION_PROMPTS.fix_torah_lesson_witness,
+      model: 'claude-fable-5-2',
+      chunked: true,
+      second_text: 'אמר רבי אליעזר',
+    });
+  });
+
+  it('תמלול שני ריק אינו משנה דבר: אותה בקשה שנמדדה, בלי שדה נוסף', async () => {
+    fetchLocalServer.mockResolvedValue(ok({ text: 'אמר הברייתא', truncated: 0, dollars: 0.01 }));
+
+    await editTranscriptCloud({ text: 'אמר אברייסה', action: 'fix_torah_lesson', model: 'claude-fable-5-2', secondText: '   ' });
+
+    expect(sentBody()).toEqual({ text: 'אמר אברייסה', system: ACTION_PROMPTS.fix_torah_lesson, model: 'claude-fable-5-2', chunked: true });
+  });
+
+  it('בפעולה אחרת התמלול השני אינו נשלח, כי הוא נמדד רק בתיקון שיעור תורה', async () => {
+    fetchLocalServer.mockResolvedValue(ok({ text: 'טקסט', truncated: 0, dollars: 0.01 }));
+
+    await editWithLocalClaude({ text: 'טקסט', action: 'grammar', model: 'claude-fable-5-2', secondText: 'טקסט אחר' });
+
+    expect(sentBody().second_text).toBeUndefined();
+    expect(sentBody().system).not.toBe(ACTION_PROMPTS.fix_torah_lesson_witness);
+  });
+
+  it('עם מודל שאינו קלוד הבקשה נעצרת בהודעה ברורה, ושום דבר לא נשלח', async () => {
+    await expect(editTranscriptCloud({ text: 'טקסט', action: 'fix_torah_lesson', model: 'gemini-2.5-flash', secondText: 'טקסט אחר' }))
+      .rejects.toThrow(/דיוק מרבי/);
+    expect(fetchLocalServer).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it('הנוסח לשני תמלולים מסביר את שני הסימונים שהשרת שולח', () => {
+    expect(ACTION_PROMPTS.fix_torah_lesson_witness).toContain('<main_transcript>');
+    expect(ACTION_PROMPTS.fix_torah_lesson_witness).toContain('<second_transcript>');
+    expect(ACTION_PROMPTS.fix_torah_lesson).not.toContain('<second_transcript>');
   });
 });

@@ -20,6 +20,8 @@ export interface ClaudeEditParams {
   customPrompt?: string;
   toneStyle?: string;
   targetLanguage?: string;
+  /** תמלול שני של אותה הקלטה, ממנוע אחר. רק בתיקון שיעור תורה ("דיוק מרבי"). */
+  secondText?: string;
   signal?: AbortSignal;
 }
 
@@ -43,9 +45,12 @@ export function claudeModelId(model: string): string {
  * ההנחיה שתישלח. לתיקון שיעור תורה נשלח הנוסח שנמדד, בדיוק כפי שהוא — בלי
  * תוספות לפניו או אחריו, כי כל תוספת היא שינוי שלא נמדד.
  */
-export function claudeSystemPrompt(params: Pick<ClaudeEditParams, 'action' | 'customPrompt' | 'toneStyle' | 'targetLanguage'>): string {
+export function claudeSystemPrompt(params: Pick<ClaudeEditParams, 'action' | 'customPrompt' | 'toneStyle' | 'targetLanguage' | 'secondText'>): string {
   const { action, customPrompt, toneStyle, targetLanguage } = params;
-  if (action === 'fix_torah_lesson') return ACTION_PROMPTS.fix_torah_lesson;
+  if (action === 'fix_torah_lesson') {
+    // עם תמלול שני נשלח הנוסח שמסביר למתקן מה לעשות בשני התמלולים. בלעדיו — הנוסח הרגיל.
+    return claudeSecondText(params) ? ACTION_PROMPTS.fix_torah_lesson_witness : ACTION_PROMPTS.fix_torah_lesson;
+  }
 
   let base: string;
   if ((action === 'custom' || action === 'translate') && customPrompt) base = customPrompt;
@@ -66,6 +71,11 @@ export function claudeUsesChunks(action: string): boolean {
   return action === 'fix_torah_lesson';
 }
 
+/** התמלול השני שיישלח, או מחרוזת ריקה. הוא נתמך רק בתיקון שיעור תורה, כי רק שם הוא נמדד. */
+export function claudeSecondText(params: Pick<ClaudeEditParams, 'action' | 'secondText'>): string {
+  return params.action === 'fix_torah_lesson' ? (params.secondText || '').trim() : '';
+}
+
 export async function editWithLocalClaude(params: ClaudeEditParams): Promise<ClaudeEditResult> {
   const serverKey = getApiKey('whisper_api_key');
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -82,6 +92,7 @@ export async function editWithLocalClaude(params: ClaudeEditParams): Promise<Cla
         system: claudeSystemPrompt(params),
         model: claudeModelId(params.model),
         chunked: claudeUsesChunks(params.action),
+        ...(claudeSecondText(params) ? { second_text: claudeSecondText(params) } : {}),
       }),
     });
   } catch (error) {
