@@ -202,3 +202,76 @@ def test_the_diary_is_built_per_day_from_commits_lessons_and_measurements_newest
     assert today["real"] == "כן" and today["did"] == "ראשונה\nשנייה"          # לפי סדר הזמן
     assert today["learned"] == "אימון לילה (אומץ): עובד גם בקטן" and today["learned_count"] == 1
     assert rows[1]["real"] == "לא נמדד" and rows[1]["did"] == "אתמול"
+
+
+# ── השוואת המנועים: שיעורי תורה מול עברית רגילה ──────────────────────
+from dashboard_data import engines_table, general_checks_by_engine  # noqa: E402
+
+
+def lesson_row(engine, correct, corrector="בלי"):
+    return {"engine": engine, "corrector": corrector, "correct": correct, "words": 50169,
+            "success": success(correct, 50169)}
+
+
+LESSONS = [lesson_row("המהיר הרגיל", 40213), lesson_row("המדויק הרגיל", 40733),
+           lesson_row("המדויק הרגיל", 46689, corrector="החזק ביותר"), lesson_row("מהיר + לשון הקודש", 42654)]
+GENERAL = {"המהיר הרגיל": {"correct": 436, "words": 593, "model": "x"},
+           "המדויק הרגיל": {"correct": 443, "words": 593, "model": "y"},
+           "מהיר + לשון הקודש": {"correct": 444, "words": 593, "model": "lora:night"}}
+
+
+def table(lessons=LESSONS, general=GENERAL, approved=("מהיר + לשון הקודש",)):
+    return {row["engine"]: row for row in engines_table(lessons, general, set(approved), "המהיר הרגיל")}
+
+
+def test_each_engine_shows_both_kinds_of_speech_with_the_default_first():
+    rows = engines_table(LESSONS, GENERAL, {"מהיר + לשון הקודש"}, "המהיר הרגיל")
+    assert rows[0]["engine"] == "המהיר הרגיל" and rows[0]["status"] == "ברירת המחדל באתר"
+    trained = table()["מהיר + לשון הקודש"]
+    assert trained["lessons_success"] == 85.02 and trained["general_success"] == 74.87
+    assert trained["kind"] == "אומן אצלנו" and table()["המדויק הרגיל"]["kind"] == "רגיל"
+
+
+def test_a_measurement_with_correction_does_not_stand_in_for_the_engine_alone():
+    assert table()["המדויק הרגיל"]["lessons_correct"] == 40733       # לא 46,689 של המנוע עם התיקון
+
+
+def test_ordinary_speech_within_the_noise_is_reported_as_not_harmed():
+    trained = table()["מהיר + לשון הקודש"]
+    assert trained["general_delta"] == 8 and trained["general_verdict"].startswith("כמו ברירת המחדל")
+    assert trained["general_noise"] > 8                               # 8 מילים מתוך 593 אינן הוכחה לשיפור
+
+
+def test_an_engine_that_lost_ordinary_speech_is_flagged():
+    worse = {**GENERAL, "מהיר + לשון הקודש": {"correct": 380, "words": 593, "model": "lora:night"}}
+    assert table(general=worse)["מהיר + לשון הקודש"]["general_verdict"] == "נמוכה מברירת המחדל"
+
+
+def test_an_engine_without_an_ordinary_speech_measurement_says_so():
+    missing = {name: value for name, value in GENERAL.items() if name != "מהיר + לשון הקודש"}
+    row = table(general=missing)["מהיר + לשון הקודש"]
+    assert row["general_verdict"] == "לא נמדדה" and row["general_success"] is None
+
+
+def test_a_trained_engine_that_did_not_pass_the_gate_is_not_shown_as_available():
+    assert table(approved=())["מהיר + לשון הקודש"]["status"] == "עוד לא אושר"
+    assert table()["מהיר + לשון הקודש"]["status"] == "זמין לבחירה"
+    assert table(approved=())["המדויק הרגיל"]["status"] == "זמין לבחירה"     # מנוע רגיל אינו צריך אישור
+
+
+def test_only_full_plain_checks_count_and_the_latest_one_wins(tmp_path):
+    import json
+    import os
+    def check(name, model, correct, words=593, extra=None, age=0):
+        path = tmp_path / (name + ".json")
+        path.write_text(json.dumps({"fields": {"language": "he", "model": model, "compute_type": "c", **(extra or {})},
+                                    "correct": correct, "words": words}), encoding="utf-8")
+        os.utime(path, (1_000_000 + age, 1_000_000 + age))
+    check("ישן", "ivrit-ai/whisper-large-v3-turbo-ct2", 430, age=1)
+    check("חדש", "ivrit-ai/whisper-large-v3-turbo-ct2", 436, age=2)
+    check("חלקי", "ivrit-ai/whisper-large-v3-turbo-ct2", 43, words=52, age=3)
+    check("ניסוי", "ivrit-ai/whisper-large-v3-turbo-ct2", 500, extra={"preset": "accurate"}, age=4)
+    check("אומן", "lora:night", 444, age=5)
+    found = general_checks_by_engine(str(tmp_path), {"lora:night": "מהיר + לשון הקודש"})
+    assert found["המהיר הרגיל"]["correct"] == 436
+    assert found["מהיר + לשון הקודש"]["correct"] == 444 and len(found) == 2

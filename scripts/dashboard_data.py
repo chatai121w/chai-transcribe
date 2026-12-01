@@ -247,6 +247,82 @@ def training_runs(jobs_dir: str, engine_record_before: dict[str, int]) -> list[d
     return rows
 
 
+DEFAULT_ENGINE = "ivrit-ai/whisper-large-v3-turbo-ct2"      # ברירת המחדל באתר
+
+
+def general_checks_by_engine(folder: str, trained_names: dict[str, str]) -> dict[str, dict]:
+    """המדידה המלאה האחרונה של עברית רגילה (30 קטעים) לכל מנוע.
+
+    נספרות רק מדידות בהגדרות הרגילות: מדידה עם שדה נוסף היא ניסוי אחר, ומדידה על
+    חלק מהקטעים אינה בת השוואה.
+    """
+    found: dict[str, dict] = {}
+    files = []
+    for path in glob.glob(os.path.join(folder, "*.json")):
+        try:
+            data = json.load(io.open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        fields = data.get("fields") or {}
+        if not fields.get("model") or set(fields) - {"language", "model", "compute_type"} or not data.get("words"):
+            continue
+        files.append((os.path.getmtime(path), data, fields))
+    full = max((data["words"] for _, data, _ in files), default=0)
+    for stamp, data, fields in sorted(files, key=lambda item: item[0]):
+        if data["words"] != full:
+            continue
+        name = ENGINES.get(fields["model"]) or trained_names.get(fields["model"]) or fields["model"]
+        found[name] = {"correct": data["correct"], "words": data["words"], "model": fields["model"],
+                       "when": dt.datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")}
+    return found
+
+
+def engines_table(measurements: list[dict], general: dict[str, dict], approved: set[str],
+                  default_name: str) -> list[dict]:
+    """שורה לכל מנוע: כמה הוא מצליח בשיעורי תורה, כמה בעברית רגילה, ומה מצבו באתר.
+
+    השאלה שהטבלה עונה עליה: האם מנוע שהשתפר בשיעורי תורה שילם על כך בעברית
+    רגילה. לכן העברית הרגילה של כל מנוע נשפטת מול ברירת המחדל של האתר, עם
+    רעש המדידה — מדגם של כמה מאות מילים אינו מבחין בהפרש של מילים בודדות.
+    """
+    lessons: dict[str, dict] = {}
+    for row in measurements:                      # ממוינות מהישנה לחדשה: האחרונה לכל מנוע נשארת
+        if row["corrector"] == "בלי":
+            lessons[row["engine"]] = row
+    base = general.get(default_name)
+    rows = []
+    for name in list(dict.fromkeys([default_name, *lessons, *general])):
+        lesson, plain = lessons.get(name), general.get(name)
+        if not lesson and not plain:
+            continue
+        model = (plain or {}).get("model") or ""
+        trained = name not in ENGINES.values()
+        row = {"engine": name, "kind": "אומן אצלנו" if trained else "רגיל",
+               "lessons_success": lesson["success"] if lesson else None,
+               "lessons_correct": lesson["correct"] if lesson else None,
+               "lessons_words": lesson["words"] if lesson else None,
+               "general_success": success(plain["correct"], plain["words"]) if plain else None,
+               "general_correct": plain["correct"] if plain else None,
+               "general_words": plain["words"] if plain else None,
+               "general_delta": None, "general_noise": None}
+        if name == default_name:
+            row["general_verdict"] = "נקודת הייחוס"
+            row["status"] = "ברירת המחדל באתר"
+        else:
+            if plain and base and plain["words"] == base["words"]:
+                delta = plain["correct"] - base["correct"]
+                noise = noise_in_words(plain["correct"], base["correct"], plain["words"])
+                row["general_delta"], row["general_noise"] = delta, round(noise)
+                row["general_verdict"] = ("נמוכה מברירת המחדל" if delta < -noise
+                                          else "גבוהה מברירת המחדל" if delta > noise
+                                          else "כמו ברירת המחדל (ההפרש בתוך הרעש)")
+            else:
+                row["general_verdict"] = "לא נמדדה"
+            row["status"] = ("זמין לבחירה" if not trained or name in approved else "עוד לא אושר")
+        rows.append(row)
+    return rows
+
+
 DIARY_START = "2026-11-28"      # תחילת העבודה על שיעורי התורה; לפני כן נמדדו דברים אחרים
 TRACKS = ("מנוע לבדו", "מנוע + תיקון")
 
@@ -352,10 +428,15 @@ def main() -> int:
     for folder in glob.glob(os.path.join(JOBS_DIR, "night-*")):
         job = os.path.basename(folder)
         trained_names[f"lora:{job}"] = f"המהיר אחרי האימון של {job[12:14]}.{job[10:12]} {job[15:17]}:{job[17:19]}"
+    approved: set[str] = set()
     if os.path.exists(registry_path):
+        sys.path.insert(0, os.path.join(HERE, "server"))
+        from training_routes import _model_quality_gate
         for item in json.load(io.open(registry_path, encoding="utf-8")):
             if item.get("label"):
                 trained_names[item["model_id"]] = item["label"]
+                if _model_quality_gate(item)[0]:
+                    approved.add(item["label"])
 
     lessons = lesson_measurements(read_journal(), trained_names)
     set_dir = os.path.join(HERE, "benchmark_private", "daf-yomi")
@@ -364,7 +445,10 @@ def main() -> int:
     training = training_runs(JOBS_DIR, {})
     from regression_check import read_lessons
     days = diary(lessons, read_lessons(), git_commits())
+    engines = engines_table(lessons, general_checks_by_engine(CHECKS_DIR, trained_names), approved,
+                            ENGINES[DEFAULT_ENGINE])
     files = {
+        "engines.json": with_meta(engines, "המדידה האחרונה של כל מנוע: 11 השיעורים המלאים ו-30 קטעי העברית הרגילה", now),
         "diary.json": with_meta(days, "הודעות השמירה, יומן הלקחים ויומן המדידות — מחושב, לא נכתב ביד", now),
         "measurements.json": with_meta(lessons, "יומן המדידות — 11 שיעורים מלאים, 50,169 מילים", now),
         "checks.json": with_meta(checks, "בדיקות הרגרסיה הקבועות — 30 קטעי עברית רגילה במנוע המדויק", now),
@@ -378,6 +462,9 @@ def main() -> int:
         print(f"  {row['when']} | {row['what']} | {row['correct']} | {row['verdict']}"
               + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else "")
               + f" || מקל: {row['lenient_correct']} ({row['lenient_error']}%) {row['lenient_verdict']}")
+    for row in engines:
+        print(f"  מנוע {row['engine']} | שיעורים {row['lessons_success']}% | עברית רגילה {row['general_success']}% "
+              f"| {row['general_verdict']} | {row['status']}")
     for row in days[:4]:
         print(f"  יומן {row['date']} | התקדמות אמיתית: {row['real']} | {row['real_why']} "
               f"| {row['did_count']} פעולות, {row['learned_count']} לקחים")
