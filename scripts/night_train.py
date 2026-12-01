@@ -380,10 +380,30 @@ def wait_for_resources(args) -> bool:
         time.sleep(30)
 
 
+def keep_status_fresh(path: str, now: float) -> None:
+    """מעדכן את השעה שבקובץ המצב בלי לשנות את המשפט שבו.
+
+    התסריט כותב לקובץ רק כשיש לו מה לומר, ובזמן אימון הוא שותק שעות. בלי העדכון
+    הזה, מי ששואל "האם התסריט חי?" קיבל תשובה שלילית בדיוק כשהאימון רץ — וההודעה
+    למשתמש אמרה שהתסריט אינו פועל (נתפס בבדיקה חיה ב-01.12.2026).
+    """
+    try:
+        with io.open(path, encoding="utf-8") as handle:
+            status = json.load(handle)
+        status["time"] = now
+        temporary = path + ".tmp"
+        with io.open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(status, handle, ensure_ascii=False)
+        os.replace(temporary, path)
+    except (OSError, ValueError):
+        pass
+
+
 def monitor(job_dir: str, stop: threading.Event, samples: list[dict], battery_floor: float) -> None:
     """רושם כל שתי דקות את מצב הכרטיס והסוללה, ומבקש עצירה אם הסוללה נמוכה מדי."""
     path = os.path.join(job_dir, "night_log.jsonl")
     while not stop.wait(120):
+        keep_status_fresh(os.path.join(job_dir, "night_status.json"), time.time())
         percent, plugged = battery_state()
         row = {"time": dt.datetime.now().isoformat(timespec="seconds"), "gpu": gpu_state(),
                "battery": percent, "plugged": plugged, "ram_free_gb": round(free_ram_gb(), 1)}

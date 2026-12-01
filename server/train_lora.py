@@ -240,6 +240,17 @@ def should_pause_now(pause_file_exists: bool, already_pausing: bool) -> bool:
     return pause_file_exists and not already_pausing
 
 
+def skip_epoch_end_work(pausing: bool, stopping_early: bool) -> bool:
+    """האם לדלג על המדידה והשמירה שספריית האימון עושה בסוף כל מעבר על החומר.
+
+    כשעוצרים באמצע מעבר, הספרייה מתייחסת לזה כסוף מעבר ומריצה מדידה מלאה — כשתי
+    דקות וחצי שבהן כרטיס המסך עדיין תפוס. בבדיקה חיה ב-01.12.2026 השהיה ארכה בגלל
+    זה כשלוש דקות במקום חצי דקה. בהשהיה אין במדידה הזאת צורך, ובעצירה מוקדמת
+    ממילא נעשית מדידה סופית מיד אחריה. בסוף מעבר רגיל המדידה נשארת.
+    """
+    return pausing or stopping_early
+
+
 def should_stop_now(started_at: float, now: float, max_hours: float, stop_file_exists: bool) -> bool:
     """האם לעצור את האימון בצורה מסודרת: עבר הזמן שהוקצב, או שהתבקשה עצירה.
 
@@ -524,13 +535,18 @@ def main():
             return metrics
 
         # ── 8. Trainer + progress callback ─────────────────────────────
-        pause_state = {"paused": False}
+        pause_state = {"paused": False, "stopping": False}
 
         class ProgressCallback(TrainerCallback):
             def on_train_begin(self, args_, state, control, **kw):
                 self.started_at = time.time()
                 progress.update(status="training", total_steps=state.max_steps or 0)
                 progress.log(f"Training started — {state.max_steps} steps planned")
+
+            def on_epoch_end(self, args_, state, control, **kw):
+                if skip_epoch_end_work(pause_state["paused"], pause_state["stopping"]):
+                    control.should_evaluate = False
+                    control.should_save = False
 
             def on_step_end(self, args_, state, control, **kw):
                 if should_pause_now((job_dir / "PAUSE").exists(), pause_state["paused"]):
@@ -543,6 +559,7 @@ def main():
                         progress.log(f"Stopping gracefully at step {state.global_step} "
                                      f"(time budget reached or STOP requested)")
                         progress.update(stopped_early=True, stopped_at_step=state.global_step)
+                    pause_state["stopping"] = True
                     control.should_training_stop = True
                 if state.max_steps:
                     pct = (state.global_step / state.max_steps) * 100

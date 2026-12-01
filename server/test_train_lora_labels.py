@@ -163,3 +163,10 @@ def test_training_pauses_once_when_asked_and_not_otherwise():
     assert should_pause_now(pause_file_exists=True, already_pausing=False)
     assert not should_pause_now(pause_file_exists=False, already_pausing=False)
     assert not should_pause_now(pause_file_exists=True, already_pausing=True)     # לא שומרים פעמיים
+
+
+def test_the_end_of_pass_measurement_is_skipped_only_when_stopping_in_the_middle():
+    from train_lora import skip_epoch_end_work
+    assert skip_epoch_end_work(pausing=True, stopping_early=False)       # השהיה: לפנות את הכרטיס מיד
+    assert skip_epoch_end_work(pausing=False, stopping_early=True)       # עצירה: מדידה סופית באה מיד אחר כך
+    assert not skip_epoch_end_work(pausing=False, stopping_early=False)  # סוף מעבר רגיל: מודדים כרגיל

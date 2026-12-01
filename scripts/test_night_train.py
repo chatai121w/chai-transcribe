@@ -244,3 +244,21 @@ def test_the_commands_say_so_when_there_is_no_run_at_all(tmp_path, monkeypatch):
     monkeypatch.setattr(night_train, "tell_user", said.append)
     monkeypatch.setattr(sys, "argv", ["night_train.py", "--pause"])
     assert night_train.main() == 2 and "לא נמצאה" in said[-1]
+
+
+def test_the_script_counts_as_alive_during_a_long_silent_training(tmp_path):
+    # כך נכשלה הבדיקה החיה: בזמן אימון התסריט לא כתב דבר, ונחשב "לא פועל"
+    from night_train import keep_status_fresh
+    job = make_job(tmp_path, "night-a", status="training", alive=False, now=1000.0)
+    assert not script_is_alive(job, now=1000.0)
+    keep_status_fresh(os.path.join(job, "night_status.json"), now=1000.0)
+    assert script_is_alive(job, now=1000.0)
+    saved = json.load(open(os.path.join(job, "night_status.json"), encoding="utf-8"))
+    assert saved["text"] == "x"                               # המשפט עצמו לא השתנה
+    assert "כחצי דקה" in request_pause(job, now=1000.0)       # וההודעה למשתמש היא הנכונה
+
+
+def test_refreshing_a_missing_status_file_does_nothing(tmp_path):
+    from night_train import keep_status_fresh
+    keep_status_fresh(str(tmp_path / "missing.json"), now=1.0)
+    assert not (tmp_path / "missing.json").exists()
