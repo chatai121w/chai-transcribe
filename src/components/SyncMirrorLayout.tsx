@@ -1536,9 +1536,8 @@ export const SyncMirrorLayout = ({
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="text-xs">
-                      <DropdownMenuItem onClick={() => openLearningPicker('quick')}>
-                        שמירה מהירה ללמידה
-                      </DropdownMenuItem>
+                      {/* "שמירה מהירה ללמידה" הוסרה מהתפריט (01.12.2026, באישור בעל האתר):
+                          היא עשתה בדיוק מה שעושה הכפתור "שמור ללמידה" שלצידה. */}
                       <DropdownMenuItem onClick={() => openLearningPicker('advanced')}>
                         שמירה מתקדמת (עם הערה)
                       </DropdownMenuItem>

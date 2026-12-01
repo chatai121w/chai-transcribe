@@ -15,14 +15,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { Progress } from "@/components/ui/progress";
 import { buildIssueMap, type SyncedSpellAssistSettings } from "@/utils/syncedSpellAssist";
 import type { WordValidation } from "./DictionaryValidator";
-
-interface MarkingSettings {
-  showUnknown: boolean;
-  showGrammar: boolean;
-  showContext: boolean;
-  showDuplicates: boolean;
-  localSpellCheck: boolean;
-}
+import { useMarkingSettings } from "@/hooks/useTextMarking";
 
 interface DuplicateGroup {
   word: string;
@@ -80,13 +73,9 @@ const setLocalCache = (hash: string, data: CachedAnalysis) => {
 };
 
 export const TextMarkingOverlay = ({ text, onTextChange, fontSize = 18, fontFamily = 'Assistant', lineHeight = 1.8, toolbarOnly = false, onActiveChange }: Props) => {
-  const [settings, setSettings] = useState<MarkingSettings>({
-    showUnknown: true,
-    showGrammar: true,
-    showContext: false,
-    showDuplicates: true,
-    localSpellCheck: true,
-  });
+  // ההגדרות לא מוחזקות כאן כמצב פנימי: הן משותפות עם עמודת המראה ונשמרות בדפדפן. קודם
+  // היה כאן עותק נפרד שנעלם בריענון, ומתג בחלונית לא כיבה את הקו הגלי בעמודת המראה.
+  const [settings, setSettings] = useMarkingSettings();
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [progress, setProgress] = useState(0);

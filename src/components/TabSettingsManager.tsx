@@ -8,13 +8,16 @@ import {
 } from "@/components/ui/popover";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+import {
+  defaultTabSettings,
+  keepValidTabIds,
+  reconcileTabSettings,
+  type TabConfig,
+} from "@/lib/editorTabs";
 
-export interface TabConfig {
-  id: string;
-  label: string;
-  emoji?: string;
-  group: "primary" | "secondary";
-}
+// הרשימה והמבנה של הלשוניות מוגדרים במקום אחד (editorTabs). כאן רק מעבירים הלאה,
+// כדי שמי שכבר מייבא מכאן ימשיך לעבוד.
+export type { TabConfig };
 
 interface TabSettingsManagerProps {
   allTabs: TabConfig[];
@@ -26,18 +29,10 @@ interface TabSettingsManagerProps {
 
 const STORAGE_KEY = "tab_settings";
 
+// ברירת המחדל נגזרת מהרשימה האחת, ולכן כוללת גם את "לשון הקודש" (גם אחרי "איפוס").
 export function getDefaultTabConfig(): { visible: string[]; order: string[] } {
-  const allIds = [
-    "player", "speakers", "templates", "ai", "pipeline", "prompts",
-    "ollama", "vocab", "summary", "analytics", "compare", "history",
-  ];
-  return { visible: allIds, order: allIds };
+  return defaultTabSettings();
 }
-
-// Remove legacy/removed tab ids (e.g. "ab" merged into "compare", "edit" merged into "player") from persisted settings.
-const REMOVED_TAB_IDS = new Set<string>(["ab", "edit", "learning"]);
-const stripRemoved = (ids: string[] | undefined): string[] =>
-  Array.isArray(ids) ? ids.filter((id) => !REMOVED_TAB_IDS.has(id)) : [];
 
 export function loadTabSettings(): { visible: string[]; order: string[] } {
   try {
@@ -45,14 +40,12 @@ export function loadTabSettings(): { visible: string[]; order: string[] } {
     if (saved) {
       const parsed = JSON.parse(saved);
       if (parsed.visible && parsed.order) {
-        const cleaned = {
-          visible: stripRemoved(parsed.visible),
-          order: stripRemoved(parsed.order),
-        };
-        // Persist the migration so we don't re-clean on every load.
+        // אותו מיזוג כמו בטעינה מהענן: לשוניות שבוטלו נמחקות, וחדשות מתווספות בסוף.
+        const cleaned = reconcileTabSettings(parsed);
+        // שומרים את התוצאה כדי לא לנקות שוב בכל טעינה.
         if (
-          cleaned.visible.length !== parsed.visible.length ||
-          cleaned.order.length !== parsed.order.length
+          JSON.stringify(cleaned.visible) !== JSON.stringify(parsed.visible) ||
+          JSON.stringify(cleaned.order) !== JSON.stringify(parsed.order)
         ) {
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
@@ -69,8 +62,8 @@ export function saveTabSettings(visible: string[], order: string[]) {
   localStorage.setItem(
     STORAGE_KEY,
     JSON.stringify({
-      visible: stripRemoved(visible),
-      order: stripRemoved(order),
+      visible: keepValidTabIds(visible),
+      order: keepValidTabIds(order),
     })
   );
 }

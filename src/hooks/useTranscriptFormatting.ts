@@ -2,12 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useCloudPreferences } from '@/hooks/useCloudPreferences';
 import { useOllama } from '@/hooks/useOllama';
 import { editTranscriptCloud } from '@/utils/editTranscriptApi';
-import {
-  chooseTranscriptFormattingModel,
-  keepsTranscriptLength,
-  preservesTranscriptWords,
-  requiresExactWordPreservation,
-} from '@/lib/transcriptFormatting';
+import { checkFormattingResult, chooseFormattingRoute } from '@/lib/transcriptFormattingRoute';
 
 export type TranscriptFormattingAction = 'fix_errors' | 'split_paragraphs' | 'fix_and_split' | 'fix_torah_lesson';
 
@@ -26,35 +21,22 @@ export function useTranscriptFormatting() {
     patchTabSettings({ aiTaskModels: { ...selections, [action]: model } });
   }, [patchTabSettings, selections]);
 
+  // המקור היחיד לשליחת פעולות התיקון והפסקאות ולבדיקת התשובה: משמש את הכפתורים
+  // המהירים בעורך, את ייצוא הוורד עם הפיסוק, את תיקון שיעור תורה ואת לוח הפעולות.
+  // הבחירה לאן לשלוח והבדיקה עצמן נמצאות בחישוב נפרד (transcriptFormattingRoute).
   const run = useCallback(async (text: string, action: TranscriptFormattingAction, extra?: { secondText?: string }): Promise<string> => {
-    const selectedModel = selected(action);
-    const secondText = action === 'fix_torah_lesson' ? (extra?.secondText || '').trim() : '';
     // תמלול שני עובר רק דרך מסלול הענן (שמנתב מודלי קלוד לשרת המקומי). מנוע מקומי אחר אינו מכיר אותו.
-    const useCloud = !!secondText || selectedModel.startsWith('cloud:') || (!ollama.isConnected && selectedModel === 'auto');
-    let result: string;
-    if (!useCloud && ollama.isConnected && ollama.models.length) {
-      const model = selectedModel.startsWith('ollama:')
-        ? selectedModel.slice('ollama:'.length)
-        : chooseTranscriptFormattingModel(ollama.models);
-      if (!model || !ollama.models.some((item) => item.name === model)) {
-        throw new Error(`המנוע שנבחר אינו מותקן: ${model || selectedModel}`);
-      }
-      result = await ollama.editText({ text, action, model });
-    } else {
-      const model = selectedModel === 'auto' || selectedModel === 'cloud:auto'
-        ? undefined
-        : selectedModel.replace(/^cloud:/, '');
-      result = await editTranscriptCloud({ text, action, model, ...(secondText ? { secondText } : {}) });
-    }
-    if (requiresExactWordPreservation(action) && !preservesTranscriptWords(text, result)) {
-      throw new Error('התוצאה נפסלה כי המנוע שינה או השמיט מילים');
-    }
-    // תיקון שיבושים משנה מילים בכוונה, ולכן אין לדרוש ממנו מילים זהות. אבל
-    // טקסט שהתקצר או התארך בהרבה מעיד על תשובה שנקטעה או על ניסוח מחדש —
-    // ושניהם מורידים את הדיוק. במדידה זה היה ההבדל בין שיפור לנזק.
-    if (action === 'fix_torah_lesson' && !keepsTranscriptLength(text, result)) {
-      throw new Error('התוצאה נפסלה כי אורך הטקסט השתנה בהרבה — ייתכן שהתשובה נקטעה');
-    }
+    const route = chooseFormattingRoute({
+      action,
+      selectedModel: selected(action),
+      secondText: extra?.secondText,
+      isConnected: ollama.isConnected,
+      models: ollama.models,
+    });
+    const result = route.kind === 'local'
+      ? await ollama.editText({ text, action, model: route.model })
+      : await editTranscriptCloud({ text, action, model: route.model, ...(route.secondText ? { secondText: route.secondText } : {}) });
+    checkFormattingResult(action, text, result);
     return result;
   }, [ollama, selected]);
 

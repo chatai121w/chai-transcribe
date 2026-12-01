@@ -498,7 +498,10 @@ test.describe('עורך טקסט - תיקיות והשוואה', () => {
     const primaryTabs = page.getByRole('tablist').first();
     await expect(primaryTabs).toHaveCSS('direction', 'rtl');
     const visiblePrimaryTabs = primaryTabs.getByRole('tab');
-    await expect(visiblePrimaryTabs).toHaveCount(6);
+    // שבע ולא שש: מאז 01.12.2026 לשונית "לשון הקודש" מוצגת. עד אז היא נמחקה בכל טעינה
+    // של הגדרות הלשוניות, ולכן לא הופיעה אף פעם בשורה הזאת.
+    await expect(visiblePrimaryTabs).toHaveCount(7);
+    await expect(primaryTabs.getByRole('tab', { name: 'לשון הקודש' })).toBeVisible();
     const firstTabBox = await visiblePrimaryTabs.nth(0).boundingBox();
     const secondTabBox = await visiblePrimaryTabs.nth(1).boundingBox();
     expect(firstTabBox).not.toBeNull();

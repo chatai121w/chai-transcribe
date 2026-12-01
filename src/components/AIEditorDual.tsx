@@ -1,5 +1,6 @@
 import { useState, useMemo, memo, useEffect, useRef } from "react";
 import { cn } from "@/lib/utils";
+import { shouldFollowMainEditorText } from "@/lib/aiEditorSourceSync";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -466,12 +467,16 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
   const [isUserEditedText, setIsUserEditedText] = useState(false);
   // Snapshot of last loaded source (for isDirty detection in the source-picker)
   const [loadedSnapshot, setLoadedSnapshot] = useState<string>(propText);
-  // Sync from prop when it changes externally — but only if the user hasn't manually edited yet.
+  // מעתיקים את טקסט העורך הראשי לתיבה רק כשהוא עצמו השתנה ולא נערך כאן ידנית. קודם ההעתקה
+  // רצה גם כשרק הסימון "נערך ידנית" כבה, ולכן "טען שוב את הגרסה שנבחרה" אחרי עריכה נדרס
+  // מיד בטקסט של העורך הראשי (הפרטים ב-src/lib/aiEditorSourceSync.ts).
+  const lastMainTextRef = useRef(propText);
   useEffect(() => {
-    if (!isUserEditedText) {
-      setWorkingText(propText);
-      setLoadedSnapshot(propText);
-    }
+    const previousMainText = lastMainTextRef.current;
+    lastMainTextRef.current = propText;
+    if (!shouldFollowMainEditorText(previousMainText, propText, isUserEditedText)) return;
+    setWorkingText(propText);
+    setLoadedSnapshot(propText);
   }, [propText, isUserEditedText]);
 
   // ── Source-picker state ──
@@ -2086,11 +2091,11 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
               size="sm"
               className="h-6 text-[10px] px-1.5"
               onClick={() => currentSourceVersion && applySourceLoad(currentSourceVersion.id)}
-              title="טען מחדש מהמקור"
+              title="טוען שוב לתיבת הטקסט את הגרסה שנבחרה ברשימה למטה. עריכות ידניות בתיבה יימחקו."
               disabled={!currentSourceVersion}
             >
               <RotateCw className="w-3 h-3 ml-1" />
-              רענן
+              טען שוב את הגרסה שנבחרה
             </Button>
           </div>
           <div className="p-2">
@@ -2174,11 +2179,18 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
                 variant="ghost"
                 size="sm"
                 className="h-6 text-[10px] px-1.5 text-muted-foreground hover:text-primary"
-                onClick={() => { setWorkingText(propText); setLoadedSnapshot(propText); setIsUserEditedText(false); toast({ title: 'שוחזר למקור' }); }}
-                title="שחזר את הטקסט המקורי"
+                onClick={() => {
+                  setWorkingText(propText);
+                  setLoadedSnapshot(propText);
+                  setIsUserEditedText(false);
+                  // הרשימה עוברת ל"הטקסט הנוכחי בעורך", כדי שלא תמשיך להציג גרסה אחרת מזו שבתיבה
+                  setSelectedSourceId('__current__');
+                  toast({ title: 'הוחזר הטקסט שבעורך הראשי' });
+                }}
+                title="מחליף את הטקסט בתיבה בטקסט שנמצא עכשיו בעורך הראשי, בלי קשר לגרסה שנבחרה ברשימה. עריכות ידניות בתיבה יימחקו."
               >
                 <RotateCcw className="w-3 h-3 ml-1" />
-                שחזר מקור
+                חזור לטקסט שבעורך הראשי
               </Button>
             )}
             <Button
@@ -2222,58 +2234,17 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
         </DialogContent>
       </Dialog>
 
-      {/* Quick Save Actions (always visible near top) */}
-      {(onSaveAndReplaceOriginal || onDuplicateAndSave || onSaveVersion) && (
+      {/* פס השמירה המהירה. ארבעת הכפתורים "שמור+החלף" ו"שכפל+שמור" לכל מנוע הוסרו מכאן
+          (01.12.2026, באישור בעל האתר): הם שלחו בדיוק את אותם ערכים לאותן פעולות כמו
+          הכפתורים "שמור והחלף מקור" ו"שכפל ושמור" שבחלונית של כל מנוע, ליד התוצאה עצמה.
+          נשאר כאן "שמור גרסאות", היחיד ששומר את שתי התוצאות בלחיצה אחת. */}
+      {onSaveVersion && (
         <div className="mb-4 rounded-lg border p-3 bg-background/80">
           <div className="flex items-center justify-between gap-2 mb-2">
             <Label className="text-sm font-semibold">שמירה מהירה לתוצאות</Label>
             <Badge variant="outline" className="text-xs">גלוי תמיד</Badge>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="default"
-              disabled={!result1}
-              onClick={() => onSaveAndReplaceOriginal?.(result1, `ai-${lastAction || 'improve'}`, getModelLabel(model1), lastAction || 'improve')}
-              title="שמור והחלף מקור - מנוע 1"
-            >
-              <Save className="w-3 h-3 ml-1" />
-              שמור+החלף (מנוע 1)
-            </Button>
-
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!result1}
-              onClick={() => onDuplicateAndSave?.(result1, `ai-${lastAction || 'improve'}`, getModelLabel(model1), lastAction || 'improve')}
-              title="שכפל ושמור - מנוע 1"
-            >
-              <Download className="w-3 h-3 ml-1" />
-              שכפל+שמור (מנוע 1)
-            </Button>
-
-            <Button
-              size="sm"
-              variant="default"
-              disabled={!result2}
-              onClick={() => onSaveAndReplaceOriginal?.(result2, `ai-${lastAction || 'improve'}`, getModelLabel(model2), lastAction || 'improve')}
-              title="שמור והחלף מקור - מנוע 2"
-            >
-              <Save className="w-3 h-3 ml-1" />
-              שמור+החלף (מנוע 2)
-            </Button>
-
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={!result2}
-              onClick={() => onDuplicateAndSave?.(result2, `ai-${lastAction || 'improve'}`, getModelLabel(model2), lastAction || 'improve')}
-              title="שכפל ושמור - מנוע 2"
-            >
-              <Download className="w-3 h-3 ml-1" />
-              שכפל+שמור (מנוע 2)
-            </Button>
-
             {onSaveVersion && (
               <Button
                 size="sm"

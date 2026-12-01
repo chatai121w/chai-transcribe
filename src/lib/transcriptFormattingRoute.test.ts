@@ -1,0 +1,108 @@
+/**
+ * בדיקות לבחירת המנוע של פעולות התיקון והפסקאות, ולבדיקת התשובה שחזרה.
+ *
+ * מה שנבדק בעיקר: הבחירה והבדיקה זהות למה שהכפתורים בעורך ו-run עשו לפני האיחוד,
+ * וההודעות שהעורך מציג לא השתנו.
+ */
+import { describe, expect, it } from 'vitest';
+import {
+  TranscriptFormattingError,
+  checkFormattingResult,
+  chooseFormattingRoute,
+  editorFormattingErrorMessage,
+} from './transcriptFormattingRoute';
+
+const MODELS = [{ name: 'nomic-embed-text' }, { name: 'gemma3:4b' }, { name: 'qwen3.5:9b' }];
+const base = { action: 'fix_and_split', isConnected: true, models: MODELS };
+
+function codeOf(fn: () => unknown): string | undefined {
+  try { fn(); } catch (error) { return error instanceof TranscriptFormattingError ? error.code : 'שגיאה אחרת'; }
+  return undefined;
+}
+
+describe('לאן נשלחת הפעולה', () => {
+  it('אוטומטי עם מנוע מקומי מחובר: המנוע המקומי המועדף', () => {
+    expect(chooseFormattingRoute({ ...base, selectedModel: 'auto' })).toEqual({ kind: 'local', model: 'gemma3:4b' });
+  });
+
+  it('אוטומטי בלי מנוע מקומי מחובר: ענן, בלי לציין מנוע', () => {
+    expect(chooseFormattingRoute({ ...base, selectedModel: 'auto', isConnected: false })).toEqual({ kind: 'cloud', model: undefined });
+  });
+
+  it('מחובר אבל אין אף מנוע מותקן: ענן', () => {
+    expect(chooseFormattingRoute({ ...base, selectedModel: 'auto', models: [] })).toEqual({ kind: 'cloud', model: undefined });
+  });
+
+  it('בחירה בענן: שם המנוע נשלח בלי הקידומת', () => {
+    expect(chooseFormattingRoute({ ...base, selectedModel: 'cloud:gemini-2.5-pro' })).toEqual({ kind: 'cloud', model: 'gemini-2.5-pro' });
+    expect(chooseFormattingRoute({ ...base, selectedModel: 'cloud:claude-fable-5-2' })).toEqual({ kind: 'cloud', model: 'claude-fable-5-2' });
+    expect(chooseFormattingRoute({ ...base, selectedModel: 'cloud:auto' })).toEqual({ kind: 'cloud', model: undefined });
+  });
+
+  it('מנוע מקומי שנבחר ומותקן', () => {
+    expect(chooseFormattingRoute({ ...base, selectedModel: 'ollama:qwen3.5:9b' })).toEqual({ kind: 'local', model: 'qwen3.5:9b' });
+  });
+
+  it('מנוע מקומי שנבחר ואינו מותקן נפסל לפני השליחה', () => {
+    expect(() => chooseFormattingRoute({ ...base, selectedModel: 'ollama:llama9' })).toThrow('המנוע שנבחר אינו מותקן: llama9');
+    expect(codeOf(() => chooseFormattingRoute({ ...base, selectedModel: 'ollama:llama9' }))).toBe('model_not_installed');
+  });
+
+  it('אוטומטי כשאין מנוע מקומי מתאים: סוג תקלה נפרד', () => {
+    const only = { ...base, selectedModel: 'auto', models: [{ name: 'translategemma:4b' }] };
+    expect(codeOf(() => chooseFormattingRoute(only))).toBe('no_local_model');
+    expect(() => chooseFormattingRoute(only)).toThrow('המנוע שנבחר אינו מותקן: auto');
+  });
+
+  it('תמלול שני בתיקון שיעור תורה עובר תמיד בענן', () => {
+    expect(chooseFormattingRoute({ ...base, action: 'fix_torah_lesson', selectedModel: 'auto', secondText: '  עד  ' }))
+      .toEqual({ kind: 'cloud', model: undefined, secondText: 'עד' });
+  });
+
+  it('תמלול שני בפעולה אחרת מתעלמים ממנו', () => {
+    expect(chooseFormattingRoute({ ...base, selectedModel: 'auto', secondText: 'עד' })).toEqual({ kind: 'local', model: 'gemma3:4b' });
+  });
+});
+
+describe('בדיקת התשובה', () => {
+  const source = 'אמר רבי אלעזר הלכה כרבי מאיר';
+
+  it('פיסוק שלא שינה מילים עובר', () => {
+    expect(() => checkFormattingResult('fix_and_split', source, 'אמר רבי אלעזר: הלכה כרבי מאיר.')).not.toThrow();
+  });
+
+  it('פיסוק ששינה מילה נפסל, עם ההודעה שהייתה ב-run', () => {
+    expect(() => checkFormattingResult('split_paragraphs', source, 'אמר רבי אליעזר הלכה כרבי מאיר'))
+      .toThrow('התוצאה נפסלה כי המנוע שינה או השמיט מילים');
+    expect(codeOf(() => checkFormattingResult('split_paragraphs', source, 'אמר רבי'))).toBe('words_changed');
+  });
+
+  it('תשובה ריקה לפיסוק נפסלת כסוג נפרד, אבל באותו ניסוח', () => {
+    expect(codeOf(() => checkFormattingResult('fix_and_split', source, ''))).toBe('empty_result');
+    expect(() => checkFormattingResult('fix_and_split', source, '')).toThrow('התוצאה נפסלה כי המנוע שינה או השמיט מילים');
+  });
+
+  it('תיקון שגיאות רשאי לשנות מילים, ואינו נבדק כאן', () => {
+    expect(() => checkFormattingResult('fix_errors', source, 'משהו אחר לגמרי')).not.toThrow();
+    expect(() => checkFormattingResult('fix_errors', source, '')).not.toThrow();
+  });
+
+  it('תיקון שיעור תורה שקיצר את הטקסט בהרבה נפסל', () => {
+    expect(codeOf(() => checkFormattingResult('fix_torah_lesson', source, 'אמר רבי'))).toBe('length_changed');
+    expect(() => checkFormattingResult('fix_torah_lesson', source, 'אמר רבי אליעזר הלכה כרבי מאיר')).not.toThrow();
+  });
+});
+
+describe('ההודעות שהעורך מציג', () => {
+  it('הניסוח של העורך נשמר כמו לפני האיחוד', () => {
+    expect(editorFormattingErrorMessage(new TranscriptFormattingError('words_changed', 'x'))).toBe('התוצאה נפסלה: המנוע שינה או השמיט מילים');
+    expect(editorFormattingErrorMessage(new TranscriptFormattingError('empty_result', 'x'))).toBe('לא התקבלה תשובה מ-AI');
+    expect(editorFormattingErrorMessage(new TranscriptFormattingError('no_local_model', 'x'))).toBe('לא נמצא מודל מקומי מתאים לעריכת תמלול');
+  });
+
+  it('מנוע שאינו מותקן ושגיאות אחרות מוצגות כמו שהן', () => {
+    expect(editorFormattingErrorMessage(new TranscriptFormattingError('model_not_installed', 'המנוע שנבחר אינו מותקן: x'))).toBe('המנוע שנבחר אינו מותקן: x');
+    expect(editorFormattingErrorMessage(new Error('השרת לא ענה'))).toBe('השרת לא ענה');
+    expect(editorFormattingErrorMessage('משהו')).toBe('שגיאה');
+  });
+});

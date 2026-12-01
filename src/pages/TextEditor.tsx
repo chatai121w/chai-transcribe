@@ -52,7 +52,8 @@ import { Home, Wand2, SplitSquareVertical, SpellCheck, Loader2, Rows3, Save, Cop
 import type { RetranscriptionResult } from "@/lib/retranscriptionRunner";
 import { uploadToDrive } from "@/components/GoogleDriveBrowser";
 import { DriveFolderPicker } from "@/components/DriveFolderPicker";
-import { TabSettingsManager, TabConfig, loadTabSettings, saveTabSettings, getDefaultTabConfig } from "@/components/TabSettingsManager";
+import { TabSettingsManager, TabConfig, loadTabSettings, saveTabSettings } from "@/components/TabSettingsManager";
+import { EDITOR_TABS, reconcileTabSettings } from "@/lib/editorTabs";
 
 const getAudioComparisonKey = (path?: string | null): string | null => {
   if (!path) return null;
@@ -87,12 +88,9 @@ import { useCloudTranscripts } from "@/hooks/useCloudTranscripts";
 import { editorHasUnsavedChanges } from "@/lib/editorAutosave";
 import { useUndoRedo } from "@/hooks/useUndoRedo";
 import { useCloudVersions } from "@/hooks/useCloudVersions";
-import { useOllama, isOllamaModel } from "@/hooks/useOllama";
-import {
-  chooseTranscriptFormattingModel,
-  preservesTranscriptWords,
-  requiresExactWordPreservation,
-} from "@/lib/transcriptFormatting";
+import { isOllamaModel } from "@/hooks/useOllama";
+import { useTranscriptFormatting, type TranscriptFormattingAction } from "@/hooks/useTranscriptFormatting";
+import { editorFormattingErrorMessage } from "@/lib/transcriptFormattingRoute";
 import { db, buildAudioFingerprint, clearLastAudioAlias, retainAudioBlob } from "@/lib/localDb";
 import { fingerprintFile } from "@/lib/recordingFingerprint";
 import { inferAsrSampleType } from "@/lib/asrSampleType";
@@ -416,7 +414,6 @@ const TextEditor = () => {
   const alignmentAbortRef = useRef<AbortController | null>(null);
   const [transcriptId, setTranscriptId] = useState<string | null>(null);
   const { versions: cloudVersions, isLoading: cloudVersionsLoading, saveVersion: saveCloudVersion } = useCloudVersions(transcriptId);
-  const ollama = useOllama();
   const { learn: learnCorrections, applyCorrections } = useCorrectionLearning();
   const originalTextRef = useRef<string>("");
   // Baseline used for correction-learning. Resets to the latest AI/version output
@@ -445,24 +442,10 @@ const TextEditor = () => {
   );
 
   // Tab settings (visibility + order)
-  const ALL_TABS: TabConfig[] = [
-    { id: "player", label: "עורך טקסט", emoji: "🎧", group: "primary" },
-    { id: "loshon", label: "לשון הקודש", emoji: "🕮", group: "primary" },
-    { id: "speakers", label: "זיהוי דוברים", group: "primary" },
-    { id: "templates", label: "תבניות", group: "primary" },
-    { id: "ai", label: "עריכה עם AI", group: "primary" },
-    { id: "pipeline", label: "צינור עיבוד", group: "primary" },
-    { id: "prompts", label: "ספריית פרומפטים", group: "primary" },
-    { id: "ollama", label: "Ollama", group: "secondary" },
-    { id: "vocab", label: "בדיקת איות", group: "secondary" },
-    { id: "summary", label: "סיכום", group: "secondary" },
-    
-    { id: "analytics", label: "אנליטיקה", group: "secondary" },
-    { id: "compare", label: "השוואה", group: "secondary" },
-    { id: "history", label: "היסטוריה", group: "secondary" },
-  ];
+  // הרשימה עצמה מוגדרת במקום אחד (editorTabs), יחד עם ברירת המחדל והניקוי של הגדרות שמורות.
+  const ALL_TABS: TabConfig[] = EDITOR_TABS as TabConfig[];
   // Cloud-synced style settings (must be before effects that use preferences)
-  const { preferences, updatePreference, patchTabSettings, isLoaded: cloudPreferencesLoaded } = useCloudPreferences();
+  const { preferences, updatePreference, isLoaded: cloudPreferencesLoaded } = useCloudPreferences();
 
   const [tabSettings, setTabSettings] = useState(() => {
     return loadTabSettings();
@@ -487,21 +470,17 @@ const TextEditor = () => {
     try { mergeCloudUiSettings({ studioLayout: JSON.parse(value) }); } catch { /* ignore malformed state */ }
   }, [mergeCloudUiSettings]);
 
-  const aiTaskModels = useMemo<Record<string, string>>(() => {
-    try {
-      const parsed = JSON.parse(preferences.tab_settings_json || '{}');
-      return parsed.aiTaskModels && typeof parsed.aiTaskModels === 'object' ? parsed.aiTaskModels : {};
-    } catch {
-      return {};
-    }
-  }, [preferences.tab_settings_json]);
+  // בחירת המנוע, רשימת המנועים והשליחה עצמה לפעולות התיקון והפסקאות באות מהמקור
+  // המשותף (useTranscriptFormatting), כמו בתיקון שיעור תורה ובייצוא הוורד. כך כל
+  // הבוררים קוראים וכותבים לאותו מקום בענן ומציגים את אותה רשימה מלאה.
+  const formatter = useTranscriptFormatting();
+  const { saveSelection: saveFormattingSelection } = formatter;
 
-  const selectedAiTaskModel = useCallback((action: string) => aiTaskModels[action] || 'auto', [aiTaskModels]);
-
-  const saveAiTaskModel = useCallback((action: string, model: string) => {
-    patchTabSettings({ aiTaskModels: { ...aiTaskModels, [action]: model } });
+  // ההודעה "נשמרה" קיימת רק בעורך, ולכן נשארת כאן.
+  const saveAiTaskModel = useCallback((action: TranscriptFormattingAction, model: string) => {
+    saveFormattingSelection(action, model);
     toast({ title: 'בחירת המנוע נשמרה', description: 'הבחירה תישמר גם לאחר רענון ותסונכרן לענן' });
-  }, [aiTaskModels, patchTabSettings]);
+  }, [saveFormattingSelection]);
 
   // Load tab settings from cloud when preferences are available
   useEffect(() => {
@@ -509,14 +488,8 @@ const TextEditor = () => {
     try {
       const parsed = JSON.parse(preferences.tab_settings_json);
       if (parsed?.visible && parsed?.order) {
-        const defaults = getDefaultTabConfig();
-        const validIds = new Set(defaults.order);
-        const visible = parsed.visible.filter((id: string) => validIds.has(id));
-        const order = parsed.order.filter((id: string) => validIds.has(id));
-        for (const id of defaults.order) {
-          if (!order.includes(id)) order.push(id);
-          if (!parsed.order.includes(id) && !visible.includes(id)) visible.push(id);
-        }
+        // מיזוג אחד משותף: לשוניות שבוטלו נמחקות, ולשונית חדשה (כמו לשון הקודש) מתווספת בסוף, גלויה.
+        const { visible, order } = reconcileTabSettings(parsed);
         const migrated = { ...parsed, visible, order };
         setTabSettings(current => {
           if (JSON.stringify(current) === JSON.stringify(migrated)) return current;
@@ -539,16 +512,8 @@ const TextEditor = () => {
     }
     hasMigrated.current = true;
 
-    const defaults = getDefaultTabConfig();
-    const validIds = new Set(defaults.order);
-
-    const sanitizedVisible = tabSettings.visible.filter((id) => validIds.has(id));
-    const existingOrder = tabSettings.order.filter((id) => validIds.has(id));
-
-    const knownIds = new Set(tabSettings.order);
-    const genuinelyNewTabs = defaults.order.filter((id) => !knownIds.has(id));
-    const mergedVisible = [...sanitizedVisible, ...genuinelyNewTabs];
-    const mergedOrder = [...existingOrder, ...genuinelyNewTabs];
+    // אותו מיזוג כמו בטעינה מהענן ובטעינה מהמחשב — מוגדר פעם אחת ב-editorTabs.
+    const { visible: mergedVisible, order: mergedOrder } = reconcileTabSettings(tabSettings);
 
     const changed =
       mergedVisible.length !== tabSettings.visible.length ||
@@ -1606,37 +1571,21 @@ const TextEditor = () => {
       split_paragraphs: 'חלוקה לפסקאות',
       fix_and_split: 'תיקון + חלוקה',
     };
-    const selectedModel = selectedAiTaskModel(action);
+    const selectedModel = formatter.selected(action);
     try {
-      let resultText: string | undefined;
-
-      const useCloud = selectedModel.startsWith('cloud:') || (!ollama.isConnected && selectedModel === 'auto');
-
-      if (!useCloud && ollama.isConnected && ollama.models.length > 0) {
-        const model = selectedModel.startsWith('ollama:')
-          ? selectedModel.slice('ollama:'.length)
-          : chooseTranscriptFormattingModel(ollama.models);
-        if (!model) throw new Error('לא נמצא מודל מקומי מתאים לעריכת תמלול');
-        if (!ollama.models.some((item) => item.name === model)) {
-          throw new Error(`המנוע שנבחר אינו מותקן: ${model}`);
-        }
-        resultText = await ollama.editText({ text, action, model });
-      } else {
-        const cloudModel = selectedModel === 'cloud:auto' || selectedModel === 'auto'
-          ? undefined
-          : selectedModel.replace(/^cloud:/, '');
-        resultText = await editTranscriptCloud({ text, action, model: cloudModel });
-      }
-
+      // הבחירה לאן לשלוח, השליחה ובדיקת התשובה — דרך run המשותפת. כאן נשאר רק מה
+      // שייחודי לעורך: שמירת גרסה, ההודעות ומצב "עובד".
+      const resultText = await formatter.run(text, action);
+      // תיקון שגיאות אינו נבדק מילה במילה, ולכן תשובה ריקה שלו נעצרת כאן כמו קודם.
       if (!resultText) throw new Error('לא התקבלה תשובה מ-AI');
-      if (requiresExactWordPreservation(action) && !preservesTranscriptWords(text, resultText)) {
-        throw new Error('התוצאה נפסלה: המנוע שינה או השמיט מילים');
-      }
       addVersion(resultText, 'ai-fix', labels[action]);
       toast({ title: `${labels[action]} הושלם ✅` });
     } catch (err) {
       // If Ollama failed, try cloud as fallback
-      if (ollama.isConnected && selectedModel === 'auto') {
+      // שים לב: הניסיון החוזר בענן נשאר כמו שהיה — בלי בדיקת המילים של run. העברתו
+      // דרך run תשנה את מה שהמשתמש מקבל (תשובה ששינתה מילים תיפסל במקום להישמר),
+      // ולכן זו החלטה שממתינה לאישור ולא שינוי שנעשה כאן בשקט.
+      if (formatter.isConnected && selectedModel === 'auto') {
         try {
           const cloudText = await editTranscriptCloud({ text, action });
           if (cloudText) {
@@ -1647,24 +1596,22 @@ const TextEditor = () => {
         } catch { /* cloud also failed */ }
       }
       console.error('AI action error:', err);
-      toast({ title: "שגיאה בעיבוד AI", description: err instanceof Error ? err.message : 'שגיאה', variant: "destructive" });
+      // הניסוח של ההודעות נשאר כמו שהיה בעורך (ראה editorFormattingErrorMessage).
+      toast({ title: "שגיאה בעיבוד AI", description: editorFormattingErrorMessage(err), variant: "destructive" });
     } finally {
       setAiAction(null);
     }
   };
 
+  // רשימת המנועים המשותפת (כוללת גם את מודלי קלוד), כמו בבורר של תיקון שיעור תורה.
   const renderAiModelSelect = (action: 'fix_errors' | 'split_paragraphs' | 'fix_and_split', label: string) => (
-    <Select value={selectedAiTaskModel(action)} onValueChange={(value) => saveAiTaskModel(action, value)}>
+    <Select value={formatter.selected(action)} onValueChange={(value) => saveAiTaskModel(action, value)}>
       <SelectTrigger className="h-7 w-[150px] text-xs bg-background" dir="rtl" aria-label={`בחירת מנוע עבור ${label}`}>
         <SelectValue placeholder="בחר מנוע" />
       </SelectTrigger>
       <SelectContent dir="rtl" align="end">
-        <SelectItem value="auto">מומלץ אוטומטית</SelectItem>
-        <SelectItem value="cloud:auto">ענן אוטומטי</SelectItem>
-        <SelectItem value="cloud:gemini-2.5-flash">Gemini 2.5 Flash</SelectItem>
-        <SelectItem value="cloud:gemini-2.5-pro">Gemini 2.5 Pro</SelectItem>
-        {ollama.models.filter((model) => !/embedding|translate/i.test(model.name)).map((model) => (
-          <SelectItem key={model.name} value={`ollama:${model.name}`}>{model.name}</SelectItem>
+        {formatter.options.map((option) => (
+          <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
         ))}
       </SelectContent>
     </Select>

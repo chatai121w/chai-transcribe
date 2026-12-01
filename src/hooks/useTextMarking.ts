@@ -1,19 +1,16 @@
-import { useState, useCallback, useMemo, useRef, useEffect } from "react";
+import { useState, useCallback, useMemo, useRef, useEffect, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import { toast } from "@/hooks/use-toast";
 import { analyzeMorphology } from "@/utils/dictaApi";
 import { supabase } from "@/integrations/supabase/client";
 import { buildIssueMap, type SyncedSpellAssistSettings, type MenuSuggestion } from "@/utils/syncedSpellAssist";
 import type { WordValidation } from "@/components/DictionaryValidator";
+import { markingSettingsStore, type MarkingSettings } from "@/lib/markingSettings";
 
 /* ── Types ───────────────────────────────────────────────────── */
 
-export interface MarkingSettings {
-  showUnknown: boolean;
-  showGrammar: boolean;
-  showContext: boolean;
-  showDuplicates: boolean;
-  localSpellCheck: boolean;
-}
+// ההגדרות עצמן מוגדרות במקום אחד (src/lib/markingSettings.ts); כאן רק מעבירים את הסוג הלאה
+// כדי שמי שייבא אותו מכאן (למשל MarkingToolbar) ימשיך לעבוד.
+export type { MarkingSettings };
 
 export interface DuplicateGroup {
   word: string;
@@ -32,7 +29,6 @@ const BATCH_SIZE = 40;
 const PARALLEL_LIMIT = 4;
 const LOCAL_CACHE_KEY = "text_analysis_cache";
 const CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
-const MARKING_SETTINGS_KEY = "marking_settings_v1";
 
 /* ── Hash / Cache helpers ─────────────────────────────────────── */
 
@@ -67,14 +63,14 @@ const setLocalCache = (hash: string, data: CachedAnalysis) => {
   }
 };
 
-function loadMarkingSettings(): MarkingSettings {
-  try {
-    const raw = localStorage.getItem(MARKING_SETTINGS_KEY);
-    if (!raw) return { showUnknown: true, showGrammar: true, showContext: false, showDuplicates: true, localSpellCheck: true };
-    return { showUnknown: true, showGrammar: true, showContext: false, showDuplicates: true, localSpellCheck: true, ...JSON.parse(raw) };
-  } catch {
-    return { showUnknown: true, showGrammar: true, showContext: false, showDuplicates: true, localSpellCheck: true };
-  }
+/**
+ * הגדרות הסימון המשותפות לכל המסך. גם עמודת המראה (דרך useTextMarking) וגם החלונית
+ * "הגדרות סימון" שבעורך קוראות וכותבות לאותו מחסן, ולכן מתג שמשתנה במקום אחד משפיע מיד
+ * על שניהם, ונשמר בדפדפן גם אחרי ריענון.
+ */
+export function useMarkingSettings(): [MarkingSettings, Dispatch<SetStateAction<MarkingSettings>>] {
+  const settings = useSyncExternalStore(markingSettingsStore.subscribe, markingSettingsStore.get, markingSettingsStore.get);
+  return [settings, markingSettingsStore.set];
 }
 
 /* ── Hook ─────────────────────────────────────────────────────── */
@@ -82,7 +78,7 @@ function loadMarkingSettings(): MarkingSettings {
 export function useTextMarking(words: string[], onWordReplace?: (index: number, replacement: string) => void) {
   const text = useMemo(() => words.join(" "), [words]);
 
-  const [settings, setSettings] = useState<MarkingSettings>(loadMarkingSettings);
+  const [settings, setSettings] = useMarkingSettings();
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -103,10 +99,7 @@ export function useTextMarking(words: string[], onWordReplace?: (index: number, 
   const completedCountRef = useRef(0);
   const lastTextHashRef = useRef<string>("");
 
-  // Persist marking settings
-  useEffect(() => {
-    try { localStorage.setItem(MARKING_SETTINGS_KEY, JSON.stringify(settings)); } catch {}
-  }, [settings]);
+  // השמירה בדפדפן נעשית בתוך המחסן המשותף בכל שינוי, ולכן אין כאן שמירה נפרדת
 
   /* split preserving spaces (for index-based replacement) */
   const splitWords = useMemo(() => {

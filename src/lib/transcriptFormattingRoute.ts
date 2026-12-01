@@ -1,0 +1,106 @@
+/**
+ * הבחירה לאן לשלוח פעולת תיקון / פיסוק / חלוקה לפסקאות, והבדיקה של התשובה שחזרה.
+ *
+ * למה זה כאן (01.12.2026): אותו קוד היה כתוב פעמיים — בכפתורים המהירים של העורך
+ * ובפונקציה המשותפת run (useTranscriptFormatting), שמשמשת גם את ייצוא הוורד עם
+ * הפיסוק ואת תיקון שיעור תורה. עכשיו שתיהן עוברות דרך run, ו-run נשענת על החישוב
+ * הזה. כך כל הכפתורים בוחרים מנוע באותה דרך ופוסלים תשובה פגומה באותה דרך.
+ */
+import {
+  chooseTranscriptFormattingModel,
+  keepsTranscriptLength,
+  preservesTranscriptWords,
+  requiresExactWordPreservation,
+} from '@/lib/transcriptFormatting';
+
+/** סוגי התקלות, כדי שכל מסך יוכל להציג להן ניסוח משלו בלי לנחש לפי הטקסט של ההודעה. */
+export type TranscriptFormattingErrorCode =
+  | 'no_local_model'      // ביקשו מנוע מקומי אוטומטי, ואין מנוע מקומי מתאים
+  | 'model_not_installed' // המנוע המקומי שנבחר אינו מותקן
+  | 'empty_result'        // פעולה שאסור לה לשנות מילים החזירה טקסט ריק
+  | 'words_changed'       // פעולה שאסור לה לשנות מילים שינתה או השמיטה מילים
+  | 'length_changed';     // תיקון שיעור תורה קיצר או האריך את הטקסט בהרבה
+
+export class TranscriptFormattingError extends Error {
+  constructor(public readonly code: TranscriptFormattingErrorCode, message: string) {
+    super(message);
+    this.name = 'TranscriptFormattingError';
+  }
+}
+
+export type TranscriptFormattingRoute =
+  | { kind: 'local'; model: string }
+  | { kind: 'cloud'; model?: string; secondText?: string };
+
+/**
+ * מחליט אם לשלוח למנוע המקומי או לענן, ובאיזה מנוע.
+ * - תמלול שני (רק בתיקון שיעור תורה) עובר תמיד בענן, כי רק שם הוא מנותב למודלי קלוד.
+ * - בחירה שמתחילה ב-"cloud:" הולכת לענן; "auto" הולך לענן רק כשאין מנוע מקומי מחובר.
+ * - אחרת: המנוע המקומי שנבחר, או המתאים ביותר מבין המותקנים. מנוע שאינו מותקן נפסל
+ *   כאן, לפני השליחה, כדי שהמשתמש יקבל הודעה ברורה ולא תשובה ממנוע אחר.
+ */
+export function chooseFormattingRoute(input: {
+  action: string;
+  selectedModel: string;
+  secondText?: string;
+  isConnected: boolean;
+  models: Array<{ name: string }>;
+}): TranscriptFormattingRoute {
+  const { action, selectedModel, isConnected, models } = input;
+  const secondText = action === 'fix_torah_lesson' ? (input.secondText || '').trim() : '';
+  const useCloud = !!secondText || selectedModel.startsWith('cloud:') || (!isConnected && selectedModel === 'auto');
+  if (!useCloud && isConnected && models.length) {
+    const model = selectedModel.startsWith('ollama:')
+      ? selectedModel.slice('ollama:'.length)
+      : chooseTranscriptFormattingModel(models);
+    if (!model || !models.some((item) => item.name === model)) {
+      throw new TranscriptFormattingError(
+        model ? 'model_not_installed' : 'no_local_model',
+        `המנוע שנבחר אינו מותקן: ${model || selectedModel}`,
+      );
+    }
+    return { kind: 'local', model };
+  }
+  const model = selectedModel === 'auto' || selectedModel === 'cloud:auto'
+    ? undefined
+    : selectedModel.replace(/^cloud:/, '');
+  return secondText ? { kind: 'cloud', model, secondText } : { kind: 'cloud', model };
+}
+
+/**
+ * פוסל תשובה פגומה (זורק שגיאה), ולא מחזיר כלום כשהתשובה תקינה.
+ * פיסוק וחלוקה לפסקאות חייבים להשאיר את אותן מילים בדיוק. תיקון שיעור תורה משנה
+ * מילים בכוונה, ולכן נבדק רק שהאורך לא השתנה בהרבה — במדידה, טקסט שהתקצר או
+ * התארך בהרבה העיד על תשובה שנקטעה או על ניסוח מחדש.
+ */
+export function checkFormattingResult(action: string, source: string, result: string): void {
+  if (requiresExactWordPreservation(action) && !preservesTranscriptWords(source, result)) {
+    // תשובה ריקה מקבלת סוג נפרד רק כדי שהעורך יוכל להמשיך להציג "לא התקבלה תשובה".
+    // הניסוח של ההודעה זהה, כדי שבשאר המסכים לא ישתנה דבר.
+    throw new TranscriptFormattingError(
+      result ? 'words_changed' : 'empty_result',
+      'התוצאה נפסלה כי המנוע שינה או השמיט מילים',
+    );
+  }
+  if (action === 'fix_torah_lesson' && !keepsTranscriptLength(source, result)) {
+    throw new TranscriptFormattingError(
+      'length_changed',
+      'התוצאה נפסלה כי אורך הטקסט השתנה בהרבה — ייתכן שהתשובה נקטעה',
+    );
+  }
+}
+
+/**
+ * הניסוח שהכפתורים המהירים בעורך הציגו עוד לפני האיחוד. נשמר כמו שהוא כדי שהמשתמש
+ * יראה בדיוק את אותן הודעות; שאר המסכים ממשיכים להציג את הניסוח של run.
+ */
+const EDITOR_WORDING: Partial<Record<TranscriptFormattingErrorCode, string>> = {
+  no_local_model: 'לא נמצא מודל מקומי מתאים לעריכת תמלול',
+  empty_result: 'לא התקבלה תשובה מ-AI',
+  words_changed: 'התוצאה נפסלה: המנוע שינה או השמיט מילים',
+};
+
+export function editorFormattingErrorMessage(error: unknown): string {
+  if (error instanceof TranscriptFormattingError) return EDITOR_WORDING[error.code] ?? error.message;
+  return error instanceof Error ? error.message : 'שגיאה';
+}
