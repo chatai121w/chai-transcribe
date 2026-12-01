@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, memo, useRef } from "react";
-import { TRANSCRIPTION_MODELS } from "@/lib/transcriptionModels";
+import { allTranscriptionModels } from "@/lib/transcriptionModels";
+import { useTrainedModels } from "@/hooks/useTrainedModels";
 import { LayoutSwitch } from "@/components/ui/LayoutSwitch";
 import { Columns3, LayoutGrid, Rows3 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -61,10 +62,6 @@ const getLocalModelLabel = (): string => {
 const START_CMD_LOCAL = '.\\scripts\\start-whisper-server.ps1';
 const START_CMD_LOVABLE = '.\\scripts\\start-lovable.ps1';
 
-// הרשימה עברה למקום משותף, אחרי שהתגלה שהעותק השני כבר התפצל ממנה
-const CUDA_TRANSCRIPTION_MODELS = TRANSCRIPTION_MODELS.map(
-  (model) => ({ value: model.value, label: `${model.label} - ${model.hint}` }),
-);
 
 // True remote = not localhost AND server URL is explicitly set to a non-localhost address
 const isNonLocalHost = !['localhost', '127.0.0.1'].includes(window.location.hostname);
@@ -115,6 +112,11 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
   const L = enginePanelClasses(panelLayout);
   const [preset, setPreset] = useState<'fast' | 'balanced' | 'accurate'>(() => (localStorage.getItem('cuda_preset') as 'fast' | 'balanced' | 'accurate') || 'balanced');
   const [cudaModel, setCudaModel] = useState(() => localStorage.getItem('preferred_local_model') || 'ivrit-ai/whisper-large-v3-turbo-ct2');
+  // הרשימה משותפת לכל המסכים, ובסופה המנועים שאומנו במחשב הזה ואושרו
+  const trainedModels = useTrainedModels(isConnected);
+  const CUDA_TRANSCRIPTION_MODELS = allTranscriptionModels(trainedModels).map(
+    (model) => ({ value: model.value, label: `${model.label} - ${model.hint}` }),
+  );
 
   useEffect(() => {
     if (!cloudLoaded) return;

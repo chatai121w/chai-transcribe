@@ -58,6 +58,43 @@ export const TRANSCRIPTION_MODELS: TranscriptionModel[] = [
   },
 ];
 
+/** שורה מרשימת המנועים שאומנו, כפי שהשרת מחזיר אותה. */
+export interface TrainedModelRow {
+  model_id?: string;
+  label?: string;
+  quality_gate?: boolean;
+}
+
+/**
+ * מנועים שאומנו במחשב הזה ועברו את שער האיכות של השרת.
+ *
+ * מנוע שלא עבר את השער אינו מוצג: השרת יסרב להריץ אותו, ומי שיבחר בו יקבל
+ * שגיאה במקום תמלול.
+ */
+export function trainedModels(rows?: TrainedModelRow[] | null): TranscriptionModel[] {
+  return (rows ?? [])
+    .filter((row) => row.quality_gate === true && !!row.model_id?.startsWith("lora:"))
+    .map((row) => ({
+      value: row.model_id as string,
+      label: row.label?.trim() || "מנוע שאומן",
+      hint: "אומן על שיעורי תורה — עברית",
+      language: "he" as const,
+    }));
+}
+
+// המנועים שאומנו מגיעים מהשרת, ולכן אינם ידועים בזמן טעינת הדף. נשמרים כאן
+// כדי שגם מי שמציג רק שם של מנוע (ולא רשימה) יכיר אותם.
+let knownTrained: TranscriptionModel[] = [];
+
+export function rememberTrainedModels(models: TranscriptionModel[]): void {
+  knownTrained = models;
+}
+
+/** כל המנועים לבחירה: הקבועים, ואחריהם אלה שאומנו ואושרו. */
+export function allTranscriptionModels(trained: TranscriptionModel[] = knownTrained): TranscriptionModel[] {
+  return [...TRANSCRIPTION_MODELS, ...trained];
+}
+
 /** המנוע שנבחר, כשאין העדפה שמורה. */
 export const DEFAULT_TRANSCRIPTION_MODEL = TRANSCRIPTION_MODELS[0].value;
 
@@ -67,8 +104,9 @@ export const PREFERRED_MODEL_KEY = "preferred_local_model";
 /** השם להצגה של מנוע, גם כשהוא אינו ברשימה. */
 export function modelLabel(value: string | null | undefined): string {
   if (!value) return "לא נבחר";
-  const known = TRANSCRIPTION_MODELS.find((model) => model.value === value);
+  const known = allTranscriptionModels().find((model) => model.value === value);
   if (known) return known.label;
+  if (value.startsWith("lora:")) return "מנוע שאומן";
   // מנוע שהגיע מהשרת ואינו ברשימה — מציגים את החלק האחרון בשמו
   return value.split("/").pop() || value;
 }
@@ -99,9 +137,13 @@ export function writePreferredModel(value: string, storage?: Pick<Storage, "setI
  * מנוע שיגרור הורדה של גיגה-בייטים בלי שהמשתמש ציפה לכך. כשאין דיווח,
  * מציגים הכול.
  */
-export function availableModels(downloaded?: string[] | null): TranscriptionModel[] {
-  if (!downloaded || !downloaded.length) return TRANSCRIPTION_MODELS;
+export function availableModels(
+  downloaded?: string[] | null,
+  trained: TranscriptionModel[] = knownTrained,
+): TranscriptionModel[] {
+  // מנוע שאומן נמצא במחשב מעצם הגדרתו, ולכן מוצג תמיד
+  if (!downloaded || !downloaded.length) return allTranscriptionModels(trained);
   const have = new Set(downloaded);
   const ready = TRANSCRIPTION_MODELS.filter((model) => have.has(model.value));
-  return ready.length ? ready : TRANSCRIPTION_MODELS;
+  return [...(ready.length ? ready : TRANSCRIPTION_MODELS), ...trained];
 }

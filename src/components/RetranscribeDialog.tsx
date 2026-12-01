@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { TRANSCRIPTION_MODELS } from "@/lib/transcriptionModels";
+import { allTranscriptionModels } from "@/lib/transcriptionModels";
+import { useTrainedModels } from "@/hooks/useTrainedModels";
 import { AlertCircle, CheckCircle2, Maximize2, Mic2, Minimize2, RotateCcw, Square } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -24,10 +25,6 @@ import { isLkAiAuto, isLkAiEnabled } from "@/lib/loshonKodesh";
 import { applyTranscriptionKnowledgeWithAi } from "@/lib/transcriptionKnowledge";
 import { logKnowledgeTrace } from "@/lib/pipelineAudit";
 
-// הרשימה עברה למקום משותף. בעותק שהיה כאן חסר "יידיש מלא"
-const CUDA_MODELS = TRANSCRIPTION_MODELS.map(
-  (model) => ({ value: model.value, label: `${model.label} - ${model.hint}` }),
-);
 
 const GEMINI_MODELS = [
   { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
@@ -74,6 +71,11 @@ export function RetranscribeDialog({
   const localServer = useLocalServer();
   const initialEngine = (preferences.engine || "local-server") as TranscriptionEngineId;
   const [engine, setEngine] = useState<TranscriptionEngineId>(initialEngine);
+  // הרשימה משותפת לכל המסכים, ובסופה המנועים שאומנו במחשב הזה ואושרו
+  const trainedModels = useTrainedModels(localServer.isConnected);
+  const CUDA_MODELS = allTranscriptionModels(trainedModels).map(
+    (model) => ({ value: model.value, label: `${model.label} - ${model.hint}` }),
+  );
   const [cudaModel, setCudaModel] = useState(() => resolveCudaModel(normalizeSourceLanguage(preferences.source_language), localStorage.getItem("preferred_local_model")));
   const [geminiModel, setGeminiModel] = useState(() => (localStorage.getItem("gemini_transcription_model") || "gemini-2.5-flash").replace(/^google\//, ""));
   const [running, setRunning] = useState(false);

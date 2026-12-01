@@ -103,3 +103,49 @@ describe("אילו מנועים להציג", () => {
     expect(availableModels(["מנוע-לא-מוכר"])).toHaveLength(TRANSCRIPTION_MODELS.length);
   });
 });
+
+describe("מנועים שאומנו במחשב", () => {
+  const rows = [
+    { model_id: "lora:night", label: "מהיר + לשון הקודש", quality_gate: true },
+    { model_id: "lora:blocked", label: "חסום", quality_gate: false },
+    { model_id: "lora:no-name", quality_gate: true },
+    { model_id: "small", label: "מתחזה", quality_gate: true },
+  ];
+
+  it("מוצגים רק מנועים שעברו את שער האיכות, עם השם שניתן להם", async () => {
+    const { trainedModels } = await import("./transcriptionModels");
+    const shown = trainedModels(rows);
+    expect(shown.map((model) => model.value)).toEqual(["lora:night", "lora:no-name"]);
+    expect(shown[0].label).toBe("מהיר + לשון הקודש");
+    expect(shown[1].label).toBe("מנוע שאומן");
+    expect(shown[0].hint).toMatch(/[֐-׿]/);
+  });
+
+  it("רשימה ריקה או חסרה אינה מפילה", async () => {
+    const { trainedModels } = await import("./transcriptionModels");
+    expect(trainedModels(null)).toEqual([]);
+    expect(trainedModels(undefined)).toEqual([]);
+  });
+
+  it("נוספים בסוף הרשימה, אחרי המנועים הקבועים, ואינם מחליפים את ברירת המחדל", async () => {
+    const { trainedModels, allTranscriptionModels } = await import("./transcriptionModels");
+    const all = allTranscriptionModels(trainedModels(rows));
+    expect(all[0].value).toBe(DEFAULT_TRANSCRIPTION_MODEL);
+    expect(all.slice(-2).map((model) => model.value)).toEqual(["lora:night", "lora:no-name"]);
+    expect(all.length).toBe(TRANSCRIPTION_MODELS.length + 2);
+  });
+
+  it("מוצגים גם כשהשרת מדווח רק על חלק מהמנועים הקבועים", async () => {
+    const { trainedModels } = await import("./transcriptionModels");
+    const shown = availableModels(["ivrit-ai/whisper-large-v3-ct2"], trainedModels(rows));
+    expect(shown.map((model) => model.value)).toEqual(["ivrit-ai/whisper-large-v3-ct2", "lora:night", "lora:no-name"]);
+  });
+
+  it("שם המנוע מוצג בעברית גם במקום שמציג רק שם, ולא את המזהה הטכני", async () => {
+    const { trainedModels, rememberTrainedModels } = await import("./transcriptionModels");
+    expect(modelLabel("lora:night")).toBe("מנוע שאומן");          // עוד לא נטען מהשרת
+    rememberTrainedModels(trainedModels(rows));
+    expect(modelLabel("lora:night")).toBe("מהיר + לשון הקודש");
+    rememberTrainedModels([]);
+  });
+});

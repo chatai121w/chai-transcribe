@@ -108,6 +108,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLocalServer } from "@/hooks/useLocalServer";
+import { useTrainedModels } from "@/hooks/useTrainedModels";
 import type { CutWord } from "@/lib/transcriptCut";
 
 /**
@@ -1051,6 +1052,7 @@ export default function AdvancedCutPanel({
 
   // ── תמלול לצורך חיתוך לפי טקסט ──────────────────────────────────────────
   const localServer = useLocalServer();
+  const trainedModels = useTrainedModels(localServer.isConnected);
   const [cutWords, setCutWords] = useState<CutWord[] | null>(null);
   /** לאיזה קובץ שייכות המילים — כדי שתמלול של קובץ אחד לא יודבק לאחר. */
   const [cutWordsFileKey, setCutWordsFileKey] = useState<string | null>(null);
@@ -2181,7 +2183,7 @@ export default function AdvancedCutPanel({
                           <SelectValue>{modelLabel(cutModel)}</SelectValue>
                         </SelectTrigger>
                         <SelectContent dir="rtl">
-                          {availableModels(localServer.serverStatus?.downloaded_models).map((model) => (
+                          {availableModels(localServer.serverStatus?.downloaded_models, trainedModels).map((model) => (
                             <SelectItem key={model.value} value={model.value} className="text-xs">
                               <span className="font-medium">{model.label}</span>
                               <span className="block text-[10px] text-muted-foreground">{model.hint}</span>
