@@ -74,7 +74,9 @@ export function useConversionHistory() {
       .single();
 
     if (error) throw error;
-    const newItem = data as any as ConversionHistoryItem;
+    // הערכים שנשלחו הם הבסיס, ומה שחזר מהענן מוסיף עליהם (מזהה, תאריכים). כשהתשובה
+    // חזרה חסרה, הפריט ברשימה היה בלי פורמט, ודף הממיר כולו קרס בהצגתו (נמצא 02.12.2026).
+    const newItem = { ...item, ...((data as any) || {}) } as ConversionHistoryItem;
     setItems((prev) => [newItem, ...prev]);
     return newItem;
   }, [isAuthenticated, user]);

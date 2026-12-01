@@ -37,13 +37,6 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   Table,
   TableBody,
   TableCell,
@@ -358,7 +351,6 @@ export default function VideoToMp3() {
   });
   const [isDragging, setIsDragging] = useState(false);
   const [ffmpegReady, setFfmpegReady] = useState(false);
-  const [promptJob, setPromptJob] = useState<ConversionJob | null>(null);
   const [promptMinimized, setPromptMinimized] = useState(false);
   const [enhanceTarget, setEnhanceTarget] = useState<ConversionJob | null>(null);
   const [enhanceQueueJobs, setEnhanceQueueJobs] = useState<EnhanceQueueJob[]>(() => getEnhanceQueueJobs());
@@ -577,7 +569,6 @@ export default function VideoToMp3() {
         if (outFile) {
           pushCompletedFile(outFile, "convert", updatedJob.fileName);
         }
-        setPromptJob(updatedJob);
       }
     });
     return unsub;
@@ -719,17 +710,6 @@ export default function VideoToMp3() {
     navigate("/transcribe", { state: { file: outputFile } });
   }, [navigate, toOutputFile]);
 
-  // Download the MP3 file
-  const handleSaveMp3 = useCallback((job: ConversionJob) => {
-    if (!job.outputUrl) return;
-    const a = document.createElement("a");
-    a.href = job.outputUrl;
-    a.download = getJobOutputName(job);
-    a.click();
-    setPromptJob(null);
-    toast({ title: "הקובץ נשמר ✓" });
-  }, []);
-
   const handleSaveAndTranscribe = useCallback(async (job: ConversionJob) => {
     const outputFile = toOutputFile(job);
     if (!outputFile || !job.outputUrl) return;
@@ -761,7 +741,6 @@ export default function VideoToMp3() {
       }
 
       navigate("/transcribe", { state: { file: outputFile } });
-      setPromptJob(null);
     } finally {
       setSaveAndTranscribeBusyId(null);
     }
@@ -1075,7 +1054,7 @@ export default function VideoToMp3() {
                     key={job.id}
                     job={job}
                     onRemove={handleRemove}
-                    onTranscribe={setPromptJob}
+                    onTranscribe={handleTranscribe}
                     onSaveAndTranscribe={(j) => void handleSaveAndTranscribe(j)}
                     onRetry={handleRetry}
                     onCut={handleCutFromConverted}
@@ -1264,7 +1243,7 @@ export default function VideoToMp3() {
                               )}
                               <p className="text-xs text-muted-foreground truncate mt-0.5">{item.original_name}</p>
                             </div>
-                            <Badge variant="outline" className="text-[10px] shrink-0">{item.output_format.toUpperCase()}</Badge>
+                            <Badge variant="outline" className="text-[10px] shrink-0">{(item.output_format || "").toUpperCase()}</Badge>
                           </div>
 
                           {/* Row 2: meta */}
@@ -1438,7 +1417,7 @@ export default function VideoToMp3() {
 
                           {/* Format */}
                           <TableCell className="text-center">
-                            <Badge variant="outline" className="text-[10px]">{item.output_format.toUpperCase()}</Badge>
+                            <Badge variant="outline" className="text-[10px]">{(item.output_format || "").toUpperCase()}</Badge>
                           </TableCell>
 
                           {/* Size */}
@@ -1623,7 +1602,7 @@ export default function VideoToMp3() {
                     key={job.id}
                     job={job}
                     onRemove={handleRemove}
-                    onTranscribe={setPromptJob}
+                    onTranscribe={handleTranscribe}
                     onSaveAndTranscribe={(j) => void handleSaveAndTranscribe(j)}
                     onRetry={handleRetry}
                     onCut={handleCutFromConverted}

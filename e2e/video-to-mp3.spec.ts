@@ -388,17 +388,11 @@ test.describe('המרה אמיתית WAV → MP3', () => {
     // Stats should show 1/1 completed
     await expect(page.getByText(/1\/1 הושלמו/)).toBeVisible({ timeout: 5000 });
 
-    // Post-conversion dialog should appear
-    await expect(page.getByText('ההמרה הושלמה!')).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText('test-tone.mp3')).toBeVisible();
-
-    // Dialog should have both "transcribe" and "save" buttons
-    await expect(page.getByText('תמלל את הקובץ')).toBeVisible();
-    await expect(page.getByText('שמור קובץ')).toBeVisible();
-
-    // Close the dialog by clicking save
-    await page.getByText('שמור קובץ').click();
-    await expect(page.getByText('הקובץ נשמר ✓').first()).toBeVisible({ timeout: 5000 });
+    // חלון "ההמרה הושלמה!" הוסר מהאתר ביוני 2026. מאז הדרך לתמלל קובץ שהומר היא כפתור
+    // התמלול בכרטיס. עד 02.12.2026 הכפתור הזה פנה לחלון שכבר לא קיים, ולחיצה עליו לא
+    // עשתה כלום; עכשיו הוא מעביר את הקובץ המומר ישר למסך התמלול.
+    await jobCard.getByRole('button', { name: 'תמלול', exact: true }).click();
+    await expect(page).toHaveURL(/\/transcribe/, { timeout: 15_000 });
   });
 
   test('המרת מספר קבצים במקביל מצליחה', async ({ page }) => {
