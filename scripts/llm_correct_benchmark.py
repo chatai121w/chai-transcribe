@@ -188,9 +188,15 @@ def main() -> int:
         return 0
 
     if args.local_model:
-        from local_corrector import LocalClient, load_generator
-        print(f"  טוען את המודל המקומי {args.local_model}...")
-        client = LocalClient(load_generator(args.local_model, args.local_device), answer_limit=args.max_tokens)
+        from local_corrector import LocalClient, load_generator, ollama_generator
+        if args.local_model.startswith("ollama:"):
+            # מודל שרשום בתוכנת ההרצה המקומית — אותה תוכנה שהאתר מתחבר אליה
+            print(f"  פונה לתוכנת ההרצה המקומית, מודל {args.local_model[7:]}...")
+            generate = ollama_generator(args.local_model[7:])
+        else:
+            print(f"  טוען את המודל המקומי {args.local_model}...")
+            generate = load_generator(args.local_model, args.local_device)
+        client = LocalClient(generate, answer_limit=args.max_tokens)
     else:
         client = make_client(api_key())
     os.makedirs(out_dir, exist_ok=True)

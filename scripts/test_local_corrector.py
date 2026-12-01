@@ -52,3 +52,44 @@ def test_the_local_answer_limit_caps_what_the_tool_asked_for():
 
 def test_a_local_model_costs_nothing():
     assert tc.cost_in_dollars("local:dicta-il/DictaLM-3.0-1.7B-Instruct-W4A16", 1_000_000, 1_000_000) == 0
+
+
+# ── דרך תוכנת ההרצה המקומית ────────────────────────────────────────────
+
+class _Answer:
+    def __init__(self, body):
+        self._body = body
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self._body
+
+
+def test_the_runner_program_gets_the_chat_with_randomness_off_and_enough_room():
+    from local_corrector import ollama_generator
+    sent = []
+
+    def post(url, json=None, timeout=None):
+        sent.append((url, json))
+        return _Answer({"message": {"content": " טקסט מתוקן "}, "prompt_eval_count": 900, "eval_count": 300,
+                        "done_reason": "stop"})
+
+    generate = ollama_generator("dicta-12b", "http://127.0.0.1:11434", post)
+    assert generate([{"role": "user", "content": "קטע"}], 4000) == (" טקסט מתוקן ", 900, 300, False)
+    url, body = sent[0]
+    assert url == "http://127.0.0.1:11434/api/chat"
+    assert body["model"] == "dicta-12b" and body["stream"] is False
+    assert body["options"]["temperature"] == 0               # אחרת שתי מדידות של אותו קטע לא יהיו זהות
+    assert body["options"]["num_predict"] == 4000
+    assert body["options"]["num_ctx"] >= 8000                 # ברירת המחדל של התוכנה קטנה מדי וחותכת את ההנחיה
+
+
+def test_an_answer_the_runner_program_cut_at_the_limit_is_reported_as_cut():
+    from local_corrector import ollama_generator
+    cut = ollama_generator("m", post=lambda url, json=None, timeout=None: _Answer(
+        {"message": {"content": "חצי"}, "prompt_eval_count": 1, "eval_count": 4000, "done_reason": "length"}))
+    client = LocalClient(cut)
+    text, _, _, was_cut = tc.correct_chunk(client, "local:m", "תקן", "הקטע המקורי.", 4000)
+    assert was_cut is True and text == "הקטע המקורי."

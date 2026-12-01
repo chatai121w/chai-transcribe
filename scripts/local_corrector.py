@@ -62,6 +62,33 @@ class LocalClient:
         return _Stream(text.strip(), went_in, came_out, cut)
 
 
+OLLAMA_URL = "http://127.0.0.1:11434"
+OLLAMA_CONTEXT = 12288        # ההנחיה (כ-1,200 יחידות), קטע של 700 מילים, והתשובה — עם מרווח
+
+
+def ollama_generator(model: str, url: str = OLLAMA_URL, post=None, context: int = OLLAMA_CONTEXT):
+    """פונקציית יצירה שפונה לתוכנת ההרצה המקומית (אותה תוכנה שהאתר מתחבר אליה).
+
+    כך מה שנמדד הוא בדיוק מה שירוץ באתר: אותה תוכנה, אותו קובץ מודל, אותן הגדרות.
+    החום מכובה (0), כדי ששתי הרצות על אותו קטע יחזירו אותה תשובה.
+    """
+    if post is None:
+        import requests
+        post = requests.post
+
+    def generate(chat: list[dict], max_tokens: int):
+        response = post(f"{url}/api/chat", timeout=3600, json={
+            "model": model, "messages": chat, "stream": False,
+            "options": {"temperature": 0, "num_predict": max_tokens, "num_ctx": context}})
+        response.raise_for_status()
+        body = response.json()
+        text = (body.get("message") or {}).get("content") or ""
+        return (text, int(body.get("prompt_eval_count") or 0), int(body.get("eval_count") or 0),
+                body.get("done_reason") == "length")
+
+    return generate
+
+
 def load_generator(repo: str, device: str | None = None):
     """טוען מודל ממחסן המודלים המשותף ומחזיר פונקציית יצירה. לא מוריד: אם המודל חסר — שגיאה."""
     import torch
