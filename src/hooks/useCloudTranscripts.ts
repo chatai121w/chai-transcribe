@@ -15,6 +15,14 @@ import {
   withPendingLocalEdits,
   type CloudTranscriptRow,
 } from '@/lib/syncEngine';
+import {
+  CLOUD_PAGE_SIZE,
+  appendOlderPage,
+  firstPageWindowStart,
+  keepOlderRowsOnReload,
+  idsPendingWhenRequested,
+  loadOlderCloudPages,
+} from '@/lib/cloudTranscriptPages';
 
 export interface CloudTranscript {
   id: string;
@@ -73,8 +81,18 @@ let activeUserId: string | null = null;
 let inflightFetch: Promise<void> | null = null;
 let lastFetchAt = 0;
 const FETCH_COOLDOWN_MS = 4000;
-/** כמה תמלולים נטענים מהענן ברשימה (החדשים ביותר). */
-const CLOUD_LIST_LIMIT = 100;
+// העמודים הישנים נטענים פעם אחת בכל כניסה לאתר (או ברענון ידני); טעינה חוזרת רגילה מביאה רק את העמוד הראשון
+let olderPagesLoadedFor: string | null = null;
+// טעינת העמודים הישנים ממשיכה ברקע אחרי שהטעינה הרגילה הסתיימה, ואסור ששתיים ירוצו במקביל
+let olderPagesRunning: Promise<void> | null = null;
+// של מי הטעינה שרצה: משתמש אחר שנכנס בינתיים מתחיל טעינה משלו ואינו נחסם בגללה
+let olderPagesRunningFor: string | null = null;
+// המזהים שעמודי הרקע הביאו מהענן בכניסה הזאת, ושל איזה משתמש. רק הם נשארים על המסך
+// בטעינה חוזרת — לא רשומה ישנה שיש לה רק עותק במחשב (ראה keepOlderRowsOnReload)
+let olderPageIds = new Set<string>();
+let olderPageIdsOwner: string | null = null;
+// מזהים שנמחקו בזמן טעינת הרקע, כדי שעמוד שיצא לדרך לפני המחיקה לא יחזיר אותם
+const removedDuringOlderPages = new Set<string>();
 const transcriptAudioUploads = new Map<string, Promise<string>>();
 
 function transcriptsEqual(a: CloudTranscript[], b: CloudTranscript[]): boolean {
@@ -86,12 +104,71 @@ function transcriptsEqual(a: CloudTranscript[], b: CloudTranscript[]): boolean {
   return true;
 }
 
+// ─── טעינת הרשימה מהענן בעמודים — ההחלטות עצמן ב-cloudTranscriptPages ───
+
+async function fetchCloudPage(cursor: string | null): Promise<CloudTranscript[]> {
+  let query = supabase.from('transcripts').select('*');
+  if (cursor) query = query.lte('created_at', cursor);
+  // מיון משני לפי מזהה: סדר קבוע בין רשומות עם אותו זמן יצירה, כדי שהעמודים יתחברו
+  const { data, error } = await query
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(CLOUD_PAGE_SIZE);
+  if (error) throw error;
+  return (data as CloudTranscript[]) || [];
+}
+
+/*
+  האם עדיין מותר לגעת ברשימה בשביל הטעינה של userId.
+  בודקים את החיבור עצמו ולא משתנה פנימי: אחרי התנתקות הבקשה הבאה יוצאת כאורח
+  ומקבלת רשימה ריקה, ואחרי החלפת משתמש היא מביאה רשומות של מישהו אחר. בנוסף,
+  אם אין יותר רכיב שמשתמש ברשימה, אין בשביל מי להמשיך.
+*/
+async function olderPagesStillWanted(userId: string): Promise<boolean> {
+  if (mountedCount <= 0) return false;
+  const { data } = await supabase.auth.getSession();
+  return data.session?.user?.id === userId;
+}
+
+/*
+  העמודים הישנים, ברקע. הם רק מוסיפים — למסך ולמחשב — ולעולם לא מוחקים: אין
+  כאן בדיקת "נמחק בענן" ואין סינון של המסך. הבדיקה הזאת נעשית רק אחרי העמוד
+  הראשון, כמו קודם, ולכן טעינה ארוכה לא פותחת שום חלון לאבדן נתונים.
+*/
+async function loadOlderPagesInBackground(userId: string, firstPage: CloudTranscript[]) {
+  const result = await loadOlderCloudPages({
+    firstPage,
+    fetchPage: fetchCloudPage,
+    stillWanted: () => olderPagesStillWanted(userId),
+    addPage: async (page) => {
+      // עמוד של משתמש אחר (או אחרי שהתחילה טעינה חדשה) אינו נרשם ואינו מוצג
+      if (olderPageIdsOwner !== userId) return;
+      const kept = page.filter(row => !removedDuringOlderPages.has(row.id));
+      kept.forEach(row => olderPageIds.add(row.id));
+      // ממזגים אל הרשימה כפי שהיא עכשיו, כדי לא לדרוס עדכון חי או שמירה שקרו בינתיים
+      const next = appendOlderPage(state.transcripts, kept, removedDuringOlderPages);
+      if (next !== state.transcripts) setState({ transcripts: next });
+      // שומר על השמע המקומי ועל עריכות שממתינות להעלאה — ראה storeCloudTranscripts
+      await storeCloudTranscripts(kept as unknown as CloudTranscriptRow[]);
+    },
+  });
+  if (result.reason === 'failed') {
+    const err = result.error;
+    if (!isExpectedNavigationAbort(err)) {
+      debugLog.error('Cloud', 'Error fetching older transcript page', err instanceof Error ? err.message : String(err));
+    }
+  } else {
+    debugLog.info('Cloud', `Older transcript pages: ${result.pagesLoaded} pages (${result.reason})`);
+  }
+}
+
 async function doFetch(userId: string, force = false) {
   const now = Date.now();
   if (!force && now - lastFetchAt < FETCH_COOLDOWN_MS) return;
   if (inflightFetch) return inflightFetch;
 
   lastFetchAt = now;
+  const wantOlderPages = force || olderPagesLoadedFor !== userId;
   setState({ isLoading: true });
 
   inflightFetch = (async () => {
@@ -103,21 +180,23 @@ async function doFetch(userId: string, force = false) {
         debugLog.info('Cloud', `Loaded ${local.length} transcripts from local DB`);
       }
 
-      // 2) Cloud
-      const { data, error } = await supabase
-        .from('transcripts')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(CLOUD_LIST_LIMIT);
-
-      if (error) throw error;
-      const cloud = (data as CloudTranscript[]) || [];
+      // 2) Cloud — העמוד הראשון (החדשים ביותר), בדיוק כמו קודם
+      const cloud = await fetchCloudPage(null);
+      // עמוד מלא אינו כל הרשימה: תמלול ישן ממנו לא נמחק, הוא רק מחוץ לחלון
+      const cloudWindowStart = firstPageWindowStart(cloud);
+      const alreadyRunning = olderPagesRunning !== null && olderPagesRunningFor === userId;
+      const startOlderPages = cloudWindowStart !== null && wantOlderPages && !alreadyRunning;
 
       const localOnly = local
         .filter((transcript) => transcript.local_only)
         .map((transcript) => transcript as CloudTranscript);
-      const visibleTranscripts = [...localOnly, ...withPendingLocalEdits(cloud, local)]
+      const firstPageList = [...localOnly, ...withPendingLocalEdits(cloud, local)]
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      // טעינה חוזרת של העמוד הראשון בלבד: מה שעמודים ישנים כבר הוסיפו למסך נשאר
+      const visibleTranscripts = startOlderPages
+        ? firstPageList
+        : keepOlderRowsOnReload(firstPageList, state.transcripts, cloudWindowStart,
+            olderPageIdsOwner === userId ? olderPageIds : new Set<string>());
       if (!transcriptsEqual(state.transcripts, visibleTranscripts)) {
         setState({ transcripts: visibleTranscripts });
       }
@@ -125,12 +204,29 @@ async function doFetch(userId: string, force = false) {
       // 3) Mirror cloud → local DB
       if (await isDbAvailable()) {
         const cloudIds = new Set(cloud.map(t => t.id));
+        // מה שהמתין להעלאה כשהבקשה יצאה אינו נמחק בטעינה הזאת — ראה idsPendingWhenRequested
+        idsPendingWhenRequested(local).forEach(id => cloudIds.add(id));
         // שומר על השמע המקומי ועל עריכות שממתינות להעלאה — ראה storeCloudTranscripts
         await storeCloudTranscripts(cloud as unknown as CloudTranscriptRow[]);
-        // רשימה שהגיעה לגבול אינה שלמה: תמלול ישן ממנה לא נמחק, הוא רק מחוץ לחלון
-        const cloudWindowStart = cloud.length >= CLOUD_LIST_LIMIT ? cloud[cloud.length - 1].created_at : null;
         await reconcileDeletedTranscripts(userId, cloudIds, cloudWindowStart);
         debugLog.info('Cloud', `Synced ${cloud.length} transcripts to local DB`);
+      }
+
+      // 4) רק כשהעמוד הראשון מלא: העמודים הישנים ברקע. סימן הטעינה לא מחכה להם
+      if (startOlderPages) {
+        olderPagesLoadedFor = userId;
+        olderPageIds = new Set<string>();
+        olderPageIdsOwner = userId;
+        removedDuringOlderPages.clear();
+        const running = loadOlderPagesInBackground(userId, cloud);
+        olderPagesRunning = running;
+        olderPagesRunningFor = userId;
+        void running.finally(() => {
+          if (olderPagesRunning === running) {
+            olderPagesRunning = null;
+            olderPagesRunningFor = null;
+          }
+        });
       }
     } catch (err) {
       // A document reload cancels its outstanding fetches. This is expected and
@@ -177,6 +273,8 @@ function startRealtime(userId: string) {
     .on('postgres_changes',
       { event: 'DELETE', schema: 'public', table: 'transcripts' },
       async (payload) => {
+        removedDuringOlderPages.add((payload.old as any).id);
+        olderPageIds.delete((payload.old as any).id);
         setState({ transcripts: state.transcripts.filter(t => t.id !== (payload.old as any).id) });
         if (await isDbAvailable()) {
           await db.transcripts.delete((payload.old as any).id);
@@ -570,6 +668,8 @@ export const useCloudTranscripts = () => {
         return;
       }
 
+      removedDuringOlderPages.add(id);
+      olderPageIds.delete(id);
       await deleteTranscriptLocally(id);
 
       const transcript = state.transcripts.find(t => t.id === id);
