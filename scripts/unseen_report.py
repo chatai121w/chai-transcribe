@@ -12,6 +12,15 @@
 רק שיעורים שנמדדו בכל המנועים נכנסים לחשבון, כדי שההשוואה תהיה על אותן מילים בדיוק.
 
     python scripts/unseen_report.py מעבד מהיר-רגיל מאומן-ראשון מאומן-שני
+    python scripts/unseen_report.py --repair-loops מעבד מהיר-רגיל ...
+
+--repair-loops: כלי המדידה של המבחן הזה מתמלל ישירות במנוע, בלי שלב התיקון שהשרת של
+האתר מריץ אחרי התמלול. שלב זה מקצץ "לולאות" — רצף שבו המנוע נתקע וחוזר על אותה מילה
+שוב ושוב (נמצא: "שני" 101 פעמים ברצף). הדגל מחיל על הפלט של כל המנועים בדיוק את אותה
+פונקציה של השרת (collapse_loops), ומחשב את הציון מחדש. התוצאה בלי הדגל נשארת הגולמית.
+זהירות: זה רק חלק מהתיקון של השרת. כשהמנוע תקוע הוא גם מדלג על הדיבור האמיתי, והשרת מתמלל
+את האזור הזה מחדש מתוך השמע (speech_holes). את ההשלמה הזאת אי אפשר לדמות כאן, ולכן
+ב-02.12.2026 הקיצוץ לבדו לא שינה אף מילה נכונה: 70 המילים שהלולאה בלעה פשוט חסרות.
 """
 from __future__ import annotations
 
@@ -29,12 +38,25 @@ from dashboard_data import noise_in_words  # noqa: E402
 SET_DIR = os.path.join(HERE, "benchmark_private", "daf-yomi-unseen")
 
 
-def load_run(name: str, set_dir: str = SET_DIR) -> dict[str, dict]:
-    """שיעור ← {correct, words} מתוך ריצה שמורה."""
+def collapse_loop_text(text: str) -> str:
+    """אותו קיצוץ לולאות שהשרת של האתר עושה אחרי התמלול (server/speech_holes.collapse_loops)."""
+    sys.path.insert(0, os.path.join(HERE, "server"))
+    from speech_holes import collapse_loops  # noqa: E402
+    return " ".join(word["word"] for word in collapse_loops([{"word": word} for word in text.split()]))
+
+
+def load_run(name: str, set_dir: str = SET_DIR, repair_loops: bool = False) -> dict[str, dict]:
+    """שיעור ← {correct, words} מתוך ריצה שמורה. עם repair_loops הציון מחושב מחדש אחרי קיצוץ לולאות."""
     rows = {}
     for path in glob.glob(os.path.join(set_dir, "runs", name, "unseen_*.json")):
         row = json.load(io.open(path, encoding="utf-8"))
-        rows[row["lesson"]] = {"correct": row["score"]["correct"], "words": row["score"]["words"]}
+        score = row["score"]
+        if repair_loops:
+            from lesson_benchmark import score_words  # noqa: E402
+            from regression_check import normalise  # noqa: E402
+            reference = io.open(os.path.join(set_dir, row["lesson"] + ".txt"), encoding="utf-8").read()
+            score = score_words(normalise(reference), normalise(collapse_loop_text(row["text"])))
+        rows[row["lesson"]] = {"correct": score["correct"], "words": score["words"]}
     return rows
 
 
@@ -100,15 +122,19 @@ def render(report: dict, baseline: str) -> str:
 
 def main(argv: list[str]) -> int:
     sys.stdout.reconfigure(encoding="utf-8")
+    repair = "--repair-loops" in argv
+    argv = [name for name in argv if name != "--repair-loops"]
     if len(argv) < 2:
         print(__doc__)
         return 2
-    runs = {name: load_run(name) for name in argv}
+    runs = {name: load_run(name, repair_loops=repair) for name in argv}
     empty = [name for name, rows in runs.items() if not rows]
     if empty:
         print("אין מדידות בריצות: " + ", ".join(empty))
         return 2
     report = compare(runs, argv[0])
+    if repair:
+        print("אחרי קיצוץ לולאות, כמו בשרת של האתר:")
     print(render(report, argv[0]))
     return 0
 

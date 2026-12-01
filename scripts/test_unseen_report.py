@@ -7,7 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from unseen_report import common_lessons, compare, load_run, render, sign_test_p  # noqa: E402
+from unseen_report import collapse_loop_text, common_lessons, compare, load_run, render, sign_test_p  # noqa: E402
 
 
 def run(**lessons):
@@ -64,3 +64,28 @@ def test_the_report_is_in_hebrew_and_states_the_verdict():
     text = render(compare(runs, "בסיס"), "בסיס")
     assert "1 שיעורים, 100 מילים" in text
     assert "+10 מילים" in text and "עלה ב-1, ירד ב-0" in text
+
+
+def test_a_stuck_loop_is_collapsed_like_the_site_server_does():
+    text = "אומרת עכשיו רק בראשון " + "שני " * 40 + "שלישי ולא ברביעי"
+    collapsed = collapse_loop_text(text)
+    assert collapsed.count("שני") == 2                       # השרת משאיר את שתי החזרות הראשונות
+    assert collapsed.startswith("אומרת עכשיו רק בראשון") and collapsed.endswith("שלישי ולא ברביעי")
+
+
+def test_ordinary_text_is_not_touched_by_the_loop_repair():
+    text = "אמר רבי מאיר אמר רבי יהודה שני שני"
+    assert collapse_loop_text(text) == text
+
+
+def test_repair_rescores_against_the_reference(tmp_path):
+    folder = tmp_path / "runs" / "מנוע"
+    folder.mkdir(parents=True)
+    (tmp_path / "unseen_1.txt").write_text("ראשון שני שלישי", encoding="utf-8")
+    json.dump({"lesson": "unseen_1", "text": "ראשון " + "שני " * 30 + "שלישי",
+               "score": {"correct": 2, "words": 3}},
+              io.open(folder / "unseen_1.json", "w", encoding="utf-8"), ensure_ascii=False)
+    raw = load_run("מנוע", str(tmp_path))
+    repaired = load_run("מנוע", str(tmp_path), repair_loops=True)
+    assert raw["unseen_1"] == {"correct": 2, "words": 3}      # בלי הדגל: הציון השמור, כמו שהוא
+    assert repaired["unseen_1"]["words"] == 3 and repaired["unseen_1"]["correct"] == 3
