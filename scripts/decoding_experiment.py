@@ -43,8 +43,10 @@ RUNS_DIR = os.path.join(HERE, "benchmark_private", "daf-yomi", "runs")
 # המדידה במקומו: האתר פנה אליו, והשומר לא הרים את הראשי מחדש.
 PORT = 3111
 COMPUTE = "int8_float16"
+# מדידת השיעורים שלא נראו רצה על המעבד וצורכת זיכרון רב (המנוע המדויק לבדו כמה ג'יגה).
+# ב-02.12.2026 היא נכשלה בחוסר זיכרון כשרצו לצידה תוכנות כבדות, ולכן אסור להתחיל לצידה עוד מדידה.
 BUSY_SCRIPTS = ("train_lora.py", "night_train.py", "after_training.py", "saspeech_check.py",
-                "lesson_benchmark.py", "server_transcribe_check.py")
+                "lesson_benchmark.py", "server_transcribe_check.py", "build_unseen_benchmark.py")
 
 CONTINUOUS = {"fast_mode": "0"}
 WITH_CONTEXT = {**CONTINUOUS, "no_condition_on_previous": "0"}
