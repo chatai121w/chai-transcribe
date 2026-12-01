@@ -34,7 +34,10 @@ sys.path.insert(0, os.path.join(HERE, "scripts"))
 
 JOBS = os.path.join(HERE, "server", "lora_runs", "jobs")
 PRIVATE = os.path.join(HERE, "benchmark_private")
-PORT = 3010
+# שרת המדידה חייב לשבת מחוץ לטווח 3000 עד 3019. השומר האוטומטי והאתר סורקים את הטווח הזה
+# ומאמצים כל שרת תמלול שעונה בו. ב-01.12.2026 השרת הראשי נעצר לרגע, ושניהם אימצו את שרת
+# המדידה במקומו: האתר פנה אליו, והשומר לא הרים את הראשי מחדש.
+PORT = 3110
 COMPUTE = "int8_float16"
 LABEL_SOURCE = "portal-daf-yomi/portal-daf-yomi-whisper-dataset"
 

@@ -24,6 +24,8 @@ import {
   type YtProbeResult, type YtMode, type YoutubeJob,
 } from "@/hooks/useYoutubeJobs";
 import { startYoutubeJob, resumeYoutubeJob } from "@/lib/jobs/pipelines/youtubePipeline";
+import { allTranscriptionModels, DEFAULT_TRANSCRIPTION_MODEL, PREFERRED_MODEL_KEY } from "@/lib/transcriptionModels";
+import { useTrainedModels } from "@/hooks/useTrainedModels";
 import { YoutubeJobProgress } from "@/components/YoutubeJobProgress";
 import { VideoTranscriptViewer } from "@/components/VideoTranscriptViewer";
 import type { JobRecord } from "@/lib/jobs/types";
@@ -134,6 +136,20 @@ export default function YouTubePage() {
   const [subtitleLanguages, setSubtitleLanguages] = useState<string[]>(["he", "en"]);
   const [subtitleTranslationModel, setSubtitleTranslationModel] = useState("google/gemini-2.5-flash");
   const [serverOk, setServerOk] = useState<boolean | null>(null);
+  // המנוע המקומי שיתמלל. עד עכשיו הדף לקח בשקט את ברירת המחדל, ולא היה אפשר לבחור
+  // כאן מנוע שאומן. הרשימה והבחירה השמורה משותפות לכל מסכי התמלול.
+  const trainedModels = useTrainedModels(serverOk === true);
+  const localModels = allTranscriptionModels(trainedModels);
+  const [localModel, setLocalModel] = useState(
+    () => localStorage.getItem(PREFERRED_MODEL_KEY) || DEFAULT_TRANSCRIPTION_MODEL,
+  );
+  const chooseLocalModel = (value: string) => {
+    setLocalModel(value);
+    try {
+      localStorage.setItem(PREFERRED_MODEL_KEY, value);
+      localStorage.setItem("preferred_local_model_runtime", "server");
+    } catch { /* אחסון הדפדפן חסום: הבחירה תקפה למשימה הזאת בלבד */ }
+  };
   const [handingOff, setHandingOff] = useState(false);
   const [openingEditor, setOpeningEditor] = useState(false);
   const navigate = useNavigate();
@@ -208,7 +224,7 @@ export default function YouTubePage() {
         await updatePreference('engine', engine);
       }
       const cudaModel = engine === 'local-server'
-        ? resolveCudaModel(sourceLanguage, localStorage.getItem('preferred_local_model'))
+        ? resolveCudaModel(sourceLanguage, localModel)
         : undefined;
       const job = await startYoutubeJob({
         userId: user.id,
@@ -497,6 +513,23 @@ export default function YouTubePage() {
                       ? 'התמלול ירוץ על השרת המקומי — הכל בתוך המשימה הזו.'
                       : 'האודיו יורד כאן, ואז עובר אוטומטית לתמלול במנוע שנבחר.'}
                   </p>
+                  {engine === 'local-server' && (
+                    <div className="mt-3 space-y-1.5">
+                      <Label htmlFor="youtube-local-model">המנוע המקומי שיתמלל</Label>
+                      <Select value={localModel} onValueChange={chooseLocalModel}>
+                        <SelectTrigger id="youtube-local-model" aria-label="המנוע המקומי שיתמלל" className="text-right" dir="rtl">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent dir="rtl">
+                          {localModels.map((model) => (
+                            <SelectItem key={model.value} value={model.value}>
+                              {model.label} - {model.hint}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                   <div className="mt-3 rounded-md border border-border/60 p-3">
                     <TranscriptionLanguageControl
                       value={sourceLanguage}

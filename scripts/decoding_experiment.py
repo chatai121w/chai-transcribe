@@ -38,7 +38,10 @@ sys.path.insert(0, os.path.join(HERE, "scripts"))
 
 OUT_DIR = os.path.join(HERE, "benchmark_private", "decoding-experiment")
 RUNS_DIR = os.path.join(HERE, "benchmark_private", "daf-yomi", "runs")
-PORT = 3011
+# שרת המדידה חייב לשבת מחוץ לטווח 3000 עד 3019. השומר האוטומטי והאתר סורקים את הטווח הזה
+# ומאמצים כל שרת תמלול שעונה בו. ב-01.12.2026 השרת הראשי נעצר לרגע, ושניהם אימצו את שרת
+# המדידה במקומו: האתר פנה אליו, והשומר לא הרים את הראשי מחדש.
+PORT = 3111
 COMPUTE = "int8_float16"
 BUSY_SCRIPTS = ("train_lora.py", "night_train.py", "after_training.py", "saspeech_check.py",
                 "lesson_benchmark.py", "server_transcribe_check.py")
