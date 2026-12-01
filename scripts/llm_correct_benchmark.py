@@ -40,12 +40,12 @@ sys.path.insert(0, os.path.join(HERE, "server"))
 from lesson_benchmark import score_words, summarise, record_and_compare  # noqa: E402
 from regression_check import normalise  # noqa: E402
 from lesson_benchmark import summary_file_name  # noqa: E402
-from second_witness import clean_answer, parallel_parts, with_witness  # noqa: E402
 # הליבה — חיתוך לקטעים, פנייה לממשק ומחירון — נמצאת בשרת, כדי שמה שנמדד כאן
 # יהיה בדיוק מה שרץ כשלוחצים על הכפתור באתר.
 from text_correction import (  # noqa: E402,F401
     MissingKey, PRICES, api_key as _server_api_key, correct_chunk, correct_text,
     correct_in_batch, cost_in_dollars, make_client, split_into_chunks,
+    clean_answer, witness_messages,
 )
 
 PROMPT_PATH = os.path.join(HERE, "scripts", "prompts", "תיקון_שיעור_גמרא.md")
@@ -210,8 +210,7 @@ def main() -> int:
                 # לכל קטע מצורף הקטע המקביל מהתמלול של המנוע השני
                 other = os.path.join(folder, "runs", args.second, lesson + ".json")
                 if os.path.exists(other):
-                    parts = parallel_parts(chunks, json.load(io.open(other, encoding="utf-8")).get("text", ""))
-                    messages = [with_witness(chunk, part) for chunk, part in zip(chunks, parts)]
+                    messages = witness_messages(chunks, json.load(io.open(other, encoding="utf-8")).get("text", ""))
                 else:
                     print(f"  אין תמלול שני ל-{lesson}; השיעור הזה יתוקן בלי עד נוסף")
             for number, (chunk, message) in enumerate(zip(chunks, messages)):

@@ -24,6 +24,10 @@ import io
 import os
 import time
 import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from second_witness import clean_answer, parallel_parts, with_witness  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEY_FILE = os.path.join(ROOT, ".env.anthropic.local")
@@ -52,6 +56,7 @@ THINKING_SHAPES: dict[str, int] = {}
 CHUNK_WORDS = 700          # גודל הקטע שנמדד
 CHUNK_MAX_TOKENS = 8000    # תקרת התשובה לקטע, כפי שנמדד
 WHOLE_MAX_TOKENS = 16000   # תקרה לבקשה אחת שאינה נחתכת (סיכום, ניסוח)
+WITNESS_MAX_TOKENS = 16000 # תקרת התשובה לקטע כשמצורף תמלול שני, כפי שנמדד (שיא 01.12.2026)
 MAX_TEXT_CHARS = 400_000   # הגנה מפני בקשה ענקית בטעות
 
 
@@ -147,19 +152,37 @@ def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int) 
     return "".join(pieces).strip(), usage.input_tokens, usage.output_tokens, False
 
 
+def witness_messages(chunks: list[str], second_text: str) -> list[str]:
+    """ההודעות למתקן: כל קטע, ולצידו הקטע המקביל מתמלול של מנוע שני. בלי תמלול שני — הקטעים עצמם."""
+    if not (second_text or "").strip():
+        return list(chunks)
+    return [with_witness(chunk, part) for chunk, part in zip(chunks, parallel_parts(chunks, second_text))]
+
+
 def correct_text(client, model: str, system: str, text: str, target_words: int = CHUNK_WORDS,
-                 workers: int = 4, max_tokens: int = CHUNK_MAX_TOKENS) -> dict:
-    """מתקן תמלול שלם, קטע אחר קטע. מחזיר את הטקסט, הצריכה, ומספר הקטעים שנקטעו."""
+                 workers: int = 4, max_tokens: int = CHUNK_MAX_TOKENS, second_text: str = "") -> dict:
+    """מתקן תמלול שלם, קטע אחר קטע. מחזיר את הטקסט, הצריכה, ומספר הקטעים שנקטעו.
+
+    second_text: תמלול של אותה הקלטה ממנוע אחר. כשהוא ניתן, כל קטע נשלח יחד עם הקטע
+    המקביל לו, והמתקן נעזר בו כעד נוסף. התוצאה היא תמיד התמלול הראשי המתוקן בלבד.
+    """
     chunks = split_into_chunks(text, target_words)
+    messages = witness_messages(chunks, second_text)
+    with_second = bool((second_text or "").strip())
     results: list[str] = [""] * len(chunks)
     went_in = came_out = truncated = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        jobs = {pool.submit(correct_chunk, client, model, system, chunk, max_tokens): index
-                for index, chunk in enumerate(chunks)}
+        jobs = {pool.submit(correct_chunk, client, model, system, message, max_tokens): index
+                for index, message in enumerate(messages)}
         for job in concurrent.futures.as_completed(jobs):
             index = jobs[job]
             fixed, tokens_in, tokens_out, cut = job.result()
-            results[index] = fixed or chunks[index]
+            if with_second:
+                # קטע שנקטע חוזר כמו שנשלח, כלומר עם שני התמלולים: מחזירים את הראשי לבדו.
+                # תשובה שכוללת את התמלול השני נפסלת, וסימוני הקטעים מוסרים.
+                results[index] = chunks[index] if cut else clean_answer(fixed, chunks[index])
+            else:
+                results[index] = fixed or chunks[index]
             went_in += tokens_in
             came_out += tokens_out
             truncated += bool(cut)
@@ -305,9 +328,14 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
         system = str(data.get("system") or "").strip()
         model = str(data.get("model") or "").strip().replace("anthropic/", "")
         chunked = bool(data.get("chunked"))
+        second_text = str(data.get("second_text") or "").strip()
 
         if not text:
             return jsonify({"error": "לא התקבל טקסט"}), 400
+        if second_text and not chunked:
+            return jsonify({"error": "תמלול שני נתמך רק בתיקון שנחתך לקטעים"}), 400
+        if len(second_text) > MAX_TEXT_CHARS:
+            return jsonify({"error": "התמלול השני ארוך מדי לבקשה אחת"}), 413
         if not system:
             return jsonify({"error": "לא התקבלה הנחיה"}), 400
         if len(text) > MAX_TEXT_CHARS:
@@ -323,7 +351,10 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
         try:
             client = clients.get(key) or make_client(key)
             clients[key] = client
-            if chunked:
+            if chunked and second_text:
+                result = correct_text(client, model, system, text, max_tokens=WITNESS_MAX_TOKENS,
+                                      second_text=second_text)
+            elif chunked:
                 result = correct_text(client, model, system, text)
             else:
                 fixed, went_in, came_out, cut = correct_chunk(client, model, system, text, WHOLE_MAX_TOKENS)

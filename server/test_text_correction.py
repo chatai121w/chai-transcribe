@@ -303,3 +303,85 @@ def test_a_chunk_that_failed_was_cut_or_never_came_back_stays_as_it_was():
     assert out["cut"]["text"] == "המקור של הקטוע" and out["cut"]["truncated"]
     assert out["bad"]["text"] == "המקור של הכושל" and out["bad"]["failed"] == "errored"
     assert out["lost"]["text"] == "המקור של האבוד" and out["lost"]["failed"] == "missing"
+
+
+# ── תמלול שני כעד נוסף ("דיוק מרבי") ───────────────────────────────────
+
+class WitnessClient(FakeClient):
+    """מתקן מדומה שמבין את שני הקטעים: מתקן רק את הראשי, ולוקח שם מהתמלול השני כשהם חלוקים."""
+
+    def _stream(self, **kwargs):
+        self.calls.append(kwargs)
+        message = kwargs["messages"][0]["content"]
+        main = message.split("<main_transcript>")[1].split("</main_transcript>")[0].strip()
+        second = message.split("<second_transcript>")[1].split("</second_transcript>")[0]
+        if "אליעזר" in second:
+            main = main.replace("אלעזר", "אליעזר")
+        return FakeStream(main, self.stop_reason)
+
+
+def _witness_app(monkeypatch, fake):
+    monkeypatch.setattr(tc, "api_key", lambda: "sk-ant-test")
+    monkeypatch.setattr(tc, "make_client", lambda key: fake)
+    monkeypatch.setattr(tc, "THINKING_SHAPES", {})
+    application = Flask(__name__)
+    tc.register_text_correction_routes(application)
+    return application
+
+
+TWO = {"text": "אמר רבי אלעזר הלכה.", "second_text": "אמר רבי אליעזר הלכה", "system": "תקן",
+       "model": "claude-opus-5-5", "chunked": True}
+
+
+def test_the_second_transcript_reaches_the_corrector_and_only_the_main_one_comes_back(monkeypatch):
+    fake = WitnessClient()
+    body = post(_witness_app(monkeypatch, fake), TWO).get_json()
+    assert body["text"] == "אמר רבי אליעזר הלכה."
+    sent = fake.calls[0]["messages"][0]["content"]
+    assert sent.index("אלעזר") < sent.index("אליעזר")          # הראשי קודם, והעד אחריו
+    assert "<" not in body["text"]                               # בלי סימוני קטעים בתוצאה
+
+
+def test_each_chunk_gets_its_own_part_of_the_second_transcript(monkeypatch):
+    fake = WitnessClient()
+    main = " ".join(f"משפט מספר {number} של רבי אלעזר." for number in range(400))
+    second = main.replace(".", "").replace("אלעזר", "אליעזר")
+    body = post(_witness_app(monkeypatch, fake), {**TWO, "text": main, "second_text": second}).get_json()
+    assert body["chunks"] > 1
+    assert body["text"] == main.replace("אלעזר", "אליעזר")
+    seen = " ".join(call["messages"][0]["content"].split("<second_transcript>")[1].split("</second_transcript>")[0]
+                    for call in sorted(fake.calls, key=lambda call: int(call["messages"][0]["content"].split("מספר ")[1].split()[0])))
+    assert seen.split() == second.split()                        # כל מילה של העד נשלחה פעם אחת בדיוק
+
+
+def test_an_answer_that_repeats_the_second_transcript_is_dropped_and_the_main_text_kept(monkeypatch):
+    # המתקן המדומה הרגיל מחזיר את כל ההודעה, כולל התמלול השני: אסור שזה ייכנס לתוצאה
+    body = post(_witness_app(monkeypatch, FakeClient()), TWO).get_json()
+    assert body["text"] == TWO["text"]
+
+
+def test_a_cut_off_answer_with_a_second_transcript_returns_the_main_chunk_alone(monkeypatch):
+    body = post(_witness_app(monkeypatch, WitnessClient(stop_reason="max_tokens")), TWO).get_json()
+    assert body["text"] == TWO["text"]                           # לא ההודעה עם שני התמלולים
+    assert body["truncated"] == 1
+
+
+def test_a_second_transcript_gets_the_longer_answer_limit_that_was_measured(monkeypatch):
+    fake = WitnessClient()
+    post(_witness_app(monkeypatch, fake), TWO)
+    assert fake.calls[0]["max_tokens"] == tc.WITNESS_MAX_TOKENS == 16000
+    plain = FakeClient()
+    post(_witness_app(monkeypatch, plain), GOOD)
+    assert plain.calls[0]["max_tokens"] == tc.CHUNK_MAX_TOKENS  # בלי עד שני דבר לא השתנה
+
+
+def test_a_second_transcript_without_chunks_is_refused_and_costs_nothing(monkeypatch):
+    fake = WitnessClient()
+    response = post(_witness_app(monkeypatch, fake), {**TWO, "chunked": False})
+    assert response.status_code == 400 and fake.calls == []
+
+
+def test_a_huge_second_transcript_is_refused_and_costs_nothing(monkeypatch):
+    fake = WitnessClient()
+    response = post(_witness_app(monkeypatch, fake), {**TWO, "second_text": "מילה " * 100_000})
+    assert response.status_code == 413 and fake.calls == []
