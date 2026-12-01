@@ -55,7 +55,16 @@ export function TorahLessonFixPanel({ text, versions = [], disabled = false, onR
 
   return (
     <div className="inline-flex flex-wrap items-center gap-1" dir="rtl">
-      <Button variant="outline" size="sm" className="h-7 gap-1 text-xs" disabled={disabled || running} onClick={() => void apply()}>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-7 gap-1 text-xs"
+        disabled={disabled || running}
+        onClick={() => void apply()}
+        title={candidates.length
+          ? 'תיקון שיבושי הגייה בשיעור תורה. לדיוק מרבי בחר ברשימה שמשמאל תמלול נוסף של אותה הקלטה.'
+          : 'תיקון שיבושי הגייה בשיעור תורה. לדיוק מרבי: לחץ "תמלל שוב", בחר מנוע אחר, ואז תופיע כאן בחירה של התמלול הנוסף.'}
+      >
         {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookOpen className="h-3.5 w-3.5" />}
         תיקון שיעור תורה
       </Button>
