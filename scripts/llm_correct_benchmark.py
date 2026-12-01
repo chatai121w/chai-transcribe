@@ -39,6 +39,7 @@ sys.path.insert(0, os.path.join(HERE, "scripts"))
 sys.path.insert(0, os.path.join(HERE, "server"))
 from lesson_benchmark import score_words, summarise, record_and_compare  # noqa: E402
 from regression_check import normalise  # noqa: E402
+from lesson_benchmark import summary_file_name  # noqa: E402
 # הליבה — חיתוך לקטעים, פנייה לממשק ומחירון — נמצאת בשרת, כדי שמה שנמדד כאן
 # יהיה בדיוק מה שרץ כשלוחצים על הכפתור באתר.
 from text_correction import (  # noqa: E402,F401
@@ -217,7 +218,7 @@ def main() -> int:
                           for group in sorted({str(row.get("set")) for row in rows})},
                "lessons": [{key: row[key] for key in ("lesson", "set", "teacher", "score",
                                                       "audio_seconds", "seconds")} for row in rows]}
-    with io.open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as handle:
+    with io.open(os.path.join(out_dir, summary_file_name(bool(args.limit or args.lesson))), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)
 
     for name, part in [("הכול", summary["all"]), *summary["groups"].items()]:

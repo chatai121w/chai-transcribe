@@ -153,3 +153,13 @@ def test_what_cannot_be_measured_does_not_stop_the_run():
     assert reason_to_stop(None, None) is None
     assert reason_to_stop(None, 4000) is None
     assert reason_to_stop(12.0, None) is None
+
+
+# ── מדידה חלקית אינה דורסת את הסיכום המלא ─────────────────────────────
+from lesson_benchmark import summary_file_name  # noqa: E402
+
+
+def test_a_partial_run_writes_its_summary_to_a_separate_file():
+    # בדיקה של שיעור אחד דרסה פעם את סיכום 11 השיעורים, והכלים שקוראים אותו טעו
+    assert summary_file_name(False) == "summary.json"
+    assert summary_file_name(True) == "summary-partial.json"

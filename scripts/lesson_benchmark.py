@@ -140,6 +140,16 @@ def find_audio(folder: str, lesson: str) -> str | None:
     return None
 
 
+def summary_file_name(partial: bool) -> str:
+    """שם קובץ הסיכום. מדידה חלקית נכתבת לקובץ נפרד.
+
+    כלים אחרים (רישום מנוע, השוואות) קוראים את summary.json כסיכום של המדידה
+    המלאה. בדיקה של שיעור אחד דרסה אותו פעם, והמדידה המלאה נראתה כאילו יש בה
+    שיעור אחד בלבד.
+    """
+    return "summary-partial.json" if partial else "summary.json"
+
+
 def summarise(rows: list[dict]) -> dict:
     totals = {key: sum(row["score"][key] for row in rows) for key in ("words", "correct", "substitutions", "deletions", "insertions")}
     errors = totals["substitutions"] + totals["deletions"] + totals["insertions"]
@@ -232,7 +242,7 @@ def main() -> int:
                "groups": {group: summarise([row for row in rows if row.get("set") == group])
                           for group in sorted({str(row.get("set")) for row in rows})},
                "lessons": [{key: row[key] for key in ("lesson", "set", "teacher", "score", "audio_seconds", "seconds")} for row in rows]}
-    with io.open(os.path.join(out_dir, "summary.json"), "w", encoding="utf-8") as handle:
+    with io.open(os.path.join(out_dir, summary_file_name(bool(args.limit or args.only))), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)
     for name, part in [("הכול", summary["all"]), *summary["groups"].items()]:
         print(f"{args.save} · {name}: {part['correct']}/{part['words']} מילים נכונות ({part['percent']}%, "
