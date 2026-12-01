@@ -1,3 +1,4 @@
+import { openPrintWindow, printableTextDocument } from "@/lib/printDocument";
 import { buildSubtitleSegments as sharedSubtitleSegments, formatSrtTime } from "@/lib/srtExport";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -28,55 +29,23 @@ export const ExportButton = ({ text, title = "תמלול", disabled, wordTimings
   const [isExporting, setIsExporting] = useState(false);
   const formatter = useTranscriptFormatting();
 
-  const exportToPDF = async () => {
-    setIsExporting(true);
+  const exportToPDF = () => {
+    // הדפדפן מצייר את הדף, ולכן העברית יוצאת נכון. קודם הקובץ נבנה בספרייה שהגופן שלה
+    // אינו מכיל אותיות עבריות: הוא ירד "בהצלחה", והטקסט בו היה סימנים חסרי פשר (ראה printDocument).
+    // ההנחיה איך לקבל קובץ כתובה על הפריט בתפריט ולא בהודעה: חלון ההדפסה עוצר את הדף,
+    // והודעה שנשלחת אחריו מופיעה רק אחרי שהמשתמש כבר סגר אותו.
     try {
-      const { jsPDF } = await import("jspdf");
-      const doc = new jsPDF({
-        orientation: "portrait",
-        unit: "mm",
-        format: "a4",
-      });
-
-      // Add Hebrew font support - use built-in Helvetica (limited Hebrew support)
-      // For full Hebrew, we'll use Unicode text rendering
-      const pageWidth = doc.internal.pageSize.getWidth();
-      const margin = 20;
-      const maxWidth = pageWidth - margin * 2;
-
-      // Title
-      doc.setFontSize(18);
-      doc.text(title, pageWidth - margin, 20, { align: "right" });
-
-      // Date
-      doc.setFontSize(10);
-      doc.setTextColor(128, 128, 128);
-      const dateStr = new Date().toLocaleString('he-IL');
-      doc.text(dateStr, pageWidth - margin, 28, { align: "right" });
-
-      // Content
-      doc.setFontSize(12);
-      doc.setTextColor(0, 0, 0);
-
-      const lines = doc.splitTextToSize(text, maxWidth);
-      let y = 40;
-
-      for (const line of lines) {
-        if (y > 270) {
-          doc.addPage();
-          y = 20;
-        }
-        doc.text(line, pageWidth - margin, y, { align: "right" });
-        y += 7;
+      const html = printableTextDocument({ title, text, dateLabel: new Date().toLocaleString('he-IL') });
+      if (!openPrintWindow(html)) {
+        toast({
+          title: "חלון ההדפסה נחסם",
+          description: "הדפדפן חסם את החלון. אפשר לאתר לפתוח חלונות קופצים, ונסה שוב.",
+          variant: "destructive",
+        });
       }
-
-      doc.save(`${title}-${Date.now()}.pdf`);
-      toast({ title: "PDF הורד בהצלחה" });
     } catch (error) {
       console.error("PDF export error:", error);
       toast({ title: "שגיאה בייצוא PDF", variant: "destructive" });
-    } finally {
-      setIsExporting(false);
     }
   };
 
@@ -242,9 +211,12 @@ export const ExportButton = ({ text, title = "תמלול", disabled, wordTimings
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64 text-right" style={{ direction: "rtl" }}>
-        <DropdownMenuItem onClick={exportToPDF}>
+        <DropdownMenuItem
+          onClick={exportToPDF}
+          title='נפתח חלון ההדפסה. כדי לקבל קובץ, בוחרים שם ביעד "שמירה כ-PDF"'
+        >
           <File className="w-4 h-4 ml-2" />
-          ייצוא ל-PDF
+          ייצוא ל-PDF (דרך חלון ההדפסה)
         </DropdownMenuItem>
         <DropdownMenuItem onClick={() => void exportToDOCX(true)}>
           <FileText className="w-4 h-4 ml-2" />

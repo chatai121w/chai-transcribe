@@ -72,7 +72,8 @@ interface SyncMirrorLayoutProps {
   searchQuery?: string;
   searchActiveIndex?: number;
   onSearchMatchCount?: (count: number) => void;
-  onSaveReplace?: () => void;
+  /** מחזיר האם השמירה הצליחה. מי שמחזיר תשובה גם מודיע למשתמש בעצמו מה קרה. */
+  onSaveReplace?: () => void | boolean | Promise<void | boolean>;
   onDuplicateSave?: (newName: string) => void;
   onAssignFolder?: () => void;
   onSendToCompare?: () => void;
@@ -858,11 +859,12 @@ export const SyncMirrorLayout = ({
   }, [hasBaseline, baselineText]);
 
   // Wrap onSaveReplace with a unified local+cloud toast
-  const handleSaveLocalAndCloud = useCallback(() => {
+  const handleSaveLocalAndCloud = useCallback(async () => {
     if (!onSaveReplace) return;
     try {
-      onSaveReplace();
-      toast({ title: 'נשמר ✓', description: 'מקומי + ענן יחד.' });
+      // מחכים לסיום: קודם הופיע "נשמר" מיד, גם כשהשמירה נכשלה או נעצרה
+      const saved = await onSaveReplace();
+      if (saved === undefined) toast({ title: 'נשמר ✓', description: 'מקומי + ענן יחד.' });
     } catch (e) {
       toast({ title: 'השמירה נכשלה', description: e instanceof Error ? e.message : String(e), variant: 'destructive' });
     }
@@ -1544,9 +1546,14 @@ export const SyncMirrorLayout = ({
                   </DropdownMenu>
                 </div>
               )}
-              <Button size="sm" variant="default" onClick={saveFullEdit}>
+              <Button
+                size="sm"
+                variant="default"
+                onClick={saveFullEdit}
+                title="מעביר את הטקסט לעורך וסוגר את החלון. השמירה נעשית לבד, והתמלול המקורי אינו מוחלף"
+              >
                 <Check className="w-3.5 h-3.5 me-1" />
-                שמור
+                החל וסגור
               </Button>
               <Button size="sm" variant="ghost" onClick={cancelFullEdit}>
                 <X className="w-3.5 h-3.5 me-1" />

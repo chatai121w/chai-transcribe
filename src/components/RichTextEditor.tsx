@@ -33,6 +33,9 @@ import { learnFromCorrections, type CorrectionEntry } from "@/utils/correctionLe
 import { WordContextMenu } from "@/components/WordContextMenu";
 import { buildSrt, type TimedWord } from "@/lib/srtExport";
 import { deleteWordRange, isDeleteRequest } from "@/lib/deleteWordRange";
+import { isWordApproved } from "@/lib/personalPronunciationModel";
+import { withoutApprovedWords } from "@/lib/spellSuspects";
+import { openPrintWindow } from "@/lib/printDocument";
 
 interface RichTextEditorProps {
   text: string;
@@ -196,7 +199,9 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
   const runSpellCheck = useCallback(() => {
     if (!spellCheckEnabled || !editorRef.current) return;
     const plain = editorRef.current.textContent || '';
-    const suspects = spellCheckText(plain);
+    // "אשר כנכון (לא לסמן בעתיד)" מבטיח שהמילה לא תסומן יותר. הבדיקה כאן לא הכירה את
+    // רשימת המילים המאושרות, ולכן מילה שאושרה בתצוגה המסונכרנת המשיכה להיות מסומנת כאן.
+    const suspects = withoutApprovedWords(spellCheckText(plain), isWordApproved);
     setSuspectWords(suspects);
     applySpellCheckMarks(suspects);
   }, [spellCheckEnabled]);
@@ -497,14 +502,10 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
 
   const handleExportPDF = () => {
     const richHtml = getHtmlForExport();
-    const printWindow = window.open('', '_blank');
-    if (!printWindow) {
+    // אותה פתיחה של חלון ההדפסה כמו בכפתור הייצוא הכללי (ראה printDocument)
+    if (!openPrintWindow(`<!DOCTYPE html><html dir="rtl"><head><meta charset="UTF-8"><title>ייצוא PDF</title><style>body{font-family:Arial,sans-serif;direction:rtl;padding:40px;line-height:1.8}@media print{body{padding:20px}}</style></head><body>${richHtml}</body></html>`)) {
       toast({ title: "שגיאה", description: "יש לאפשר חלונות קופצים ליצוא PDF", variant: "destructive" });
-      return;
     }
-    printWindow.document.write(`<!DOCTYPE html><html dir="rtl"><head><meta charset="UTF-8"><title>ייצוא PDF</title><style>body{font-family:Arial,sans-serif;direction:rtl;padding:40px;line-height:1.8}@media print{body{padding:20px}}</style></head><body>${richHtml}</body></html>`);
-    printWindow.document.close();
-    printWindow.print();
   };
 
   const handleExportSRT = () => {

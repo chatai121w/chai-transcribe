@@ -57,7 +57,7 @@ interface AIEditorDualProps {
   text: string;
   onTextChange: (text: string, source: string, customPrompt?: string) => void;
   onSaveVersion?: (text: string, source: string, engineLabel: string, actionLabel: string) => void;
-  onSaveAndReplaceOriginal?: (text: string, source: string, engineLabel: string, actionLabel: string) => Promise<void> | void;
+  onSaveAndReplaceOriginal?: (text: string, source: string, engineLabel: string, actionLabel: string) => Promise<void | boolean> | void;
   onDuplicateAndSave?: (text: string, source: string, engineLabel: string, actionLabel: string) => Promise<void> | void;
   onSyncToPlayer?: (editedText: string) => void;
   /** Optional: all available versions for the source-picker (cloud + local + AI) */
@@ -1489,7 +1489,7 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
     result: string;
     onApply: () => void;
     onSave: () => void;
-    onSaveReplace: () => Promise<void> | void;
+    onSaveReplace: () => Promise<void | boolean> | void;
     onDuplicateSave: () => Promise<void> | void;
   }) => {    let diffElements: React.ReactNode = null;
     if (showDiffHighlight && result && text) {
@@ -1850,9 +1850,14 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
               </Button>
             )}
             {onSaveVersion && (
-              <Button size="sm" variant="outline" onClick={onSave}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={onSave}
+                title="שומר את התוצאה כגרסה חדשה של התמלול. הטקסט הראשי אינו מוחלף"
+              >
                 <Save className="w-3 h-3 ml-1" />
-                שמור
+                שמור כגרסה
               </Button>
             )}
             {onSyncToPlayer && (

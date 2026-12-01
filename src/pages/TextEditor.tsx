@@ -2125,7 +2125,7 @@ const TextEditor = () => {
     const id = transcriptIdRef.current;
     if (!id) {
       toast({ title: 'לא ניתן לשמור', description: 'יש צורך בתמלול שמור בענן', variant: 'destructive' });
-      return;
+      return false;
     }
 
     // לפני שמחליפים את המקור הוא נשמר כגרסה. בלי זה מה שהמנוע כתב נמחק, והשיעור
@@ -2141,12 +2141,12 @@ const TextEditor = () => {
           description: 'לא הצלחתי לשמור את התמלול המקורי כגרסה, ולכן לא החלפתי אותו. הטקסט הערוך שלך נשאר שמור.',
           variant: 'destructive',
         });
-        return;
+        return false;
       }
     }
 
     const syncedTimings = buildSyncedTimings(editedText);
-    await updateTranscript(id, {
+    const reachedCloud = await updateTranscript(id, {
       text: editedText,
       edited_text: editedText,
       ...(syncedTimings ? { word_timings: syncedTimings } : {}),
@@ -2154,14 +2154,27 @@ const TextEditor = () => {
 
     setText(editedText);
     if (syncedTimings) setWordTimings(syncedTimings);
+    // הגרסה נרשמת בכל מקרה, גם כשהענן לא התעדכן: היא נשמרת קודם במחשב, והיא הדרך היחידה
+    // לחזור לנוסח שהמשתמש שמר במפורש אם השמירה האוטומטית תדרוס אותו אחר כך.
     if (id) {
       saveCloudVersion(editedText, source, engineLabel, `${actionLabel} • החלפת מקור`, { transcriptId: id });
+    }
+    if (!reachedCloud) {
+      // עד עכשיו גם במקרה הזה הופיע "נשמר והוחלף במקור". ההודעה אינה מבטיחה שהטקסט
+      // יועלה לבד: זה תלוי במאגר המקומי של הדפדפן ובסיבה שבגללה הענן דחה את העדכון.
+      toast({
+        title: 'השמירה לענן נכשלה',
+        description: 'הטקסט נשאר בעורך ונרשם כגרסה. בדוק את החיבור ולחץ שוב על שמור; המערכת תנסה גם להעלות אותו ברקע.',
+        variant: 'destructive',
+      });
+      return false;
     }
 
     toast({
       title: 'נשמר והוחלף במקור ✅',
       description: syncedTimings ? 'הטקסט והסנכרון לנגן עודכנו במקור' : 'הטקסט במקור עודכן',
     });
+    return true;
   }, [buildSyncedTimings, cloudVersions, saveCloudVersion, transcriptId, transcripts, updateTranscript]);
 
   const handleDuplicateAndSave = useCallback(async (

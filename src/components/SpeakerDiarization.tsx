@@ -413,7 +413,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
   useEffect(() => {
     if (!result || !useTranscriptAssist || !initialText?.trim() || autoMergeApplied.current) return;
     autoMergeApplied.current = true;
-    mergeWithTranscript(initialText);
+    mergeWithTranscript(initialText, false);
   }, [result, useTranscriptAssist, initialText]);
 
   const getSpeakerName = (originalLabel: string) => speakerNames[originalLabel] || originalLabel;
@@ -1238,8 +1238,23 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
     toast({ title: "נוקה", description: "תוצאות זיהוי הדוברים נוקו" });
   }, []);
 
-  const mergeWithTranscript = (transcriptText: string) => {
-    if (!result || !result.segments.length) return;
+  const mergeWarnedFor = useRef("");
+  const mergeWithTranscript = (transcriptText: string, askedByUser = true) => {
+    if (!result || !result.segments.length) {
+      // בלי ההודעה הזאת הבחירה פשוט לא עשתה כלום, והמשתמש לא ידע למה. המסך הזה מוצג רק
+      // אחרי זיהוי, ולכן המקרה האמיתי הוא זיהוי שלא מצא אף קטע. החלוקה האוטומטית שאחרי
+      // הזיהוי אינה בקשה של המשתמש ואינה מודיעה; ועל אותו טקסט מודיעים פעם אחת בלבד
+      // (תיבת ההדבקה קוראת לכאן בכל יציאה ממנה).
+      const asked = transcriptText.trim();
+      if (askedByUser && asked && mergeWarnedFor.current !== asked) {
+        mergeWarnedFor.current = asked;
+        toast({
+          title: "אין בין מי לחלק",
+          description: "זיהוי הדוברים לא מצא אף קטע בהקלטה הזאת, ולכן אי אפשר לחלק את התמלול בין דוברים.",
+        });
+      }
+      return;
+    }
     const segs = autoMerge ? mergeConsecutiveSegments(result.segments) : result.segments;
     const sentences = transcriptText.split(/(?<=[.!?،؟\n])\s*/).filter(s => s.trim());
     if (sentences.length === 0) {
@@ -1742,7 +1757,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               }}
             >
               <Cloud className="w-3.5 h-3.5" />
-              בחר מתמלולים בענן
+              טען קול מתמלול בענן
             </Button>
 
             {showCloudTranscriptPicker && (
@@ -1778,7 +1793,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
                             disabled={!hasAudio}
                             onClick={() => void loadAudioFromCloudTranscript(item)}
                           >
-                            טען לזיהוי
+                            טען את הקול לזיהוי
                           </Button>
                         </div>
                       );
@@ -2520,7 +2535,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
           <TabsContent value="merge" className="space-y-4">
             <div className="text-sm text-muted-foreground">שלב את תוצאות זיהוי הדוברים עם תמלול קיים.</div>
             <div className="space-y-2">
-              <Label className="text-sm font-semibold">בחר תמלול מהענן</Label>
+              <Label className="text-sm font-semibold">חלק תמלול מהענן בין הדוברים</Label>
               {isLoadingTranscripts ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="w-4 h-4 animate-spin" />טוען...</div>
               ) : transcriptList.length === 0 ? (
