@@ -296,7 +296,29 @@ def _finalize_dataset(ds_dir: Path) -> dict:
     return {"manifest": str(manifest), "rows": len(rows), **meta}
 
 
+MEASURE_MODEL_ENV = "CHAI_MEASURE_MODEL"
+
+
+def measurement_model(model_id: str, environ=None) -> Optional[str]:
+    """מנוע שנטען למדידה בלבד, לפני שהוחלט אם הוא ראוי לשימוש.
+
+    מנוע שאומן נכנס לרשימת המנועים רק אחרי שעבר את שער האיכות. אבל כדי לדעת אם
+    הוא טוב צריך למדוד אותו דרך השרת, באותו מסלול בדיוק שבו נמדד המנוע הרגיל.
+    לכן שרת שהופעל במפורש עם משתנה הסביבה ‎CHAI_MEASURE_MODEL="lora:שם=תיקייה"‎
+    מקבל את השם הזה בלבד. שרת רגיל, בלי המשתנה, אינו מושפע, והאתר אינו שולח
+    את השם הזה — כך ששער האיכות נשאר השומר היחיד על מה שהמשתמש רואה.
+    """
+    environ = os.environ if environ is None else environ
+    name, _, folder = str(environ.get(MEASURE_MODEL_ENV) or "").partition("=")
+    if not name.startswith("lora:") or model_id != name:
+        return None
+    return folder if (Path(folder) / "model.bin").is_file() else None
+
+
 def resolve_trained_model(model_id: str) -> Optional[str]:
+    measured = measurement_model(model_id)
+    if measured:
+        return measured
     if not model_id.startswith("lora:") or not TRAINED_MODELS_FILE.is_file():
         return None
     try:
