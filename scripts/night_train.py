@@ -255,37 +255,44 @@ def preflight(args) -> list[str]:
     free_disk = shutil.disk_usage(HERE).free / 2 ** 30
     if free_disk < args.min_disk_gb:
         problems.append(f"בכונן נשארו {free_disk:.1f} גיגה, נדרשים לפחות {args.min_disk_gb:.0f}")
-    percent, plugged = battery_state()
-    if plugged is False:
-        problems.append("המחשב אינו מחובר לחשמל")
     if not gpu_state():
         problems.append("כרטיס המסך אינו מגיב לכלי הבדיקה שלו")
     return problems
 
 
-def resources_ready(gpu_free_mb: float, ram_free_gb: float, need_gpu_mb: float, need_ram_gb: float) -> bool:
-    """האם יש מספיק זיכרון פנוי — גם בכרטיס המסך וגם במחשב — כדי להתחיל."""
-    return gpu_free_mb >= need_gpu_mb and ram_free_gb >= need_ram_gb
+def resources_ready(gpu_free_mb: float, ram_free_gb: float, need_gpu_mb: float, need_ram_gb: float,
+                    plugged: bool | None = True) -> bool:
+    """האם אפשר להתחיל: מספיק זיכרון פנוי בכרטיס המסך ובמחשב, והמחשב מחובר לחשמל.
+
+    על סוללה לא מתחילים — הכרטיס צורך יותר ממה שהסוללה מחזיקה לאימון שלם. כשאין
+    קריאה של מצב החשמל (None) לא חוסמים, כי במחשב נייח אין סוללה לקרוא.
+    """
+    return plugged is not False and gpu_free_mb >= need_gpu_mb and ram_free_gb >= need_ram_gb
 
 
 def wait_for_resources(args) -> bool:
-    """ממתין עד שיש מספיק זיכרון פנוי בכרטיס ובמחשב. אינו סוגר ואינו נוגע בתוכנות אחרות.
+    """ממתין עד שיש מספיק זיכרון פנוי בכרטיס ובמחשב, ושהמחשב מחובר לחשמל.
 
-    שני המשאבים מתפנים יחד כשהמשתמש סוגר את תוכנות השרטוט, ולכן ממתינים לשניהם
-    ולא נכשלים על אחד מהם בבדיקה המקדימה.
+    אינו סוגר ואינו נוגע בתוכנות אחרות. הזיכרון מתפנה כשהמשתמש סוגר את תוכנות
+    השרטוט, והחשמל מתחבר כשהוא מחבר את המטען — בשני המקרים ממתינים, ולא נכשלים
+    בבדיקה המקדימה. כך אימון שהופעל כשהמחשב על סוללה מתחיל לבד ברגע שמחברים.
     """
     deadline = time.time() + args.wait_minutes * 60
     told = 0.0
     while True:
         gpu_free = gpu_state().get("free_mb") or 0
         ram = free_ram_gb()
-        if resources_ready(gpu_free, ram, args.min_gpu_free_mb, args.min_ram_gb):
+        plugged = battery_state()[1]
+        if resources_ready(gpu_free, ram, args.min_gpu_free_mb, args.min_ram_gb, plugged):
             say(f"יש מקום: {gpu_free:.0f} מגה פנויים בכרטיס, {ram:.1f} גיגה זיכרון פנוי.")
             return True
         if time.time() >= deadline:
             say(f"המשאבים לא התפנו תוך {args.wait_minutes} דקות "
                 f"(כרטיס: {gpu_free:.0f} מגה, זיכרון: {ram:.1f} גיגה). מוותר.")
             return False
+        if plugged is False and time.time() - told >= 120:
+            say("ממתין: המחשב אינו מחובר לחשמל. האימון יתחיל לבד כשיחובר המטען.")
+            told = time.time()
         if time.time() - told >= 120:
             say(f"ממתין: בכרטיס {gpu_free:.0f} מגה פנויים (נדרשים {args.min_gpu_free_mb}), "
                 f"זיכרון {ram:.1f} גיגה (נדרשים {args.min_ram_gb:.0f}). "
@@ -377,7 +384,7 @@ def main() -> int:
         for problem in problems:
             say("  • " + problem)
         return 2
-    say("הבדיקות המקדימות עברו: חומר, מנוע, מקום בכונן וחשמל.")
+    say("הבדיקות המקדימות עברו: חומר, מנוע ומקום בכונן.")
 
     keep_awake(True)
     try:

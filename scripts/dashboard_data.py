@@ -1,0 +1,228 @@
+# -*- coding: utf-8 -*-
+"""מכין את הנתונים ללוח המצב: היסטוריית המדידות מול השיא, בדיקות הרגרסיה והאימונים.
+
+הלוח עצמו הוא דף שמציג שלושה קבצים שהכלי הזה כותב. שום מספר אינו מוקלד ביד:
+הכול נקרא מיומן המדידות, מקובצי הבדיקות השמורים ומתיקיות האימון.
+
+הכלל שהלוח אוכף: כל מדידה נשפטת מול השיא שהיה עד אותו רגע באותו מסלול, ולא מול
+המדידה שלפניה. 75 אחרי 70 אינו התקדמות אם כבר היינו ב-80.
+
+שימוש:
+    python scripts/dashboard_data.py            # כותב ל-benchmark_private/dashboard
+"""
+from __future__ import annotations
+
+import datetime as dt
+import glob
+import io
+import json
+import math
+import os
+import sys
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "scripts"))
+
+OUT_DIR = os.path.join(HERE, "benchmark_private", "dashboard")
+CHECKS_DIR = os.path.join(HERE, "benchmark_private", "server-checks")
+JOBS_DIR = os.path.join(HERE, "server", "lora_runs", "jobs")
+LESSON_WORDS = 50169                 # 11 שיעורי המבחן המלאים
+LESSON_HOURS = 357.2 / 60            # משך השמע שלהם
+SHEKELS_PER_DOLLAR = 3.7
+
+ENGINES = {
+    "ivrit-ai/whisper-large-v3-turbo-ct2": "המהיר הרגיל",
+    "ivrit-ai/whisper-large-v3-ct2": "המדויק הרגיל",
+}
+RUN_ENGINES = {"מדויק": "המדויק הרגיל", "מהיר": "המהיר הרגיל"}
+# שם המודל המתקן, והעלות שנמדדה בפועל להרצה על כל 11 השיעורים (בדולרים)
+CORRECTORS = {
+    "claude-haiku-5-5": ("זול", 0.155),
+    "claude-sonnet-5-5": ("בינוני", 2.13),
+    "claude-opus-5-5": ("חזק", 4.75),
+    "claude-fable-5-2": ("החזק ביותר", 10.3),
+}
+
+
+def noise_in_words(correct_a: float, correct_b: float, words: float) -> float:
+    """כמה מילים של הפרש בין שתי מדידות על אותן מילים עדיין יכולות להיות מקרה (95%)."""
+    share = (correct_a + correct_b) / (2 * words)
+    return 1.96 * math.sqrt(max(0.0, 2 * share * (1 - share) * words))
+
+
+def judge_against_record(rows: list[dict]) -> list[dict]:
+    """מוסיף לכל מדידה את השיא שהיה לפניה באותו מסלול ואת הפסיקה מולו.
+
+    rows ממוינות מהישנה לחדשה, ולכל אחת track, correct ו-words. הפסיקה:
+    "מדידה ראשונה", "שיא חדש" (מעבר לרעש), "שווה לשיא", "בתוך הרעש" או "מתחת לשיא".
+    מדידה שעולה על השיא רק בתוך הרעש אינה נרשמת כשיא חדש — אחרת סדרה של
+    עליות מקריות קטנות הייתה נראית כהתקדמות.
+    """
+    best: dict[str, dict] = {}
+    judged = []
+    for row in rows:
+        record = best.get(row["track"])
+        out = dict(row)
+        if record is None:
+            out.update(record_before=None, delta=None, noise=None, verdict="מדידה ראשונה")
+            best[row["track"]] = row
+        else:
+            delta = row["correct"] - record["correct"]
+            noise = noise_in_words(row["correct"], record["correct"], row["words"])
+            if delta > noise:
+                verdict = "שיא חדש"
+                best[row["track"]] = row
+            elif delta == 0:
+                verdict = "שווה לשיא"
+            elif delta >= -noise:
+                verdict = "בתוך הרעש"
+            else:
+                verdict = "מתחת לשיא"
+            out.update(record_before=record["correct"], delta=delta, noise=round(noise), verdict=verdict)
+        judged.append(out)
+    holders = {id(row) for row in best.values()}
+    for source, out in zip(rows, judged):
+        out["is_record"] = id(source) in holders
+    return judged
+
+
+def describe_run(label: str, fields: dict, trained_names: dict[str, str]) -> dict:
+    """מה נמדד, במילים: איזה מנוע, איזה תיקון, וכמה זה עולה לשעת שיעור."""
+    name = label.split(" · ")[0]
+    model = str(fields.get("model") or "")
+    source = str(fields.get("מקור") or "")
+    if model in CORRECTORS:
+        corrector, dollars = CORRECTORS[model]
+        engine = RUN_ENGINES.get(source) or trained_names.get(source) or source
+        cost = round(dollars * SHEKELS_PER_DOLLAR / LESSON_HOURS, 2)
+        return {"name": name, "track": "מנוע + תיקון", "engine": engine, "corrector": corrector, "cost_per_hour": cost}
+    engine = ENGINES.get(model) or trained_names.get(model) or trained_names.get(name) or name
+    return {"name": name, "track": "מנוע לבדו", "engine": engine, "corrector": "בלי", "cost_per_hour": 0}
+
+
+def lesson_measurements(journal: list[dict], trained_names: dict[str, str]) -> list[dict]:
+    full = [entry for entry in journal
+            if entry.get("words") == LESSON_WORDS and "· הכול" in str(entry.get("label"))]
+    # מדידת תיקון מציינת את המנוע בשם המדידה שממנה לקחה את התמלול. כדי שאותו מנוע
+    # ייקרא באותו שם בשני המסלולים, לומדים קודם איזה מנוע עמד מאחורי כל מדידה.
+    names = dict(trained_names)
+    for entry in full:
+        described = describe_run(entry["label"], entry.get("fields") or {}, trained_names)
+        if described["corrector"] == "בלי":
+            names[described["name"]] = described["engine"]
+    rows = []
+    for entry in full:
+        rows.append({"when": str(entry.get("stamp"))[:16], "correct": entry["correct"], "words": entry["words"],
+                     "error_rate": entry.get("error_rate"),
+                     **describe_run(entry["label"], entry.get("fields") or {}, names)})
+    rows.sort(key=lambda row: row["when"])
+    judged = judge_against_record(rows)
+    for number, row in enumerate(judged, 1):
+        row["order"] = number
+        row["what"] = row["engine"] if row["corrector"] == "בלי" else f"{row['engine']} + תיקון {row['corrector']}"
+    return judged
+
+
+def regression_checks(folder: str, pinned_model: str, pinned_compute: str) -> list[dict]:
+    """בדיקות העברית הרגילה (30 קטעים) שנעשו באותו מנוע קבוע — רק הן ברות השוואה זו לזו."""
+    rows = []
+    for path in glob.glob(os.path.join(folder, "*.json")):
+        try:
+            data = json.load(io.open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        fields = data.get("fields") or {}
+        if fields.get("model") != pinned_model or fields.get("compute_type") != pinned_compute:
+            continue
+        if set(fields) - {"language", "model", "compute_type"} or not data.get("words"):
+            continue                    # מדידה עם שדה נוסף היא ניסוי אחר, לא בדיקת הרגרסיה הקבועה
+        stamp = dt.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")
+        rows.append({"when": stamp, "name": str(data.get("label") or os.path.basename(path)[:-5]),
+                     "track": f"{data['words']} מילים", "correct": data["correct"], "words": data["words"],
+                     "error_rate": round(100 - 100 * data["correct"] / data["words"], 2)})
+    # בדיקה שהורצה על חלק מהקטעים אינה בת השוואה לבדיקה המלאה, ולכן אינה מוצגת
+    full = max((row["words"] for row in rows), default=0)
+    rows = sorted((row for row in rows if row["words"] == full), key=lambda row: row["when"])
+    judged = judge_against_record(rows)
+    for number, row in enumerate(judged, 1):
+        row["order"] = number
+    return judged
+
+
+STATUS_NAMES = {"done": "הסתיים", "training": "מאמן עכשיו", "failed": "נפל", "preparing": "מתכונן",
+                "evaluating": "מודד", "cancelled": "בוטל", "finalizing": "מסיים וממיר"}
+
+
+def training_runs(jobs_dir: str, engine_record_before: dict[str, int]) -> list[dict]:
+    """ריצות האימון: כמה התקדמו, ומה יצא במדידה על שיעורים מלאים (אם נמדד)."""
+    rows = []
+    for folder in sorted(glob.glob(os.path.join(jobs_dir, "night-*"))):
+        try:
+            progress = json.load(io.open(os.path.join(folder, "progress.json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        job = os.path.basename(folder)
+        done, total = int(progress.get("current_step") or 0), int(progress.get("total_steps") or 0)
+        evidence = progress.get("independent_benchmark") or {}
+        updated = progress.get("updated_at")
+        rows.append({
+            "job": job,
+            "started": f"{job[6:10]}-{job[10:12]}-{job[12:14]} {job[15:17]}:{job[17:19]}",
+            "clips": progress.get("dataset_size"),
+            "steps_done": done, "steps_total": total,
+            "percent": round(100 * done / total) if total else 0,
+            "status": STATUS_NAMES.get(str(progress.get("status")), "לא ידוע"),
+            "clip_error_before": round(progress["wer_before"], 2) if progress.get("wer_before") is not None else None,
+            "clip_error_after": round(progress["wer_after"], 2) if progress.get("wer_after") is not None else None,
+            "lessons_before": evidence.get("correct_before"),
+            "lessons_after": evidence.get("correct_after"),
+            "lessons_words": evidence.get("words"),
+            "updated": dt.datetime.fromtimestamp(updated).strftime("%Y-%m-%d %H:%M") if updated else None,
+        })
+    return rows
+
+
+def with_meta(rows: list[dict], source: str, now: str) -> dict:
+    return {"rows": rows, "meta": [{"label": "נוצר על ידי", "value": "scripts/dashboard_data.py"},
+                                   {"label": "המקור", "value": source}, {"label": "עודכן", "value": now}]}
+
+
+def main() -> int:
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
+    from regression_check import read_journal
+    from server_transcribe_check import PINNED_COMPUTE_TYPE, PINNED_MODEL
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    now = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    registry_path = os.path.join(HERE, "server", "lora_runs", "trained_models.json")
+    trained_names = {}
+    for folder in glob.glob(os.path.join(JOBS_DIR, "night-*")):
+        job = os.path.basename(folder)
+        trained_names[f"lora:{job}"] = f"המהיר אחרי האימון של {job[12:14]}.{job[10:12]} {job[15:17]}:{job[17:19]}"
+    if os.path.exists(registry_path):
+        for item in json.load(io.open(registry_path, encoding="utf-8")):
+            if item.get("label"):
+                trained_names[item["model_id"]] = item["label"]
+
+    lessons = lesson_measurements(read_journal(), trained_names)
+    checks = regression_checks(CHECKS_DIR, PINNED_MODEL, PINNED_COMPUTE_TYPE)
+    training = training_runs(JOBS_DIR, {})
+    files = {
+        "measurements.json": with_meta(lessons, "יומן המדידות — 11 שיעורים מלאים, 50,169 מילים", now),
+        "checks.json": with_meta(checks, "בדיקות הרגרסיה הקבועות — 30 קטעי עברית רגילה במנוע המדויק", now),
+        "training.json": with_meta(training, "תיקיות ריצות האימון", now),
+    }
+    for name, content in files.items():
+        with io.open(os.path.join(OUT_DIR, name), "w", encoding="utf-8") as handle:
+            json.dump(content, handle, ensure_ascii=False, indent=1)
+        print(f"{name}: {len(content['rows'])} שורות")
+    for row in lessons:
+        print(f"  {row['when']} | {row['what']} | {row['correct']} | {row['verdict']}"
+              + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else ""))
+    for row in checks[-4:]:
+        print(f"  בדיקה {row['when']} | {row['name']} | {row['correct']}/{row['words']} | {row['verdict']}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

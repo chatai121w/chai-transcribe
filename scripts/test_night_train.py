@@ -101,6 +101,13 @@ def test_training_waits_for_both_the_card_and_the_computer_memory():
     assert not resources_ready(6500, 4.2, 6000, 5.0)     # הזיכרון תפוס — כך נכשלה ההפעלה הראשונה
 
 
+def test_training_does_not_start_on_battery_and_starts_once_plugged_in():
+    # כך נכשלה הפעלה ב-01.12: המחשב היה על סוללה, והתסריט סירב במקום להמתין
+    assert not resources_ready(6500, 8.0, 6000, 5.0, plugged=False)
+    assert resources_ready(6500, 8.0, 6000, 5.0, plugged=True)
+    assert resources_ready(6500, 8.0, 6000, 5.0, plugged=None)      # מחשב בלי סוללה
+
+
 # ── מה עושים אחרי כל ניסיון ───────────────────────────────────────────
 
 def move(**over):
