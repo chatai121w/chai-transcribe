@@ -1,3 +1,5 @@
+import { toast } from '@/hooks/use-toast';
+import { precisionNotice } from '@/lib/precisionNotice';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { appendCudaOptions } from '@/lib/systemTranscribeOptions';
 import { debugLog } from '@/lib/debugLogger';
@@ -620,6 +622,10 @@ export const useLocalServer = () => {
             savePartialDebounced(partial);
           } else if (evt.type === 'done') {
             setProgress(100);
+            const lowPrecision = precisionNotice(evt.precision_downgraded);
+            if (lowPrecision) {
+              toast({ title: 'התמלול רץ בדיוק נמוך מהרגיל', description: lowPrecision, variant: 'destructive' });
+            }
             const fullText = resumeFrom?.existingText
               ? resumeFrom.existingText + ' ' + evt.text
               : evt.text;
@@ -1077,6 +1083,10 @@ export const useLocalServer = () => {
             onPartial?.(partial);
           } else if (evt.type === 'done') {
             setProgress(100);
+            const lowPrecision = precisionNotice(evt.precision_downgraded);
+            if (lowPrecision) {
+              toast({ title: 'התמלול רץ בדיוק נמוך מהרגיל', description: lowPrecision, variant: 'destructive' });
+            }
             finalResult = {
               text: evt.text,
               wordTimings: evt.wordTimings || [],

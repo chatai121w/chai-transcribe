@@ -262,3 +262,44 @@ def test_refreshing_a_missing_status_file_does_nothing(tmp_path):
     from night_train import keep_status_fresh
     keep_status_fresh(str(tmp_path / "missing.json"), now=1.0)
     assert not (tmp_path / "missing.json").exists()
+
+
+# ── פינוי אוטומטי של כרטיס המסך ──────────────────────────────────────
+from night_train import (  # noqa: E402
+    YIELD_MARGIN_MB, can_take_card_back, pause_is_automatic, should_yield_card, with_measurement,
+)
+
+
+def test_the_card_is_given_up_only_after_two_low_readings_in_a_row():
+    assert should_yield_card([250, 180], floor_mb=400)
+    assert not should_yield_card([180], floor_mb=400)               # קריאה בודדת יכולה להיות רגעית
+    assert not should_yield_card([250, 900], floor_mb=400)          # התאושש
+    assert not should_yield_card([900, 250], floor_mb=400)
+    assert not should_yield_card([None, 100], floor_mb=400)         # קריאה שנכשלה אינה "נמוכה"
+
+
+def test_giving_up_the_card_can_be_switched_off():
+    assert not should_yield_card([10, 10], floor_mb=0)
+
+
+def test_training_returns_only_with_room_to_spare_so_it_does_not_flap():
+    assert not can_take_card_back(3300, need_mb=3300)               # בדיוק מה שנדרש: יחזור ויושהה מיד
+    assert can_take_card_back(3300 + YIELD_MARGIN_MB, need_mb=3300)
+
+
+def test_an_automatic_pause_is_told_apart_from_one_the_user_asked_for(tmp_path):
+    job = make_job(tmp_path, "night-a", status="training")
+    assert not pause_is_automatic(job)                              # אין השהיה בכלל
+    request_pause(job, now=1000.0)
+    assert not pause_is_automatic(job)                              # המשתמש ביקש: לא תסתיים לבד
+    with open(pause_file(job), "w", encoding="utf-8") as handle:
+        handle.write("auto")
+    assert pause_is_automatic(job)
+
+
+def test_the_measurement_replaces_the_not_measured_yet_sentence():
+    summary = summary_text(DONE, (2, 8), [])
+    assert "עדיין לא נבדק" in summary
+    joined = with_measurement(summary, "מדידת המנוע אחרי האימון\nהפסיקה: שיא חדש")
+    assert "עדיין לא נבדק" not in joined and "הפסיקה: שיא חדש" in joined
+    assert "22.40%" in joined                                       # שאר הסיכום נשאר

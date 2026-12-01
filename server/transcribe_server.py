@@ -2235,6 +2235,11 @@ def transcribe_stream():
             rtf = round(elapsed / duration, 2) if duration > 0 else 0
             _log.info(f"[{request_id}] DONE: {elapsed:.1f}s processing, {len(all_word_timings)} words, {duration:.1f}s audio, RTF={rtf}")
 
+            import engine_report
+            _engine_now = engine_report.actual_engine(model)
+            _precision_downgraded = engine_report.precision_downgrade(compute_type_req, get_device(), _engine_now)
+            if _precision_downgraded:
+                _log.warning(f"[{request_id}] Ran below the requested precision: {_precision_downgraded}")
             stats = {
                 'type': 'done',
                 'text': full_text,
@@ -2245,7 +2250,12 @@ def transcribe_stream():
                 'start_from': start_from,
                 'rtf': rtf,
                 'file_size': actual_file_size,
-                'compute_type': compute_type_req or ('float16' if get_device() == 'cuda' else 'int8'),
+                # הדיוק שבו המנוע רץ בפועל, ולא מה שהתבקש: כשהזיכרון בכרטיס אינו מספיק
+                # המנוע נטען בדיוק נמוך יותר או על המעבד, והמשתמש צריך לדעת זאת.
+                'compute_type': _engine_now.get('compute_type') or compute_type_req
+                                or ('float16' if get_device() == 'cuda' else 'int8'),
+                'device': _engine_now.get('device'),
+                'precision_downgraded': _precision_downgraded,
                 'beam_size': beam_size or (1 if fast_mode else 5),
                 'fast_mode': fast_mode,
                 'repair': repair_report,

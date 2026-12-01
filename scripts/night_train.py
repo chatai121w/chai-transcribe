@@ -123,6 +123,37 @@ def pause_file(job_dir: str) -> str:
     return os.path.join(job_dir, "PAUSE")
 
 
+# ── פינוי אוטומטי של כרטיס המסך ──────────────────────────────────────
+#
+# העבודה של המשתמש קודמת לאימון. כשתוכנה אחרת (שרטוט, הדמיה) צריכה את כרטיס
+# המסך והזיכרון הפנוי בו כמעט אוזל, כל הקצאה נוספת גולשת לזיכרון הרגיל של המחשב
+# והכול מאט בצורה קיצונית — גם התוכנה של המשתמש. לכן האימון משהה את עצמו, מפנה
+# את הכרטיס, וחוזר לבד כשיש שוב מקום.
+
+YIELD_MARGIN_MB = 600      # חוזרים רק כשיש מקום לאימון ועוד מרווח, כדי לא להשהות ולחזור לסירוגין
+
+
+def should_yield_card(free_mb_samples: list, floor_mb: float) -> bool:
+    """האם לפנות את הכרטיס: שתי קריאות רצופות מתחת לרצפה. קריאה בודדת יכולה להיות רגעית."""
+    if floor_mb <= 0 or len(free_mb_samples) < 2:
+        return False
+    return all(sample is not None and sample < floor_mb for sample in free_mb_samples[-2:])
+
+
+def can_take_card_back(free_mb: float, need_mb: float, margin_mb: float = YIELD_MARGIN_MB) -> bool:
+    """האם יש שוב מקום לאימון. נדרש יותר ממה שנדרש כדי להתחיל, אחרת האימון יחזור ויושהה מיד."""
+    return free_mb >= need_mb + margin_mb
+
+
+def pause_is_automatic(job_dir: str) -> bool:
+    """השהיה שהתסריט יזם בעצמו מסתיימת לבד. השהיה שהמשתמש ביקש מסתיימת רק כשהוא מבקש."""
+    try:
+        with io.open(pause_file(job_dir), encoding="utf-8") as handle:
+            return handle.read().strip() == "auto"
+    except OSError:
+        return False
+
+
 def latest_job(jobs_dir: str) -> str | None:
     """תיקיית ריצת האימון האחרונה (לפי השם, שמתחיל בתאריך ובשעה). None אם אין."""
     try:
@@ -198,6 +229,15 @@ def battery_needs_stop(percent: float | None, plugged: bool | None, floor: float
     return percent < floor
 
 
+NOT_MEASURED_YET = ("מה עדיין לא נבדק: המנוע החדש לא נמדד על 11 שיעורי המבחן המלאים ולא על\n"
+                    "מבחן העברית הרגילה. עד אז אין להחליף בו את המנוע שבשימוש.")
+
+
+def with_measurement(summary: str, measurement: str) -> str:
+    """מצרף לסיכום האימון את המדידה שנעשתה בסופו, ומסיר את המשפט "עוד לא נמדד" שכבר אינו נכון."""
+    return summary.replace(NOT_MEASURED_YET, "").rstrip() + "\n\n" + measurement.strip()
+
+
 def summary_text(progress: dict, plan: tuple[int, int], samples: list[dict]) -> str:
     """הסיכום שייקרא בבוקר. בעברית, עם מספרים מוחלטים ועם מה שלא נבדק."""
     lines = ["סיכום אימון הלילה", "=" * 40]
@@ -248,8 +288,7 @@ def summary_text(progress: dict, plan: tuple[int, int], samples: list[dict]) -> 
         lines.append(f"סוללה: התחילה ב-{charges[0]:.0f}% והסתיימה ב-{charges[-1]:.0f}%.")
 
     lines.append("")
-    lines.append("מה עדיין לא נבדק: המנוע החדש לא נמדד על 11 שיעורי המבחן המלאים ולא על")
-    lines.append("מבחן העברית הרגילה. עד אז אין להחליף בו את המנוע שבשימוש.")
+    lines.append(NOT_MEASURED_YET)
     return "\n".join(lines)
 
 
@@ -399,10 +438,27 @@ def keep_status_fresh(path: str, now: float) -> None:
         pass
 
 
-def monitor(job_dir: str, stop: threading.Event, samples: list[dict], battery_floor: float) -> None:
-    """רושם כל שתי דקות את מצב הכרטיס והסוללה, ומבקש עצירה אם הסוללה נמוכה מדי."""
+def monitor(job_dir: str, stop: threading.Event, samples: list[dict], battery_floor: float,
+            yield_below_mb: float = 0) -> None:
+    """רושם כל שתי דקות את מצב הכרטיס והסוללה, ומבקש עצירה אם הסוללה נמוכה מדי.
+
+    בין הרישומים, כל חצי דקה, בודק אם תוכנה אחרת צריכה את כרטיס המסך, ואם כן משהה
+    את האימון (ראה should_yield_card).
+    """
     path = os.path.join(job_dir, "night_log.jsonl")
-    while not stop.wait(120):
+    free_samples: list = []
+    rounds = 0
+    while not stop.wait(30):
+        rounds += 1
+        free_samples = (free_samples + [gpu_state().get("free_mb")])[-2:]
+        if should_yield_card(free_samples, yield_below_mb) and not os.path.exists(pause_file(job_dir)):
+            with io.open(pause_file(job_dir), "w", encoding="utf-8") as handle:
+                handle.write("auto")
+            say(f"תוכנה אחרת צריכה את כרטיס המסך (נשארו {free_samples[-1]:.0f} מגה פנויים). "
+                f"משהה את האימון ומפנה את הכרטיס. האימון ימשיך לבד כשיתפנה מקום.")
+            free_samples = []
+        if rounds % 4:
+            continue
         keep_status_fresh(os.path.join(job_dir, "night_status.json"), time.time())
         percent, plugged = battery_state()
         row = {"time": dt.datetime.now().isoformat(timespec="seconds"), "gpu": gpu_state(),
@@ -474,6 +530,10 @@ def main() -> int:
                         help="מצב חיסכון בזיכרון הכרטיס: מאפשר לאמן גם כשתוכנות אחרות מחזיקות חלק ממנו. "
                              "נמדד: כ-2 גיגה במנה של 1, 1.5 שניות לקטע")
     parser.add_argument("--save-steps", type=int, default=20, help="שמירת נקודת ביניים כל כמה צעדי עדכון")
+    parser.add_argument("--yield-below-mb", type=int, default=400,
+                        help="כשנשארים בכרטיס פחות מזה, האימון משהה את עצמו ומפנה אותו לתוכנות אחרות (0 = כבוי)")
+    parser.add_argument("--no-measure", action="store_true",
+                        help="לא למדוד את המנוע בסוף האימון (ברירת המחדל: למדוד ולפסוק מול השיא)")
     parser.add_argument("--max-resumes", type=int, default=8, help="כמה פעמים להמשיך אחרי נפילה")
     parser.add_argument("--job-name", default="",
                         help="שם הריצה. שם של ריצה קיימת ממשיך אותה מנקודת הביניים האחרונה שלה")
@@ -513,7 +573,8 @@ def main() -> int:
         os.makedirs(job_dir, exist_ok=True)
         samples: list[dict] = []
         stop = threading.Event()
-        watcher = threading.Thread(target=monitor, args=(job_dir, stop, samples, args.battery_floor), daemon=True)
+        watcher = threading.Thread(target=monitor, daemon=True,
+                                   args=(job_dir, stop, samples, args.battery_floor, args.yield_below_mb))
         watcher.start()
 
         progress, plan_index, resumes = {}, 0, 0
@@ -521,11 +582,26 @@ def main() -> int:
         while True:
             if os.path.exists(pause_file(job_dir)):
                 step = progress.get("paused_at_step") or progress.get("current_step") or 0
-                say(f"האימון מושהה לבקשתך בצעד {step}. המקום נשמר וכרטיס המסך פנוי. "
-                    f"ימשיך מאותה נקודה כשתפעיל את \"המשך אימון\".")
-                keep_awake(False)             # בזמן השהיה המחשב רשאי להירדם
-                wait_while_paused(job_dir, tick_seconds=30, on_tick=lambda: say(
-                    f"מושהה לבקשתך בצעד {step}. ימשיך מאותה נקודה כשתפעיל את \"המשך אימון\"."))
+                automatic = pause_is_automatic(job_dir)
+                if not automatic:
+                    say(f"האימון מושהה לבקשתך בצעד {step}. המקום נשמר וכרטיס המסך פנוי. "
+                        f"ימשיך מאותה נקודה כשתפעיל את \"המשך אימון\".")
+                    keep_awake(False)         # בהשהיה שהמשתמש ביקש המחשב רשאי להירדם
+                ready = [0]
+
+                def tick():
+                    if not pause_is_automatic(job_dir):
+                        say(f"מושהה לבקשתך בצעד {step}. ימשיך מאותה נקודה כשתפעיל את \"המשך אימון\".")
+                        return
+                    free = gpu_state().get("free_mb") or 0
+                    ready[0] = ready[0] + 1 if can_take_card_back(free, args.min_gpu_free_mb) else 0
+                    if ready[0] >= 2:          # שתי קריאות רצופות עם מקום: חוזרים
+                        os.remove(pause_file(job_dir))
+                        return
+                    say(f"מושהה בצעד {step} כי תוכנה אחרת צריכה את כרטיס המסך ({free:.0f} מגה פנויים, "
+                        f"נדרשים {args.min_gpu_free_mb + YIELD_MARGIN_MB}). ימשיך לבד כשיתפנה מקום.")
+
+                wait_while_paused(job_dir, tick_seconds=30, on_tick=tick)
                 keep_awake(True)
                 say("ההשהיה הסתיימה. ממשיך מאותה נקודה.")
                 if not wait_for_resources(args):
@@ -566,6 +642,19 @@ def main() -> int:
 
         stop.set()
         text = summary_text(progress, used_plan, samples)
+        if progress.get("status") == "done" and not args.no_measure:
+            # המדד שבתוך האימון אינו הקובע. מודדים מיד על השיעורים המלאים ופוסקים מול השיא.
+            say("האימון הסתיים. מודד את המנוע החדש על 11 השיעורים המלאים ועל העברית הרגילה.")
+            measured = subprocess.run([sys.executable, os.path.join(HERE, "scripts", "after_training.py"),
+                                       "--job", job_name], cwd=HERE, capture_output=True, text=True,
+                                      encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+            try:
+                with io.open(os.path.join(job_dir, "מדידה.txt"), encoding="utf-8") as handle:
+                    text = with_measurement(text, handle.read())
+                say("המדידה הסתיימה. הסיכום נמצא בקובץ התוצאה שבתיקיית הריצה.")
+            except OSError:
+                text += "\n\nהמדידה האוטומטית לא הושלמה: " + (measured.stdout or measured.stderr or "")[-300:]
+                say("המדידה האוטומטית לא הושלמה. המנוע עצמו שמור.")
         with io.open(os.path.join(job_dir, "תוצאה.txt"), "w", encoding="utf-8") as handle:
             handle.write(text + "\n")
         print()
