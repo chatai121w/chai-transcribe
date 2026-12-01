@@ -63,11 +63,24 @@ def say(text: str) -> None:
     print(f"[{dt.datetime.now():%H:%M}] {text}", flush=True)
 
 
+def trials(small_model: str) -> list[tuple[str, str]]:
+    """הניסויים לפי הסדר: (המודל, שם המדידה). הבינוני ראשון, כי הוא המחובר לאתר והחזק מבין השניים."""
+    return [("ollama:dicta-12b", "ניסוי-דיקטה-בינוני"), (small_model, "ניסוי-דיקטה-קטן")]
+
+
+def trial_command(model: str, save: str, max_tokens: int) -> list[str]:
+    command = [sys.executable, os.path.join(HERE, "scripts", "llm_correct_benchmark.py"),
+               "--set", "daf-yomi", "--from", "מדויק", "--save", save, "--no-table",
+               "--local-model", model, "--max-tokens", str(max_tokens)]
+    for lesson in LESSONS:
+        command += ["--lesson", lesson]
+    return command
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default=default_model())
-    parser.add_argument("--save", default="ניסוי-דיקטה-קטן")
+    parser.add_argument("--small-model", default=default_model())
     parser.add_argument("--wait-hours", type=float, default=30)
     parser.add_argument("--gpu-free-mb", type=int, default=3500)
     parser.add_argument("--max-tokens", type=int, default=6000)
@@ -89,15 +102,14 @@ def main() -> int:
             told = time.time()
         time.sleep(60)
 
-    say(f"הכרטיס פנוי. מתחיל את הניסוי עם {args.model}.")
-    command = [sys.executable, os.path.join(HERE, "scripts", "llm_correct_benchmark.py"),
-               "--set", "daf-yomi", "--from", "מדויק", "--save", args.save, "--no-table",
-               "--local-model", args.model, "--max-tokens", str(args.max_tokens)]
-    for lesson in LESSONS:
-        command += ["--lesson", lesson]
-    code = subprocess.run(command, cwd=HERE, stdin=subprocess.DEVNULL).returncode
-    say("הניסוי הסתיים." if code == 0 else f"הניסוי נכשל (קוד {code}).")
-    return code
+    worst = 0
+    for model, save in trials(args.small_model):
+        say(f"הכרטיס פנוי. מתחיל את הניסוי {save} עם {model}.")
+        code = subprocess.run(trial_command(model, save, args.max_tokens), cwd=HERE,
+                              stdin=subprocess.DEVNULL).returncode
+        say(f"{save}: הסתיים." if code == 0 else f"{save}: נכשל (קוד {code}). ממשיך לניסוי הבא.")
+        worst = max(worst, code)
+    return worst
 
 
 if __name__ == "__main__":
