@@ -22,6 +22,16 @@ sys.path.insert(0, os.path.join(HERE, "scripts"))
 from decoding_experiment import read_machine  # noqa: E402
 
 LESSONS = ("general_151849", "general_303619", "israeli_310660")
+
+# המודל יושב בדיסק החיצוני ונטען ישירות מהנתיב, כי בכונן הראשי כמעט לא נשאר מקום.
+# אין ליצור אליו הפניה ממחסן המודלים: ב-29.11.2026 הפניות כאלה תקעו את כל המחשב.
+MODEL_ON_EXTERNAL_DISK = r"D:\ai\מודלים-לתיקון\DictaLM-3.0-1.7B-Instruct-W4A16"
+MODEL_IN_SHARED_STORE = "dicta-il/DictaLM-3.0-1.7B-Instruct-W4A16"
+
+
+def default_model(exists=os.path.isdir) -> str:
+    """הנתיב בדיסק החיצוני אם הוא מחובר, אחרת השם במחסן המשותף."""
+    return MODEL_ON_EXTERNAL_DISK if exists(MODEL_ON_EXTERNAL_DISK) else MODEL_IN_SHARED_STORE
 OTHERS = ("decoding_experiment.py",)          # מי שעוד צריך את הכרטיס לפנינו, מלבד מה ש-read_machine מזהה
 
 
@@ -56,7 +66,7 @@ def say(text: str) -> None:
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="dicta-il/DictaLM-3.0-1.7B-Instruct-W4A16")
+    parser.add_argument("--model", default=default_model())
     parser.add_argument("--save", default="ניסוי-דיקטה-קטן")
     parser.add_argument("--wait-hours", type=float, default=30)
     parser.add_argument("--gpu-free-mb", type=int, default=3500)

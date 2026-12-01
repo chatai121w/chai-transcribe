@@ -29,3 +29,9 @@ def test_a_card_that_another_program_fills_holds_the_trial():
 
 def test_an_unreadable_card_does_not_block_forever():
     assert why_not_now({"busy_scripts": [], "gpu_free_mb": None}, [], 3500) == []
+
+
+def test_the_model_is_taken_from_the_external_disk_only_when_it_is_connected():
+    from local_model_trial import MODEL_IN_SHARED_STORE, MODEL_ON_EXTERNAL_DISK, default_model
+    assert default_model(exists=lambda path: True) == MODEL_ON_EXTERNAL_DISK
+    assert default_model(exists=lambda path: False) == MODEL_IN_SHARED_STORE
