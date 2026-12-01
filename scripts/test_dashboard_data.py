@@ -5,7 +5,9 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from dashboard_data import describe_run, judge_against_record, lesson_measurements, noise_in_words  # noqa: E402
+from dashboard_data import (  # noqa: E402
+    add_lenient_ruler, describe_run, judge_against_record, lesson_measurements, noise_in_words, training_runs,
+)
 
 
 def run(correct, track="מנוע לבדו", words=50169):
@@ -86,3 +88,43 @@ def test_the_same_engine_has_the_same_name_with_and_without_correction():
     rows = lesson_measurements(journal, {"lora:night": "מהיר + לשון הקודש"})
     assert rows[0]["what"] == "מהיר + לשון הקודש"
     assert rows[1]["what"] == "מהיר + לשון הקודש + תיקון זול"
+
+
+def test_the_lenient_ruler_has_its_own_record_and_is_never_mixed_with_the_strict_one():
+    rows = [{"name": "א", "track": "מנוע לבדו", "correct": 40000, "words": 50169},
+            {"name": "ב", "track": "מנוע לבדו", "correct": 39000, "words": 50169},
+            {"name": "ג", "track": "מנוע לבדו", "correct": 39500, "words": 50169}]
+    lenient = {"א": 41000, "ב": 40100, "ג": 40600}
+    add_lenient_ruler(rows, lenient.get)
+    assert [row["lenient_verdict"] for row in rows] == ["מדידה ראשונה", "מתחת לשיא", "מתחת לשיא"]
+    assert rows[2]["lenient_delta"] == -400                 # מול 41,000 של אותו סרגל, לא מול 40,000
+    assert rows[0]["correct"] == 40000                      # הסרגל הרגיל לא השתנה
+
+
+def test_a_run_whose_saved_text_is_missing_is_marked_and_does_not_shift_the_others():
+    rows = [{"name": "א", "track": "מנוע לבדו", "correct": 40000, "words": 50169},
+            {"name": "חסר", "track": "מנוע לבדו", "correct": 41000, "words": 50169},
+            {"name": "ג", "track": "מנוע לבדו", "correct": 42000, "words": 50169}]
+    add_lenient_ruler(rows, {"א": 41000, "ג": 43000}.get)
+    assert rows[1]["lenient_verdict"] == "לא חושב" and rows[1]["lenient_correct"] is None
+    assert rows[2]["lenient_verdict"] == "שיא חדש" and rows[2]["lenient_correct"] == 43000
+
+
+def test_training_runs_show_progress_and_a_run_that_is_still_waiting(tmp_path):
+    import json
+    done = tmp_path / "night-20261201-0221"
+    done.mkdir()
+    (done / "progress.json").write_text(json.dumps({
+        "status": "training", "current_step": 273, "total_steps": 546, "dataset_size": 2898,
+        "wer_before": 29.77, "updated_at": 1796090000}), encoding="utf-8")
+    waiting = tmp_path / "night-20261201-1215"
+    waiting.mkdir()
+    (waiting / "night_status.json").write_text(json.dumps({"time": 1796120000, "text": "ממתין: המחשב אינו מחובר לחשמל"}),
+                                              encoding="utf-8")
+    (tmp_path / "night-empty").mkdir()                       # תיקייה ריקה אינה ריצה
+    rows = training_runs(str(tmp_path), {})
+    assert [row["job"] for row in rows] == ["night-20261201-0221", "night-20261201-1215"]
+    assert rows[0]["percent"] == 50 and rows[0]["status"] == "מאמן עכשיו" and rows[0]["started"] == "2026-12-01 02:21"
+    assert rows[0]["lessons_after"] is None                  # עוד לא נמדד על שיעורים מלאים
+    assert rows[1]["status"] == "ממתין להתחלה" and rows[1]["percent"] == 0
+    assert "חשמל" in rows[1]["note"]

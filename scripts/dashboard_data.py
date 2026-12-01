@@ -100,6 +100,42 @@ def describe_run(label: str, fields: dict, trained_names: dict[str, str]) -> dic
     return {"name": name, "track": "מנוע לבדו", "engine": engine, "corrector": "בלי", "cost_per_hour": 0}
 
 
+def lenient_score(run_dir: str, set_dir: str) -> int | None:
+    """מילים נכונות בסרגל המקל, מחושב מחדש מהתמלולים השמורים של מדידה. None אם חסר שיעור."""
+    from lenient_ruler import lenient_correct
+    from regression_check import normalise
+    total = 0
+    try:
+        index = json.load(io.open(os.path.join(set_dir, "index.json"), encoding="utf-8"))
+        for item in index:
+            saved = json.load(io.open(os.path.join(run_dir, item["lesson"] + ".json"), encoding="utf-8"))
+            reference = io.open(os.path.join(set_dir, item["lesson"] + ".txt"), encoding="utf-8").read()
+            total += lenient_correct(normalise(reference), normalise(saved.get("text", "")))
+    except (OSError, ValueError, KeyError):
+        return None
+    return total
+
+
+def add_lenient_ruler(rows: list[dict], score) -> list[dict]:
+    """מוסיף לכל מדידה את התוצאה בסרגל המקל ואת הפסיקה שלה מול השיא של אותו סרגל.
+
+    לסרגל המקל יש שיא היסטורי משלו, שמחושב על כל המדידות מההתחלה. מספר בסרגל
+    אחד אינו מושווה לעולם למספר בסרגל האחר.
+    """
+    scored = [(row, score(row["name"])) for row in rows]
+    judged = judge_against_record([{"track": row["track"], "correct": value, "words": row["words"]}
+                                   for row, value in scored if value is not None])
+    verdicts = iter(judged)
+    for row, value in scored:
+        if value is None:
+            row.update(lenient_correct=None, lenient_error=None, lenient_verdict="לא חושב")
+            continue
+        verdict = next(verdicts)
+        row.update(lenient_correct=value, lenient_error=round(100 - 100 * value / row["words"], 2),
+                   lenient_verdict=verdict["verdict"], lenient_delta=verdict["delta"])
+    return rows
+
+
 def lesson_measurements(journal: list[dict], trained_names: dict[str, str]) -> list[dict]:
     full = [entry for entry in journal
             if entry.get("words") == LESSON_WORDS and "· הכול" in str(entry.get("label"))]
@@ -150,17 +186,24 @@ def regression_checks(folder: str, pinned_model: str, pinned_compute: str) -> li
 
 
 STATUS_NAMES = {"done": "הסתיים", "training": "מאמן עכשיו", "failed": "נפל", "preparing": "מתכונן",
-                "evaluating": "מודד", "cancelled": "בוטל", "finalizing": "מסיים וממיר"}
+                "evaluating": "מודד", "cancelled": "בוטל", "finalizing": "מסיים וממיר", "waiting": "ממתין להתחלה"}
 
 
 def training_runs(jobs_dir: str, engine_record_before: dict[str, int]) -> list[dict]:
     """ריצות האימון: כמה התקדמו, ומה יצא במדידה על שיעורים מלאים (אם נמדד)."""
     rows = []
     for folder in sorted(glob.glob(os.path.join(jobs_dir, "night-*"))):
+        note = {}
+        try:
+            note = json.load(io.open(os.path.join(folder, "night_status.json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
         try:
             progress = json.load(io.open(os.path.join(folder, "progress.json"), encoding="utf-8"))
         except (OSError, ValueError):
-            continue
+            if not note:
+                continue
+            progress = {"status": "waiting"}      # התסריט הופעל ועוד לא התחיל לאמן
         job = os.path.basename(folder)
         done, total = int(progress.get("current_step") or 0), int(progress.get("total_steps") or 0)
         evidence = progress.get("independent_benchmark") or {}
@@ -177,7 +220,9 @@ def training_runs(jobs_dir: str, engine_record_before: dict[str, int]) -> list[d
             "lessons_before": evidence.get("correct_before"),
             "lessons_after": evidence.get("correct_after"),
             "lessons_words": evidence.get("words"),
-            "updated": dt.datetime.fromtimestamp(updated).strftime("%Y-%m-%d %H:%M") if updated else None,
+            "updated": dt.datetime.fromtimestamp(updated or note.get("time") or 0).strftime("%Y-%m-%d %H:%M")
+                       if (updated or note.get("time")) else None,
+            "note": "" if progress.get("status") == "done" else str(note.get("text") or "")[:160],
         })
     return rows
 
@@ -205,6 +250,8 @@ def main() -> int:
                 trained_names[item["model_id"]] = item["label"]
 
     lessons = lesson_measurements(read_journal(), trained_names)
+    set_dir = os.path.join(HERE, "benchmark_private", "daf-yomi")
+    add_lenient_ruler(lessons, lambda name: lenient_score(os.path.join(set_dir, "runs", name), set_dir))
     checks = regression_checks(CHECKS_DIR, PINNED_MODEL, PINNED_COMPUTE_TYPE)
     training = training_runs(JOBS_DIR, {})
     files = {
@@ -218,7 +265,8 @@ def main() -> int:
         print(f"{name}: {len(content['rows'])} שורות")
     for row in lessons:
         print(f"  {row['when']} | {row['what']} | {row['correct']} | {row['verdict']}"
-              + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else ""))
+              + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else "")
+              + f" || מקל: {row['lenient_correct']} ({row['lenient_error']}%) {row['lenient_verdict']}")
     for row in checks[-4:]:
         print(f"  בדיקה {row['when']} | {row['name']} | {row['correct']}/{row['words']} | {row['verdict']}")
     return 0
