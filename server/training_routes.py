@@ -27,6 +27,7 @@ State on disk:
 
 import json
 import hashlib
+import math
 import os
 import subprocess
 import sys
@@ -100,9 +101,64 @@ def _evaluation_fingerprint(rows: list[dict]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+MIN_INDEPENDENT_WORDS = 10_000      # מבחן חיצוני קטן מזה אינו ראיה מספקת
+MIN_GENERAL_WORDS = 300
+
+
+def _noise_in_words(correct_a: float, correct_b: float, words: float) -> float:
+    """כמה מילים של הפרש בין שתי מדידות על אותן מילים עדיין יכולות להיות מקרה (95%)."""
+    share = (correct_a + correct_b) / (2 * words)
+    return 1.96 * math.sqrt(max(0.0, 2 * share * (1 - share) * words))
+
+
+def independent_benchmark_reasons(evidence) -> list[str]:
+    """למה מדידה חיצונית אינה מספיקה כדי לאשר מנוע. רשימה ריקה פירושה שהיא מספיקה.
+
+    מנוע שאומן על מאגר ציבורי אינו נושא את תיעוד הכיתוב של חומר שאושר באתר,
+    ולכן אינו יכול לעבור את בדיקות מקור הכיתוב. במקומן הוא נדרש לראיה חזקה
+    יותר: שיפור מעבר לרעש על הקלטות שלמות שלא השתתפו באימון, ובלי נסיגה
+    בעברית רגילה. המספרים נבדקים כאן מחדש; דגל "עבר" שמור אינו מתקבל.
+    """
+    if not isinstance(evidence, dict):
+        return ["evidence is missing"]
+    problems = []
+
+    def number(key):
+        value = evidence.get(key)
+        return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+    if not str(evidence.get("label_source") or "").strip():
+        problems.append("the source of the training labels is not named")
+    if number("shared_recordings") is None:
+        problems.append("overlap between training and benchmark recordings was not checked")
+    elif number("shared_recordings") > 0:
+        problems.append("benchmark recordings were part of the training data")
+    if (number("train_recordings") or 0) < MIN_REAL_TRAINING_RECORDINGS:
+        problems.append("training uses too few independent source recordings")
+
+    words, before, after = number("words"), number("correct_before"), number("correct_after")
+    if not words or before is None or after is None:
+        problems.append("benchmark word counts are missing")
+    elif words < MIN_INDEPENDENT_WORDS:
+        problems.append(f"benchmark is too small ({int(words)} words, need {MIN_INDEPENDENT_WORDS})")
+    elif after - before <= _noise_in_words(before, after, words):
+        problems.append("no improvement beyond noise on the benchmark")
+
+    general, general_before, general_after = (number("general_words"), number("general_correct_before"),
+                                              number("general_correct_after"))
+    if not general or general_before is None or general_after is None:
+        problems.append("ordinary speech was not measured")
+    elif general < MIN_GENERAL_WORDS:
+        problems.append("the ordinary speech measurement is too small")
+    elif general_before - general_after > _noise_in_words(general_before, general_after, general):
+        problems.append("ordinary speech regressed")
+    return problems
+
+
 def _model_quality_gate(progress: dict) -> tuple[bool, list[str]]:
     """Reject models with missing, incomparable, or regressing holdout results."""
     reasons = []
+    provenance = []      # בדיקות מקור הכיתוב; מדידה חיצונית תקפה יכולה לבוא במקומן
     required = ("wer_before", "wer_after", "cer_before", "cer_after")
     if any(progress.get(key) is None for key in required):
         reasons.append("missing WER/CER holdout metrics")
@@ -111,23 +167,27 @@ def _model_quality_gate(progress: dict) -> tuple[bool, list[str]]:
         reasons.append("evaluation set identity is missing")
     quality_counts = progress.get("quality_counts")
     if not isinstance(quality_counts, dict):
-        reasons.append("training label quality evidence is missing")
+        provenance.append("training label quality evidence is missing")
     else:
         non_gold = sum(int(quality_counts.get(tier, 0) or 0) for tier in ("silver", "bronze", "unknown"))
         if non_gold:
-            reasons.append("training contains non-Gold or unknown labels")
+            provenance.append("training contains non-Gold or unknown labels")
         if int(quality_counts.get("gold", 0) or 0) < MIN_REAL_TRAINING_CLIPS:
-            reasons.append("training has too few human-approved Gold clips")
+            provenance.append("training has too few human-approved Gold clips")
     label_source_counts = progress.get("label_source_counts")
     if not isinstance(label_source_counts, dict) or int(label_source_counts.get("unknown", 0) or 0) > 0:
-        reasons.append("training label provenance is missing")
+        provenance.append("training label provenance is missing")
     if int(progress.get("recording_groups", 0) or 0) < MIN_REAL_TRAINING_RECORDINGS:
-        reasons.append("training uses too few independent source recordings")
+        provenance.append("training uses too few independent source recordings")
+    if provenance and progress.get("independent_benchmark") is not None:
+        provenance = [f"independent benchmark: {problem}"
+                      for problem in independent_benchmark_reasons(progress["independent_benchmark"])]
+    reasons.extend(provenance)
     if progress["wer_after"] > progress["wer_before"]:
         reasons.append("holdout WER regressed")
     if progress["cer_after"] > progress["cer_before"]:
         reasons.append("holdout CER regressed")
-    if progress.get("eval_term_count", 0) > 0:
+    if (progress.get("eval_term_count") or 0) > 0:      # שורה ברשימת המנועים שומרת None כשלא נמדד
         if progress.get("term_recall_before") is None or progress.get("term_recall_after") is None:
             reasons.append("terminology recall is missing")
         elif progress["term_recall_after"] < progress["term_recall_before"]:
@@ -313,6 +373,35 @@ def measurement_model(model_id: str, environ=None) -> Optional[str]:
     if not name.startswith("lora:") or model_id != name:
         return None
     return folder if (Path(folder) / "model.bin").is_file() else None
+
+
+REGISTRY_FIELDS = (
+    "wer_before", "wer_after", "cer_before", "cer_after", "eval_sample_count", "eval_fingerprint",
+    "quality_counts", "label_source_counts", "recording_groups", "train_recording_groups",
+    "eval_recording_groups", "eval_term_count", "term_recall_before", "term_recall_after",
+    "independent_benchmark",
+)
+
+
+def register_trained_model(job_id: str, ct2_path: str, progress: dict, label: Optional[str] = None) -> str:
+    """רושם מנוע שאומן ברשימת המנועים שהשרת מוכן להריץ. מחזיר את שם המנוע.
+
+    הרישום עצמו אינו בודק את שער האיכות — מי שקורא לו אחראי לכך. גם בלי זה,
+    מנוע רשום שאינו עובר את השער לא ייטען (ראה resolve_trained_model).
+    """
+    models = []
+    if TRAINED_MODELS_FILE.is_file():
+        models = json.loads(TRAINED_MODELS_FILE.read_text(encoding="utf-8"))
+    model_id = f"lora:{job_id}"
+    previous = next((m for m in models if m.get("model_id") == model_id), {})
+    entry = {"model_id": model_id, "ct2_path": str(Path(ct2_path).resolve()),
+             **{key: progress.get(key) for key in REGISTRY_FIELDS}}
+    shown = str(label or previous.get("label") or "").strip()[:60]
+    if shown:
+        entry["label"] = shown
+    models = [m for m in models if m.get("model_id") != model_id] + [entry]
+    TRAINED_MODELS_FILE.write_text(json.dumps(models, ensure_ascii=False, indent=2), encoding="utf-8")
+    return model_id
 
 
 def resolve_trained_model(model_id: str) -> Optional[str]:
@@ -682,28 +771,10 @@ def register_training_routes(app):
                 "error": "model failed the holdout quality gate",
                 "reasons": quality_reasons,
             }), 400
-        models = []
-        if TRAINED_MODELS_FILE.is_file():
-            models = json.loads(TRAINED_MODELS_FILE.read_text(encoding="utf-8"))
-        model_id = f"lora:{job_id}"
-        models = [m for m in models if m.get("model_id") != model_id]
-        models.append({
-            "model_id": model_id,
-            "ct2_path": str(Path(ct2).resolve()),
-            "wer_before": progress["wer_before"], "wer_after": progress["wer_after"],
-            "cer_before": progress["cer_before"], "cer_after": progress["cer_after"],
-            "eval_sample_count": progress.get("eval_sample_count"),
-            "eval_fingerprint": progress.get("eval_fingerprint"),
-            "quality_counts": progress.get("quality_counts"),
-            "label_source_counts": progress.get("label_source_counts"),
-            "recording_groups": progress.get("recording_groups"),
-            "train_recording_groups": progress.get("train_recording_groups"),
-            "eval_recording_groups": progress.get("eval_recording_groups"),
-            "eval_term_count": progress.get("eval_term_count"),
-            "term_recall_before": progress.get("term_recall_before"),
-            "term_recall_after": progress.get("term_recall_after"),
-        })
-        TRAINED_MODELS_FILE.write_text(json.dumps(models, ensure_ascii=False, indent=2), encoding="utf-8")
+        model_id = register_trained_model(job_id, ct2, progress, label=body.get("label"))
+        if body.get("register_only"):
+            # מוסיף את המנוע לרשימת הבחירה, בלי להחליף את המנוע שבשימוש
+            return jsonify({"ok": True, "active": None, "model_id": model_id, "registered": True})
         ACTIVE_MODEL_FILE.write_text(json.dumps({
             "active": model_id,
             "ct2_path": str(Path(ct2).resolve()),
