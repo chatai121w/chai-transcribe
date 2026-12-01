@@ -10,6 +10,7 @@ import { RetranscribeDialog } from "@/components/RetranscribeDialog";
 import { TorahLessonFixPanel } from "@/components/TorahLessonFixPanel";
 import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
 import { originalNeedsBackup } from "@/lib/originalBackup";
+import { resumedTranscriptId } from "@/lib/editorSessionResume";
 import { useFolderTree } from "@/hooks/useFolderTree";
 import { AttachTranscriptToVideoDialog } from "@/components/AttachTranscriptToVideoDialog";
 import { debugLog } from "@/lib/debugLogger";
@@ -748,13 +749,17 @@ const TextEditor = () => {
   useEffect(() => {
     // Get text from navigation state or localStorage
     const stateText = location.state?.text;
-    const stateTranscriptId = location.state?.transcriptId as string | undefined;
-    const stateTranscript = stateTranscriptId ? transcripts.find((item) => item.id === stateTranscriptId) : undefined;
-    const stateEngineLabel = (location.state?.engineLabel as string | undefined) || stateTranscript?.engine || null;
     const savedTranscriptId = localStorage.getItem('current_transcript_id');
-    const effectiveTranscriptId = stateTranscriptId || (!stateText ? savedTranscriptId || undefined : undefined);
     const savedText = localStorage.getItem('current_editing_text');
     const savedVersions = localStorage.getItem('text_versions');
+    // ריענון של עבודה קיימת אינו ייבוא חדש: הדפדפן מחזיר את הטקסט מהמסך הקודם בלי מזהה,
+    // ובלי הבדיקה הזאת הקישור לרשומה השמורה נמחק והעריכה הוחלפה במקור (ראה editorSessionResume).
+    const stateTranscriptId = (location.state?.transcriptId as string | undefined)
+      || resumedTranscriptId(stateText, savedTranscriptId, savedVersions)
+      || undefined;
+    const stateTranscript = stateTranscriptId ? transcripts.find((item) => item.id === stateTranscriptId) : undefined;
+    const stateEngineLabel = (location.state?.engineLabel as string | undefined) || stateTranscript?.engine || null;
+    const effectiveTranscriptId = stateTranscriptId || (!stateText ? savedTranscriptId || undefined : undefined);
     if (stateText) {
       // Browser refresh preserves router state. For the same transcript, resume
       // the newer local edit instead of re-importing the original state text.
@@ -817,10 +822,10 @@ const TextEditor = () => {
     }
 
     // Track transcript ID for cloud saves — persist it so re-entering the editor restores compare/AI versions.
-    if (location.state?.transcriptId) {
-      transcriptIdRef.current = location.state.transcriptId;
-      setTranscriptId(location.state.transcriptId);
-      try { localStorage.setItem('current_transcript_id', location.state.transcriptId); } catch { /* noop */ }
+    if (stateTranscriptId) {
+      transcriptIdRef.current = stateTranscriptId;
+      setTranscriptId(stateTranscriptId);
+      try { localStorage.setItem('current_transcript_id', stateTranscriptId); } catch { /* noop */ }
     } else if (!stateText) {
       try {
         const saved = localStorage.getItem('current_transcript_id');
