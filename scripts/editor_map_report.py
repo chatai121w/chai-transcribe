@@ -81,7 +81,42 @@ def sort_clusters(clusters: list[dict]) -> list[dict]:
     return sorted(clusters, key=lambda c: (VERDICT_ORDER.get(c.get("verdict"), 9), RISK_ORDER.get(c.get("risk"), 9), c.get("name", "")))
 
 
-def build(rows: list[dict], clusters: list[dict], broken: list[str], failed: list[str]) -> str:
+VIEW_ORDER = {"כפילות אמיתית, אפשר לאחד": 0, "אין אליה גישה היום": 1,
+              "חופפות חלקית, לכל אחת יש משהו ייחודי": 2, "לא ברור": 3, "נחוצה, להשאיר": 4}
+
+
+def build_views(views: dict | None) -> list[str]:
+    """החלק של התצוגות: מה מוצג פעמיים, מה ייחודי בכל מקום, ומה יאבד אם מסירים."""
+    if not views:
+        return []
+    groups = views.get("groups", [])
+    counts = collections.Counter(group.get("verdict") for group in groups)
+    out = ["## התצוגות: מה מוצג פעמיים, ומה ייחודי בכל מקום", "",
+           f"במסך העורך ובמסכים הקרובים נמצאו **{views.get('total_views', 0)} תצוגות** (לשוניות, חלוניות ומצבי תצוגה), "
+           f"ו-**{len(groups)} קבוצות** של חפיפה. כל קבוצה נבדקה בידי בודק שתפקידו למצוא סיבה להשאיר אותה.", "",
+           "| הפסיקה | קבוצות |", "|---|---|"]
+    for verdict in sorted(counts, key=lambda v: VIEW_ORDER.get(v, 9)):
+        out.append(f"| {verdict} | {counts[verdict]} |")
+    if views.get("unchecked_groups"):
+        out += ["", f"**קבוצות שלא נבדקו:** {', '.join(views['unchecked_groups'])}."]
+    out.append("")
+    ordered = sorted(groups, key=lambda g: (VIEW_ORDER.get(g.get("verdict"), 9), -len(g.get("members", [])), g.get("name", "")))
+    for index, group in enumerate(ordered, 1):
+        out += [f"### ת{index}. {cell(group.get('name'))}", "",
+                f"**הפסיקה:** {cell(group.get('verdict'))} · **סוג:** {cell(group.get('kind'))}", "",
+                cell(group.get("explanation")), ""]
+        if group.get("unique_capabilities"):
+            out += ["מה ייחודי, ואיפה:"] + [f"- {cell(item)}" for item in group["unique_capabilities"]] + [""]
+        out += ["| תצוגה | איפה | איך מגיעים |", "|---|---|---|"]
+        for member in group.get("members", []):
+            out.append(f"| {cell(member.get('name'))} | {cell(member.get('where'))} | {cell(member.get('how_reached'))} |")
+        out += ["", f"**מה כדאי לעשות:** {cell(group.get('suggestion'))}", "",
+                f"**מה יאבד אם מסירים בלי להעביר:** {cell(group.get('lost_if_removed'))}", ""]
+    return out
+
+
+def build(rows: list[dict], clusters: list[dict], broken: list[str], failed: list[str],
+          views: dict | None = None, unverified: list[str] | None = None) -> str:
     out: list[str] = ["# מיפוי מסך העורך: כל הפונקציות וכל הכפילויות", ""]
     by_system: dict[str, list[dict]] = collections.defaultdict(list)
     for row in rows:
@@ -96,6 +131,10 @@ def build(rows: list[dict], clusters: list[dict], broken: list[str], failed: lis
         out.append(f"  - {verdict}: {counts[verdict]}")
     if broken or failed:
         out += ["", f"**חלקים שלא נכנסו למסמך:** {', '.join(broken + failed)}. המספרים שלמעלה חסרים אותם."]
+    if unverified:
+        out += ["", f"**כפילויות אפשריות שעוד לא נבדקו מול הקוד ({len(unverified)}):** {', '.join(unverified)}."]
+    if views:
+        out.append(f"- נמצאו **{views.get('total_views', 0)} תצוגות**, ו-{len(views.get('groups', []))} קבוצות של תצוגות חופפות (פירוט בהמשך).")
     out += ["", "| אזור במסך | פונקציות |", "|---|---|"]
     for system, items in sorted(by_system.items(), key=lambda pair: -len(pair[1])):
         out.append(f"| {system} | {len(items)} |")
@@ -120,6 +159,8 @@ def build(rows: list[dict], clusters: list[dict], broken: list[str], failed: lis
             out.append(f"- **{cell(cluster.get('name'))}**: {cell(cluster.get('explanation'))}")
         out.append("")
 
+    out += build_views(views)
+
     out += ["## המלאי המלא, לפי אזור", ""]
     for system, items in sorted(by_system.items(), key=lambda pair: -len(pair[1])):
         out += [f"### {system} ({len(items)})", "",
@@ -138,6 +179,7 @@ def main() -> int:
     parser.add_argument("--clusters", required=True, help="קובץ JSON עם הכפילויות שנבדקו (המפתח clusters)")
     parser.add_argument("--out", required=True, help="נתיב המסמך")
     parser.add_argument("--data", help="נתיב לקובץ נתונים מאוחד (לא חובה)")
+    parser.add_argument("--views", help="קובץ JSON עם מיפוי התצוגות (לא חובה)")
     args = parser.parse_args()
 
     rows, broken = read_parts(args.parts)
@@ -145,11 +187,13 @@ def main() -> int:
     rows = drop_overlap(rows)
     result = json.load(io.open(args.clusters, encoding="utf-8"))
     clusters = result.get("clusters", [])
-    text = build(rows, clusters, broken, result.get("failed_parts", []))
+    views = json.load(io.open(args.views, encoding="utf-8")) if args.views else None
+    text = build(rows, clusters, broken, result.get("failed_parts", []), views, result.get("unverified_clusters", []))
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     io.open(args.out, "w", encoding="utf-8", newline="\n").write(text)
     if args.data:
-        json.dump({"functions": rows, "clusters": clusters}, io.open(args.data, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+        json.dump({"functions": rows, "clusters": clusters, "views": views},
+                  io.open(args.data, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     print(f"נכתב {args.out}: {len(rows)} פונקציות (הוסרו {before - len(rows)} רישומים כפולים מחפיפה), {len(clusters)} קבוצות כפילות."
           + (f" קבצים פגומים: {', '.join(broken)}" if broken else ""))
     return 0

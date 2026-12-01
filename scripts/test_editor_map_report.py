@@ -64,3 +64,42 @@ def test_the_document_counts_come_from_the_data_and_missing_parts_are_stated():
     assert "| העורך הרגיל | 2 |" in text and "| נגן ושמע | 1 |" in text
     assert text.index("### 1. שמירה") < text.index("## נראו כמו כפילות") < text.index("## המלאי המלא")
     assert "אחד שומר לענן" in text
+
+
+VIEWS = {"total_views": 9, "unchecked_groups": [], "groups": [
+    {"name": "נחוצה", "kind": "תצוגה שנראית מיותרת", "verdict": "נחוצה, להשאיר", "explanation": "יש בה משהו",
+     "unique_capabilities": [], "suggestion": "להשאיר", "lost_if_removed": "הרבה",
+     "members": [{"name": "א", "where": "a.tsx:1", "how_reached": "תמיד"}]},
+    {"name": "כפולה", "kind": "אותו תוכן מוצג פעמיים", "verdict": "כפילות אמיתית, אפשר לאחד", "explanation": "זהות",
+     "unique_capabilities": [], "suggestion": "לאחד", "lost_if_removed": "כלום", "members": []},
+    {"name": "חלקית", "kind": "אותו תוכן מוצג פעמיים", "verdict": "חופפות חלקית, לכל אחת יש משהו ייחודי",
+     "explanation": "דומות", "unique_capabilities": ["תקן בכל הטקסט קיים רק בעריכה המלאה"],
+     "suggestion": "להעביר ואז לאחד", "lost_if_removed": "תקן בכל הטקסט",
+     "members": [{"name": "עריכה מלאה", "where": "b.tsx:5", "how_reached": "כפתור"}]},
+]}
+
+
+def test_views_are_listed_from_the_safest_to_remove_to_the_ones_to_keep():
+    from editor_map_report import build_views
+    text = "\n".join(build_views(VIEWS))
+    assert text.index("ת1. כפולה") < text.index("ת2. חלקית") < text.index("ת3. נחוצה")
+    assert "**9 תצוגות**" in text and "**3 קבוצות**" in text
+
+
+def test_what_is_unique_and_what_would_be_lost_are_shown_for_every_group():
+    from editor_map_report import build_views
+    text = "\n".join(build_views(VIEWS))
+    assert "תקן בכל הטקסט קיים רק בעריכה המלאה" in text
+    assert text.count("**מה יאבד אם מסירים בלי להעביר:**") == 3
+
+
+def test_duplicates_that_were_not_checked_are_named_in_the_summary():
+    text = build([row("שמור")], [], [], [], VIEWS, ["שיוך לתיקייה", "יצירת תיקייה"])
+    assert "עוד לא נבדקו מול הקוד (2):** שיוך לתיקייה, יצירת תיקייה" in text
+    assert "## התצוגות" in text and text.index("## התצוגות") < text.index("## המלאי המלא")
+
+
+def test_without_views_the_document_is_built_as_before():
+    from editor_map_report import build_views
+    assert build_views(None) == []
+    assert "## התצוגות" not in build([row("שמור")], [], [], [])
