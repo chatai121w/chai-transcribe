@@ -242,6 +242,9 @@ def main():
     parser.add_argument("--timestamps-prob", type=float, default=0.0,
                         help="Share of training clips learned with time marks (needs 'text_timestamps' in the "
                              "manifest). Keeps long-recording transcription working after training")
+    parser.add_argument("--save-memory", action="store_true",
+                        help="Recompute activations during the backward pass instead of keeping them "
+                             "(gradient checkpointing): far less GPU memory, somewhat slower")
     parser.add_argument("--max-hours", type=float, default=0.0,
                         help="Stop training gracefully after this many hours (0 = no limit); evaluation, "
                              "saving and conversion still run. A file named STOP in the job folder does the same")
@@ -363,6 +366,14 @@ def main():
             bias="none",
         )
         model = get_peft_model(model, lora_cfg)
+        if args.save_memory:
+            # חיסכון בזיכרון הכרטיס: במקום לשמור את תוצאות הביניים של כל שכבה עד
+            # החישוב לאחור, מחשבים אותן שוב כשצריך. כך האימון נכנס גם כשתוכנות
+            # אחרות מחזיקות חלק מהכרטיס, במחיר של זמן. הצורה use_reentrant=False
+            # הכרחית: בצורה הישנה, כשהקלט לשכבה הראשונה אינו נלמד (וכאן הוא
+            # אינו נלמד, כי המנוע עצמו קפוא), התוספת שבמקודד לא הייתה לומדת כלל.
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            progress.log("Memory-saving mode: activations are recomputed on the backward pass")
         trainable, total = 0, 0
         for p in model.parameters():
             total += p.numel()

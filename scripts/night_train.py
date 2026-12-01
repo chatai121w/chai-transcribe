@@ -285,6 +285,8 @@ def run_training(args, job_name: str, plan: tuple[int, int], hours: float) -> tu
                "--merge-and-convert"]
     if args.clips:
         command += ["--max-samples", str(args.clips)]
+    if args.save_memory:
+        command += ["--save-memory"]
     env = {**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONIOENCODING": "utf-8"}   # שום הורדה באמצע הלילה
     with io.open(os.path.join(job_dir, "stdout.log"), "a", encoding="utf-8") as log:
         code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=HERE).returncode
@@ -309,6 +311,9 @@ def main() -> int:
     parser.add_argument("--min-disk-gb", type=float, default=6.0)
     parser.add_argument("--battery-floor", type=float, default=12.0, help="מתחת לאחוז הזה האימון נעצר ושומר")
     parser.add_argument("--wait-minutes", type=int, default=360, help="כמה זמן להמתין שהכרטיס יתפנה")
+    parser.add_argument("--save-memory", action="store_true",
+                        help="מצב חיסכון בזיכרון הכרטיס: מאפשר לאמן גם כשתוכנות אחרות מחזיקות חלק ממנו. "
+                             "נמדד: כ-2 גיגה במנה של 1, 1.5 שניות לקטע")
     parser.add_argument("--job-name", default="")
     args = parser.parse_args()
 
