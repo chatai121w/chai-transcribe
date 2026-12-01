@@ -50,6 +50,17 @@ def noise_in_words(correct_a: float, correct_b: float, words: float) -> float:
     return 1.96 * math.sqrt(max(0.0, 2 * share * (1 - share) * words))
 
 
+def success(correct, words) -> float | None:
+    """אחוז ההצלחה: כמה מכל מאה מילים יצאו נכונות. גבוה יותר פירושו טוב יותר.
+
+    זו אותה מדידה כמו שיעור השגיאה, מהצד השני: 85 אחוזי הצלחה הם 15 אחוזי שגיאה
+    בקירוב. היא מוצגת לצד שיעור השגיאה כי קל יותר לקרוא "75 טוב מ-30".
+    """
+    if correct is None or not words:
+        return None
+    return round(100 * correct / words, 2)
+
+
 def judge_against_record(rows: list[dict]) -> list[dict]:
     """מוסיף לכל מדידה את השיא שהיה לפניה באותו מסלול ואת הפסיקה מולו.
 
@@ -128,10 +139,11 @@ def add_lenient_ruler(rows: list[dict], score) -> list[dict]:
     verdicts = iter(judged)
     for row, value in scored:
         if value is None:
-            row.update(lenient_correct=None, lenient_error=None, lenient_verdict="לא חושב")
+            row.update(lenient_correct=None, lenient_error=None, lenient_success=None, lenient_verdict="לא חושב")
             continue
         verdict = next(verdicts)
         row.update(lenient_correct=value, lenient_error=round(100 - 100 * value / row["words"], 2),
+                   lenient_success=success(value, row["words"]),
                    lenient_verdict=verdict["verdict"], lenient_delta=verdict["delta"])
     return rows
 
@@ -156,6 +168,8 @@ def lesson_measurements(journal: list[dict], trained_names: dict[str, str]) -> l
     for number, row in enumerate(judged, 1):
         row["order"] = number
         row["what"] = row["engine"] if row["corrector"] == "בלי" else f"{row['engine']} + תיקון {row['corrector']}"
+        row["success"] = success(row["correct"], row["words"])
+        row["record_success_before"] = success(row["record_before"], row["words"])
     return judged
 
 
@@ -175,6 +189,7 @@ def regression_checks(folder: str, pinned_model: str, pinned_compute: str) -> li
         stamp = dt.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")
         rows.append({"when": stamp, "name": str(data.get("label") or os.path.basename(path)[:-5]),
                      "track": f"{data['words']} מילים", "correct": data["correct"], "words": data["words"],
+                     "success": success(data["correct"], data["words"]),
                      "error_rate": round(100 - 100 * data["correct"] / data["words"], 2)})
     # בדיקה שהורצה על חלק מהקטעים אינה בת השוואה לבדיקה המלאה, ולכן אינה מוצגת
     full = max((row["words"] for row in rows), default=0)
@@ -220,11 +235,104 @@ def training_runs(jobs_dir: str, engine_record_before: dict[str, int]) -> list[d
             "lessons_before": evidence.get("correct_before"),
             "lessons_after": evidence.get("correct_after"),
             "lessons_words": evidence.get("words"),
+            "lessons_success_before": success(evidence.get("correct_before"), evidence.get("words")),
+            "lessons_success_after": success(evidence.get("correct_after"), evidence.get("words")),
+            # המדד שבתוך האימון הוא שיעור שגיאה מחמיר; ההצלחה היא המשלים שלו
+            "clip_success_before": round(100 - progress["wer_before"], 2) if progress.get("wer_before") is not None else None,
+            "clip_success_after": round(100 - progress["wer_after"], 2) if progress.get("wer_after") is not None else None,
             "updated": dt.datetime.fromtimestamp(updated or note.get("time") or 0).strftime("%Y-%m-%d %H:%M")
                        if (updated or note.get("time")) else None,
             "note": "" if progress.get("status") == "done" else str(note.get("text") or "")[:160],
         })
     return rows
+
+
+DIARY_START = "2026-11-28"      # תחילת העבודה על שיעורי התורה; לפני כן נמדדו דברים אחרים
+TRACKS = ("מנוע לבדו", "מנוע + תיקון")
+
+
+def real_progress(day_rows: list[dict]) -> tuple[str, str, list[str]]:
+    """האם היום הזה הביא התקדמות אמיתית. מחזיר (כן / לא / לא נמדד, משפט הסבר, שורות פירוט).
+
+    "אמיתית" פירושה דבר אחד בלבד: מדידה שעלתה על השיא שהיה עד אותו רגע ביותר
+    מהרעש. מדידה שגבוהה מהמדידה שלפניה אבל לא מהשיא אינה התקדמות, וגם לא מדידה
+    שעלתה על השיא בתוך הרעש.
+    """
+    if not day_rows:
+        return "לא נמדד", "ביום הזה לא נעשתה מדידה מלאה על 11 השיעורים, ולכן אי אפשר לדעת.", []
+    lines, records = [], []
+    for track in TRACKS:
+        mine = [row for row in day_rows if row["track"] == track]
+        if not mine:
+            continue
+        broke = [row for row in mine if row["verdict"] == "שיא חדש"]
+        first = [row for row in mine if row["verdict"] == "מדידה ראשונה"]
+        best = max(mine, key=lambda row: row["correct"])
+        if broke:
+            last = broke[-1]
+            start = broke[0]["record_success_before"]
+            lines.append(f"{track}: שיא חדש — {start}% ← {last['success']}% הצלחה ({last['what']}).")
+            records.append(track)
+        elif first and len(mine) == len(first):
+            lines.append(f"{track}: מדידה ראשונה במסלול — {best['success']}% הצלחה ({best['what']}). אין עדיין שיא להשוות אליו.")
+        else:
+            record = next((row["record_success_before"] for row in mine if row["record_success_before"] is not None), None)
+            lines.append(f"{track}: אין שיא חדש. הטוב ביותר שנמדד היום: {best['success']}% הצלחה ({best['what']}), "
+                         f"מול שיא של {record}%.")
+    if records:
+        return "כן", "נשבר שיא ב: " + ", ".join(records) + ".", lines
+    if all(row["verdict"] == "מדידה ראשונה" for row in day_rows):
+        return "לא נמדד", "אלה המדידות הראשונות, ולכן אין עדיין שיא להשוות אליו.", lines
+    return "לא", f"נמדדו {len(day_rows)} מדידות, ואף אחת לא עלתה על השיא ביותר מהרעש.", lines
+
+
+def diary(measurements: list[dict], lessons: list[dict], commits: list[tuple[str, str]],
+          start: str = DIARY_START) -> list[dict]:
+    """סיכום לכל יום עבודה: מה עשינו, מה למדנו, מה התקדמנו, והאם ההתקדמות אמיתית.
+
+    שום דבר אינו נכתב ביד: "מה עשינו" הוא הודעות השמירה של אותו יום, "מה למדנו"
+    הוא יומן הלקחים, ו"מה התקדמנו" מחושב מיומן המדידות. כך היומן קיים תמיד,
+    ואינו יכול לספר סיפור אחר ממה שנמדד.
+    """
+    days: dict[str, dict] = {}
+
+    def day(date: str) -> dict:
+        return days.setdefault(date, {"did": [], "learned": [], "measured": []})
+
+    for date, subject in commits:
+        if date >= start:
+            day(date)["did"].append(subject.strip())
+    for lesson in lessons:
+        date = str(lesson.get("stamp") or "")[:10]
+        if date >= start and (lesson.get("lesson") or "").strip():
+            verdict = f" ({lesson['verdict']})" if lesson.get("verdict") else ""
+            day(date)["learned"].append(f"{lesson.get('label')}{verdict}: {lesson['lesson'].strip()}")
+    for row in measurements:
+        date = row["when"][:10]
+        if date >= start:
+            day(date)["measured"].append(row)
+
+    rows = []
+    for date in sorted(days, reverse=True):
+        entry = days[date]
+        real, why, lines = real_progress(entry["measured"])
+        rows.append({"date": date, "real": real, "real_why": why,
+                     "did": "\n".join(reversed(entry["did"])), "learned": "\n".join(entry["learned"]),
+                     "progress": "\n".join(lines), "did_count": len(entry["did"]),
+                     "learned_count": len(entry["learned"]), "measured_count": len(entry["measured"])})
+    return rows
+
+
+def git_commits() -> list[tuple[str, str]]:
+    """(תאריך, שורת הנושא) של כל שמירה, מהחדשה לישנה. ריק כשאין גיט."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "log", "--since", DIARY_START, "--date=short", "--format=%ad\t%s"],
+                             cwd=HERE, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                             timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [tuple(line.split("\t", 1)) for line in out.splitlines() if "\t" in line]
 
 
 def with_meta(rows: list[dict], source: str, now: str) -> dict:
@@ -254,7 +362,10 @@ def main() -> int:
     add_lenient_ruler(lessons, lambda name: lenient_score(os.path.join(set_dir, "runs", name), set_dir))
     checks = regression_checks(CHECKS_DIR, PINNED_MODEL, PINNED_COMPUTE_TYPE)
     training = training_runs(JOBS_DIR, {})
+    from regression_check import read_lessons
+    days = diary(lessons, read_lessons(), git_commits())
     files = {
+        "diary.json": with_meta(days, "הודעות השמירה, יומן הלקחים ויומן המדידות — מחושב, לא נכתב ביד", now),
         "measurements.json": with_meta(lessons, "יומן המדידות — 11 שיעורים מלאים, 50,169 מילים", now),
         "checks.json": with_meta(checks, "בדיקות הרגרסיה הקבועות — 30 קטעי עברית רגילה במנוע המדויק", now),
         "training.json": with_meta(training, "תיקיות ריצות האימון", now),
@@ -267,6 +378,9 @@ def main() -> int:
         print(f"  {row['when']} | {row['what']} | {row['correct']} | {row['verdict']}"
               + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else "")
               + f" || מקל: {row['lenient_correct']} ({row['lenient_error']}%) {row['lenient_verdict']}")
+    for row in days[:4]:
+        print(f"  יומן {row['date']} | התקדמות אמיתית: {row['real']} | {row['real_why']} "
+              f"| {row['did_count']} פעולות, {row['learned_count']} לקחים")
     for row in checks[-4:]:
         print(f"  בדיקה {row['when']} | {row['name']} | {row['correct']}/{row['words']} | {row['verdict']}")
     return 0

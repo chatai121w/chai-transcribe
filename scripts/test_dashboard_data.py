@@ -128,3 +128,77 @@ def test_training_runs_show_progress_and_a_run_that_is_still_waiting(tmp_path):
     assert rows[0]["lessons_after"] is None                  # עוד לא נמדד על שיעורים מלאים
     assert rows[1]["status"] == "ממתין להתחלה" and rows[1]["percent"] == 0
     assert "חשמל" in rows[1]["note"]
+
+
+# ── אחוזי הצלחה ───────────────────────────────────────────────────────
+from dashboard_data import diary, real_progress, success  # noqa: E402
+
+
+def test_success_is_higher_when_better_and_is_the_other_side_of_the_error():
+    assert success(42654, 50169) == 85.02
+    assert success(46689, 50169) > success(42654, 50169) > success(40213, 50169)
+    assert success(None, 50169) is None and success(10, 0) is None
+
+
+def test_every_measurement_carries_its_success_and_the_record_it_was_judged_against():
+    journal = [
+        {"label": "א · daf-yomi · הכול", "stamp": "2026-11-29 15:14:00", "correct": 40733, "words": 50169,
+         "fields": {"model": "ivrit-ai/whisper-large-v3-ct2"}},
+        {"label": "ב · daf-yomi · הכול", "stamp": "2026-12-01 11:10:09", "correct": 42654, "words": 50169,
+         "fields": {"model": "lora:night"}},
+    ]
+    rows = lesson_measurements(journal, {"lora:night": "אחרי אימון"})
+    assert rows[0]["success"] == 81.19 and rows[0]["record_success_before"] is None
+    assert rows[1]["success"] == 85.02 and rows[1]["record_success_before"] == 81.19
+
+
+# ── היומן לפי תאריך ───────────────────────────────────────────────────
+
+def measured(when, track, correct, verdict, record_before=None, what="מנוע"):
+    return {"when": when, "track": track, "correct": correct, "words": 50169, "verdict": verdict, "what": what,
+            "success": success(correct, 50169), "record_success_before": success(record_before, 50169)}
+
+
+def test_a_day_with_a_new_record_is_real_progress():
+    day = [measured("2026-12-01 11:10", "מנוע לבדו", 42654, "שיא חדש", 40733, "אחרי אימון")]
+    real, why, lines = real_progress(day)
+    assert real == "כן" and "מנוע לבדו" in why
+    assert "81.19% ← 85.02%" in lines[0] and "אחרי אימון" in lines[0]
+
+
+def test_a_day_of_measurements_below_or_inside_the_record_is_not_progress():
+    day = [measured("2026-12-01 11:33", "מנוע + תיקון", 43473, "מתחת לשיא", 46689),
+           measured("2026-12-01 11:49", "מנוע + תיקון", 46550, "בתוך הרעש", 46689)]
+    real, why, lines = real_progress(day)
+    assert real == "לא" and "אף אחת לא עלתה על השיא" in why
+    assert "אין שיא חדש" in lines[0] and "93.06%" in lines[0]      # השיא שמולו נשפטו
+
+
+def test_the_users_example_inside_one_day_is_not_progress():
+    # 80 ← 70 ← 75: המדידה האחרונה גבוהה מקודמתה, אבל השיא לא נשבר
+    day = [measured("2026-12-02 10:00", "מנוע לבדו", 35000, "מתחת לשיא", 40000),
+           measured("2026-12-02 11:00", "מנוע לבדו", 37500, "מתחת לשיא", 40000)]
+    assert real_progress(day)[0] == "לא"
+
+
+def test_a_day_without_measurements_does_not_claim_anything():
+    real, why, lines = real_progress([])
+    assert real == "לא נמדד" and lines == []
+
+
+def test_first_measurements_are_not_called_progress_because_there_is_nothing_to_compare_to():
+    day = [measured("2026-11-29 13:18", "מנוע לבדו", 40213, "מדידה ראשונה")]
+    assert real_progress(day)[0] == "לא נמדד"
+
+
+def test_the_diary_is_built_per_day_from_commits_lessons_and_measurements_newest_first():
+    commits = [("2026-12-01", "שנייה"), ("2026-12-01", "ראשונה"), ("2026-11-30", "אתמול"), ("2026-10-25", "ישן מדי")]
+    lessons = [{"stamp": "2026-12-01 12:00:00", "label": "אימון לילה", "lesson": "עובד גם בקטן", "verdict": "אומץ"},
+               {"stamp": "2026-12-01 13:00:00", "label": "ריק", "lesson": ""},
+               {"stamp": "2026-10-25 10:00:00", "label": "ישן", "lesson": "לא רלוונטי"}]
+    rows = diary([measured("2026-12-01 11:10", "מנוע לבדו", 42654, "שיא חדש", 40733)], lessons, commits)
+    assert [row["date"] for row in rows] == ["2026-12-01", "2026-11-30"]
+    today = rows[0]
+    assert today["real"] == "כן" and today["did"] == "ראשונה\nשנייה"          # לפי סדר הזמן
+    assert today["learned"] == "אימון לילה (אומץ): עובד גם בקטן" and today["learned_count"] == 1
+    assert rows[1]["real"] == "לא נמדד" and rows[1]["did"] == "אתמול"
