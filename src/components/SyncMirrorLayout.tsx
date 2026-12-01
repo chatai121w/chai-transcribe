@@ -27,6 +27,8 @@ import {
 } from "@/lib/transcriptBlocks";
 
 const syncRenderReporter = createRenderReporter('SyncMirrorLayout');
+/** רשימה ריקה קבועה, כדי שרכיב ההשוואה לא יצויר מחדש בגלל מערך חדש בכל ציור. */
+const NO_VERSIONS: TextVersion[] = [];
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -52,6 +54,8 @@ import { TextMarkingOverlay } from "@/components/TextMarkingOverlay";
 import { getTrustedWordSuggestion } from '@/lib/trustedWordSuggestion';
 import { scrollWithinContainer } from '@/lib/scrollWithinContainer';
 import { ExportButton } from "@/components/ExportButton";
+import { EditorVersionCompare, comparableVersions } from "@/components/EditorVersionCompare";
+import type { TextVersion } from "@/components/TextEditHistory";
 
 interface SyncMirrorLayoutProps {
   wordTimings: WordTiming[];
@@ -86,6 +90,8 @@ interface SyncMirrorLayoutProps {
   enableRichEdit?: boolean;
   /** Fired when RichTextEditor auto-corrects a word (for logging/learning). */
   onWordCorrected?: (original: string, corrected: string) => void;
+  /** הגרסאות של התמלול (תמלול ראשון, תיקונים, תמלול נוסף) — למצב ההשוואה שבתוך העורך. */
+  compareVersions?: TextVersion[];
 }
 
 function normalizeWord(w: string) {
@@ -222,6 +228,7 @@ export const SyncMirrorLayout = ({
   onSaveLearning,
   enableRichEdit = false,
   onWordCorrected,
+  compareVersions,
 }: SyncMirrorLayoutProps) => {
   // Every render of this component is measured, because the view re-runs its
   // whole word loop whenever the highlight moves and that is the cost that
@@ -278,6 +285,10 @@ export const SyncMirrorLayout = ({
   const rightRowsRef = useRef<HTMLDivElement>(null);
   const [isMarkingActive, setIsMarkingActive] = useState(false);
   const [rightTopOffset, setRightTopOffset] = useState(0);
+  // מצב השוואה לגרסה אחרת: הצד השמאלי מציג גרסה לקריאה בלבד, עם ההבדלים צבועים.
+  // הוא נפרד מהנעילה ומ"הגרסה הקפואה": שם משווים לטקסט שהיה כאן קודם, וכאן לגרסה שמורה.
+  const [versionCompareOpen, setVersionCompareOpen] = useState(false);
+  const [versionCompareId, setVersionCompareId] = useState<string | null>(null);
   // "Precise row alignment" — when true (default), left column renders via the
   // SAME canvas-measured `lines` as the right column, guaranteeing row-for-row
   // horizontal alignment at any viewport. When false, falls back to free-form
@@ -442,15 +453,26 @@ export const SyncMirrorLayout = ({
   // Measure the real editable surface. The read-only side receives only the
   // required spacer, instead of rendering a duplicate toolbar full of no-op buttons.
   useEffect(() => {
-    if (!enableRichEdit || fullEditMode) { setRightTopOffset(0); return; }
+    if ((!enableRichEdit && !versionCompareOpen) || fullEditMode) { setRightTopOffset(0); return; }
     const wrapper = leftRichRef.current;
     const rightRows = rightRowsRef.current;
     if (!wrapper || !rightRows) return;
     let raf = 0;
     const measure = () => {
+      if (versionCompareOpen) {
+        // במסך צר העמודות מוצגות זו מתחת לזו. שם המרחק בין הצדדים הוא גובה העמודה כולה,
+        // וריפוד בגובה הזה מגדיל את העמודה ומגדיל את המרחק — עד שהדף מתנפח בלי סוף.
+        const leftBox = leftColRef.current?.getBoundingClientRect();
+        const rightBox = rightColRef.current?.getBoundingClientRect();
+        const sideBySide = !!leftBox && !!rightBox
+          && (leftBox.right <= rightBox.left + 1 || rightBox.right <= leftBox.left + 1);
+        if (!sideBySide) { setRightTopOffset(16); return; }
+      }
       const editable = wrapper.querySelector('[contenteditable="true"]') as HTMLElement | null;
       const firstPreciseLine = leftRowsRef.current?.querySelector<HTMLElement>('[data-line="0"]') ?? null;
-      const target = effectiveRichEdit ? editable : firstPreciseLine;
+      // במצב ההשוואה הטקסט של הגרסה מתחיל מתחת לסרגל שלה, והצד השני מתיישר אליו
+      const compareFirstBlock = wrapper.querySelector<HTMLElement>('[data-compare-block="0"]');
+      const target = versionCompareOpen ? compareFirstBlock : effectiveRichEdit ? editable : firstPreciseLine;
       const anchor = target ?? wrapper;
       const diff = Math.max(16, Math.round(anchor.getBoundingClientRect().top - rightRows.getBoundingClientRect().top));
       setRightTopOffset(diff);
@@ -461,7 +483,7 @@ export const SyncMirrorLayout = ({
     ro.observe(wrapper);
     window.addEventListener('resize', schedule);
     return () => { ro.disconnect(); window.removeEventListener('resize', schedule); cancelAnimationFrame(raf); };
-  }, [enableRichEdit, effectiveRichEdit, fullEditMode, isMarkingActive, localFontSize, localFontFamily, localLineHeight, preciseAlign]);
+  }, [enableRichEdit, effectiveRichEdit, fullEditMode, isMarkingActive, localFontSize, localFontFamily, localLineHeight, preciseAlign, versionCompareOpen, versionCompareId]);
 
 
   // ── User timing anchors ────────────────────────────────────────────────────
@@ -1076,6 +1098,74 @@ export const SyncMirrorLayout = ({
   const [singleColumn, setSingleColumn] = useState(() => {
     try { return localStorage.getItem('sync_mirror_single_column_v1') === '1'; } catch { return false; }
   });
+  // במצב ההשוואה נדרשות שתי העמודות. הבחירה השמורה של המשתמש אינה משתנה.
+  const showSingleColumn = singleColumn && !versionCompareOpen;
+  const versionCompareOptions = useMemo(
+    () => (compareVersions?.length ? comparableVersions(compareVersions, text) : []),
+    [compareVersions, text],
+  );
+  const compareBlockSizes = useMemo(() => lines.map((line) => line.length), [lines]);
+  // אותו סגנון כמו של העורך, אבל יציב בין ציורים: העורך מצויר מחדש כמה פעמים בשנייה
+  // בזמן ניגון, ובלי זה רכיב ההשוואה היה בונה מחדש את כל הגושים שלו בכל פעם.
+  const compareTextStyle = useMemo<React.CSSProperties>(() => ({
+    fontFamily: localFontFamily,
+    fontSize: `${localFontSize}px`,
+    lineHeight: localLineHeight,
+    wordSpacing: `${localWordSpacing}px`,
+    letterSpacing: `${localLetterSpacing}px`,
+    fontWeight: localFontWeight,
+    textAlign: sharedTextAlign,
+    ...(localTextColor ? { color: localTextColor } : {}),
+  }), [localFontFamily, localFontSize, localLineHeight, localWordSpacing, localLetterSpacing, localFontWeight, sharedTextAlign, localTextColor]);
+  const openVersionCompare = useCallback(() => {
+    // גרסה אחת בלבד: אין מה לבחור, נכנסים ישר אליה
+    setVersionCompareId((current) => {
+      if (current && versionCompareOptions.some((version) => version.id === current)) return current;
+      return versionCompareOptions.length === 1 ? versionCompareOptions[0].id : null;
+    });
+    // "הגרסה הקפואה" היא השוואה אחרת, לטקסט שהיה כאן קודם; שתיהן יחד אינן מסתדרות
+    setCompareMode(false);
+    setVersionCompareOpen(true);
+  }, [versionCompareOptions]);
+  const closeVersionCompare = useCallback(() => setVersionCompareOpen(false), []);
+  const editedBlocksForCompare = useCallback(
+    () => Array.from(rightRowsRef.current?.querySelectorAll<HTMLElement>('[data-line]') ?? []),
+    [],
+  );
+  const takeCompareWording = useCallback(
+    (next: string) => handleTextChangeFromPane('left', next),
+    [handleTextChangeFromPane],
+  );
+  // ההבדל שנבחר נגלל למרכז, והמילה המקבילה בטקסט הנערך מסומנת לרגע בצד השני.
+  // הסימון נעשה בסימן נפרד משלו, כדי לא לגעת בסימנים של ההשמעה, החיפוש והתיקון.
+  const compareFlashRef = useRef<{ element: HTMLElement; timer: number } | null>(null);
+  const showCompareDifference = useCallback((element: HTMLElement | null, wordIndex: number) => {
+    const container = scrollRef.current;
+    if (container && element) {
+      // בדף העורך האזור הזה נפרש לכל גובה הטקסט ואינו גולל בעצמו — הדף כולו גולל.
+      // גלילה בתוך האזור לא הייתה מזיזה שם כלום, ולכן אז גוללים את הדף אל ההבדל.
+      if (container.scrollHeight > container.clientHeight + 1) scrollWithinContainer(container, element, "center");
+      // בלי הנפשה: כשעוברים מהר מהבדל להבדל, גלילה איטית לא מספיקה להגיע לפני הלחיצה הבאה
+      else element.scrollIntoView?.({ block: "center", behavior: "auto" });
+    }
+    if (compareFlashRef.current) {
+      window.clearTimeout(compareFlashRef.current.timer);
+      compareFlashRef.current.element.removeAttribute('data-compare-flash');
+      compareFlashRef.current = null;
+    }
+    const word = rightRowsRef.current?.querySelector<HTMLElement>(`[data-word-index="${wordIndex}"]`);
+    if (!word) return;
+    word.setAttribute('data-compare-flash', 'true');
+    const timer = window.setTimeout(() => {
+      word.removeAttribute('data-compare-flash');
+      compareFlashRef.current = null;
+    }, 2000);
+    compareFlashRef.current = { element: word, timer };
+  }, []);
+  useEffect(() => () => {
+    if (compareFlashRef.current) window.clearTimeout(compareFlashRef.current.timer);
+  }, []);
+
   const toggleSingleColumn = useCallback(() => {
     setSingleColumn((prev) => {
       const next = !prev;
@@ -1313,7 +1403,9 @@ export const SyncMirrorLayout = ({
   // a function of the playing position: the active word is decorated on the DOM
   // afterwards, so the clock can tick without rebuilding any of this.
   const wordRows = useMemo(() => {
-    const src = compareMode ? frozenLines : lines;
+    // במצב ההשוואה לגרסה אחרת הצד הזה חייב להציג את הטקסט הנערך עצמו, גם אם "הגרסה
+    // הקפואה" פעילה: אחרת נוסח שנלקח לא נראה, והמילה המקבילה מסומנת בטקסט אחר.
+    const src = compareMode && !versionCompareOpen ? frozenLines : lines;
     let offset = 0;
     let budget = renderBudget;
     return src.map((line, li) => {
@@ -1329,7 +1421,7 @@ export const SyncMirrorLayout = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     renderBudget,
-    compareMode, frozenLines, lines,
+    compareMode, versionCompareOpen, frozenLines, lines,
     rightWordHighlightOn, leftWordHighlightOn,
     // The marking hook hands back a fresh object every render, so depending on
     // it would invalidate this on every tick. The three pieces the rows read
@@ -1574,8 +1666,11 @@ export const SyncMirrorLayout = ({
           <button
             type="button"
             onClick={toggleSingleColumn}
-            className="shrink-0 h-5 px-1.5 rounded border border-border/60 text-[10px] text-muted-foreground hover:bg-muted flex items-center gap-1"
-            title={singleColumn
+            disabled={versionCompareOpen}
+            className="shrink-0 h-5 px-1.5 rounded border border-border/60 text-[10px] text-muted-foreground hover:bg-muted flex items-center gap-1 disabled:opacity-50"
+            title={versionCompareOpen
+              ? 'בזמן ההשוואה לגרסה אחרת מוצגות שתי העמודות'
+              : singleColumn
               ? 'עמודה אחת — לחץ למעבר לשתי עמודות'
               : 'שתי עמודות — לחץ למעבר לעמודה אחת (חצי מהאלמנטים, מהיר יותר)'}
           >
@@ -2208,7 +2303,7 @@ export const SyncMirrorLayout = ({
         className="flex flex-col lg:flex-row flex-1 min-h-0 overflow-y-auto"
       >
         {/* ── RIGHT column — full mirror, fully editable (unless locked) ── */}
-        {!singleColumn && (
+        {!showSingleColumn && (
         <div
           ref={rightColRef}
           style={{ '--pane-basis': `${rightPct}%` } as React.CSSProperties}
@@ -2234,13 +2329,16 @@ export const SyncMirrorLayout = ({
           {/* word rows — when rich-edit is on, pad-top dynamically to align with editor's first line */}
           <div
             ref={rightRowsRef}
-            className="px-4 pb-4"
+            className="px-4 pb-4 [&_[data-compare-flash=true]]:rounded [&_[data-compare-flash=true]]:bg-primary/15 [&_[data-compare-flash=true]]:outline [&_[data-compare-flash=true]]:outline-2 [&_[data-compare-flash=true]]:outline-primary"
             style={{
               ...textStyle,
-              paddingTop: effectiveRichEdit && !paddedAlignment ? rightTopOffset : 16,
+              // התקרה היא הגנה שנייה: הסרגל של הגרסה אינו יכול להיות גבוה מזה
+              paddingTop: versionCompareOpen
+                ? Math.min(320, Math.max(16, rightTopOffset))
+                : effectiveRichEdit && !paddedAlignment ? rightTopOffset : 16,
             }}
           >
-            {paddedAlignment && !compareMode ? (() => {
+            {paddedAlignment && !compareMode && !versionCompareOpen ? (() => {
               const rows = lockedPane === 'right' ? paddedAlignment.snapshot : paddedAlignment.current;
               const src = lockedPane === 'right' ? snapshotLines : lines;
               let srcIdx = -1;
@@ -2255,7 +2353,7 @@ export const SyncMirrorLayout = ({
 )}
 
         {/* ── Draggable column divider — drag to resize, double-click to reset to auto ── */}
-        {!singleColumn && (
+        {!showSingleColumn && (
         <div
           role="separator"
           aria-orientation="vertical"
@@ -2295,7 +2393,7 @@ export const SyncMirrorLayout = ({
         {/* ── LEFT column: עריכה מסונכרנת (editable) ── */}
         <div
           ref={leftColRef}
-          style={{ '--pane-basis': singleColumn ? '100%' : `${leftPct}%` } as React.CSSProperties}
+          style={{ '--pane-basis': showSingleColumn ? '100%' : `${leftPct}%` } as React.CSSProperties}
           className={cn(
             "min-w-0 w-full lg:w-auto lg:[flex:0_0_var(--pane-basis)] flex flex-col relative transition-opacity",
             lockedPane === 'left' && "opacity-90 bg-muted/30",
@@ -2314,12 +2412,24 @@ export const SyncMirrorLayout = ({
               {lockedPane === 'left' ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
               {lockedPane === 'left' ? 'נעול' : 'פתוח'}
             </button>
+            {!versionCompareOpen && versionCompareOptions.length > 0 && (
+              <button
+                type="button"
+                data-testid="open-version-compare"
+                onClick={openVersionCompare}
+                className="h-6 px-1.5 rounded text-[10px] flex items-center gap-1 text-muted-foreground hover:bg-muted transition-colors"
+                title="הצג כאן גרסה אחרת של התמלול, עם ההבדלים צבועים, וקח ממנה נוסח בלחיצה"
+              >
+                <GitCompareArrows className="w-3 h-3" />
+                השוואה לגרסה אחרת
+              </button>
+            )}
           </div>
 
           {/* בלי נעילה אין צילום קפוא, אין נקודות כחולות ואין יישור —
               שני הצדדים מציגים את אותו דבר. השורה הזאת אומרת את זה
               במקום להשאיר את המשתמש מול מה שנראה ככפילות מיותרת. */}
-          {!lockedPane && (
+          {!lockedPane && !versionCompareOpen && (
             <div className="mx-2 mb-1 flex items-start gap-1.5 rounded-md border border-dashed border-border/60 bg-muted/30 px-2 py-1">
               <Info className="mt-[1px] h-3 w-3 shrink-0 text-muted-foreground" />
               <p className="text-[10px] leading-relaxed text-muted-foreground">
@@ -2336,6 +2446,25 @@ export const SyncMirrorLayout = ({
               </p>
             </div>
           )}
+          {versionCompareOpen ? (
+            /* מחוץ לעטיפה שמכבה לחיצות בצד נעול: גם אז אפשר לקרוא את הגרסה ולעבור בין
+               ההבדלים. לקיחת נוסח עוברת בשומר הנעילה, כמו כל עריכה אחרת מהצד הזה. */
+            <div ref={leftRichRef} className="flex min-h-0 flex-1 flex-col">
+              <EditorVersionCompare
+                editedText={text}
+                versions={compareVersions ?? NO_VERSIONS}
+                versionId={versionCompareId}
+                onVersionChange={setVersionCompareId}
+                onClose={closeVersionCompare}
+                blockSizes={compareBlockSizes}
+                textStyle={compareTextStyle}
+                locked={lockedPane === 'left'}
+                onTakeWording={takeCompareWording}
+                getPeerBlocks={editedBlocksForCompare}
+                onShowDifference={showCompareDifference}
+              />
+            </div>
+          ) : (
           <div style={{ pointerEvents: lockedPane === 'left' ? 'none' : undefined }} className="flex-1 min-h-0 flex flex-col">
           {effectiveRichEdit && !paddedAlignment ? (
             <div ref={leftRichRef} className="flex flex-col gap-2 p-3" dir="rtl">
@@ -2384,6 +2513,7 @@ export const SyncMirrorLayout = ({
             </div>
           )}
           </div>
+          )}
         </div>
       </div>
       </WordContextMenu>

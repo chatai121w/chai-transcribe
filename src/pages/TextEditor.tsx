@@ -2955,6 +2955,7 @@ const TextEditor = () => {
                   onWordCorrected={(original, corrected) => {
                     debugLog.info('TextEditor', `Spell correction: "${original}" → "${corrected}"`);
                   }}
+                  compareVersions={compareVersions}
                 />
               </div>
             )}

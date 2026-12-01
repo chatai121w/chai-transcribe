@@ -44,6 +44,14 @@ function tokenKey(value: string): string {
   return normalized ? `word:${normalized}` : `punct:${value.trim()}`;
 }
 
+/**
+ * המפתח שלפיו שתי מילים נחשבות "אותה מילה" ביישור: בלי ניקוד, גרשיים ופיסוק חיצוני.
+ * מיוצא כדי שמי שמסווג הבדלים (למשל הבדל של פיסוק בלבד) ישתמש באותו כלל בדיוק.
+ */
+export function comparableWordKey(value: string): string {
+  return tokenKey(value);
+}
+
 function tokenize(text: string): AlignmentToken[] {
   return (text.match(/\S+\s*/g) || []).map((part) => ({
     text: part,
