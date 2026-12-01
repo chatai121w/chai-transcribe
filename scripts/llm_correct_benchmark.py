@@ -110,6 +110,9 @@ def main() -> int:
                         help="להוסיף להנחיה את נוסח הדף הנלמד, ממאגר ספריא (לפי השדה daf של כל שיעור)")
     parser.add_argument("--daf-source", choices=("ארמית", "ביאור", "שניהם"), default="ארמית",
                         help="איזה נוסח של הדף להוסיף: הגמרא עצמה, הביאור העברי, או שניהם")
+    parser.add_argument("--local-model",
+                        help="מודל שפה מקומי ממחסן המודלים של המחשב, במקום מודל בענן (חינם, קטע אחרי קטע)")
+    parser.add_argument("--local-device", choices=("cuda", "cpu"), help="איפה להריץ את המודל המקומי")
     parser.add_argument("--second-from", dest="second",
                         help="שם ריצה שמורה של מנוע אחר: התמלול שלה ניתן למתקן כעד נוסף (רק עם --batch)")
     parser.add_argument("--batch", action="store_true",
@@ -134,6 +137,12 @@ def main() -> int:
         print("לא נבחר אף שיעור")
         return 2
 
+    if args.local_model:
+        if args.batch:
+            print("--local-model אינו עובד עם --batch: מודל מקומי רץ כאן, קטע אחרי קטע")
+            return 2
+        args.model = "local:" + args.local_model      # כך המדידה נרשמת בשם המודל המקומי, ובעלות אפס
+        args.workers = 1
     fields = {"מקור": args.source, "model": args.model, "chunk_words": str(args.chunk_words)}
     if args.no_table:
         fields["טבלה"] = "בלי"
@@ -178,7 +187,12 @@ def main() -> int:
         print("זו הערכה בלבד. המספר האמיתי נמדד בהרצה ונרשם בתוצאה.")
         return 0
 
-    client = make_client(api_key())
+    if args.local_model:
+        from local_corrector import LocalClient, load_generator
+        print(f"  טוען את המודל המקומי {args.local_model}...")
+        client = LocalClient(load_generator(args.local_model, args.local_device), answer_limit=args.max_tokens)
+    else:
+        client = make_client(api_key())
     os.makedirs(out_dir, exist_ok=True)
 
     def system_for(item) -> str:
