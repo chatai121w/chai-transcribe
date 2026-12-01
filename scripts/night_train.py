@@ -225,8 +225,21 @@ def has_checkpoint(checkpoints_dir: str) -> bool:
                for name in os.listdir(checkpoints_dir))
 
 
+STATUS_FILE = {"path": ""}       # נקבע כשתיקיית הריצה ידועה
+
+
 def say(text: str) -> None:
+    """מדפיס למסוף, ורושם את אותו משפט לקובץ שדוח ההתקדמות מציג.
+
+    המסוף מציג עברית בסדר הפוך, ולכן המשתמש קורא את המצב בדוח ולא כאן.
+    """
     print(f"[{dt.datetime.now():%H:%M:%S}] {text}", flush=True)
+    if STATUS_FILE["path"]:
+        try:
+            with io.open(STATUS_FILE["path"], "w", encoding="utf-8") as handle:
+                json.dump({"time": time.time(), "text": text}, handle, ensure_ascii=False)
+        except OSError:
+            pass
 
 
 # ── המהלך עצמו ────────────────────────────────────────────────────────
@@ -273,10 +286,10 @@ def wait_for_resources(args) -> bool:
             say(f"המשאבים לא התפנו תוך {args.wait_minutes} דקות "
                 f"(כרטיס: {gpu_free:.0f} מגה, זיכרון: {ram:.1f} גיגה). מוותר.")
             return False
-        if time.time() - told >= 300:
+        if time.time() - told >= 120:
             say(f"ממתין: בכרטיס {gpu_free:.0f} מגה פנויים (נדרשים {args.min_gpu_free_mb}), "
                 f"זיכרון {ram:.1f} גיגה (נדרשים {args.min_ram_gb:.0f}). "
-                f"כדי להתחיל — לסגור את רוויט, אוטוקאד וטווינמושן.")
+                f"האימון יתחיל לבד כשיתפנה מקום (תוכנות השרטוט מחזיקות את הכרטיס).")
             told = time.time()
         time.sleep(30)
 
@@ -354,6 +367,8 @@ def main() -> int:
     args = parser.parse_args()
 
     job_name = args.job_name or f"night-{dt.datetime.now():%Y%m%d-%H%M}"
+    os.makedirs(os.path.join(JOBS_DIR, job_name), exist_ok=True)
+    STATUS_FILE["path"] = os.path.join(JOBS_DIR, job_name, "night_status.json")
     say(f"אימון לילה '{job_name}'. הכול אמור להיות גמור עד {args.until}.")
 
     problems = preflight(args)
