@@ -25,6 +25,18 @@ import {
 } from "./lib/devFloatingButtons";
 
 // Lazy load with logging + auto-reload on stale chunk
+
+/**
+ * הפניה שמעבירה הלאה את הנתונים שנשלחו עם המעבר.
+ * ההפניה הרגילה זורקת אותם. כך נותקה השוואת מנועי זיהוי הדוברים: שלושת הכפתורים
+ * שולחים את התוצאות לכתובת הישנה, וההפניה ממנה לדף ההשוואה איבדה אותן, כך שהדף
+ * הציג רק את מה שנשמר בפעם הקודמת (נמצא במיפוי העורך, 02.12.2026).
+ */
+function RedirectKeepingState({ to }: { to: string }) {
+  const location = useLocation();
+  return <Navigate to={to} replace state={location.state} />;
+}
+
 function lazyWithLog(name: string, factory: () => Promise<{ default: React.ComponentType<any> }>) {
   return lazy(() => {
     const stop = debugLog.time('LazyLoad', name);
@@ -288,7 +300,7 @@ const App = () => {
                 <Route path="/creation-studio" element={<ProtectedRoute><CreationStudio /></ProtectedRoute>} />
                 <Route path="/diarization" element={<ProtectedRoute><Diarization /></ProtectedRoute>} />
                 <Route path="/compare" element={<ProtectedRoute><ComparisonsHub /></ProtectedRoute>} />
-                <Route path="/diarization/compare" element={<Navigate to="/compare?tab=diarization" replace />} />
+                <Route path="/diarization/compare" element={<RedirectKeepingState to="/compare?tab=diarization" />} />
                 <Route path="/compare-report" element={<Navigate to="/compare?tab=transcripts" replace />} />
                 <Route path="/video-to-mp3" element={<ProtectedRoute><VideoToMp3 /></ProtectedRoute>} />
                 <Route path="/audio-clean" element={<ProtectedRoute><AudioCleanLab /></ProtectedRoute>} />

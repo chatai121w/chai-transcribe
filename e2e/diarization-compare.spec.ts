@@ -61,6 +61,32 @@ test.use({
 
 test.describe('השוואת זיהוי דוברים בין מנועים', () => {
 
+  /*
+    הבדיקה שלמטה מזינה את הנתונים לזיכרון הדפדפן מראש, ולכן לא תפסה תקלה שהייתה כאן עד
+    02.12.2026: הכפתורים במסך הדוברים שולחים את התוצאות עם המעבר לכתובת /diarization/compare,
+    וההפניה משם לדף ההשוואה זרקה אותן. כאן המעבר נעשה כמו מהכפתור, בלי שום נתון שמור.
+  */
+  test('תוצאות שנשלחות עם המעבר מגיעות לדף ההשוואה', async ({ page }) => {
+    test.setTimeout(90_000);
+    await mockSupabase(page);
+    await injectAuthSession(page);
+    await page.goto('/');
+    await page.evaluate(() => localStorage.removeItem('diarization_compare_entries'));
+
+    // אותו מעבר שהכפתורים עושים: כתובת הישנה, והתוצאות במצב שעובר עם הניווט
+    await page.evaluate((entries) => {
+      window.history.pushState({ usr: { entries, audioFileName: 'בדיקה.wav' }, key: 'compare-test', idx: 1 }, '', '/diarization/compare');
+      window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    }, [MOCK_ENTRY_LOCAL, MOCK_ENTRY_WHISPERX]);
+
+    await expect(page).toHaveURL(/\/compare\?tab=diarization/, { timeout: 30_000 });
+    await expect(page.getByText('השוואת זיהוי דוברים')).toBeVisible({ timeout: 30_000 });
+    // שני המנועים שנשלחו מוצגים, ולא מסך ריק
+    await expect(page.getByText('WhisperX').first()).toBeVisible();
+    await expect(page.getByText('מקומי').first()).toBeVisible();
+    await expect(page.getByText('נהדר, קבעתי לך תור ליום שלישי בעשר בבוקר.').first()).toBeVisible();
+  });
+
   test('עמוד השוואה מלא עם נתונים מוזרקים', async ({ page }) => {
     test.setTimeout(60_000);
 
