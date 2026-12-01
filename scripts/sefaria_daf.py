@@ -64,13 +64,26 @@ def fetch_amud(reference: str, get=None) -> str:
     return text
 
 
-def daf_text(daf: str, cache_dir: str = CACHE_DIR, get=None) -> str:
-    """נוסח הדף כולו (שני העמודים). ריק כשהמסכת אינה מוכרת — ואז המתקן עובד כמו קודם."""
-    references = daf_references(daf)
+# הביאור העברי של שטיינזלץ, מאותו מאגר ובאותם תנאי שימוש (לא מסחרי). יש בו נוסח הגמרא,
+# תרגום של כל ביטוי ארמי בסוגריים מרובעים, והסבר בעברית — כלומר המילים שמגיד שיעור
+# אומר בפועל. ההשערה (של בעל המערכת): ביאור כזה יעזור למתקן יותר מהארמית לבדה.
+KINDS = {"ארמית": ("", ""), "ביאור": ("Steinsaltz_on_", "-ביאור")}
+
+
+def daf_text(daf: str, cache_dir: str = CACHE_DIR, get=None, kind: str = "ארמית") -> str:
+    """נוסח הדף כולו (שני העמודים). ריק כשהמסכת אינה מוכרת — ואז המתקן עובד כמו קודם.
+
+    kind: "ארמית" לנוסח הגמרא, "ביאור" לביאור העברי, "שניהם" לשניהם זה אחר זה.
+    """
+    if kind == "שניהם":
+        parts = [daf_text(daf, cache_dir, get, "ארמית"), daf_text(daf, cache_dir, get, "ביאור")]
+        return "\n\n".join(part for part in parts if part)
+    prefix, suffix = KINDS[kind]
+    references = [prefix + reference.replace(".", "_" if prefix else ".") for reference in daf_references(daf)]
     if not references:
         return ""
     os.makedirs(cache_dir, exist_ok=True)
-    saved = os.path.join(cache_dir, f"{daf}.txt")
+    saved = os.path.join(cache_dir, f"{daf}{suffix}.txt")
     if os.path.exists(saved):
         with io.open(saved, encoding="utf-8") as handle:
             return handle.read()

@@ -72,3 +72,24 @@ def test_a_lesson_on_an_unknown_tractate_gets_no_text_and_no_request(tmp_path):
         raise AssertionError("לא הייתה אמורה להיות פנייה")
 
     assert daf_text("unknown_3", str(tmp_path), get) == ""
+
+
+def test_the_hebrew_explanation_is_asked_for_by_its_own_name_and_saved_apart(tmp_path):
+    asked = []
+
+    def get(url, params=None, timeout=None):
+        asked.append(url.rsplit("/", 1)[1])
+        return Answer({"versions": [{"text": ["ביאור " + url[-1]]}]})
+
+    text = daf_text("menachot_106", str(tmp_path), get, kind="ביאור")
+    assert asked == ["Steinsaltz_on_Menachot_106a", "Steinsaltz_on_Menachot_106b"]
+    assert text == "ביאור a\nביאור b"
+    assert sorted(os.listdir(tmp_path)) == ["menachot_106-ביאור.txt"]       # לא דורס את קובץ הארמית
+
+
+def test_both_kinds_come_one_after_the_other(tmp_path):
+    def get(url, params=None, timeout=None):
+        kind = "ביאור" if "Steinsaltz" in url else "גמרא"
+        return Answer({"versions": [{"text": [kind]}]})
+
+    assert daf_text("chulin_20", str(tmp_path), get, kind="שניהם") == "גמרא\nגמרא\n\nביאור\nביאור"

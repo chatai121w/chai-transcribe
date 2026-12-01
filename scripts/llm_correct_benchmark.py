@@ -107,6 +107,8 @@ def main() -> int:
                         help="להריץ בלי טבלת השיבושים — כדי למדוד כמה היא תורמת")
     parser.add_argument("--daf-text", action="store_true",
                         help="להוסיף להנחיה את נוסח הדף הנלמד, ממאגר ספריא (לפי השדה daf של כל שיעור)")
+    parser.add_argument("--daf-source", choices=("ארמית", "ביאור", "שניהם"), default="ארמית",
+                        help="איזה נוסח של הדף להוסיף: הגמרא עצמה, הביאור העברי, או שניהם")
     parser.add_argument("--batch", action="store_true",
                         help="עיבוד לא דחוף בחצי מחיר: התשובות מגיעות אחרי דקות עד שעה")
     parser.add_argument("--dry-run", action="store_true",
@@ -135,7 +137,8 @@ def main() -> int:
     if args.prompt:
         fields["הנחיה"] = os.path.basename(args.prompt)
     if args.daf_text:
-        fields["טקסט הדף"] = "ספריא"
+        # המדידה הראשונה נרשמה כ"ספריא" לפני שנוספה הבחירה, ולכן הארמית שומרת על השם הזה
+        fields["טקסט הדף"] = "ספריא" if args.daf_source == "ארמית" else f"ספריא, {args.daf_source}"
     if args.batch:
         fields["עיבוד"] = "לא דחוף"
     out_dir = os.path.join(folder, "runs", args.save)
@@ -171,7 +174,7 @@ def main() -> int:
         source = ""
         if args.daf_text:
             from sefaria_daf import daf_text
-            source = daf_text(item.get("daf") or "")
+            source = daf_text(item.get("daf") or "", kind=args.daf_source)
             if not source:
                 print(f"  אין נוסח דף ל-{item['lesson']} ({item.get('daf')}); השיעור הזה יתוקן בלי נוסח")
         return build_prompt(item.get("teacher") or "", source, with_table=not args.no_table, path=args.prompt)
