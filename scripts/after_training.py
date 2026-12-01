@@ -44,8 +44,44 @@ def run_names(job: str) -> dict:
     return {"lessons": f"אימון-{job}", "general": f"עברית-רגילה-{job}"}
 
 
+BIG_BENCHMARK = "saspeech-2986"          # המדגם הגדול של עברית רגילה: 35,096 מילים, כארבע שעות
+BASE_ENGINE = "ivrit-ai/whisper-large-v3-turbo-ct2"
+
+
+def big_general_steps(job: str, python: str, measured: set[str], other_trained: list[str]) -> list[dict]:
+    """מדידות על המדגם הגדול של העברית הרגילה, למנועים שעוד לא נמדדו עליו.
+
+    30 הקטעים הקצרים תופסים רק קלקול גדול (הרעש שלהם כחמש נקודות אחוז). המדגם
+    הגדול מבחין בהפרש של שליש נקודה, ולכן רק הוא יכול לקבוע שהאימון לא פגע
+    בעברית רגילה. המנוע החדש נמדד ראשון; אחריו נקודת הייחוס (המנוע המהיר
+    הרגיל) ומנועים קודמים שאומנו — כל אחד רק אם עוד לא נמדד.
+    """
+    wanted = [(f"lora:{job}", f"עברית-רגילה-גדול-{job}"), (BASE_ENGINE, "עברית-רגילה-גדול-מהיר")]
+    wanted += [(f"lora:{name}", f"עברית-רגילה-גדול-{name}") for name in other_trained if name != job]
+    return [{"name": f"עברית רגילה, המדגם הגדול: {model}",
+             "command": [python, "scripts/saspeech_check.py", "--model", model, "--compute-type", COMPUTE,
+                         "--save", label], "direct": True}
+            for model, label in wanted if model not in measured]
+
+
+def big_general_verdict(new: dict | None, base: dict | None) -> str | None:
+    """משפט אחד: האם העברית הרגילה נפגעה, לפי המדגם הגדול. None כשאין מה להשוות."""
+    if not new:
+        return None
+    line = (f"עברית רגילה, המדגם הגדול: {100 * new['correct'] / new['words']:.2f}% הצלחה "
+            f"({new['correct']:,} מתוך {new['words']:,}).")
+    if not base or base["words"] != new["words"]:
+        return line + " המנוע המהיר הרגיל עוד לא נמדד על המדגם הזה, ולכן אין למה להשוות."
+    from dashboard_data import noise_in_words
+    delta, noise = new["correct"] - base["correct"], noise_in_words(new["correct"], base["correct"], new["words"])
+    verdict = "נפגעה" if delta < -noise else "השתפרה" if delta > noise else "לא נפגעה"
+    return (line + f" המנוע המהיר הרגיל: {100 * base['correct'] / base['words']:.2f}%. "
+            f"הפרש {delta:+,} מילים, רעש המדידה {noise:.0f}. הפסיקה: העברית הרגילה {verdict}.")
+
+
 def steps(job: str, python: str, quick: bool = False, base_lessons: str = "מהיר",
-          base_general: str = "עברית-רגילה-מהיר-היום", clips: int | None = None) -> list[dict]:
+          base_general: str = "עברית-רגילה-מהיר-היום", clips: int | None = None,
+          big: list[dict] | None = None) -> list[dict]:
     """רשימת הצעדים שיורצו, לפי הסדר. במצב מהיר (לבדיקת הכלי) נמדד מעט, ודבר אינו נרשם."""
     names = run_names(job)
     model = f"lora:{job}"
@@ -64,11 +100,12 @@ def steps(job: str, python: str, quick: bool = False, base_lessons: str = "מה�
     return [{"name": "11 השיעורים המלאים", "command": lessons},
             {"name": "עברית רגילה", "command": general},
             {"name": "שער האיכות", "command": register, "may_refuse": True},
+            *(big or []),
             {"name": "נתוני לוח המצב", "command": [python, "scripts/dashboard_data.py"]}]
 
 
 def summary_text(job: str, row: dict | None, general: dict | None, general_before: dict | None,
-                 gate_passed: bool | None, gate_output: str, problems: list[str]) -> str:
+                 gate_passed: bool | None, gate_output: str, problems: list[str], big_line: str | None = None) -> str:
     """הסיכום שנכתב בתיקיית הריצה. בעברית, עם מספרים מוחלטים ועם הפסיקה מול השיא."""
     lines = ["מדידת המנוע אחרי האימון", "=" * 40]
     if row:
@@ -94,6 +131,8 @@ def summary_text(job: str, row: dict | None, general: dict | None, general_befor
         lines.append(f"עברית רגילה: {general['correct']} מילים נכונות מתוך {general['words']}.")
     else:
         lines.append("העברית הרגילה לא נמדדה.")
+    if big_line:
+        lines.append(big_line)
     if gate_passed is True:
         lines.append("שער האיכות אישר את המנוע, והוא נוסף לרשימת הבחירה באתר.")
     elif gate_passed is False:
@@ -134,6 +173,30 @@ def wait_for_room(minutes: float, read=None, sleep=time.sleep, say=print) -> boo
                 f"{gpu:.0f} מגה בכרטיס המסך (נדרשים {MIN_GPU_MB}). המדידה תתחיל לבד כשיתפנה מקום.")
             told = time.time()
         sleep(60)
+
+
+def big_measurements() -> dict[str, dict]:
+    """המדידה האחרונה על המדגם הגדול לכל מנוע, מתוך יומן המדידות."""
+    from regression_check import read_journal
+    found = {}
+    for entry in read_journal():
+        if entry.get("benchmark") == BIG_BENCHMARK:
+            model = (entry.get("fields") or {}).get("model") or "ivrit-ai/whisper-large-v3-ct2"
+            found[model] = entry
+    return found
+
+
+def measured_on_big() -> set[str]:
+    return set(big_measurements())
+
+
+def other_trained_jobs() -> list[str]:
+    """ריצות אימון קודמות שיש להן מנוע מוכן."""
+    try:
+        return sorted(name for name in os.listdir(JOBS) if name.startswith("night-")
+                      and os.path.isfile(os.path.join(JOBS, name, "ct2", "model.bin")))
+    except OSError:
+        return []
 
 
 def wait_for_server(url: str, seconds: float) -> bool:
@@ -189,7 +252,16 @@ def main() -> int:
         if not wait_for_server(url, 300):
             problems.append("שרת המדידה לא עלה תוך חמש דקות")
         else:
-            for step in steps(args.job, sys.executable, quick=args.quick, clips=clips):
+            big = [] if args.quick else big_general_steps(args.job, sys.executable, measured_on_big(),
+                                                             other_trained_jobs())
+            server_stopped = False
+            for step in steps(args.job, sys.executable, quick=args.quick, clips=clips, big=big):
+                if step.get("direct") and not server_stopped:
+                    # המדגם הגדול נמדד בטעינה ישירה של המנוע. שרת המדידה כבר אינו נחוץ,
+                    # וסגירתו מפנה את הזיכרון שהמדידה הזאת צריכה.
+                    subprocess.run(["taskkill", "/PID", str(server.pid), "/T", "/F"], capture_output=True)
+                    server_stopped = True
+                    wait_for_room(args.wait_minutes)
                 print(f"— {step['name']}")
                 done = subprocess.run(step["command"], cwd=HERE, env=env, capture_output=True, text=True,
                                       encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
@@ -227,7 +299,9 @@ def main() -> int:
             if os.path.exists(path):
                 os.remove(path)                      # מדידה חלקית לא נשארת תחת שם של מדידה מלאה
         return 0 if not problems else 1
-    text = summary_text(args.job, row, general, general_before, gate_passed, gate_output, problems)
+    measured_big = big_measurements()
+    big_line = big_general_verdict(measured_big.get(f"lora:{args.job}"), measured_big.get(BASE_ENGINE))
+    text = summary_text(args.job, row, general, general_before, gate_passed, gate_output, problems, big_line)
     with io.open(os.path.join(job_dir, "מדידה.txt"), "w", encoding="utf-8") as handle:
         handle.write(text + "\n")
     print()

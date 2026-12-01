@@ -80,6 +80,24 @@ def drop_fillers(tokens):
     return [t for t in tokens if t not in FILLERS]
 
 
+DEFAULT_MODEL, DEFAULT_COMPUTE = "ivrit-ai/whisper-large-v3-ct2", "float16"
+JOBS_DIR = os.path.join("server", "lora_runs", "jobs")
+
+
+def resolve_model(model, jobs_dir=JOBS_DIR):
+    """מה לטעון בפועל. שם של מנוע שאומן אצלנו (lora:שם-הריצה) הופך לתיקייה שלו.
+
+    עד 01.12.2026 הכלי מדד רק את המנוע המדויק. כדי לדעת אם אימון פגע בעברית
+    רגילה צריך למדוד באותו כלי גם את המנוע המהיר ואת המנועים שאומנו ממנו.
+    """
+    if model.startswith("lora:"):
+        folder = os.path.join(jobs_dir, model[5:], "ct2")
+        if not os.path.isfile(os.path.join(folder, "model.bin")):
+            raise SystemExit("אין מנוע מוכן בתיקייה %s" % folder)
+        return folder
+    return model
+
+
 def iter_rows(limit=None):
     """קורא את המדגם במנות קטנות ומחזיר אמירה אחת בכל פעם.
 
@@ -119,6 +137,10 @@ def main():
     ap.add_argument("--limit", type=int, default=None,
                     help="כמה אמירות למדוד. בלי זה — כל המדגם")
     ap.add_argument("--save", default=None, help="שם לרישום ביומן")
+    ap.add_argument("--model", default=DEFAULT_MODEL,
+                    help="איזה מנוע למדוד: שם מהמאגר, או lora:שם-הריצה למנוע שאומן אצלנו")
+    ap.add_argument("--compute-type", default=DEFAULT_COMPUTE)
+    ap.add_argument("--device", default="cuda")
     args = ap.parse_args()
 
     total = count_rows()
@@ -130,8 +152,7 @@ def main():
     from faster_whisper import WhisperModel
 
     print("טוען את המנוע...")
-    model = WhisperModel("ivrit-ai/whisper-large-v3-ct2",
-                         device="cuda", compute_type="float16")
+    model = WhisperModel(resolve_model(args.model), device=args.device, compute_type=args.compute_type)
     print("נטען.")
     print()
 
@@ -207,6 +228,7 @@ def main():
             correct=strict["c"], total=strict["n"],
             benchmark="saspeech-%d" % planned,
             extra={
+                "fields": {"model": args.model, "compute_type": args.compute_type},
                 "utterances": planned,
                 "audio_seconds": round(audio_s, 1),
                 "realtime_factor": round(elapsed / audio_s, 3) if audio_s else None,

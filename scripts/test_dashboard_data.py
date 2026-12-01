@@ -275,3 +275,48 @@ def test_only_full_plain_checks_count_and_the_latest_one_wins(tmp_path):
     found = general_checks_by_engine(str(tmp_path), {"lora:night": "מהיר + לשון הקודש"})
     assert found["המהיר הרגיל"]["correct"] == 436
     assert found["מהיר + לשון הקודש"]["correct"] == 444 and len(found) == 2
+
+
+# ── המדגם הגדול של העברית הרגילה ──────────────────────────────────────
+from dashboard_data import against_default, big_general_by_engine  # noqa: E402
+
+BIG = {"המהיר הרגיל": {"correct": 33000, "words": 35096}, "המדויק הרגיל": {"correct": 33396, "words": 35096},
+       "מהיר + לשון הקודש": {"correct": 32980, "words": 35096}}
+
+
+def test_the_big_sample_is_read_per_engine_and_old_rows_count_as_the_accurate_engine():
+    journal = [{"benchmark": "saspeech-2986", "correct": 33396, "words": 35096, "stamp": "2026-10-25 19:59:12"},
+               {"benchmark": "saspeech-200", "correct": 1900, "words": 2000, "stamp": "2026-10-25 18:00:00"},
+               {"benchmark": "saspeech-2986", "correct": 33000, "words": 35096, "stamp": "2026-12-01 19:00:00",
+                "fields": {"model": "ivrit-ai/whisper-large-v3-turbo-ct2"}},
+               {"benchmark": "saspeech-2986", "correct": 32980, "words": 35096, "stamp": "2026-12-01 19:30:00",
+                "fields": {"model": "lora:night"}}]
+    found = big_general_by_engine(journal, {"lora:night": "מהיר + לשון הקודש"})
+    assert found["המדויק הרגיל"]["correct"] == 33396           # שורה ישנה בלי שם מנוע
+    assert found["המהיר הרגיל"]["correct"] == 33000 and found["מהיר + לשון הקודש"]["correct"] == 32980
+    assert len(found) == 3                                      # מדידה חלקית של 200 אמירות אינה נספרת
+
+
+def test_on_the_big_sample_a_small_gap_is_inside_the_noise_and_a_real_drop_is_flagged():
+    verdict, delta, noise = against_default(BIG["מהיר + לשון הקודש"], BIG["המהיר הרגיל"], False)
+    assert delta == -20 and 100 < noise < 130 and verdict.startswith("כמו ברירת המחדל")
+    dropped = {"correct": 32500, "words": 35096}
+    assert against_default(dropped, BIG["המהיר הרגיל"], False)[0] == "נמוכה מברירת המחדל"
+    # אותו הפרש של חמש מאות מילים היה נבלע ברעש של המדגם הקטן; כאן הוא נתפס
+    assert against_default(BIG["המדויק הרגיל"], BIG["המהיר הרגיל"], False)[0] == "גבוהה מברירת המחדל"
+
+
+def test_missing_big_measurements_are_named_and_not_guessed():
+    assert against_default(None, BIG["המהיר הרגיל"], False)[0] == "עוד לא נמדדה"
+    assert against_default(BIG["המדויק הרגיל"], None, False)[0] == "ברירת המחדל עוד לא נמדדה"
+    assert against_default(None, None, True)[0] == "עוד לא נמדדה"
+    assert against_default(BIG["המהיר הרגיל"], BIG["המהיר הרגיל"], True)[0] == "נקודת הייחוס"
+
+
+def test_the_engines_table_carries_the_big_sample_next_to_the_small_one():
+    rows = {row["engine"]: row for row in engines_table(LESSONS, GENERAL, {"מהיר + לשון הקודש"}, "המהיר הרגיל", BIG)}
+    trained = rows["מהיר + לשון הקודש"]
+    assert trained["big_success"] == success(32980, 35096) and trained["big_delta"] == -20
+    assert trained["general_delta"] == 8                        # המדגם הקטן נשאר לצדו
+    only_small = {row["engine"]: row for row in engines_table(LESSONS, GENERAL, set(), "המהיר הרגיל")}
+    assert only_small["מהיר + לשון הקודש"]["big_verdict"] == "עוד לא נמדדה"

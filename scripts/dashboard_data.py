@@ -277,8 +277,41 @@ def general_checks_by_engine(folder: str, trained_names: dict[str, str]) -> dict
     return found
 
 
+BIG_BENCHMARK = "saspeech-2986"      # המדגם הגדול של עברית רגילה: 35,096 מילים, כארבע שעות הקראה
+
+
+def big_general_by_engine(journal: list[dict], trained_names: dict[str, str]) -> dict[str, dict]:
+    """המדידה האחרונה של כל מנוע על המדגם הגדול של העברית הרגילה.
+
+    מדידות ישנות נרשמו בלי שם המנוע, כי הכלי ידע אז למדוד רק את המנוע המדויק.
+    """
+    found: dict[str, dict] = {}
+    for entry in journal:
+        if entry.get("benchmark") != BIG_BENCHMARK:
+            continue
+        model = (entry.get("fields") or {}).get("model") or "ivrit-ai/whisper-large-v3-ct2"
+        name = ENGINES.get(model) or trained_names.get(model) or model
+        found[name] = {"correct": entry["correct"], "words": entry["words"], "when": str(entry.get("stamp"))[:16]}
+    return found
+
+
+def against_default(mine: dict | None, base: dict | None, is_default: bool) -> tuple[str, int | None, int | None]:
+    """עברית רגילה של מנוע מול זו של ברירת המחדל: (פסיקה, הפרש במילים, רעש)."""
+    if is_default:
+        return ("נקודת הייחוס" if mine else "עוד לא נמדדה"), None, None
+    if not mine:
+        return "עוד לא נמדדה", None, None
+    if not base or base["words"] != mine["words"]:
+        return "ברירת המחדל עוד לא נמדדה", None, None
+    delta = mine["correct"] - base["correct"]
+    noise = noise_in_words(mine["correct"], base["correct"], mine["words"])
+    verdict = ("נמוכה מברירת המחדל" if delta < -noise else "גבוהה מברירת המחדל" if delta > noise
+               else "כמו ברירת המחדל (ההפרש בתוך הרעש)")
+    return verdict, delta, round(noise)
+
+
 def engines_table(measurements: list[dict], general: dict[str, dict], approved: set[str],
-                  default_name: str) -> list[dict]:
+                  default_name: str, big: dict[str, dict] | None = None) -> list[dict]:
     """שורה לכל מנוע: כמה הוא מצליח בשיעורי תורה, כמה בעברית רגילה, ומה מצבו באתר.
 
     השאלה שהטבלה עונה עליה: האם מנוע שהשתפר בשיעורי תורה שילם על כך בעברית
@@ -290,10 +323,11 @@ def engines_table(measurements: list[dict], general: dict[str, dict], approved: 
         if row["corrector"] == "בלי":
             lessons[row["engine"]] = row
     base = general.get(default_name)
+    big = big or {}
     rows = []
-    for name in list(dict.fromkeys([default_name, *lessons, *general])):
+    for name in list(dict.fromkeys([default_name, *lessons, *general, *big])):
         lesson, plain = lessons.get(name), general.get(name)
-        if not lesson and not plain:
+        if not lesson and not plain and name not in big:
             continue
         model = (plain or {}).get("model") or ""
         trained = name not in ENGINES.values()
@@ -319,6 +353,11 @@ def engines_table(measurements: list[dict], general: dict[str, dict], approved: 
             else:
                 row["general_verdict"] = "לא נמדדה"
             row["status"] = ("זמין לבחירה" if not trained or name in approved else "עוד לא אושר")
+        large = big.get(name)
+        verdict, delta, noise = against_default(large, big.get(default_name), name == default_name)
+        row.update(big_success=success(large["correct"], large["words"]) if large else None,
+                   big_correct=large["correct"] if large else None, big_words=large["words"] if large else None,
+                   big_verdict=verdict, big_delta=delta, big_noise=noise)
         rows.append(row)
     return rows
 
@@ -445,8 +484,9 @@ def main() -> int:
     training = training_runs(JOBS_DIR, {})
     from regression_check import read_lessons
     days = diary(lessons, read_lessons(), git_commits())
+    journal = read_journal()
     engines = engines_table(lessons, general_checks_by_engine(CHECKS_DIR, trained_names), approved,
-                            ENGINES[DEFAULT_ENGINE])
+                            ENGINES[DEFAULT_ENGINE], big_general_by_engine(journal, trained_names))
     files = {
         "engines.json": with_meta(engines, "המדידה האחרונה של כל מנוע: 11 השיעורים המלאים ו-30 קטעי העברית הרגילה", now),
         "diary.json": with_meta(days, "הודעות השמירה, יומן הלקחים ויומן המדידות — מחושב, לא נכתב ביד", now),
@@ -464,7 +504,7 @@ def main() -> int:
               + f" || מקל: {row['lenient_correct']} ({row['lenient_error']}%) {row['lenient_verdict']}")
     for row in engines:
         print(f"  מנוע {row['engine']} | שיעורים {row['lessons_success']}% | עברית רגילה {row['general_success']}% "
-              f"| {row['general_verdict']} | {row['status']}")
+              f"| {row['general_verdict']} | מדגם גדול {row['big_success']}% {row['big_verdict']} | {row['status']}")
     for row in days[:4]:
         print(f"  יומן {row['date']} | התקדמות אמיתית: {row['real']} | {row['real_why']} "
               f"| {row['did_count']} פעולות, {row['learned_count']} לקחים")

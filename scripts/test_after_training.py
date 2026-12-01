@@ -85,3 +85,38 @@ def test_the_measurement_waits_until_memory_frees_up_and_then_starts():
 
 def test_the_wait_gives_up_after_its_time_limit():
     assert not wait_for_room(0, read=lambda: (1.0, 100), sleep=lambda seconds: None, say=lambda text: None)
+
+
+# ── המדגם הגדול של העברית הרגילה ──────────────────────────────────────
+from after_training import BASE_ENGINE, big_general_steps, big_general_verdict  # noqa: E402
+
+
+def test_the_new_engine_is_measured_first_then_the_baseline_and_older_engines():
+    plan = big_general_steps(JOB, "py", measured=set(), other_trained=["night-20261201-0221", JOB])
+    models = [step["command"][step["command"].index("--model") + 1] for step in plan]
+    assert models == [f"lora:{JOB}", BASE_ENGINE, "lora:night-20261201-0221"]
+    assert all(step.get("direct") for step in plan)             # נטענים ישירות, בלי שרת המדידה
+
+
+def test_engines_already_measured_on_the_big_sample_are_not_measured_again():
+    plan = big_general_steps(JOB, "py", measured={BASE_ENGINE, "lora:night-20261201-0221"},
+                             other_trained=["night-20261201-0221"])
+    assert len(plan) == 1 and f"lora:{JOB}" in plan[0]["command"]
+
+
+def test_the_big_steps_run_after_the_gate_and_before_the_board_is_refreshed():
+    big = big_general_steps(JOB, "py", set(), [])
+    names = [step["name"] for step in steps(JOB, "py", clips=5987, big=big)]
+    assert names[2] == "שער האיכות" and names[-1] == "נתוני לוח המצב" and len(names) == 4 + len(big)
+
+
+def test_the_summary_says_plainly_whether_ordinary_speech_was_harmed():
+    base = {"correct": 33000, "words": 35096}
+    assert "לא נפגעה" in big_general_verdict({"correct": 32980, "words": 35096}, base)
+    harmed = big_general_verdict({"correct": 32400, "words": 35096}, base)
+    assert "העברית הרגילה נפגעה" in harmed and "-600" in harmed
+    assert "השתפרה" in big_general_verdict({"correct": 33400, "words": 35096}, base)
+    assert "אין למה להשוות" in big_general_verdict({"correct": 33000, "words": 35096}, None)
+    assert big_general_verdict(None, base) is None
+    text = summary_text(JOB, ROW, GENERAL, BEFORE, True, "", [], harmed)
+    assert "העברית הרגילה נפגעה" in text
