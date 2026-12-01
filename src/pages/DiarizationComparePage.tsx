@@ -2163,6 +2163,8 @@ const DiarizationComparePage = () => {
       {showAnalysis && (
         <div className="shrink-0 border-t bg-background max-h-[50vh] overflow-y-auto">
           <div className="p-4 space-y-4">
+            {/* הטבלה משותפת לכל הלשוניות ובוחרת את הזוג שכולן מציגות, ולכן היא מוצגת פעם אחת מעליהן */}
+            <AgreementMatrix entries={entries} comparisons={comparisons} activePair={diffPair} onSelectPair={setDiffPair} />
             <Tabs defaultValue="diff" className="w-full" dir="rtl">
               <TabsList className="w-full max-w-2xl mb-3">
                 <TabsTrigger value="diff" className="flex-1 text-xs gap-1.5">
@@ -2180,18 +2182,15 @@ const DiarizationComparePage = () => {
               </TabsList>
 
               <TabsContent value="diff" className="space-y-4">
-                <AgreementMatrix entries={entries} comparisons={comparisons} activePair={diffPair} onSelectPair={setDiffPair} />
                 <SideBySideDiff entries={entries} diffPair={diffPair} dmp={dmp} />
               </TabsContent>
 
               <TabsContent value="timeline" className="space-y-4">
                 <TimelineComparison entries={entries} diffPair={diffPair} />
-                <AgreementMatrix entries={entries} comparisons={comparisons} activePair={diffPair} onSelectPair={setDiffPair} />
               </TabsContent>
 
               <TabsContent value="stats" className="space-y-4">
                 <EngineStatsCards entries={entries} />
-                <AgreementMatrix entries={entries} comparisons={comparisons} activePair={diffPair} onSelectPair={setDiffPair} />
               </TabsContent>
             </Tabs>
           </div>

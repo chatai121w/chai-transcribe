@@ -20,7 +20,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Loader2, CheckCircle2, XCircle, RefreshCw, Trash2, FileText,
-  Clock, ChevronDown, X, ListChecks, SlidersHorizontal, ArrowUpDown
+  Clock, ChevronDown, ListChecks, SlidersHorizontal, ArrowUpDown
 } from "lucide-react";
 
 const statusConfig: Record<string, { label: string; icon: React.ElementType; className: string }> = {
@@ -400,16 +400,6 @@ export const GlobalJobsWidget = () => {
             aria-label="מזער לעיגול"
           >
             <ChevronDown className="w-3.5 h-3.5" />
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className="h-6 w-6 p-0"
-            onClick={() => setState("minimized")}
-            title="סגור (נשאר כעיגול)"
-            aria-label="סגור"
-          >
-            <X className="w-3.5 h-3.5" />
           </Button>
         </div>
       </div>

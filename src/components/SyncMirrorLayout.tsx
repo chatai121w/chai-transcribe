@@ -35,7 +35,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { Edit3, AlignRight, Link, Unlink, Check, X, Type, Save, Copy, Eye, EyeOff, Sparkles, Minus, Rows3, Zap, Cpu, LineChart, ChevronDown, Brain, History, Bookmark, GitCompare, GitCompareArrows, FolderInput, Lock, Unlock, CircleDot, Circle, AlignJustify, Anchor, MoreHorizontal, LocateFixed, Columns2, Square, Info,
+import { Edit3, AlignRight, Link, Unlink, Check, X, Type, Save, Copy, Eye, EyeOff, Sparkles, Minus, Rows3, Zap, Cpu, LineChart, ChevronDown, Brain, History, Bookmark, GitCompare, GitCompareArrows, FolderInput, Lock, Unlock, AlignJustify, Anchor, MoreHorizontal, LocateFixed, Columns2, Square, Info,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
@@ -345,20 +345,13 @@ export const SyncMirrorLayout = ({
   const [localFontWeight, setLocalFontWeight] = useState<number>(400);
   const [localTextColor, setLocalTextColor] = useState<string>("");
 
-  // ── Pane control: which side is the "active" one (drives icon tint) and lock state ──
-  const [activePane, setActivePaneState] = useState<'right' | 'left'>(() => {
-    try { return (localStorage.getItem('sync_mirror_active_pane') as 'right' | 'left') || 'left'; } catch { return 'left'; }
-  });
+  // ── נעילת צד: הצד הנעול לא מקבל עריכות, והבחירה נשמרת בדפדפן כדי שתחזיק גם אחרי רענון ──
   const [lockedPane, setLockedPaneState] = useState<'right' | 'left' | null>(() => {
     try {
       const v = localStorage.getItem('sync_mirror_locked_pane');
       return v === 'right' || v === 'left' ? v : null;
     } catch { return null; }
   });
-  const setActivePane = useCallback((p: 'right' | 'left') => {
-    setActivePaneState(p);
-    try { localStorage.setItem('sync_mirror_active_pane', p); } catch {}
-  }, []);
   const toggleLock = useCallback((p: 'right' | 'left') => {
     setLockedPaneState(prev => {
       const next = prev === p ? null : p;
@@ -378,7 +371,6 @@ export const SyncMirrorLayout = ({
     }
     onTextChange(next);
   }, [lockedPane, onTextChange]);
-  const navyClass = 'text-[#0a1d3f] dark:text-blue-300';
 
   // ── Mirrored-padded alignment mode ─────────────────────────────────────────
   // When ON and a side is locked: edits in the editable side keep both columns
@@ -2226,18 +2218,8 @@ export const SyncMirrorLayout = ({
           )}
         >
 
-          {/* Per-column control strip: active selector + lock */}
+          {/* רצועת שליטה לכל עמודה: כפתור הנעילה */}
           <div className="flex items-center gap-1 px-2 py-1 border-b border-border/30 bg-background/60" dir="rtl">
-            <button
-              type="button"
-              onClick={() => setActivePane('right')}
-              className={cn("h-6 px-1.5 rounded text-[10px] flex items-center gap-1 transition-colors",
-                activePane === 'right' ? `${navyClass} bg-blue-50 dark:bg-blue-950/40 font-semibold` : "text-muted-foreground hover:bg-muted")}
-              title="הפוך את הצד הימני לפעיל (משפיע על צבע האייקונים בסרגל)"
-            >
-              {activePane === 'right' ? <CircleDot className="w-3 h-3" /> : <Circle className="w-3 h-3" />}
-              ימין פעיל
-            </button>
             <button
               type="button"
               onClick={() => toggleLock('right')}
@@ -2320,18 +2302,8 @@ export const SyncMirrorLayout = ({
           )}
         >
 
-          {/* Per-column control strip: active selector + lock */}
+          {/* רצועת שליטה לכל עמודה: כפתור הנעילה */}
           <div className="flex items-center gap-1 px-2 py-1 border-b border-border/30 bg-background/60" dir="rtl">
-            <button
-              type="button"
-              onClick={() => setActivePane('left')}
-              className={cn("h-6 px-1.5 rounded text-[10px] flex items-center gap-1 transition-colors",
-                activePane === 'left' ? `${navyClass} bg-blue-50 dark:bg-blue-950/40 font-semibold` : "text-muted-foreground hover:bg-muted")}
-              title="הפוך את הצד השמאלי לפעיל (משפיע על צבע האייקונים בסרגל)"
-            >
-              {activePane === 'left' ? <CircleDot className="w-3 h-3" /> : <Circle className="w-3 h-3" />}
-              שמאל פעיל
-            </button>
             <button
               type="button"
               onClick={() => toggleLock('left')}
