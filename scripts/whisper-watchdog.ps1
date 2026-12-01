@@ -30,6 +30,16 @@ param(
     [int]$FailuresBeforeRestart = 3,
     # כמה זמן לחכות לתשובה של בדיקת התקינות
     [int]$HealthTimeoutSeconds = 10,
+    # שרת שאינו עונה אבל מראה סימני עבודה אינו נהרג — עד התקרה הזאת.
+    #
+    # ב-01.12.2026 השרת טען מנוע גדול בזמן שתהליך אחר העמיס על הדיסק. שלוש בדיקות
+    # ברצף לא נענו, והשרת נהרג באמצע תמלול. בשחזור התברר שהשרת כן עונה בזמן טעינה
+    # (414 בדיקות, כולן מתחת לשנייה) — כלומר בדיקה שלא נענתה מעידה על מחשב עמוס,
+    # לא על שרת תקוע. לכן לפני שהורגים בודקים שני סימנים שאינם תלויים ברשת:
+    # אות החיים שהשרת כותב לקובץ, וזמן המעבד שהתהליך צרך מאז הבדיקה הקודמת.
+    [double]$MaxBusyMinutes = 30,
+    # אות חיים ישן מזה אינו נחשב: שרת תקוע באמת מפסיק לכתוב אותו.
+    [int]$BeatFreshSeconds = 90,
     # האם לטעון את המנוע לכרטיס המסך כבר בהפעלה.
     #
     # ברירת המחדל היא לא, והסיבה מעשית: המשימה הזאת רצה בכל כניסה
@@ -111,6 +121,49 @@ function Resolve-WhisperPort {
     Save-SelectedPort
 }
 
+# ── האם השרת עסוק, או תקוע ───────────────────────────────────────────
+#
+# מחזיר תיאור קצר של סימן העבודה שנמצא, או $null אם אין שום סימן.
+#   1. אות החיים: קובץ שהשרת כותב כל כמה שניות. הוא נחשב רק אם נכתב בידי התהליך
+#      החי, לאחרונה, והשרת מצהיר בו שהוא באמצע תמלול או טעינה.
+#   2. זמן מעבד: תהליך שצרך זמן מעבד מאז הבדיקה הקודמת עובד, גם אם אינו כותב
+#      אות חיים (למשל כשהוא שקוע בקוד שאינו משחרר את המפרש).
+$script:lastCpuSeconds = $null
+
+function Get-ServerCpuSeconds {
+    param($Processes)
+    $total = 0.0
+    foreach ($p in @($Processes)) {
+        $live = Get-Process -Id $p.ProcessId -ErrorAction SilentlyContinue
+        if ($live) { $total += $live.TotalProcessorTime.TotalSeconds }
+    }
+    return $total
+}
+
+function Get-BusyEvidence {
+    param($Processes)
+    $pids = @($Processes | ForEach-Object { [int]$_.ProcessId })
+    $evidence = $null
+
+    $beatFile = Join-Path $logDir "whisper-activity-$Port.json"
+    if (Test-Path $beatFile) {
+        try {
+            $beat = Get-Content -LiteralPath $beatFile -Raw -ErrorAction Stop | ConvertFrom-Json
+            $age = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - [double]$beat.beat
+            if (($pids -contains [int]$beat.pid) -and $age -lt $BeatFreshSeconds -and $beat.busy) {
+                $evidence = "it reports: $($beat.what) (beat $([int]$age)s ago)"
+            }
+        } catch { }
+    }
+
+    $cpu = Get-ServerCpuSeconds $Processes
+    if ($null -ne $script:lastCpuSeconds -and ($cpu - $script:lastCpuSeconds) -ge 1.0 -and -not $evidence) {
+        $evidence = "it used $([math]::Round($cpu - $script:lastCpuSeconds, 1))s of processor time since the last check"
+    }
+    $script:lastCpuSeconds = $cpu
+    return $evidence
+}
+
 function Get-ServerProcess {
     Get-CimInstance Win32_Process -Filter "Name='python.exe'" -ErrorAction SilentlyContinue |
         Where-Object { $_.CommandLine -like "*transcribe_server*" -and $_.CommandLine -like "*--port $Port*" }
@@ -162,6 +215,8 @@ function Start-WhisperServer {
         }
     }
 
+    # השרת כותב את אות החיים שלו לאותה תיקייה שהשומר קורא ממנה
+    $env:WHISPER_ACTIVITY_DIR = $logDir
     $preloadArg = if ($PreloadModel) { "" } else { " --no-preload" }
     Write-WatchdogLog "Starting server on port $Port (model: $Model, preload: $($PreloadModel.IsPresent))"
     $started = Start-Process -FilePath $python `
@@ -180,6 +235,7 @@ Write-WatchdogLog "Watchdog started — checking port $Port every ${IntervalSeco
 
 $startedAt = $null
 $failedChecks = 0
+$busySince = $null
 while ($true) {
     $runningElsewhere = Find-RunningWhisperPort
     if ($null -ne $runningElsewhere -and $runningElsewhere -ne $Port) {
@@ -195,6 +251,8 @@ while ($true) {
             Write-WatchdogLog "Server answered again after $failedChecks missed check(s) — it was busy, not stuck"
         }
         $failedChecks = 0
+        $busySince = $null
+        $script:lastCpuSeconds = $null
     } else {
         $failedChecks++
         $proc = Get-ServerProcess
@@ -216,10 +274,21 @@ while ($true) {
                 $failedChecks = 0
             }
         } elseif ($proc -and $null -eq $startedAt) {
+            $evidence = Get-BusyEvidence $proc
+            if ($evidence -and $null -eq $busySince) { $busySince = Get-Date }
+            $busyMinutes = if ($null -ne $busySince) { ((Get-Date) - $busySince).TotalMinutes } else { 0 }
             if ($failedChecks -lt $FailuresBeforeRestart) {
                 # התהליך חי ולא ענה: כנראה עסוק. לא הורגים על סמך בדיקה אחת.
                 Write-WatchdogLog "Process alive but /health not answering ($failedChecks of $FailuresBeforeRestart) — waiting, it may be busy" "WARN"
+            } elseif ($evidence -and $busyMinutes -lt $MaxBusyMinutes) {
+                # לא עונה, אבל עובד: הריגה עכשיו הייתה מאבדת את התמלול שבאמצע.
+                Write-WatchdogLog "Not answering for $failedChecks checks, but working — $evidence. NOT restarting (up to $MaxBusyMinutes minutes)" "WARN"
             } else {
+                if ($evidence) {
+                    Write-WatchdogLog "Still not answering after $([int]$busyMinutes) minutes of apparent work — treating it as stuck" "WARN"
+                }
+                $busySince = $null
+                $script:lastCpuSeconds = $null
                 # Process exists but has not answered for several checks in a row: it is wedged.
                 Write-WatchdogLog "Process alive but /health not answering for $failedChecks checks in a row — restarting" "WARN"
                 $proc | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

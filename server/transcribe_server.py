@@ -1062,6 +1062,14 @@ def load_model(model_id: str, compute_type_override: str | None = None) -> faste
     """Load or retrieve cached Whisper model.
     compute_type_override: 'float16', 'int8_float16', 'int8', or None (auto)
     """
+    # טעינה יכולה להימשך דקות כשהדיסק או כרטיס המסך עמוסים. הסימון נכנס לאות החיים
+    # של השרת, כדי שהשומר האוטומטי לא יחשוב שהשרת תקוע ויהרוג אותו באמצע.
+    import activity_marker
+    with activity_marker.loading(model_id):
+        return _load_model_now(model_id, compute_type_override)
+
+
+def _load_model_now(model_id: str, compute_type_override: str | None = None) -> faster_whisper.WhisperModel:
     global _current_model_id, _flash_attention_disabled
 
     device = get_device()
@@ -6253,6 +6261,16 @@ def main():
         print(f"  ⚠️ Text correction route not loaded: {e}")
     print()
 
+
+    # אות חיים לשומר האוטומטי: קובץ קטן שנכתב כל כמה שניות ואומר אם השרת באמצע
+    # עבודה. כל מסלולי התמלול עוברים דרך אותו מנעול, ולכן מנעול תפוס פירושו תמלול.
+    try:
+        import activity_marker
+        activity_marker.start_beating(
+            activity_marker.marker_path(args.port),
+            lambda: activity_marker.describe(_transcribe_lock.locked(), activity_marker.loading_now()))
+    except Exception as e:
+        print(f"  ⚠️ Activity beat not started: {e}")
 
     # Use waitress production server with multi-threading (8 threads)
     # Falls back to Flask dev server if waitress is not installed
