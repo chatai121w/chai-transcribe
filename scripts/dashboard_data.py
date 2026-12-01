@@ -186,7 +186,7 @@ def regression_checks(folder: str, pinned_model: str, pinned_compute: str) -> li
 
 
 STATUS_NAMES = {"done": "הסתיים", "training": "מאמן עכשיו", "failed": "נפל", "preparing": "מתכונן",
-                "evaluating": "מודד", "cancelled": "בוטל", "finalizing": "מסיים וממיר", "waiting": "ממתין להתחלה"}
+                "evaluating": "מודד", "cancelled": "בוטל", "finalizing": "מסיים וממיר", "waiting": "ממתין להתחלה", "paused": "מושהה לבקשתך"}
 
 
 def training_runs(jobs_dir: str, engine_record_before: dict[str, int]) -> list[dict]:

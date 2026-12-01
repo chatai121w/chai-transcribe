@@ -153,3 +153,13 @@ def test_a_half_written_checkpoint_is_skipped(tmp_path):
 def test_no_checkpoint_means_start_from_the_beginning(tmp_path):
     assert latest_checkpoint(tmp_path) is None
     assert latest_checkpoint(tmp_path / "אין-כזו") is None
+
+
+# ── השהיה באמצע האימון ────────────────────────────────────────────────
+from train_lora import should_pause_now  # noqa: E402
+
+
+def test_training_pauses_once_when_asked_and_not_otherwise():
+    assert should_pause_now(pause_file_exists=True, already_pausing=False)
+    assert not should_pause_now(pause_file_exists=False, already_pausing=False)
+    assert not should_pause_now(pause_file_exists=True, already_pausing=True)     # לא שומרים פעמיים

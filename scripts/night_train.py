@@ -91,8 +91,11 @@ def is_out_of_memory(error_text: str) -> bool:
 
 
 def next_move(done: bool, error: str, plan_index: int, plan_count: int, resumes: int,
-              max_resumes: int, hours_left: float, has_checkpoint: bool) -> str:
-    """מה עושים אחרי ניסיון אימון. מחזיר אחת מ: סיום, מנה קטנה, המשך, סגירה, ויתור.
+              max_resumes: int, hours_left: float, has_checkpoint: bool, paused: bool = False) -> str:
+    """מה עושים אחרי ניסיון אימון. מחזיר אחת מ: השהיה, סיום, מנה קטנה, המשך, סגירה, ויתור.
+
+    * הושהה לבקשת המשתמש — השהיה: ממתינים שיבקש להמשיך, ואז ממשיכים מאותו צעד.
+      זו אינה נפילה, ולכן אינה נספרת בניסיונות ואינה מקטינה את המנה.
 
     * הצליח — סיום.
     * הזיכרון בכרטיס לא הספיק, ויש מנה קטנה יותר — עוברים אליה (וממשיכים מנקודת הביניים).
@@ -102,6 +105,8 @@ def next_move(done: bool, error: str, plan_index: int, plan_count: int, resumes:
       שכבר נלמד, כדי שבבוקר יהיה מנוע ולא רק הודעת שגיאה.
     * אחרת — ויתור.
     """
+    if paused:
+        return "השהיה"
     if done:
         return "סיום"
     can_continue = hours_left >= 0.2
@@ -110,6 +115,80 @@ def next_move(done: bool, error: str, plan_index: int, plan_count: int, resumes:
     if can_continue and resumes < max_resumes and not is_out_of_memory(error):
         return "המשך"
     return "סגירה" if has_checkpoint else "ויתור"
+
+
+# ── השהיה והמשך ──────────────────────────────────────────────────────
+
+def pause_file(job_dir: str) -> str:
+    return os.path.join(job_dir, "PAUSE")
+
+
+def latest_job(jobs_dir: str) -> str | None:
+    """תיקיית ריצת האימון האחרונה (לפי השם, שמתחיל בתאריך ובשעה). None אם אין."""
+    try:
+        names = sorted(name for name in os.listdir(jobs_dir)
+                       if name.startswith("night-") and os.path.isdir(os.path.join(jobs_dir, name)))
+    except OSError:
+        return None
+    return os.path.join(jobs_dir, names[-1]) if names else None
+
+
+def script_is_alive(job_dir: str, now: float, fresh_seconds: float = 240) -> bool:
+    """האם תסריט האימון פועל: הוא כותב את מצבו לקובץ לפחות פעם בשתי דקות."""
+    try:
+        with io.open(os.path.join(job_dir, "night_status.json"), encoding="utf-8") as handle:
+            return now - float(json.load(handle).get("time") or 0) <= fresh_seconds
+    except (OSError, ValueError):
+        return False
+
+
+def request_pause(job_dir: str, now: float) -> str:
+    """מבקש השהיה. מחזיר משפט למשתמש שאומר מה יקרה."""
+    try:
+        status = json.load(io.open(os.path.join(job_dir, "progress.json"), encoding="utf-8")).get("status")
+    except (OSError, ValueError):
+        status = None
+    if status == "done":
+        return "האימון כבר הסתיים. אין מה להשהות."
+    io.open(pause_file(job_dir), "w").close()
+    if not script_is_alive(job_dir, now):
+        return ("בקשת ההשהיה נרשמה, אבל תסריט האימון אינו פועל כרגע. "
+                "מה שנלמד עד עכשיו שמור, וההפעלה הבאה תמשיך מאותה נקודה.")
+    return ("האימון ייעצר בתוך כחצי דקה, בסוף הצעד הנוכחי. המקום המדויק נשמר, וכרטיס המסך מתפנה. "
+            "כדי להמשיך מאותה נקודה: להפעיל את \"המשך אימון\".")
+
+
+def request_continue(job_dir: str, now: float) -> str:
+    """מבטל את ההשהיה. מחזיר משפט למשתמש שאומר מה יקרה."""
+    was_paused = os.path.exists(pause_file(job_dir))
+    if was_paused:
+        os.remove(pause_file(job_dir))
+    if not script_is_alive(job_dir, now):
+        return ("ההשהיה בוטלה, אבל תסריט האימון אינו פועל כרגע (למשל אחרי הפעלה מחדש של המחשב). "
+                "צריך להפעיל אותו שוב, והוא ימשיך מהנקודה השמורה ולא מההתחלה.")
+    if not was_paused:
+        return "האימון אינו מושהה. אין מה להמשיך."
+    return "האימון ימשיך בתוך כדקה מאותה נקודה שבה נעצר, ברגע שיהיה מקום בכרטיס המסך."
+
+
+def wait_while_paused(job_dir: str, sleep=time.sleep, on_tick=None, tick_seconds: float = 15) -> None:
+    """ממתין כל עוד יש בקשת השהיה. on_tick נקרא בכל סיבוב, כדי שהמצב שנכתב לקובץ יישאר טרי."""
+    while os.path.exists(pause_file(job_dir)):
+        if on_tick:
+            on_tick()
+        sleep(tick_seconds)
+
+
+def tell_user(text: str) -> None:
+    """חלונית הודעה בעברית. המסוף מציג עברית בסדר הפוך, ולכן לא מדפיסים אליו."""
+    try:
+        # 0x40 סימן מידע, 0x00080000 יישור לימין, 0x00100000 קריאה מימין לשמאל
+        ctypes.windll.user32.MessageBoxW(None, text, "אימון המנוע", 0x40 | 0x00080000 | 0x00100000)
+    except Exception:
+        try:
+            print(text)
+        except Exception:
+            pass
 
 
 def battery_needs_stop(percent: float | None, plugged: bool | None, floor: float) -> bool:
@@ -351,8 +430,15 @@ def run_training(args, job_name: str, plan: tuple[int, int], hours: float) -> tu
 
 
 def main() -> int:
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
+    # בהפעלה בלי חלון (לחיצה כפולה) אין לאן להדפיס. משנים את הקידוד במקום, בלי לעטוף
+    # מחדש: עטיפה חדשה סוגרת את הערוץ המקורי כשהיא מתפנה.
+    if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", line_buffering=True)
     parser = argparse.ArgumentParser()
+    parser.add_argument("--pause", action="store_true",
+                        help="להשהות את האימון שרץ: שומר את המקום המדויק ומפנה את כרטיס המסך")
+    parser.add_argument("--continue", dest="resume_paused", action="store_true",
+                        help="להמשיך אימון מושהה מאותה נקודה")
     parser.add_argument("--until", default="06:30", help="השעה שבה הכול צריך להיות גמור, בצורת HH:MM")
     parser.add_argument("--base-model", default=BASE_MODEL)
     parser.add_argument("--epochs", type=int, default=3, help="כמה מעברים על החומר מתוכננים (הזמן עלול לקצר)")
@@ -372,6 +458,14 @@ def main() -> int:
     parser.add_argument("--job-name", default="",
                         help="שם הריצה. שם של ריצה קיימת ממשיך אותה מנקודת הביניים האחרונה שלה")
     args = parser.parse_args()
+
+    if args.pause or args.resume_paused:
+        target = os.path.join(JOBS_DIR, args.job_name) if args.job_name else latest_job(JOBS_DIR)
+        if not target or not os.path.isdir(target):
+            tell_user("לא נמצאה ריצת אימון.")
+            return 2
+        tell_user(request_pause(target, time.time()) if args.pause else request_continue(target, time.time()))
+        return 0
 
     job_name = args.job_name or f"night-{dt.datetime.now():%Y%m%d-%H%M}"
     os.makedirs(os.path.join(JOBS_DIR, job_name), exist_ok=True)
@@ -405,6 +499,17 @@ def main() -> int:
         progress, plan_index, resumes = {}, 0, 0
         checkpoints = os.path.join(job_dir, "checkpoints")
         while True:
+            if os.path.exists(pause_file(job_dir)):
+                step = progress.get("paused_at_step") or progress.get("current_step") or 0
+                say(f"האימון מושהה לבקשתך בצעד {step}. המקום נשמר וכרטיס המסך פנוי. "
+                    f"ימשיך מאותה נקודה כשתפעיל את \"המשך אימון\".")
+                keep_awake(False)             # בזמן השהיה המחשב רשאי להירדם
+                wait_while_paused(job_dir, tick_seconds=30, on_tick=lambda: say(
+                    f"מושהה לבקשתך בצעד {step}. ימשיך מאותה נקודה כשתפעיל את \"המשך אימון\"."))
+                keep_awake(True)
+                say("ההשהיה הסתיימה. ממשיך מאותה נקודה.")
+                if not wait_for_resources(args):
+                    break
             hours = training_budget(hours_until(dt.datetime.now(), args.until))
             plan = BATCH_PLANS[plan_index]
             if hours >= 0.2:
@@ -412,7 +517,13 @@ def main() -> int:
                     f"ההתקדמות נרשמת ב-{os.path.join(job_dir, 'stdout.log')}")
                 code, progress = run_training(args, job_name, plan, hours)
             move = next_move(progress.get("status") == "done", str(progress.get("error")), plan_index,
-                             len(BATCH_PLANS), resumes, args.max_resumes, hours, has_checkpoint(checkpoints))
+                             len(BATCH_PLANS), resumes, args.max_resumes, hours, has_checkpoint(checkpoints),
+                             paused=progress.get("status") == "paused")
+            if move == "השהיה":
+                if not os.path.exists(pause_file(job_dir)):
+                    # הבקשה בוטלה בזמן שהאימון נעצר ושמר: ממשיכים מיד
+                    progress = {**progress, "status": "resuming"}
+                continue
             if move == "סיום":
                 break
             if move == "מנה קטנה":

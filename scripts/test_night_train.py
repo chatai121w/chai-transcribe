@@ -141,3 +141,106 @@ def test_repeated_crashes_stop_after_the_allowed_number_and_keep_the_result():
 def test_no_time_left_closes_what_was_learned_instead_of_starting_again():
     assert move(error="משהו", hours_left=0.1) == "סגירה"
     assert move(error="משהו", hours_left=0.1, has_checkpoint=False) == "ויתור"
+
+
+# ── השהיה והמשך ───────────────────────────────────────────────────────
+import json  # noqa: E402
+
+from night_train import (  # noqa: E402
+    latest_job, pause_file, request_continue, request_pause, script_is_alive, wait_while_paused,
+)
+
+
+def test_a_pause_is_not_a_crash_and_is_not_counted_as_one():
+    assert move(paused=True) == "השהיה"
+    assert move(paused=True, resumes=8, hours_left=0.0, error="משהו") == "השהיה"   # גם בלי ניסיונות ובלי זמן
+    assert move(paused=True, error="CUDA out of memory") == "השהיה"               # ואינה מקטינה את המנה
+
+
+def make_job(root, name, status=None, alive=True, now=1000.0):
+    job = root / name
+    job.mkdir()
+    if status:
+        (job / "progress.json").write_text(json.dumps({"status": status}), encoding="utf-8")
+    (job / "night_status.json").write_text(json.dumps({"time": now if alive else now - 5000, "text": "x"}),
+                                           encoding="utf-8")
+    return str(job)
+
+
+def test_the_latest_run_is_chosen_by_its_date_in_the_name(tmp_path):
+    make_job(tmp_path, "night-20261201-0221")
+    newest = make_job(tmp_path, "night-20261201-1215")
+    (tmp_path / "psalm_other").mkdir()
+    assert latest_job(str(tmp_path)) == newest
+    assert latest_job(str(tmp_path / "missing")) is None
+
+
+def test_asking_to_pause_leaves_a_request_the_training_sees(tmp_path):
+    job = make_job(tmp_path, "night-a", status="training")
+    answer = request_pause(job, now=1000.0)
+    assert os.path.exists(pause_file(job)) and "נשמר" in answer and "כרטיס המסך מתפנה" in answer
+
+
+def test_a_finished_training_is_not_paused(tmp_path):
+    job = make_job(tmp_path, "night-a", status="done")
+    assert "כבר הסתיים" in request_pause(job, now=1000.0)
+    assert not os.path.exists(pause_file(job))
+
+
+def test_asking_to_continue_removes_the_request(tmp_path):
+    job = make_job(tmp_path, "night-a", status="paused")
+    request_pause(job, now=1000.0)
+    answer = request_continue(job, now=1000.0)
+    assert not os.path.exists(pause_file(job)) and "מאותה נקודה" in answer
+    assert "אינו מושהה" in request_continue(job, now=1000.0)          # בקשה שנייה אינה מבטיחה דבר
+
+
+def test_the_user_is_told_when_the_script_itself_is_not_running(tmp_path):
+    # אחרי הפעלה מחדש של המחשב התסריט אינו רץ: "המשך" לבדו לא יעשה דבר, וצריך לומר זאת
+    job = make_job(tmp_path, "night-a", status="paused", alive=False)
+    assert not script_is_alive(job, now=1000.0)
+    assert "אינו פועל" in request_pause(job, now=1000.0)
+    answer = request_continue(job, now=1000.0)
+    assert "אינו פועל" in answer and "לא מההתחלה" in answer
+
+
+def test_waiting_ends_when_the_request_is_removed_and_keeps_the_status_fresh(tmp_path):
+    job = make_job(tmp_path, "night-a", status="paused")
+    request_pause(job, now=1000.0)
+    ticks, naps = [], []
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 3:
+            os.remove(pause_file(job))          # המשתמש ביקש להמשיך
+
+    wait_while_paused(job, sleep=nap, on_tick=lambda: ticks.append(1), tick_seconds=30)
+    assert len(naps) == 3 and len(ticks) == 3
+
+
+def test_waiting_returns_at_once_when_nothing_was_paused(tmp_path):
+    job = make_job(tmp_path, "night-a", status="training")
+    wait_while_paused(job, sleep=lambda seconds: (_ for _ in ()).throw(AssertionError("לא היה צריך להמתין")))
+
+
+def test_the_pause_and_continue_commands_act_on_the_latest_run_and_tell_the_user(tmp_path, monkeypatch):
+    import night_train
+    job = make_job(tmp_path, "night-20261201-1215", status="training", now=__import__("time").time())
+    said = []
+    monkeypatch.setattr(night_train, "JOBS_DIR", str(tmp_path))
+    monkeypatch.setattr(night_train, "tell_user", said.append)
+    monkeypatch.setattr(sys, "argv", ["night_train.py", "--pause"])
+    assert night_train.main() == 0
+    assert os.path.exists(pause_file(job)) and "נשמר" in said[-1]
+    monkeypatch.setattr(sys, "argv", ["night_train.py", "--continue"])
+    assert night_train.main() == 0
+    assert not os.path.exists(pause_file(job)) and "מאותה נקודה" in said[-1]
+
+
+def test_the_commands_say_so_when_there_is_no_run_at_all(tmp_path, monkeypatch):
+    import night_train
+    said = []
+    monkeypatch.setattr(night_train, "JOBS_DIR", str(tmp_path))
+    monkeypatch.setattr(night_train, "tell_user", said.append)
+    monkeypatch.setattr(sys, "argv", ["night_train.py", "--pause"])
+    assert night_train.main() == 2 and "לא נמצאה" in said[-1]

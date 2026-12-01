@@ -230,6 +230,16 @@ def latest_checkpoint(checkpoints_dir) -> str | None:
     return max(found)[1] if found else None
 
 
+def should_pause_now(pause_file_exists: bool, already_pausing: bool) -> bool:
+    """האם להשהות עכשיו: יש בקשת השהיה, ועוד לא התחלנו לטפל בה.
+
+    השהיה שונה מעצירה: עצירה מסיימת את האימון (מדידה, שמירה והמרה). השהיה שומרת
+    נקודת ביניים בצעד הנוכחי ויוצאת מיד, כדי לפנות את כרטיס המסך ואת הזיכרון.
+    ההמשך מתחיל מאותו צעד בדיוק.
+    """
+    return pause_file_exists and not already_pausing
+
+
 def should_stop_now(started_at: float, now: float, max_hours: float, stop_file_exists: bool) -> bool:
     """האם לעצור את האימון בצורה מסודרת: עבר הזמן שהוקצב, או שהתבקשה עצירה.
 
@@ -514,6 +524,8 @@ def main():
             return metrics
 
         # ── 8. Trainer + progress callback ─────────────────────────────
+        pause_state = {"paused": False}
+
         class ProgressCallback(TrainerCallback):
             def on_train_begin(self, args_, state, control, **kw):
                 self.started_at = time.time()
@@ -521,6 +533,11 @@ def main():
                 progress.log(f"Training started — {state.max_steps} steps planned")
 
             def on_step_end(self, args_, state, control, **kw):
+                if should_pause_now((job_dir / "PAUSE").exists(), pause_state["paused"]):
+                    pause_state["paused"] = True
+                    progress.log(f"Pausing at step {state.global_step} — saving a checkpoint and releasing the GPU")
+                    control.should_save = True               # נקודת ביניים בצעד הזה בדיוק
+                    control.should_training_stop = True
                 if should_stop_now(self.started_at, time.time(), args.max_hours, (job_dir / "STOP").exists()):
                     if not control.should_training_stop:
                         progress.log(f"Stopping gracefully at step {state.global_step} "
@@ -606,6 +623,12 @@ def main():
 
         # ── 9. Train ───────────────────────────────────────────────────
         trainer.train(resume_from_checkpoint=resume_from) if resume_from else trainer.train()
+        if pause_state["paused"]:
+            # בלי מדידה, בלי שמירת תוספת ובלי המרה: אלה שייכים לסיום. היציאה כאן היא
+            # מה שמפנה את כרטיס המסך; ההפעלה הבאה ממשיכה מנקודת הביניים שנשמרה עכשיו.
+            progress.update(status="paused", paused_at_step=trainer.state.global_step)
+            progress.log(f"Paused at step {trainer.state.global_step}. Run again with --resume to continue.")
+            sys.exit(0)
         progress.log("Training loop finished.")
 
         # ── 10. Final eval ─────────────────────────────────────────────
