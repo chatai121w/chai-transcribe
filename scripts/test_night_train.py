@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from night_train import (  # noqa: E402
-    battery_needs_stop, hours_until, is_out_of_memory, parse_gpu_state, resources_ready,
+    battery_needs_stop, hours_until, is_out_of_memory, next_move, parse_gpu_state, resources_ready,
     summary_text, training_budget,
 )
 
@@ -99,3 +99,38 @@ def test_training_waits_for_both_the_card_and_the_computer_memory():
     assert resources_ready(6500, 8.0, 6000, 5.0)
     assert not resources_ready(2600, 8.0, 6000, 5.0)     # הכרטיס תפוס
     assert not resources_ready(6500, 4.2, 6000, 5.0)     # הזיכרון תפוס — כך נכשלה ההפעלה הראשונה
+
+
+# ── מה עושים אחרי כל ניסיון ───────────────────────────────────────────
+
+def move(**over):
+    base = dict(done=False, error="", plan_index=0, plan_count=2, resumes=0, max_resumes=8,
+                hours_left=2.0, has_checkpoint=True)
+    return next_move(**{**base, **over})
+
+
+def test_success_ends_the_night():
+    assert move(done=True) == "סיום"
+
+
+def test_a_passing_crash_is_resumed_from_the_checkpoint():
+    # כך נפל האימון הראשון: מחסור רגעי בזיכרון המחשב, אחרי שעה של עבודה
+    assert move(error="Unable to allocate 1.83 MiB for an array") == "המשך"
+
+
+def test_card_memory_shortage_moves_to_the_smaller_batch_not_to_a_blind_retry():
+    assert move(error="CUDA out of memory") == "מנה קטנה"
+
+
+def test_card_memory_shortage_on_the_smallest_batch_closes_what_was_learned():
+    assert move(error="CUDA out of memory", plan_index=1) == "סגירה"
+    assert move(error="CUDA out of memory", plan_index=1, has_checkpoint=False) == "ויתור"
+
+
+def test_repeated_crashes_stop_after_the_allowed_number_and_keep_the_result():
+    assert move(error="משהו", resumes=8) == "סגירה"
+
+
+def test_no_time_left_closes_what_was_learned_instead_of_starting_again():
+    assert move(error="משהו", hours_left=0.1) == "סגירה"
+    assert move(error="משהו", hours_left=0.1, has_checkpoint=False) == "ויתור"

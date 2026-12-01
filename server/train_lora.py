@@ -201,6 +201,35 @@ def planned_warmup_steps(clips: int, batch_size: int, grad_accum: int, epochs: i
     return max(1, int(steps_per_epoch * max(1, epochs) * 0.1))
 
 
+def retry_on_memory_error(action, attempts: int = 8, wait_seconds: float = 20.0, sleep=time.sleep):
+    """מריץ פעולה, ואם הזיכרון אזל לרגע — ממתין ומנסה שוב, במקום להפיל את כל האימון.
+
+    באימון הלילה הראשון בקשה של פחות משני מגה לקטע שמע נכשלה ברגע שתוכנה אחרת
+    תפסה זיכרון, והאימון כולו נפל אחרי שעה של עבודה. מחסור כזה חולף תוך שניות.
+    אחרי כל הניסיונות השגיאה עולה כרגיל, כדי שמחסור אמיתי לא יוסתר.
+    """
+    for attempt in range(attempts):
+        try:
+            return action()
+        except MemoryError:
+            if attempt == attempts - 1:
+                raise
+            sleep(wait_seconds)
+
+
+def latest_checkpoint(checkpoints_dir) -> str | None:
+    """נקודת הביניים המתקדמת ביותר שנשמרה בשלמותה, או כלום אם אין."""
+    folder = Path(checkpoints_dir)
+    if not folder.is_dir():
+        return None
+    found = []
+    for item in folder.iterdir():
+        name = item.name
+        if item.is_dir() and name.startswith("checkpoint-") and name[11:].isdigit()                 and (item / "trainer_state.json").is_file():       # נכתב אחרון — סימן שהשמירה הושלמה
+            found.append((int(name[11:]), str(item)))
+    return max(found)[1] if found else None
+
+
 def should_stop_now(started_at: float, now: float, max_hours: float, stop_file_exists: bool) -> bool:
     """האם לעצור את האימון בצורה מסודרת: עבר הזמן שהוקצב, או שהתבקשה עצירה.
 
@@ -242,6 +271,10 @@ def main():
     parser.add_argument("--timestamps-prob", type=float, default=0.0,
                         help="Share of training clips learned with time marks (needs 'text_timestamps' in the "
                              "manifest). Keeps long-recording transcription working after training")
+    parser.add_argument("--resume", action="store_true",
+                        help="Continue from the latest saved checkpoint of this job, if there is one")
+    parser.add_argument("--save-steps", type=int, default=0,
+                        help="Save a checkpoint every this many update steps (0 = only at the end of each epoch)")
     parser.add_argument("--save-memory", action="store_true",
                         help="Recompute activations during the backward pass instead of keeping them "
                              "(gradient checkpointing): far less GPU memory, somewhat slower")
@@ -254,7 +287,18 @@ def main():
 
     job_dir = Path(args.output_dir) / args.job_name
     job_dir.mkdir(parents=True, exist_ok=True)
+    resume_from = latest_checkpoint(job_dir / "checkpoints") if args.resume else None
+    earlier = {}
+    if resume_from:
+        try:                # המדידה שלפני האימון נעשתה בריצה הקודמת; קוראים אותה לפני שהקובץ נדרס
+            earlier = json.loads((job_dir / "progress.json").read_text(encoding="utf-8"))
+        except Exception:
+            earlier = {}
     progress = ProgressMirror(job_dir / "progress.json")
+    if resume_from:
+        kept = {key: earlier.get(key) for key in ("wer_before", "cer_before", "term_recall_before", "eval_term_count")
+                if earlier.get(key) is not None}
+        progress.update(resumed_from=os.path.basename(resume_from), **kept)
 
     try:
         progress.log(f"Job '{args.job_name}' starting — base={args.base_model}")
@@ -392,10 +436,10 @@ def main():
             progress.update(clips_with_timestamps=with_marks)
 
         def _prepare(batch, training=True):
-            audio, sampling_rate = librosa.load(batch["audio"], sr=16000, mono=True)
-            batch["input_features"] = feature_extractor(
-                audio, sampling_rate=sampling_rate
-            ).input_features[0]
+            def _load():
+                audio, sampling_rate = librosa.load(batch["audio"], sr=16000, mono=True)
+                return feature_extractor(audio, sampling_rate=sampling_rate).input_features[0]
+            batch["input_features"] = retry_on_memory_error(_load)
             # קטעי הבדיקה נשארים תמיד בלי סימונים, כדי שהציון יהיה בר־השוואה.
             batch["labels"] = label_ids(
                 batch["text"], batch.get("text_timestamps") or "", batch["audio"],
@@ -517,7 +561,8 @@ def main():
             num_train_epochs=args.epochs,
             fp16=device == "cuda",
             eval_strategy="epoch" if eval_ds is not None else "no",
-            save_strategy="epoch",
+            save_strategy="steps" if args.save_steps > 0 else "epoch",
+            save_steps=args.save_steps if args.save_steps > 0 else 500,
             save_total_limit=2,
             logging_steps=10,
             report_to=[],
@@ -542,7 +587,9 @@ def main():
         # נעשית באותו כלי, על אותם קטעים ובאותן הגדרות כמו המדידה שאחרי האימון.
         # קודם היא נעשתה בלולאה נפרדת עם הגדרות הפקה אחרות, והמספרים לא היו
         # ברי־השוואה.
-        if eval_ds is not None:
+        if resume_from:
+            progress.log(f"Resuming from {os.path.basename(resume_from)} — the baseline measured earlier is kept")
+        if eval_ds is not None and not resume_from:
             progress.log("Running baseline evaluation (WER/CER before training)…")
             try:
                 before = trainer.evaluate()
@@ -558,7 +605,7 @@ def main():
                 progress.log(f"Baseline eval skipped: {e}")
 
         # ── 9. Train ───────────────────────────────────────────────────
-        trainer.train()
+        trainer.train(resume_from_checkpoint=resume_from) if resume_from else trainer.train()
         progress.log("Training loop finished.")
 
         # ── 10. Final eval ─────────────────────────────────────────────

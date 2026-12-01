@@ -90,6 +90,28 @@ def is_out_of_memory(error_text: str) -> bool:
     return "out of memory" in text or "cuda oom" in text or "outofmemoryerror" in text
 
 
+def next_move(done: bool, error: str, plan_index: int, plan_count: int, resumes: int,
+              max_resumes: int, hours_left: float, has_checkpoint: bool) -> str:
+    """מה עושים אחרי ניסיון אימון. מחזיר אחת מ: סיום, מנה קטנה, המשך, סגירה, ויתור.
+
+    * הצליח — סיום.
+    * הזיכרון בכרטיס לא הספיק, ויש מנה קטנה יותר — עוברים אליה (וממשיכים מנקודת הביניים).
+    * נפל מסיבה אחרת, יש זמן ועוד לא מיצינו את הניסיונות — ממשיכים מנקודת הביניים.
+      כך נפילה רגעית (למשל מחסור זיכרון כשתוכנה אחרת נפתחת) עולה דקה ולא לילה.
+    * אי אפשר להמשיך, אבל יש נקודת ביניים — סוגרים: מודדים, שומרים וממירים את מה
+      שכבר נלמד, כדי שבבוקר יהיה מנוע ולא רק הודעת שגיאה.
+    * אחרת — ויתור.
+    """
+    if done:
+        return "סיום"
+    can_continue = hours_left >= 0.2
+    if is_out_of_memory(error) and plan_index + 1 < plan_count and can_continue:
+        return "מנה קטנה"
+    if can_continue and resumes < max_resumes and not is_out_of_memory(error):
+        return "המשך"
+    return "סגירה" if has_checkpoint else "ויתור"
+
+
 def battery_needs_stop(percent: float | None, plugged: bool | None, floor: float) -> bool:
     """לעצור רק כשיש קריאה אמינה והסוללה באמת נמוכה. בלי קריאה — לא עוצרים."""
     if percent is None:
@@ -195,6 +217,14 @@ def model_in_store(name: str) -> bool:
     return any(os.path.exists(os.path.join(folder, snap, "model.safetensors")) for snap in os.listdir(folder))
 
 
+def has_checkpoint(checkpoints_dir: str) -> bool:
+    if not os.path.isdir(checkpoints_dir):
+        return False
+    return any(name.startswith("checkpoint-") and
+               os.path.isfile(os.path.join(checkpoints_dir, name, "trainer_state.json"))
+               for name in os.listdir(checkpoints_dir))
+
+
 def say(text: str) -> None:
     print(f"[{dt.datetime.now():%H:%M:%S}] {text}", flush=True)
 
@@ -287,6 +317,9 @@ def run_training(args, job_name: str, plan: tuple[int, int], hours: float) -> tu
         command += ["--max-samples", str(args.clips)]
     if args.save_memory:
         command += ["--save-memory"]
+    # שמירה כל כמה דקות, והמשך מנקודת הביניים האחרונה אם יש כזאת. בלי נקודת ביניים
+    # האפשרות אינה עושה דבר, ולכן היא דלוקה תמיד.
+    command += ["--save-steps", str(args.save_steps), "--resume"]
     env = {**os.environ, "HF_HUB_OFFLINE": "1", "PYTHONIOENCODING": "utf-8"}   # שום הורדה באמצע הלילה
     with io.open(os.path.join(job_dir, "stdout.log"), "a", encoding="utf-8") as log:
         code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=HERE).returncode
@@ -314,7 +347,10 @@ def main() -> int:
     parser.add_argument("--save-memory", action="store_true",
                         help="מצב חיסכון בזיכרון הכרטיס: מאפשר לאמן גם כשתוכנות אחרות מחזיקות חלק ממנו. "
                              "נמדד: כ-2 גיגה במנה של 1, 1.5 שניות לקטע")
-    parser.add_argument("--job-name", default="")
+    parser.add_argument("--save-steps", type=int, default=20, help="שמירת נקודת ביניים כל כמה צעדי עדכון")
+    parser.add_argument("--max-resumes", type=int, default=8, help="כמה פעמים להמשיך אחרי נפילה")
+    parser.add_argument("--job-name", default="",
+                        help="שם הריצה. שם של ריצה קיימת ממשיך אותה מנקודת הביניים האחרונה שלה")
     args = parser.parse_args()
 
     job_name = args.job_name or f"night-{dt.datetime.now():%Y%m%d-%H%M}"
@@ -344,23 +380,36 @@ def main() -> int:
         watcher = threading.Thread(target=monitor, args=(job_dir, stop, samples, args.battery_floor), daemon=True)
         watcher.start()
 
-        progress, used_plan, code = {}, BATCH_PLANS[0], 1
-        for plan in BATCH_PLANS:
+        progress, plan_index, resumes = {}, 0, 0
+        checkpoints = os.path.join(job_dir, "checkpoints")
+        while True:
             hours = training_budget(hours_until(dt.datetime.now(), args.until))
-            if hours < 0.3:
-                say("לא נשאר זמן לניסיון נוסף.")
+            plan = BATCH_PLANS[plan_index]
+            if hours >= 0.2:
+                say(f"מתחיל אימון: מנה {plan[0]}, צבירה {plan[1]}, עד {hours:.1f} שעות. "
+                    f"ההתקדמות נרשמת ב-{os.path.join(job_dir, 'stdout.log')}")
+                code, progress = run_training(args, job_name, plan, hours)
+            move = next_move(progress.get("status") == "done", str(progress.get("error")), plan_index,
+                             len(BATCH_PLANS), resumes, args.max_resumes, hours, has_checkpoint(checkpoints))
+            if move == "סיום":
                 break
-            used_plan = plan
-            say(f"מתחיל אימון: מנה {plan[0]}, צבירה {plan[1]}, עד {hours:.1f} שעות. "
-                f"ההתקדמות נרשמת ב-{os.path.join(job_dir, 'stdout.log')}")
-            code, progress = run_training(args, job_name, plan, hours)
-            if code == 0 and progress.get("status") == "done":
-                break
-            if is_out_of_memory(str(progress.get("error"))):
-                say("הזיכרון בכרטיס לא הספיק למנה הזאת. מנסה מנה קטנה יותר.")
+            if move == "מנה קטנה":
+                plan_index += 1
+                say("הזיכרון בכרטיס לא הספיק למנה הזאת. עובר למנה קטנה יותר.")
                 continue
-            say("האימון נכשל מסיבה שאינה זיכרון. לא מנסה שוב.")
+            if move == "המשך":
+                resumes += 1
+                say(f"האימון נפל ({str(progress.get('error'))[:120]}). ממשיך מנקודת הביניים האחרונה "
+                    f"בעוד דקה — ניסיון {resumes} מתוך {args.max_resumes}.")
+                time.sleep(60)
+                continue
+            if move == "סגירה":
+                say("אי אפשר להמשיך לאמן. סוגר את מה שכבר נלמד: מדידה, שמירה והמרה.")
+                code, progress = run_training(args, job_name, plan, 0.0003)
+                break
+            say("האימון נכשל ואין נקודת ביניים לסגור ממנה.")
             break
+        used_plan = BATCH_PLANS[plan_index]
 
         stop.set()
         text = summary_text(progress, used_plan, samples)

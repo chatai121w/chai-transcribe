@@ -7,7 +7,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from train_lora import (  # noqa: E402
-    MAX_LABEL_TOKENS, label_ids, planned_warmup_steps, should_stop_now, wants_timestamps,
+    MAX_LABEL_TOKENS, label_ids, latest_checkpoint, planned_warmup_steps, retry_on_memory_error,
+    should_stop_now, wants_timestamps,
 )
 
 
@@ -90,3 +91,65 @@ def test_training_stops_once_the_time_budget_is_used_up():
 
 def test_a_stop_request_wins_even_with_time_left():
     assert should_stop_now(started_at=0, now=10, max_hours=8, stop_file_exists=True)
+
+
+# ── מחסור רגעי בזיכרון ────────────────────────────────────────────────
+
+def test_a_passing_memory_shortage_does_not_kill_the_training():
+    calls, waits = [], []
+
+    def action():
+        calls.append(1)
+        if len(calls) < 3:
+            raise MemoryError("Unable to allocate 1.83 MiB")     # כך נפל האימון הראשון
+        return "קטע"
+
+    assert retry_on_memory_error(action, wait_seconds=20, sleep=waits.append) == "קטע"
+    assert len(calls) == 3 and waits == [20, 20]
+
+
+def test_a_lasting_memory_shortage_is_still_reported():
+    def action():
+        raise MemoryError("אין זיכרון")
+    try:
+        retry_on_memory_error(action, attempts=3, sleep=lambda _: None)
+    except MemoryError:
+        return
+    raise AssertionError("מחסור מתמשך חייב לעלות כשגיאה")
+
+
+def test_other_errors_are_not_retried():
+    calls = []
+
+    def action():
+        calls.append(1)
+        raise FileNotFoundError("אין קובץ")
+    try:
+        retry_on_memory_error(action, sleep=lambda _: None)
+    except FileNotFoundError:
+        assert len(calls) == 1
+        return
+    raise AssertionError
+
+
+# ── המשך מנקודת ביניים ────────────────────────────────────────────────
+
+def test_the_most_advanced_complete_checkpoint_is_chosen(tmp_path):
+    for step in (25, 182, 100):
+        folder = tmp_path / f"checkpoint-{step}"
+        folder.mkdir()
+        (folder / "trainer_state.json").write_text("{}")
+    assert latest_checkpoint(tmp_path).endswith("checkpoint-182")     # לפי מספר, לא לפי סדר אותיות
+
+
+def test_a_half_written_checkpoint_is_skipped(tmp_path):
+    good = tmp_path / "checkpoint-50"
+    good.mkdir()
+    (good / "trainer_state.json").write_text("{}")
+    (tmp_path / "checkpoint-75").mkdir()                              # נקטע באמצע השמירה
+    assert latest_checkpoint(tmp_path).endswith("checkpoint-50")
+
+
+def test_no_checkpoint_means_start_from_the_beginning(tmp_path):
+    assert latest_checkpoint(tmp_path) is None
+    assert latest_checkpoint(tmp_path / "אין-כזו") is None
