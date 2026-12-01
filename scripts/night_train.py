@@ -45,6 +45,9 @@ DATA_DIR = os.path.join(HERE, "benchmark_private", "daf-yomi-train")
 JOBS_DIR = os.path.join(HERE, "server", "lora_runs", "jobs")
 BASE_MODEL = "ivrit-ai/whisper-large-v3-turbo"
 HF_HUB = os.path.join(os.path.expanduser("~"), ".cache", "huggingface", "hub")
+# מנועים שמשמשים רק לאימון הועברו לדיסק החיצוני (01.12.2026), כי הכונן הראשי כמעט מלא.
+# הם נטענים משם בנתיב ישיר. אין ליצור הפניה מהמחסן הראשי אל הדיסק הזה.
+EXTERNAL_HUB = r"D:\huggingface-cache\hub"
 
 # מנה וצבירה: קודם מנה של 2, ואם הזיכרון אינו מספיק — מנה של 1. המכפלה זהה (16),
 # כך שהאימון עצמו שקול ורק המהירות משתנה.
@@ -328,11 +331,34 @@ def keep_awake(on: bool) -> None:
         pass
 
 
-def model_in_store(name: str) -> bool:
-    folder = os.path.join(HF_HUB, "models--" + name.replace("/", "--"), "snapshots")
+def snapshot_with_weights(hub: str, name: str) -> str:
+    """התיקייה של המנוע בתוך מחסן, בצורה שמתאימה לאימון. ריק אם איננה שם."""
+    folder = os.path.join(hub, "models--" + name.replace("/", "--"), "snapshots")
     if not os.path.isdir(folder):
-        return False
-    return any(os.path.exists(os.path.join(folder, snap, "model.safetensors")) for snap in os.listdir(folder))
+        return ""
+    for snap in sorted(os.listdir(folder)):
+        if os.path.exists(os.path.join(folder, snap, "model.safetensors")):
+            return os.path.join(folder, snap)
+    return ""
+
+
+def model_in_store(name: str) -> bool:
+    return bool(snapshot_with_weights(HF_HUB, name))
+
+
+def resolve_base_model(name: str, hubs: tuple[str, ...] = (HF_HUB, EXTERNAL_HUB)) -> str:
+    """מה מעבירים לאימון כמנוע בסיסי: השם, אם המנוע במחסן הראשי; אחרת הנתיב שלו בדיסק החיצוני.
+
+    ריק כשהמנוע אינו באף אחד מהם (למשל כשהדיסק החיצוני מנותק) — ואז האימון לא מתחיל,
+    במקום לנסות להוריד שלושה גיגה לכונן שכמעט מלא.
+    """
+    if os.path.isdir(name):
+        return name
+    for index, hub in enumerate(hubs):
+        found = snapshot_with_weights(hub, name)
+        if found:
+            return name if index == 0 else found
+    return ""
 
 
 def has_checkpoint(checkpoints_dir: str) -> bool:
@@ -368,8 +394,9 @@ def preflight(args) -> list[str]:
     for name in ("train.jsonl", "dev.jsonl"):
         if not os.path.exists(os.path.join(DATA_DIR, name)):
             problems.append(f"חסר קובץ חומר האימון {name}. להריץ קודם: scripts/prepare_lesson_training.py")
-    if not model_in_store(args.base_model):
-        problems.append(f"המנוע {args.base_model} אינו במחסן המשותף בצורה שמתאימה לאימון")
+    if not resolve_base_model(args.base_model):
+        problems.append(f"המנוע {args.base_model} אינו במחסן המשותף ולא בדיסק החיצוני "
+                        f"({EXTERNAL_HUB}) בצורה שמתאימה לאימון. האם הדיסק החיצוני מחובר?")
     free_disk = shutil.disk_usage(HERE).free / 2 ** 30
     if free_disk < args.min_disk_gb:
         problems.append(f"בכונן נשארו {free_disk:.1f} גיגה, נדרשים לפחות {args.min_disk_gb:.0f}")
@@ -483,7 +510,8 @@ def run_training(args, job_name: str, plan: tuple[int, int], hours: float) -> tu
     command = [sys.executable, os.path.join(HERE, "server", "train_lora.py"),
                "--dataset", os.path.join(DATA_DIR, "train.jsonl"),
                "--eval-dataset", os.path.join(DATA_DIR, "dev.jsonl"),
-               "--base-model", args.base_model, "--job-name", job_name, "--output-dir", JOBS_DIR,
+               "--base-model", resolve_base_model(args.base_model) or args.base_model,
+               "--job-name", job_name, "--output-dir", JOBS_DIR,
                "--epochs", str(args.epochs), "--batch-size", str(plan[0]), "--grad-accum", str(plan[1]),
                "--lazy-features", "--timestamps-prob", str(args.timestamps_prob),
                "--gpu-memory-fraction", str(args.gpu_fraction), "--max-hours", f"{hours:.3f}",

@@ -303,3 +303,40 @@ def test_the_measurement_replaces_the_not_measured_yet_sentence():
     joined = with_measurement(summary, "מדידת המנוע אחרי האימון\nהפסיקה: שיא חדש")
     assert "עדיין לא נבדק" not in joined and "הפסיקה: שיא חדש" in joined
     assert "22.40%" in joined                                       # שאר הסיכום נשאר
+
+
+# ── המנוע הבסיסי יכול לשבת בדיסק החיצוני ──────────────────────────────
+
+def _store(tmp_path, name, repo="ivrit-ai/whisper-large-v3-turbo", weights=True):
+    hub = tmp_path / name
+    snap = hub / ("models--" + repo.replace("/", "--")) / "snapshots" / "abc"
+    snap.mkdir(parents=True)
+    if weights:
+        (snap / "model.safetensors").write_bytes(b"x")
+    return str(hub), str(snap)
+
+
+def test_a_base_model_in_the_main_store_is_passed_by_its_name(tmp_path):
+    from night_train import resolve_base_model
+    main, _ = _store(tmp_path, "main")
+    outside, _ = _store(tmp_path, "outside")
+    assert resolve_base_model("ivrit-ai/whisper-large-v3-turbo", (main, outside)) == "ivrit-ai/whisper-large-v3-turbo"
+
+
+def test_a_base_model_that_was_moved_to_the_external_disk_is_passed_by_its_path(tmp_path):
+    from night_train import resolve_base_model
+    main = str(tmp_path / "empty")
+    outside, snap = _store(tmp_path, "outside")
+    assert resolve_base_model("ivrit-ai/whisper-large-v3-turbo", (main, outside)) == snap
+
+
+def test_a_missing_base_model_stops_the_training_instead_of_downloading(tmp_path):
+    from night_train import resolve_base_model
+    main = str(tmp_path / "empty")
+    no_weights, _ = _store(tmp_path, "outside", weights=False)     # תיקייה בלי המשקלים אינה נחשבת
+    assert resolve_base_model("ivrit-ai/whisper-large-v3-turbo", (main, no_weights)) == ""
+
+
+def test_an_explicit_folder_is_used_as_it_is(tmp_path):
+    from night_train import resolve_base_model
+    assert resolve_base_model(str(tmp_path), ()) == str(tmp_path)
