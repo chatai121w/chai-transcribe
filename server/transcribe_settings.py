@@ -36,6 +36,10 @@ class TranscribeSettings:
     paragraph_threshold: float = 0.0
     loshon_kodesh: bool = False
     prompt: str | None = None
+    # שתי הגדרות פענוח שנשלחות רק במפורש. None פירושו "כמו תמיד": המנוע מקבל את
+    # ברירת המחדל שלו, והתמלול זהה למה שהיה לפני שההגדרות האלה נוספו.
+    compression_ratio_threshold: float | None = None
+    vad_filter: bool | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -56,6 +60,28 @@ def use_default_hotwords(form: Mapping[str, Any], defaults: Mapping[str, Any]) -
     if raw is not None and str(raw).strip() != "":
         return str(raw).strip().lower() not in ("0", "false", "no")
     return bool(defaults.get("default_hotwords", True))
+
+
+def optional_threshold(raw: Any, low: float = 1.5, high: float = 4.0) -> float | None:
+    """סף יחס הדחיסה מהבקשה, או None כשלא נשלח או שאינו מספר בטווח הסביר.
+
+    המנוע פוסל קטע שהטקסט שלו "דחיס" מדי (חוזר על עצמו) ומנסה אותו שוב באקראיות.
+    ברירת המחדל, 2.4, נקבעה לאנגלית. בונה מאגר הדף היומי מצא שבעברית קטעים תקינים
+    מגיעים עד 2.74 ונפסלים לשווא, וש-2.8 שיפר את התוצאה שלו. אצלנו זה עדיין השערה,
+    ולכן הערך נשלח רק במדידה ואינו משנה את ברירת המחדל.
+    """
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if low <= value <= high else None
+
+
+def optional_flag(raw: Any) -> bool | None:
+    """דגל שנשלח במפורש כ-0 או 1, או None כשלא נשלח."""
+    if raw is None or str(raw).strip() == "":
+        return None
+    return str(raw).strip().lower() in ("1", "true", "yes")
 
 
 def _truthy(value: Any) -> bool:
@@ -138,6 +164,8 @@ def resolve_transcribe_settings(
         paragraph_threshold=paragraph_threshold,
         loshon_kodesh=loshon_kodesh,
         prompt=prompt,
+        compression_ratio_threshold=optional_threshold(form.get("compression_ratio_threshold")),
+        vad_filter=optional_flag(form.get("vad_filter")),
     )
 
 
@@ -171,6 +199,11 @@ def build_transcribe_kwargs(
         "hotwords": hotwords,
         "initial_prompt": prompt,
     }
+    if settings.compression_ratio_threshold is not None:
+        common["compression_ratio_threshold"] = settings.compression_ratio_threshold
     if settings.fast_mode:
+        # התמלול בגושים נשען על גלאי הדיבור כדי לחתוך את ההקלטה, ולכן אי אפשר לכבות אותו שם
         return "batched", {**common, "batch_size": batch_size if batch_size is not None else settings.batch_size}
+    if settings.vad_filter is False:
+        return "sequential", {**common, "vad_filter": False}
     return "sequential", {**common, "vad_filter": True, "vad_parameters": vad_parameters(settings.vad_aggressive)}

@@ -197,3 +197,36 @@ class GeneralHotwordsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── הגדרות פענוח שנשלחות רק במפורש ────────────────────────────────────
+from transcribe_settings import (  # noqa: E402
+    TranscribeSettings as _Settings, build_transcribe_kwargs as _build, optional_flag, optional_threshold,
+)
+
+
+def test_without_the_new_fields_the_engine_gets_exactly_what_it_got_before():
+    # זו ההבטחה שהוספת ההגדרות אינה משנה שום תמלול קיים
+    kind, kwargs = _build(_Settings(), "he", prompt=None, hotwords=None)
+    assert kind == "batched" and "compression_ratio_threshold" not in kwargs and "vad_filter" not in kwargs
+    kind, kwargs = _build(_Settings(fast_mode=False), "he", prompt=None, hotwords=None)
+    assert kind == "sequential" and kwargs["vad_filter"] is True and "vad_parameters" in kwargs
+    assert "compression_ratio_threshold" not in kwargs
+
+
+def test_the_compression_threshold_is_passed_only_when_sent_and_only_if_sane():
+    assert optional_threshold("2.8") == 2.8
+    assert optional_threshold(None) is None and optional_threshold("") is None and optional_threshold("x") is None
+    assert optional_threshold("0.2") is None and optional_threshold("99") is None      # מחוץ לטווח הסביר
+    for fast in (True, False):
+        _, kwargs = _build(_Settings(fast_mode=fast, compression_ratio_threshold=2.8), "he", prompt=None, hotwords=None)
+        assert kwargs["compression_ratio_threshold"] == 2.8
+
+
+def test_the_speech_detector_can_be_switched_off_only_in_continuous_transcription():
+    assert optional_flag("0") is False and optional_flag("1") is True and optional_flag(None) is None
+    kind, kwargs = _build(_Settings(fast_mode=False, vad_filter=False), "he", prompt=None, hotwords=None)
+    assert kind == "sequential" and kwargs["vad_filter"] is False and "vad_parameters" not in kwargs
+    # בתמלול בגושים הגלאי הוא מה שחותך את ההקלטה, ולכן הבקשה אינה משנה שם דבר
+    kind, kwargs = _build(_Settings(fast_mode=True, vad_filter=False), "he", prompt=None, hotwords=None)
+    assert kind == "batched" and "vad_filter" not in kwargs

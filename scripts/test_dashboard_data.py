@@ -55,7 +55,8 @@ def test_each_track_has_its_own_record():
 
 def test_a_run_is_described_by_engine_correction_and_cost():
     plain = describe_run("מהיר · daf-yomi · הכול", {"model": "ivrit-ai/whisper-large-v3-turbo-ct2"}, {})
-    assert plain == {"name": "מהיר", "track": "מנוע לבדו", "engine": "המהיר הרגיל", "corrector": "בלי", "cost_per_hour": 0}
+    assert plain == {"name": "מהיר", "track": "מנוע לבדו", "engine": "המהיר הרגיל", "corrector": "בלי",
+                     "cost_per_hour": 0, "settings": ""}
     fixed = describe_run("תיקון-יקר-מלא · daf-yomi · הכול", {"מקור": "מדויק", "model": "claude-fable-5-2"}, {})
     assert fixed["track"] == "מנוע + תיקון" and fixed["engine"] == "המדויק הרגיל" and fixed["corrector"] == "החזק ביותר"
     assert 6 < fixed["cost_per_hour"] < 7
@@ -320,3 +321,28 @@ def test_the_engines_table_carries_the_big_sample_next_to_the_small_one():
     assert trained["general_delta"] == 8                        # המדגם הקטן נשאר לצדו
     only_small = {row["engine"]: row for row in engines_table(LESSONS, GENERAL, set(), "המהיר הרגיל")}
     assert only_small["מהיר + לשון הקודש"]["big_verdict"] == "עוד לא נמדדה"
+
+
+# ── הגדרות פענוח שאינן ברירת המחדל ────────────────────────────────────
+from dashboard_data import settings_note  # noqa: E402
+
+
+def test_default_settings_have_no_note_and_changed_ones_are_named_in_hebrew():
+    assert settings_note({"language": "he", "model": "m", "compute_type": "c"}) == ""
+    note = settings_note({"model": "m", "fast_mode": "0", "no_condition_on_previous": "0",
+                          "compression_ratio_threshold": "2.8", "vad_filter": "0", "beam_size": "5"})
+    assert note == "תמלול רציף, עם הקשר מהקטע הקודם, סף דחיסה 2.8, בלי גלאי הדיבור, רוחב חיפוש 5"
+    assert "preset=accurate" in settings_note({"preset": "accurate"})         # הגדרה לא מוכרת אינה נעלמת
+
+
+def test_a_measurement_with_other_settings_is_labelled_and_does_not_replace_the_engines_row():
+    journal = [
+        {"label": "א · daf-yomi · הכול", "stamp": "2026-12-01 11:10:09", "correct": 42654, "words": 50169,
+         "fields": {"model": "lora:night"}},
+        {"label": "פענוח-רציף · daf-yomi · הכול", "stamp": "2026-12-01 21:00:00", "correct": 43100, "words": 50169,
+         "fields": {"model": "lora:night", "fast_mode": "0"}},
+    ]
+    rows = lesson_measurements(journal, {"lora:night": "מהיר + לשון הקודש"})
+    assert rows[1]["what"] == "מהיר + לשון הקודש · תמלול רציף" and rows[1]["verdict"] == "שיא חדש"
+    table = {row["engine"]: row for row in engines_table(rows, {}, set(), "המהיר הרגיל")}
+    assert table["מהיר + לשון הקודש"]["lessons_correct"] == 42654              # השורה של המנוע: בהגדרות הרגילות

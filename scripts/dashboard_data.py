@@ -97,6 +97,31 @@ def judge_against_record(rows: list[dict]) -> list[dict]:
     return judged
 
 
+PLAIN_FIELDS = {"language", "model", "compute_type", "מקור", "chunk_words", "טבלה"}
+
+
+def settings_note(fields: dict) -> str:
+    """תיאור בעברית של הגדרות פענוח שאינן ברירת המחדל. ריק כשהמדידה נעשתה בהגדרות הרגילות.
+
+    בלי זה, שתי מדידות של אותו מנוע בהגדרות שונות נראות בלוח כאותה מדידה, ואי אפשר
+    לדעת מה השתנה ביניהן.
+    """
+    parts = []
+    if str(fields.get("fast_mode")) == "0":
+        parts.append("תמלול רציף")
+    if str(fields.get("no_condition_on_previous")) == "0":
+        parts.append("עם הקשר מהקטע הקודם")
+    if fields.get("compression_ratio_threshold"):
+        parts.append(f"סף דחיסה {fields['compression_ratio_threshold']}")
+    if str(fields.get("vad_filter")) == "0":
+        parts.append("בלי גלאי הדיבור")
+    if fields.get("beam_size"):
+        parts.append(f"רוחב חיפוש {fields['beam_size']}")
+    known = {"fast_mode", "no_condition_on_previous", "compression_ratio_threshold", "vad_filter", "beam_size"}
+    parts += [f"{key}={value}" for key, value in sorted(fields.items()) if key not in PLAIN_FIELDS | known]
+    return ", ".join(parts)
+
+
 def describe_run(label: str, fields: dict, trained_names: dict[str, str]) -> dict:
     """מה נמדד, במילים: איזה מנוע, איזה תיקון, וכמה זה עולה לשעת שיעור."""
     name = label.split(" · ")[0]
@@ -106,9 +131,11 @@ def describe_run(label: str, fields: dict, trained_names: dict[str, str]) -> dic
         corrector, dollars = CORRECTORS[model]
         engine = RUN_ENGINES.get(source) or trained_names.get(source) or source
         cost = round(dollars * SHEKELS_PER_DOLLAR / LESSON_HOURS, 2)
-        return {"name": name, "track": "מנוע + תיקון", "engine": engine, "corrector": corrector, "cost_per_hour": cost}
+        return {"name": name, "track": "מנוע + תיקון", "engine": engine, "corrector": corrector,
+                "cost_per_hour": cost, "settings": ""}
     engine = ENGINES.get(model) or trained_names.get(model) or trained_names.get(name) or name
-    return {"name": name, "track": "מנוע לבדו", "engine": engine, "corrector": "בלי", "cost_per_hour": 0}
+    return {"name": name, "track": "מנוע לבדו", "engine": engine, "corrector": "בלי", "cost_per_hour": 0,
+            "settings": settings_note(fields)}
 
 
 def lenient_score(run_dir: str, set_dir: str) -> int | None:
@@ -168,6 +195,8 @@ def lesson_measurements(journal: list[dict], trained_names: dict[str, str]) -> l
     for number, row in enumerate(judged, 1):
         row["order"] = number
         row["what"] = row["engine"] if row["corrector"] == "בלי" else f"{row['engine']} + תיקון {row['corrector']}"
+        if row.get("settings"):
+            row["what"] += f" · {row['settings']}"
         row["success"] = success(row["correct"], row["words"])
         row["record_success_before"] = success(row["record_before"], row["words"])
     return judged
@@ -320,7 +349,7 @@ def engines_table(measurements: list[dict], general: dict[str, dict], approved: 
     """
     lessons: dict[str, dict] = {}
     for row in measurements:                      # ממוינות מהישנה לחדשה: האחרונה לכל מנוע נשארת
-        if row["corrector"] == "בלי":
+        if row["corrector"] == "בלי" and not row.get("settings"):      # רק בהגדרות הרגילות
             lessons[row["engine"]] = row
     base = general.get(default_name)
     big = big or {}
