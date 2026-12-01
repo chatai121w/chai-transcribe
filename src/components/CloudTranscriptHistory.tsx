@@ -122,7 +122,7 @@ export const CloudTranscriptHistory = memo(({
     let result = transcripts.filter(t => {
       const matchesSearch = !q || !useSemanticSearch && (
         t.text.toLowerCase().includes(q) ||
-        t.engine.toLowerCase().includes(q) ||
+        (t.engine ?? "").toLowerCase().includes(q) ||
         t.title.toLowerCase().includes(q) ||
         t.tags?.some(tag => tag.toLowerCase().includes(q)));
       const matchesEngine = engineFilter === "all" || t.engine === engineFilter;

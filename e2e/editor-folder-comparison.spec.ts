@@ -392,6 +392,36 @@ test.describe('עורך טקסט - תיקיות והשוואה', () => {
     await expect(page.getByText('הגרסה החדשה נבחרה', { exact: true })).toBeVisible();
   });
 
+  test('סיווג לפי מנוע בחלון ההשוואה מציג קבוצות ובוחר הקלטה מתוכן', async ({ page }) => {
+    const now = new Date().toISOString();
+    const folder = {
+      id: 'folder-engine-view', user_id: 'test-user-00000000-0000-0000-0000-000000000001', parent_id: null,
+      name: 'שיעורים לפי מנוע', color: null, emoji: null, pinned: false, position: 0,
+      drive_folder_id: null, drive_folder_name: null, drive_synced_at: null, created_at: now, updated_at: now,
+    };
+    const transcripts = MOCK_TRANSCRIPTS.map((transcript) => ({ ...transcript, folder_id: folder.id, folder: folder.name }));
+    await page.route('**/rest/v1/folders**', (route) => route.fulfill({ status: 200, json: [folder] }));
+    await page.route('**/rest/v1/transcripts**', (route) => route.fulfill({ status: 200, json: transcripts }));
+
+    await page.goto('/text-editor');
+    await page.getByTestId('send-transcript-to-compare').click();
+    const baseChooser = page.getByTestId('choose-comparison-base');
+    await baseChooser.click();
+    const dialog = page.getByTestId('comparison-source-dialog');
+    await expect(dialog.getByRole('button', { name: `פתח את תיקיית ${folder.name}` })).toBeVisible();
+
+    await dialog.getByRole('combobox', { name: 'סיווג ההקלטות' }).click();
+    await page.getByRole('option', { name: 'לפי מנוע' }).click();
+
+    const groqGroup = dialog.getByRole('button', { name: 'קבוצה: גרוק' });
+    await expect(groqGroup).toHaveAttribute('aria-expanded', 'true');
+    await expect(dialog.getByRole('button', { name: `פתח את תיקיית ${folder.name}` })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'תיקייה חדשה' })).toHaveCount(0);
+
+    await dialog.getByRole('button', { name: new RegExp(MOCK_TRANSCRIPTS[0].title) }).click();
+    await expect(baseChooser).toContainText(MOCK_TRANSCRIPTS[0].title);
+  });
+
   test('ניהול תיקיות בחלון ההשוואה תומך ביצירה, קינון וגרירה ללא חסימת העורך', async ({ page }) => {
     const now = new Date().toISOString();
     const folders = [

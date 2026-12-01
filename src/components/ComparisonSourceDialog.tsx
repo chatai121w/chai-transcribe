@@ -5,12 +5,25 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { CalendarClock, Check, ChevronDown, ChevronLeft, CircleAlert, Cloud, Cpu, Folder, FolderOpen, FolderPlus, GripVertical, HardDrive, Hash, Languages, Loader2, Mic2, Pencil, Plus, Search, X } from "lucide-react";
+import { ArrowDownUp, CalendarClock, Check, ChevronDown, ChevronLeft, CircleAlert, Cloud, Cpu, Folder, FolderOpen, FolderPlus, GripVertical, HardDrive, Hash, Languages, Layers, Loader2, Mic2, Pencil, Plus, Search, X } from "lucide-react";
 import { useFolderTree, type FolderTreeNode } from "@/hooks/useFolderTree";
 import { useCloudTranscripts, type CloudTranscript } from "@/hooks/useCloudTranscripts";
 import type { TextVersion } from "@/components/TextEditHistory";
 import { cn } from "@/lib/utils";
+import { engineIdentity, engineSearchLabel, legacyEngineLabel, splitEngineLabel } from "@/lib/engineDisplay";
+import { folderLabels, transcriptsByTreeFolder } from "@/lib/transcriptFolderLabel";
+import {
+  groupSources,
+  parseSourceView,
+  serializeSourceView,
+  sortSources,
+  type SourceGroup,
+  type SourceGrouping,
+  type SourceSort,
+  type SourceView,
+} from "@/lib/comparisonSourceGrouping";
 import { toast } from "@/hooks/use-toast";
 
 interface ComparisonSourceDialogProps {
@@ -36,6 +49,42 @@ function transcriptLabel(transcript: CloudTranscript) {
   return transcript.title?.trim() || transcriptText(transcript).slice(0, 70) || "תמלול ללא שם";
 }
 
+// תאריך היצירה קובע את המיקום ברצף, כי לפיו מקור הנתונים כבר ממיין; עדכון של שם לא מזיז הקלטה
+function transcriptSortDate(transcript: CloudTranscript) {
+  return transcript.created_at || transcript.updated_at;
+}
+
+const SOURCE_VIEW_STORAGE_KEY = "comparison_source_view_v1";
+
+// אחסון הדפדפן יכול להיות חסום (חלון פרטי, הגדרות פרטיות); אז החלון פשוט נפתח בברירת המחדל
+function readStoredSourceView(): SourceView {
+  try {
+    return parseSourceView(window.localStorage.getItem(SOURCE_VIEW_STORAGE_KEY));
+  } catch {
+    return parseSourceView(null);
+  }
+}
+
+function storeSourceView(view: SourceView) {
+  try {
+    window.localStorage.setItem(SOURCE_VIEW_STORAGE_KEY, serializeSourceView(view));
+  } catch {
+    /* אחסון חסום: הבחירה תחזיק רק עד שהחלון ייסגר */
+  }
+}
+
+const SORT_OPTIONS: Array<{ value: SourceSort; label: string }> = [
+  { value: "newest", label: "מהחדש לישן" },
+  { value: "oldest", label: "מהישן לחדש" },
+  { value: "name", label: "לפי שם" },
+];
+
+const GROUPING_OPTIONS: Array<{ value: SourceGrouping; label: string }> = [
+  { value: "folder", label: "לפי תיקייה" },
+  { value: "date", label: "לפי תאריך" },
+  { value: "engine", label: "לפי מנוע" },
+];
+
 const VERSION_SOURCE_LABELS: Record<TextVersion["source"], string> = {
   original: "תמלול ראשון",
   manual: "עריכה ידנית",
@@ -56,33 +105,6 @@ const VERSION_SOURCE_LABELS: Record<TextVersion["source"], string> = {
   "ai-speakers": "זיהוי דוברים",
   "ai-tone": "שינוי טון",
 };
-
-function legacyEngineLabel(version: TextVersion): string | null {
-  if (version.engineLabel?.trim()) return version.engineLabel.trim();
-  const prompt = version.customPrompt?.trim() || "";
-  const knownEngine = prompt.match(/(?:^|•\s*)((?:Local CUDA|Gemini|Groq(?: Whisper)?|OpenAI(?: Whisper)?|AssemblyAI|Deepgram|Google Speech-to-Text|Whisper)[^•]*)/i);
-  return knownEngine?.[1]?.trim() || null;
-}
-
-function splitEngineLabel(value: string | null): { engine: string; model: string | null; detail: string | null } {
-  if (!value) return { engine: "המנוע לא נשמר", model: null, detail: null };
-  const normalizedEngines: Record<string, string> = {
-    openai: "OpenAI Whisper",
-    groq: "Groq Whisper",
-    google: "Google Speech-to-Text",
-    assemblyai: "AssemblyAI",
-    deepgram: "Deepgram",
-    gemini: "Gemini",
-    "local-server": "Local CUDA",
-    local: "Whisper בדפדפן",
-  };
-  const normalizedValue = normalizedEngines[value.toLocaleLowerCase()] || value;
-  const match = normalizedValue.match(/^([^()]+?)\s*\((.+)\)$/);
-  if (!match) return { engine: normalizedValue, model: null, detail: null };
-  const inner = match[2].trim();
-  const [model, ...details] = inner.split(",").map((part) => part.trim()).filter(Boolean);
-  return { engine: match[1].trim(), model: model || null, detail: details.join(" · ") || null };
-}
 
 function languageLabel(value?: string | null): string | null {
   if (!value) return null;
@@ -187,10 +209,12 @@ export function ComparisonSourceDialog({
   dialogTitle,
   dialogDescription,
 }: ComparisonSourceDialogProps) {
-  const { tree, createFolder, updateFolder, moveFolder } = useFolderTree();
+  const { folders, tree, createFolder, updateFolder, moveFolder } = useFolderTree();
   const { updateTranscript } = useCloudTranscripts();
   const [query, setQuery] = useState("");
   const [openFolders, setOpenFolders] = useState<Set<string>>(new Set());
+  const [view, setView] = useState<SourceView>(readStoredSourceView);
+  const [closedGroups, setClosedGroups] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<{ type: "folder" | "transcript"; id: string; value: string } | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [creatingParentId, setCreatingParentId] = useState<string | null | undefined>(undefined);
@@ -199,35 +223,81 @@ export function ComparisonSourceDialog({
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
   const normalizedQuery = query.trim().toLocaleLowerCase("he");
 
-  const matchingVersions = useMemo(() => versions.filter((version) => {
-    if (!normalizedQuery) return true;
-    return [
-      getVersionLabel(version),
-      legacyEngineLabel(version),
-      version.actionLabel,
-      version.detectedLanguage,
-      ...(version.duplicateEngines || []),
-    ].filter(Boolean).join(" ").toLocaleLowerCase("he").includes(normalizedQuery);
-  }), [getVersionLabel, normalizedQuery, versions]);
+  const updateView = (patch: Partial<SourceView>) => {
+    setView((previous) => {
+      const next = { ...previous, ...patch };
+      storeSourceView(next);
+      return next;
+    });
+  };
 
-  const usableTranscripts = useMemo(() => transcripts.filter((transcript) => {
-    if (purpose === "audio") {
-      if (!transcript.audio_file_path && !transcript.audio_blob) return false;
-    } else if (!transcriptText(transcript)) return false;
-    if (!normalizedQuery) return true;
-    return `${transcriptLabel(transcript)} ${transcript.engine || ""} ${transcript.folder || ""}`
-      .toLocaleLowerCase("he")
-      .includes(normalizedQuery);
-  }), [normalizedQuery, purpose, transcripts]);
+  const transcriptFolderLabels = useMemo(() => folderLabels(transcripts, folders), [folders, transcripts]);
 
-  const byFolder = useMemo(() => {
-    const map = new Map<string | null, CloudTranscript[]>();
-    for (const transcript of usableTranscripts) {
-      const key = transcript.folder_id || null;
-      map.set(key, [...(map.get(key) || []), transcript]);
-    }
-    return map;
-  }, [usableTranscripts]);
+  const matchingVersions = useMemo(() => {
+    const filtered = versions.filter((version) => {
+      if (!normalizedQuery) return true;
+      const rawEngine = legacyEngineLabel(version);
+      return [
+        getVersionLabel(version),
+        rawEngine,
+        engineSearchLabel(rawEngine),
+        version.actionLabel,
+        version.detectedLanguage,
+        ...(version.duplicateEngines || []),
+      ].filter(Boolean).join(" ").toLocaleLowerCase("he").includes(normalizedQuery);
+    });
+    // בתצוגת ברירת המחדל הרשימה נשארת בסדר שהמסך הקורא קבע (שם המועדפות מוצגות ראשונות);
+    // מיון אחר, או קיבוץ, הם בחירה מפורשת של המשתמש ולכן הם קובעים את הסדר
+    if (view.sort === "newest" && view.grouping === "folder") return filtered;
+    return sortSources(filtered, view.sort, {
+      date: (version) => version.timestamp,
+      name: (version) => getVersionLabel(version),
+    });
+  }, [getVersionLabel, normalizedQuery, versions, view.grouping, view.sort]);
+
+  const usableTranscripts = useMemo(() => {
+    const filtered = transcripts.filter((transcript) => {
+      if (purpose === "audio") {
+        if (!transcript.audio_file_path && !transcript.audio_blob) return false;
+      } else if (!transcriptText(transcript)) return false;
+      if (!normalizedQuery) return true;
+      // רק ערכים שנשמרו באמת: כיתובים כמו "ללא תיקייה" או "המנוע לא נשמר" היו
+      // גורמים לחיפוש של "לא" או "נשמר" למצוא הקלטות שאין בהן את המילים האלה
+      const folderLabel = transcriptFolderLabels.get(transcript.id);
+      return [
+        transcriptLabel(transcript),
+        transcript.engine,
+        engineSearchLabel(transcript.engine),
+        transcript.folder,
+        folderLabel?.hasFolder ? folderLabel.label : null,
+      ].filter(Boolean).join(" ").toLocaleLowerCase("he").includes(normalizedQuery);
+    });
+    // מקור הנתונים כבר מגיע מהחדש לישן; השארת הסדר כמו שהוא מבטיחה שברירת המחדל לא משנה כלום
+    if (view.sort === "newest") return filtered;
+    return sortSources(filtered, view.sort, { date: transcriptSortDate, name: transcriptLabel });
+  }, [normalizedQuery, purpose, transcriptFolderLabels, transcripts, view.sort]);
+
+  // הקלטה שהתיקייה שלה לא מופיעה בעץ (נמחקה, או שאביה נמחק) מוצגת עם ההקלטות שאין להן תיקייה
+  const byFolder = useMemo(() => transcriptsByTreeFolder(usableTranscripts, tree), [tree, usableTranscripts]);
+
+  // הסדר שנבחר קובע גם את סדר קבוצות התאריך; במיון לפי שם הקבוצות מהחדש לישן
+  const groupOrder = view.sort === "oldest" ? "oldest" : "newest";
+
+  const transcriptGroups = useMemo<SourceGroup<CloudTranscript>[]>(() => {
+    if (view.grouping === "folder") return [];
+    return groupSources(usableTranscripts, view.grouping, {
+      date: transcriptSortDate,
+      engine: (transcript) => transcript.engine,
+    }, new Date(), groupOrder);
+  }, [groupOrder, usableTranscripts, view.grouping]);
+
+  const versionGroups = useMemo<SourceGroup<TextVersion>[]>(() => {
+    if (view.grouping === "folder") return [];
+    return groupSources(matchingVersions, view.grouping, {
+      date: (version) => version.timestamp,
+      engine: (version) => legacyEngineLabel(version),
+    }, new Date(), groupOrder);
+  }, [groupOrder, matchingVersions, view.grouping]);
 
   const folderHasMatches = (node: FolderTreeNode): boolean => {
     if (!normalizedQuery) return true;
@@ -375,9 +445,10 @@ export function ComparisonSourceDialog({
     );
   };
 
-  const renderTranscript = (transcript: CloudTranscript) => {
+  const renderTranscript = (transcript: CloudTranscript, showFolder = false) => {
     const label = transcriptLabel(transcript);
     const isEditing = editing?.type === "transcript" && editing.id === transcript.id;
+    const folderLabel = showFolder ? transcriptFolderLabels.get(transcript.id)?.label : undefined;
     return (
     <div
       key={transcript.id}
@@ -390,9 +461,17 @@ export function ComparisonSourceDialog({
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm font-medium">{label}</span>
             <span className="block truncate text-[11px] text-muted-foreground">
-              {transcript.engine || "לא ידוע"} · {new Date(transcript.updated_at || transcript.created_at).toLocaleDateString("he-IL")}
+              {/* אותו שם עברי ואותו תאריך שלפיהם הרשימה ממוינת ומסווגת */}
+              {transcript.engine ? engineIdentity(transcript.engine).label : "לא ידוע"} · {new Date(transcriptSortDate(transcript)).toLocaleDateString("he-IL")}
               {purpose === "audio" ? " · כולל אודיו" : ""}
             </span>
+            {/* רכיב נפרד מהשם, כדי שחיפוש לפי השם המדויק של ההקלטה ימשיך למצוא אותה */}
+            {folderLabel && (
+              <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" data-testid="comparison-transcript-folder">
+                <Folder className="h-3 w-3 shrink-0" />
+                <span className="truncate">{folderLabel}</span>
+              </span>
+            )}
           </span>
         </button>
       )}
@@ -423,7 +502,7 @@ export function ComparisonSourceDialog({
         {creationRow(node.id)}
         {isOpen && (
           <div className="space-y-1 pb-2 pe-5">
-            {items.map(renderTranscript)}
+            {items.map((transcript) => renderTranscript(transcript))}
             {node.children.map(renderFolder)}
           </div>
         )}
@@ -432,6 +511,73 @@ export function ComparisonSourceDialog({
   };
 
   const uncategorized = byFolder.get(null) || [];
+
+  const toggleGroup = (key: string) => setClosedGroups((previous) => {
+    const next = new Set(previous);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+
+  // רשימה שטוחה של קבוצות: אין כאן גרירה ואין יצירת תיקייה, כי הקבוצות אינן תיקיות אמיתיות
+  const renderGroups = <T,>(scope: string, groups: SourceGroup<T>[], renderItem: (item: T) => ReactNode) => (
+    <div className="space-y-2" data-testid={`comparison-${scope}-groups`}>
+      {groups.map((group) => {
+        const stateKey = `${scope}:${group.key}`;
+        const isOpen = !closedGroups.has(stateKey);
+        return (
+          <section key={group.key} className="rounded-md border border-dashed p-1" data-testid={`comparison-group-${scope}-${group.key}`}>
+            <button
+              type="button"
+              dir="rtl"
+              className="flex w-full items-center gap-2 rounded px-1 py-1.5 text-right text-sm font-medium hover:bg-muted"
+              aria-label={`קבוצה: ${group.label}`}
+              aria-expanded={isOpen}
+              onClick={() => toggleGroup(stateKey)}
+            >
+              {isOpen ? <ChevronDown className="h-4 w-4 shrink-0" /> : <ChevronLeft className="h-4 w-4 shrink-0" />}
+              <span className="truncate">{group.label}</span>
+              <Badge variant="secondary" className="me-auto h-5 text-[10px]">{group.items.length}</Badge>
+            </button>
+            {isOpen && <div className="space-y-1 px-1 pb-1 pt-1">{group.items.map(renderItem)}</div>}
+          </section>
+        );
+      })}
+    </div>
+  );
+
+  const renderTranscriptArea = (emptyText: string) => {
+    if (view.grouping !== "folder") {
+      return (
+        <>
+          {renderGroups("transcripts", transcriptGroups, (transcript) => renderTranscript(transcript, true))}
+          {!usableTranscripts.length && <p className="p-8 text-center text-sm text-muted-foreground">{emptyText}</p>}
+        </>
+      );
+    }
+    return (
+      <DndContext sensors={sensors} onDragEnd={(event) => void handleFolderDragEnd(event)}>
+        <RootFolderDropZone>
+          {creationRow(null)}
+          {tree.map(renderFolder)}
+          {uncategorized.length > 0 && (
+            <div className="rounded-md border border-dashed p-2">
+              <p className="mb-2 flex items-center gap-2 text-sm font-medium"><Folder className="h-4 w-4" /> ללא תיקייה</p>
+              <div className="space-y-1">{uncategorized.map((transcript) => renderTranscript(transcript))}</div>
+            </div>
+          )}
+          {!usableTranscripts.length && <p className="p-8 text-center text-sm text-muted-foreground">{emptyText}</p>}
+        </RootFolderDropZone>
+      </DndContext>
+    );
+  };
+
+  const newFolderButton = view.grouping === "folder" ? (
+    <div className="mb-2 flex shrink-0 justify-start">
+      <Button type="button" size="sm" variant="outline" className="gap-2" onClick={() => beginCreateFolder(null)}>
+        <FolderPlus className="h-4 w-4" /> תיקייה חדשה
+      </Button>
+    </div>
+  ) : null;
 
   const renderVersion = (version: TextVersion) => {
     const rawEngine = legacyEngineLabel(version);
@@ -510,13 +656,19 @@ export function ComparisonSourceDialog({
 
   return (
     <Dialog modal={false} open={open} onOpenChange={onOpenChange}>
-      <DialogContent hideOverlay dir="rtl" className="!left-auto !right-4 !top-20 !w-[min(42rem,calc(100vw-2rem))] !max-w-none !translate-x-0 !translate-y-0 max-h-[calc(100vh-6rem)] gap-0 overflow-hidden p-0 text-right shadow-2xl sm:rounded-lg" data-testid="comparison-source-dialog">
-        <DialogHeader className="border-b px-5 py-4 text-right">
+      {/* החלון הוא עמודה בגובה קבוע (עד תחתית המסך), ואזור הרשימה מקבל את כל מה שנשאר
+          וגולל בתוכו. בגובה קבוע לרשימה, כל שורה נוספת למעלה (כמו שורת המיון שיורדת
+          לשתי שורות במסך צר) דחפה את תחתית הרשימה מחוץ לחלון, ושם היא נחתכה */}
+      <DialogContent hideOverlay dir="rtl" className={cn(
+        "!left-auto !right-4 !top-20 !w-[min(42rem,calc(100vw-2rem))] !max-w-none !translate-x-0 !translate-y-0 flex max-h-[calc(100vh-6rem)] flex-col gap-0 overflow-hidden p-0 text-right shadow-2xl sm:rounded-lg",
+        purpose === "audio" ? "h-[min(calc(100vh-6rem),52rem)]" : "h-[min(calc(100vh-6rem),48rem)]",
+      )} data-testid="comparison-source-dialog">
+        <DialogHeader className="shrink-0 border-b px-5 py-4 text-right">
           <DialogTitle>{dialogTitle || `בחירת ${side === "base" ? "גרסת בסיס" : "גרסה חדשה"}`}</DialogTitle>
           <p className="text-xs text-muted-foreground">{dialogDescription || "בחר גרסה קיימת או תמלול מסווג מתוך עץ התיקיות."}</p>
         </DialogHeader>
 
-        <div className="border-b px-5 py-3">
+        <div className="shrink-0 border-b px-5 py-3">
           <div className="relative">
             <Search className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -527,64 +679,61 @@ export function ComparisonSourceDialog({
               aria-label="חיפוש מקור להשוואה"
             />
           </div>
+          {/* כל כיתוב עטוף יחד עם הבורר שלו, כדי שבמסך צר הם יירדו שורה יחד */}
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2" data-testid="comparison-source-view-controls">
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><ArrowDownUp className="h-3.5 w-3.5" /> מיון</span>
+              <Select value={view.sort} onValueChange={(value) => updateView({ sort: value as SourceSort })}>
+                <SelectTrigger aria-label="מיון ההקלטות" className="h-8 w-[9.5rem] text-right text-xs" dir="rtl">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent dir="rtl">
+                  {SORT_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Layers className="h-3.5 w-3.5" /> סיווג</span>
+              <Select value={view.grouping} onValueChange={(value) => updateView({ grouping: value as SourceGrouping })}>
+                <SelectTrigger aria-label="סיווג ההקלטות" className="h-8 w-[9.5rem] text-right text-xs" dir="rtl">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent dir="rtl">
+                  {GROUPING_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
         </div>
 
         {purpose === "audio" ? (
-          <div className="min-h-0 px-5 pb-5 pt-3">
-            <div className="mb-2 flex justify-start">
-              <Button type="button" size="sm" variant="outline" className="gap-2" onClick={() => beginCreateFolder(null)}>
-                <FolderPlus className="h-4 w-4" /> תיקייה חדשה
-              </Button>
-            </div>
-            <ScrollArea className="h-[min(65vh,34rem)] rounded-md border p-2">
-              <DndContext sensors={sensors} onDragEnd={(event) => void handleFolderDragEnd(event)}>
-                <RootFolderDropZone>
-                  {creationRow(null)}
-                  {tree.map(renderFolder)}
-                  {uncategorized.length > 0 && (
-                    <div className="rounded-md border border-dashed p-2">
-                      <p className="mb-2 flex items-center gap-2 text-sm font-medium"><Folder className="h-4 w-4" /> ללא תיקייה</p>
-                      <div className="space-y-1">{uncategorized.map(renderTranscript)}</div>
-                    </div>
-                  )}
-                  {!usableTranscripts.length && <p className="p-8 text-center text-sm text-muted-foreground">לא נמצאו הקלטות עם אודיו.</p>}
-                </RootFolderDropZone>
-              </DndContext>
+          <div className="flex min-h-0 flex-1 flex-col px-5 pb-5 pt-3">
+            {newFolderButton}
+            <ScrollArea className="min-h-0 flex-1 rounded-md border p-2">
+              {renderTranscriptArea("לא נמצאו הקלטות עם אודיו.")}
             </ScrollArea>
           </div>
-        ) : <Tabs defaultValue="folders" dir="rtl" className="min-h-0">
-          <TabsList className="mx-5 mt-3 grid w-[calc(100%-2.5rem)] grid-cols-2">
+        ) : <Tabs defaultValue="folders" dir="rtl" className="flex min-h-0 flex-1 flex-col">
+          <TabsList className="mx-5 mt-3 grid w-[calc(100%-2.5rem)] shrink-0 grid-cols-2">
             <TabsTrigger value="folders">תיקיות והקלטות</TabsTrigger>
             <TabsTrigger value="versions">גרסאות קיימות</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="folders" className="m-0 px-5 pb-5 pt-3">
-            <div className="mb-2 flex justify-start">
-              <Button type="button" size="sm" variant="outline" className="gap-2" onClick={() => beginCreateFolder(null)}>
-                <FolderPlus className="h-4 w-4" /> תיקייה חדשה
-              </Button>
-            </div>
-            <ScrollArea className="h-[min(55vh,28rem)] rounded-md border p-2">
-              <DndContext sensors={sensors} onDragEnd={(event) => void handleFolderDragEnd(event)}>
-                <RootFolderDropZone>
-                  {creationRow(null)}
-                  {tree.map(renderFolder)}
-                  {uncategorized.length > 0 && (
-                    <div className="rounded-md border border-dashed p-2">
-                      <p className="mb-2 flex items-center gap-2 text-sm font-medium"><Folder className="h-4 w-4" /> ללא תיקייה</p>
-                      <div className="space-y-1">{uncategorized.map(renderTranscript)}</div>
-                    </div>
-                  )}
-                  {!usableTranscripts.length && <p className="p-8 text-center text-sm text-muted-foreground">לא נמצאו תמלולים מתאימים.</p>}
-                </RootFolderDropZone>
-              </DndContext>
+          {/* הלשונית שאינה פעילה נשארת בדף עם סימון "מוסתר", והמחלקה flex גוברת עליו.
+              בלי ההסתרה המפורשת היא תופסת חצי מהגובה כגוש ריק, והרשימה מתכווצת. */}
+          <TabsContent value="folders" className="m-0 flex min-h-0 flex-1 flex-col px-5 pb-5 pt-3 data-[state=inactive]:hidden">
+            {newFolderButton}
+            <ScrollArea className="min-h-0 flex-1 rounded-md border p-2">
+              {renderTranscriptArea("לא נמצאו תמלולים מתאימים.")}
             </ScrollArea>
           </TabsContent>
 
-          <TabsContent value="versions" className="m-0 px-5 pb-5 pt-3">
-            <ScrollArea className="h-[min(55vh,28rem)] rounded-md border p-2">
+          <TabsContent value="versions" className="m-0 flex min-h-0 flex-1 flex-col px-5 pb-5 pt-3 data-[state=inactive]:hidden">
+            <ScrollArea className="min-h-0 flex-1 rounded-md border p-2">
               <div className="space-y-2">
-                {matchingVersions.map(renderVersion)}
+                {view.grouping === "folder"
+                  ? matchingVersions.map(renderVersion)
+                  : renderGroups("versions", versionGroups, renderVersion)}
                 {!matchingVersions.length && <p className="p-8 text-center text-sm text-muted-foreground">לא נמצאו גרסאות מתאימות.</p>}
               </div>
             </ScrollArea>
