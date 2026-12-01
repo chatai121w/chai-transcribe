@@ -692,6 +692,12 @@ const TextEditor = () => {
           return !p;
         });
       }
+      // שליטה+S: שמירה מיידית של העריכה, בלי להחליף את התמלול המקורי. הבדיקה היא לפי מקום
+      // המקש ולא לפי האות, כדי שיעבוד גם כשהמקלדת בעברית. עד עכשיו הקיצור לא עשה כאן כלום.
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && e.code === 'KeyS') {
+        e.preventDefault();
+        void saveEditNowRef.current();
+      }
       // Global undo/redo (only when not in an input/contenteditable)
       const tag = (document.activeElement as HTMLElement)?.tagName;
       const isEditable = (document.activeElement as HTMLElement)?.isContentEditable;
@@ -1034,12 +1040,34 @@ const TextEditor = () => {
   const transcriptsRef = useRef(transcripts);
   transcriptsRef.current = transcripts;
   const pendingCloudSaveRef = useRef<{ id: string; text: string } | null>(null);
+  const saveEditNowRef = useRef<() => Promise<void> | void>(() => {});
   const saveEditedTextIfChanged = useCallback((id: string, editedText: string) => {
     const stored = transcriptsRef.current.find((item) => item.id === id);
     if (!editorHasUnsavedChanges(editedText, wordTimingsRef.current.length, stored)) return;
     void updateTranscript(id, { edited_text: editedText, word_timings: wordTimingsRef.current });
     debugLog.info('TextEditor', 'Auto-saved edited_text to cloud');
   }, [updateTranscript]);
+
+  // שמירה מיידית לפי בקשת המשתמש. מחכה לתשובה מהענן לפני שהיא מודיעה, ואינה נוגעת במקור.
+  saveEditNowRef.current = async () => {
+    const current = latestTextRef.current;
+    try { localStorage.setItem('current_editing_text', current); } catch { /* אין אחסון מקומי */ }
+    const id = transcriptIdRef.current;
+    if (!id) {
+      toast({ title: 'נשמר במחשב הזה', description: 'התמלול עוד לא שמור בענן, ולכן העריכה נשמרה כאן בלבד.' });
+      return;
+    }
+    pendingCloudSaveRef.current = null;
+    const stored = transcriptsRef.current.find((item) => item.id === id);
+    if (!editorHasUnsavedChanges(current, wordTimingsRef.current.length, stored)) {
+      toast({ title: 'הכול כבר שמור' });
+      return;
+    }
+    const reachedCloud = await updateTranscript(id, { edited_text: current, word_timings: wordTimingsRef.current });
+    toast(reachedCloud
+      ? { title: 'העריכה נשמרה', description: 'התמלול המקורי לא הוחלף.' }
+      : { title: 'השמירה לענן נכשלה', description: 'הטקסט נשאר בעורך. בדוק את החיבור ונסה שוב.', variant: 'destructive' });
+  };
 
   useEffect(() => {
     const flushPendingCloudSave = () => {

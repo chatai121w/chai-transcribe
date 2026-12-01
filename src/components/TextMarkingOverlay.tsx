@@ -515,6 +515,9 @@ export const TextMarkingOverlay = ({ text, onTextChange, fontSize = 18, fontFami
     const wordArray = text.split(/(\s+)/);
     const toRemove = new Set<number>();
     duplicates.forEach(d => d.indices.slice(1).forEach(i => toRemove.add(i)));
+    // לחיצה על התווית מחקה מיד את כל החזרות בטקסט, בלי אישור. מחיקה של מילה אחת מבקשת
+    // אישור, ולכן גם מחיקה של כולן יחד מבקשת.
+    if (!window.confirm(`למחוק ${toRemove.size} מילים שחוזרות על עצמן? המופע הראשון של כל מילה נשאר.`)) return;
     const newWords = wordArray.filter((_, i) => {
       if (toRemove.has(i)) return false;
       if (toRemove.has(i + 1) && /^\s+$/.test(wordArray[i])) return false;

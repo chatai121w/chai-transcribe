@@ -35,6 +35,7 @@ import { buildSrt, type TimedWord } from "@/lib/srtExport";
 import { deleteWordRange, isDeleteRequest } from "@/lib/deleteWordRange";
 import { isWordApproved } from "@/lib/personalPronunciationModel";
 import { withoutApprovedWords } from "@/lib/spellSuspects";
+import { addDictionaryReplacement } from "@/utils/hebrewGrammarDictionary";
 import { openPrintWindow } from "@/lib/printDocument";
 
 interface RichTextEditorProps {
@@ -465,6 +466,9 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     setContextWord('');
     syncContent();
     rememberCorrection(originalWord, correctedWord.trim(), 'context-menu');
+    // גם למילון ההחלפות, כמו תיקון מאותו תפריט בתצוגה המסונכרנת. עד עכשיו אותו תיקון
+    // לימד את המילון במסך אחד ולא במסך השני, לפי המקום שבו במקרה תיקנו.
+    addDictionaryReplacement(originalWord, correctedWord.trim());
     toast({ title: "התיקון נשמר", description: `"${originalWord}" → "${correctedWord.trim()}"` });
   }, [contextWord, rememberCorrection, syncContent]);
 
