@@ -1,0 +1,94 @@
+# -*- coding: utf-8 -*-
+"""ניסוי של מודל שפה מקומי וחינמי כמתקן, שממתין בתור עד שכרטיס המסך מתפנה.
+
+למה לחכות: אימון ומדידות אחרות משתמשים באותו כרטיס מסך. הרצה במקביל הייתה משהה את
+האימון ומשבשת את מדידות המהירות של האחרים. לכן הניסוי הזה רץ אחרון, לבד.
+
+מה נמדד: אותם שלושה שיעורים (12,716 מילים) שעליהם נמדדו שאר הניסויים של 01.12.2026,
+מאותו תמלול מקור ("מדויק") ובאותה הנחיה. נקודות ההשוואה:
+  בלי תיקון: 8,877 מילים נכונות. עם התיקון החזק שבענן: 11,868.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(HERE, "scripts"))
+from decoding_experiment import read_machine  # noqa: E402
+
+LESSONS = ("general_151849", "general_303619", "israeli_310660")
+OTHERS = ("decoding_experiment.py",)          # מי שעוד צריך את הכרטיס לפנינו, מלבד מה ש-read_machine מזהה
+
+
+def others_running() -> list[str]:
+    import psutil
+    found = set()
+    me = os.getpid()
+    for process in psutil.process_iter(["pid", "cmdline"]):
+        if process.info["pid"] == me:
+            continue
+        line = " ".join(process.info.get("cmdline") or [])
+        found.update(name for name in OTHERS if name in line)
+    return sorted(found)
+
+
+def why_not_now(state: dict, others: list[str], gpu_free_mb: int) -> list[str]:
+    """למה אי אפשר להתחיל עכשיו. רשימה ריקה פירושה שהכרטיס פנוי והתור התרוקן."""
+    reasons = []
+    busy = sorted(set(state.get("busy_scripts") or []) | set(others))
+    if busy:
+        reasons.append("רץ עכשיו: " + ", ".join(busy))
+    free = state.get("gpu_free_mb")
+    if free is not None and free < gpu_free_mb:
+        reasons.append(f"בכרטיס המסך פנויים {free} מגה (נדרשים {gpu_free_mb})")
+    return reasons
+
+
+def say(text: str) -> None:
+    print(f"[{dt.datetime.now():%H:%M}] {text}", flush=True)
+
+
+def main() -> int:
+    sys.stdout.reconfigure(encoding="utf-8")
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", default="dicta-il/DictaLM-3.0-1.7B-Instruct-W4A16")
+    parser.add_argument("--save", default="ניסוי-דיקטה-קטן")
+    parser.add_argument("--wait-hours", type=float, default=30)
+    parser.add_argument("--gpu-free-mb", type=int, default=3500)
+    parser.add_argument("--max-tokens", type=int, default=6000)
+    args = parser.parse_args()
+
+    deadline = time.time() + args.wait_hours * 3600
+    told = 0.0
+    quiet_rounds = 0
+    while True:
+        reasons = why_not_now(read_machine(), others_running(), args.gpu_free_mb)
+        quiet_rounds = 0 if reasons else quiet_rounds + 1
+        if quiet_rounds >= 3:                 # שלוש בדיקות רצופות, כדי לא להתחיל ברווח קצר בין שתי מדידות
+            break
+        if time.time() > deadline:
+            say("הזמן אזל והכרטיס לא התפנה. הניסוי לא רץ.")
+            return 2
+        if reasons and time.time() - told > 900:
+            say("ממתין בתור: " + "; ".join(reasons))
+            told = time.time()
+        time.sleep(60)
+
+    say(f"הכרטיס פנוי. מתחיל את הניסוי עם {args.model}.")
+    command = [sys.executable, os.path.join(HERE, "scripts", "llm_correct_benchmark.py"),
+               "--set", "daf-yomi", "--from", "מדויק", "--save", args.save, "--no-table",
+               "--local-model", args.model, "--max-tokens", str(args.max_tokens)]
+    for lesson in LESSONS:
+        command += ["--lesson", lesson]
+    code = subprocess.run(command, cwd=HERE, stdin=subprocess.DEVNULL).returncode
+    say("הניסוי הסתיים." if code == 0 else f"הניסוי נכשל (קוד {code}).")
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
