@@ -32,6 +32,7 @@ const ciSmokeTests = [
   'auth.spec.ts',
   'design-mode.spec.ts',
   'navigation.spec.ts',
+  'pages-load.spec.ts',
   'transcription.spec.ts',
   'video-to-mp3.spec.ts',
 ];

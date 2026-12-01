@@ -90,7 +90,7 @@ import { useUndoRedo } from "@/hooks/useUndoRedo";
 import { useCloudVersions } from "@/hooks/useCloudVersions";
 import { isOllamaModel } from "@/hooks/useOllama";
 import { useTranscriptFormatting, type TranscriptFormattingAction } from "@/hooks/useTranscriptFormatting";
-import { editorFormattingErrorMessage } from "@/lib/transcriptFormattingRoute";
+import { checkFormattingResult, editorFormattingErrorMessage } from "@/lib/transcriptFormattingRoute";
 import { db, buildAudioFingerprint, clearLastAudioAlias, retainAudioBlob } from "@/lib/localDb";
 import { fingerprintFile } from "@/lib/recordingFingerprint";
 import { inferAsrSampleType } from "@/lib/asrSampleType";
@@ -1006,10 +1006,16 @@ const TextEditor = () => {
   transcriptsRef.current = transcripts;
   const pendingCloudSaveRef = useRef<{ id: string; text: string } | null>(null);
   const saveEditNowRef = useRef<() => Promise<void> | void>(() => {});
+  // השמירה האחרונה לענן נכשלה. העדכון נרשם ברשימת התמלולים שבזיכרון עוד לפני שהענן עונה,
+  // ולכן אחרי כישלון העריכה נראית שמורה: בלי הסימן הזה לחיצה נוספת על שמירה הודיעה
+  // "הכול כבר שמור", וגם השמירה האוטומטית לא ניסתה שוב.
+  const cloudSaveFailedRef = useRef(false);
   const saveEditedTextIfChanged = useCallback((id: string, editedText: string) => {
     const stored = transcriptsRef.current.find((item) => item.id === id);
-    if (!editorHasUnsavedChanges(editedText, wordTimingsRef.current.length, stored)) return;
-    void updateTranscript(id, { edited_text: editedText, word_timings: wordTimingsRef.current });
+    if (!cloudSaveFailedRef.current
+        && !editorHasUnsavedChanges(editedText, wordTimingsRef.current.length, stored)) return;
+    void updateTranscript(id, { edited_text: editedText, word_timings: wordTimingsRef.current })
+      .then((reachedCloud) => { cloudSaveFailedRef.current = !reachedCloud; });
     debugLog.info('TextEditor', 'Auto-saved edited_text to cloud');
   }, [updateTranscript]);
 
@@ -1024,11 +1030,13 @@ const TextEditor = () => {
     }
     pendingCloudSaveRef.current = null;
     const stored = transcriptsRef.current.find((item) => item.id === id);
-    if (!editorHasUnsavedChanges(current, wordTimingsRef.current.length, stored)) {
+    if (!cloudSaveFailedRef.current
+        && !editorHasUnsavedChanges(current, wordTimingsRef.current.length, stored)) {
       toast({ title: 'הכול כבר שמור' });
       return;
     }
     const reachedCloud = await updateTranscript(id, { edited_text: current, word_timings: wordTimingsRef.current });
+    cloudSaveFailedRef.current = !reachedCloud;
     toast(reachedCloud
       ? { title: 'העריכה נשמרה', description: 'התמלול המקורי לא הוחלף.' }
       : { title: 'השמירה לענן נכשלה', description: 'הטקסט נשאר בעורך. בדוק את החיבור ונסה שוב.', variant: 'destructive' });
@@ -1581,19 +1589,19 @@ const TextEditor = () => {
       addVersion(resultText, 'ai-fix', labels[action]);
       toast({ title: `${labels[action]} הושלם ✅` });
     } catch (err) {
-      // If Ollama failed, try cloud as fallback
-      // שים לב: הניסיון החוזר בענן נשאר כמו שהיה — בלי בדיקת המילים של run. העברתו
-      // דרך run תשנה את מה שהמשתמש מקבל (תשובה ששינתה מילים תיפסל במקום להישמר),
-      // ולכן זו החלטה שממתינה לאישור ולא שינוי שנעשה כאן בשקט.
+      // אם המנוע המקומי נכשל, מנסים פעם נוספת בענן. גם התשובה מהענן עוברת את אותה בדיקה
+      // כמו הניסיון הראשון (checkFormattingResult): עד 01.12.2026 הניסיון החוזר לא נבדק,
+      // ותשובה ששינתה מילים נשמרה כגרסה. תשובה שנפסלת נחשבת ניסיון שנכשל.
       if (formatter.isConnected && selectedModel === 'auto') {
         try {
           const cloudText = await editTranscriptCloud({ text, action });
           if (cloudText) {
+            checkFormattingResult(action, text, cloudText);
             addVersion(cloudText, 'ai-fix', labels[action]);
             toast({ title: `${labels[action]} הושלם ✅ (ענן)` });
             return;
           }
-        } catch { /* cloud also failed */ }
+        } catch { /* גם הענן נכשל, או שהתשובה שלו נפסלה */ }
       }
       console.error('AI action error:', err);
       // הניסוח של ההודעות נשאר כמו שהיה בעורך (ראה editorFormattingErrorMessage).
@@ -2127,6 +2135,7 @@ const TextEditor = () => {
       ...(syncedTimings ? { word_timings: syncedTimings } : {}),
     });
 
+    cloudSaveFailedRef.current = !reachedCloud;
     setText(editedText);
     if (syncedTimings) setWordTimings(syncedTimings);
     // הגרסה נרשמת בכל מקרה, גם כשהענן לא התעדכן: היא נשמרת קודם במחשב, והיא הדרך היחידה
