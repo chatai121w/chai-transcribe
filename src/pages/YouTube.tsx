@@ -44,7 +44,7 @@ import {
   type YoutubePerformanceMetrics,
   type YoutubePerformanceProfile,
 } from "@/lib/youtubePerformance";
-import { loadYoutubeEditorPayload, type YoutubeOutputFile } from "@/lib/youtubeEditorImport";
+import { loadYoutubeEditorPayload, youtubeEditorIdentity, type YoutubeOutputFile } from "@/lib/youtubeEditorImport";
 import { TranscriptionLanguageControl } from "@/components/TranscriptionLanguageControl";
 import {
   normalizeSourceLanguage,
@@ -295,7 +295,12 @@ export default function YouTubePage() {
    * Load a finished job straight into the text editor: audio in the player,
    * transcript in the editor, word timings wiring the two together.
    */
-  const openInEditor = async (job: { output_files?: YoutubeOutputFile[] | null } | null) => {
+  const openInEditor = async (job: {
+    output_files?: YoutubeOutputFile[] | null;
+    video_title?: string | null;
+    title?: string | null;
+    resume_token?: Record<string, unknown> | null;
+  } | null) => {
     if (!job) return;
     setOpeningEditor(true);
     try {
@@ -305,12 +310,16 @@ export default function YouTubePage() {
         await retainAudioBlob(audioBlob, audioFileName, audioBlob.type);
       } catch { /* Dexie unavailable */ }
 
+      // שם השיעור והמנוע שתמלל אותו עוברים לעורך, כדי שהתמלול לא יישמר כ"audio.m4a" במנוע "manual"
+      const identity = youtubeEditorIdentity(job);
       navigate('/text-editor', {
         state: {
           text,
           audioUrl: URL.createObjectURL(audioBlob),
           audioFileName,
           wordTimings,
+          ...(identity.title ? { title: identity.title } : {}),
+          ...(identity.engineLabel ? { engine: identity.engineLabel, engineLabel: identity.engineLabel } : {}),
         },
       });
     } catch (e) {

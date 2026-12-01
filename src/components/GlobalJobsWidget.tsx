@@ -1,4 +1,8 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import {
+  CIRCLE_SIZE, clampToViewport, defaultCirclePosition, isDrag, normalizeFloatingState, parseSavedPosition,
+  type FloatingState, type Point, type Size,
+} from "@/lib/floatingWidget";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTranscriptionJobs } from "@/hooks/useTranscriptionJobs";
@@ -16,7 +20,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   Loader2, CheckCircle2, XCircle, RefreshCw, Trash2, FileText,
-  Clock, ChevronUp, ChevronDown, X, ListChecks, SlidersHorizontal, ArrowUpDown
+  Clock, ChevronDown, X, ListChecks, SlidersHorizontal, ArrowUpDown
 } from "lucide-react";
 
 const statusConfig: Record<string, { label: string; icon: React.ElementType; className: string }> = {
@@ -28,6 +32,9 @@ const statusConfig: Record<string, { label: string; icon: React.ElementType; cla
 };
 
 const STORAGE_KEY = "global-jobs-widget-state";
+const STORAGE_POS_KEY = "global-jobs-widget-position";
+const CIRCLE = { width: CIRCLE_SIZE, height: CIRCLE_SIZE };
+const currentViewport = (): Size => ({ width: window.innerWidth, height: window.innerHeight });
 const STORAGE_SIZE_KEY = "global-jobs-widget-size";
 
 const MIN_WIDTH = 300;
@@ -35,7 +42,8 @@ const MAX_WIDTH = 760;
 const MIN_HEIGHT = 220;
 const MAX_HEIGHT = 680;
 
-type WidgetState = "expanded" | "collapsed" | "hidden";
+// שני מצבים בלבד: פתוחה, או עיגול. ה"שורה" שנשארה אחרי מזעור בוטלה (היא כיסתה את התוכן).
+type WidgetState = FloatingState;
 type JobsViewMode = "comfortable" | "compact" | "filename" | "multiline";
 type JobsSortMode = "newest" | "oldest" | "status" | "name";
 
@@ -47,8 +55,7 @@ export const GlobalJobsWidget = () => {
 
   const [state, setState] = useState<WidgetState>(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY) as WidgetState | null;
-      return saved || "expanded";
+      return normalizeFloatingState(localStorage.getItem(STORAGE_KEY));
     } catch {
       return "expanded";
     }
@@ -87,7 +94,39 @@ export const GlobalJobsWidget = () => {
     return { width: 360, height: 420 };
   });
 
-  const [topOffset, setTopOffset] = useState(120);
+  // המיקום של החלונית במסך. היא צפה: אפשר לגרור אותה לכל מקום, והמיקום נשמר.
+  const [pos, setPos] = useState<Point>(() => {
+    if (typeof window === "undefined") return { x: 16, y: 120 };
+    let saved: Point | null = null;
+    try { saved = parseSavedPosition(localStorage.getItem(STORAGE_POS_KEY)); } catch { /* noop */ }
+    return saved ?? defaultCirclePosition(currentViewport());
+  });
+  const moveRef = useRef<{ start: Point; origin: Point; moved: boolean } | null>(null);
+  // גרירה מסתיימת באירוע לחיצה; הדגל מונע ממנה לפתוח את החלונית בטעות
+  const draggedRef = useRef(false);
+
+  const beginMove = (event: React.PointerEvent, origin: Point) => {
+    if (event.button !== 0) return;
+    moveRef.current = { start: { x: event.clientX, y: event.clientY }, origin, moved: false };
+    draggedRef.current = false;
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  };
+  const continueMove = (event: React.PointerEvent, itemSize: Size) => {
+    const move = moveRef.current;
+    if (!move) return;
+    const current = { x: event.clientX, y: event.clientY };
+    if (!move.moved && !isDrag(move.start, current)) return;
+    move.moved = true;
+    draggedRef.current = true;
+    setPos(clampToViewport(
+      { x: move.origin.x + current.x - move.start.x, y: move.origin.y + current.y - move.start.y },
+      itemSize, currentViewport(),
+    ));
+  };
+  const endMove = (event: React.PointerEvent) => {
+    moveRef.current = null;
+    (event.currentTarget as HTMLElement).releasePointerCapture?.(event.pointerId);
+  };
   const dragRef = useRef<{
     dir: string;
     startX: number;
@@ -126,20 +165,15 @@ export const GlobalJobsWidget = () => {
   }, [size]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    const nextTop = Math.max(16, window.innerHeight - size.height - 16);
-    setTopOffset(nextTop);
-  }, []);
+    try { localStorage.setItem(STORAGE_POS_KEY, JSON.stringify(pos)); } catch { /* noop */ }
+  }, [pos]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     const onResize = () => {
       setSize((prev) => clampSize(prev.width, prev.height));
-      setTopOffset((prev) => {
-        const maxTop = Math.max(16, window.innerHeight - 72);
-        return Math.max(16, Math.min(maxTop, prev));
-      });
+      setPos((prev) => clampToViewport(prev, CIRCLE, currentViewport()));
     };
 
     window.addEventListener("resize", onResize);
@@ -197,15 +231,8 @@ export const GlobalJobsWidget = () => {
 
   const bodyHeight = useMemo(() => Math.max(130, size.height - 96), [size.height]);
 
-  // Re-show widget automatically when a new job is created
+  // כשהחלונית ממוזערת, העיגול מציג את מספר התמלולים הפעילים; אין צורך לפתוח אותה לבד
   const activeCount = jobs.filter(j => ['pending', 'uploading', 'processing'].includes(j.status)).length;
-  const [lastActiveCount, setLastActiveCount] = useState(activeCount);
-  useEffect(() => {
-    if (activeCount > lastActiveCount && state === "hidden") {
-      setState("collapsed");
-    }
-    setLastActiveCount(activeCount);
-  }, [activeCount, lastActiveCount, state]);
 
   // Hide on the main /transcribe page (full panel already shown there) and on auth/login
   const isHiddenRoute = location.pathname === "/transcribe" || location.pathname === "/login" || location.pathname === "/reset-password";
@@ -249,34 +276,51 @@ export const GlobalJobsWidget = () => {
     return d.toLocaleString('he-IL', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   };
 
-  const completedCount = jobs.filter(j => j.status === 'completed').length;
-  const failedCount = jobs.filter(j => j.status === 'failed').length;
 
-  // Hidden state: tiny pill with a button to bring it back
-  if (state === "hidden") {
+  // ממוזערת: עיגול בלבד, בלי שורה. לחיצה פותחת, גרירה מזיזה.
+  if (state === "minimized") {
+    const circle = clampToViewport(pos, CIRCLE, currentViewport());
     return (
       <button
-        onClick={() => setState("collapsed")}
-        className="fixed bottom-4 left-4 z-40 rounded-full bg-primary text-primary-foreground shadow-lg px-3 py-2 flex items-center gap-2 hover:bg-primary/90 transition-colors"
+        type="button"
+        data-testid="jobs-widget-circle"
+        onPointerDown={(event) => beginMove(event, circle)}
+        onPointerMove={(event) => continueMove(event, CIRCLE)}
+        onPointerUp={endMove}
+        onClick={() => {
+          if (draggedRef.current) { draggedRef.current = false; return; }
+          setState("expanded");
+        }}
+        className="fixed z-40 flex touch-none cursor-grab items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-colors hover:bg-primary/90 active:cursor-grabbing"
+        style={{ left: `${circle.x}px`, top: `${circle.y}px`, width: `${CIRCLE_SIZE}px`, height: `${CIRCLE_SIZE}px` }}
         dir="rtl"
-        title="הצג תמלולים בתהליך"
+        title="תמלולים בתהליך — לחיצה פותחת, גרירה מזיזה"
+        aria-label={activeCount > 0 ? `תמלולים בתהליך, ${activeCount} פעילים` : "תמלולים בתהליך"}
       >
-        <ListChecks className="w-4 h-4" />
-        <span className="text-xs font-semibold">
-          {activeCount > 0 ? `${activeCount} פעיל${activeCount > 1 ? 'ים' : ''}` : `${jobs.length} עבודות`}
-        </span>
+        <ListChecks className="h-5 w-5" />
+        {activeCount > 0 && (
+          <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">
+            {activeCount}
+          </span>
+        )}
       </button>
     );
   }
 
+  // פתוחה: צפה במקום שבו נגררה, ומוזזת רק כמה שצריך כדי להיכנס כולה למסך
+  const panelSize = { width: size.width, height: size.height };
+  const panelPos = clampToViewport(pos, panelSize, currentViewport());
+
   return (
     <Card
       dir="rtl"
-      className="fixed left-4 z-40 shadow-2xl border-primary/20 overflow-hidden"
+      data-testid="jobs-widget-panel"
+      className="fixed z-40 shadow-2xl border-primary/20 overflow-hidden"
       style={{
         width: `${size.width}px`,
-        maxWidth: "calc(100vw - 2rem)",
-        top: `${topOffset}px`,
+        maxWidth: "calc(100vw - 1rem)",
+        left: `${panelPos.x}px`,
+        top: `${panelPos.y}px`,
       }}
     >
       {/* Resize handles */}
@@ -294,24 +338,23 @@ export const GlobalJobsWidget = () => {
         </>
       )}
 
-      {/* Header */}
-      <div className="flex flex-row-reverse items-center justify-between gap-2 px-3 py-2 border-b bg-muted/30 rounded-t-lg">
+      {/* Header — גם ידית הגרירה של החלונית. לחיצה על כפתור בתוכה אינה מתחילה גרירה. */}
+      <div
+        className="flex flex-row-reverse items-center justify-between gap-2 px-3 py-2 border-b bg-muted/30 rounded-t-lg touch-none cursor-grab active:cursor-grabbing"
+        title="גרירה מזיזה את החלונית"
+        onPointerDown={(event) => {
+          if ((event.target as HTMLElement).closest("button")) return;
+          beginMove(event, panelPos);
+        }}
+        onPointerMove={(event) => continueMove(event, panelSize)}
+        onPointerUp={endMove}
+      >
         <div className="flex flex-row-reverse items-center gap-2 min-w-0">
           <ListChecks className="w-4 h-4 text-primary shrink-0" />
           <h3 className="text-sm font-semibold truncate">תמלולים בתהליך</h3>
           {activeCount > 0 && (
             <Badge variant="default" className="text-[10px] h-5 px-1.5">
               {activeCount} פעיל{activeCount > 1 ? 'ים' : ''}
-            </Badge>
-          )}
-          {completedCount > 0 && state === "collapsed" && (
-            <Badge variant="secondary" className="text-[10px] h-5 px-1.5">
-              ✓ {completedCount}
-            </Badge>
-          )}
-          {failedCount > 0 && state === "collapsed" && (
-            <Badge variant="destructive" className="text-[10px] h-5 px-1.5">
-              ✕ {failedCount}
             </Badge>
           )}
         </div>
@@ -352,17 +395,19 @@ export const GlobalJobsWidget = () => {
             size="sm"
             variant="ghost"
             className="h-6 w-6 p-0"
-            onClick={() => setState(state === "expanded" ? "collapsed" : "expanded")}
-            title={state === "expanded" ? "מזער" : "הרחב"}
+            onClick={() => setState("minimized")}
+            title="מזער לעיגול"
+            aria-label="מזער לעיגול"
           >
-            {state === "expanded" ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+            <ChevronDown className="w-3.5 h-3.5" />
           </Button>
           <Button
             size="sm"
             variant="ghost"
             className="h-6 w-6 p-0"
-            onClick={() => setState("hidden")}
-            title="סגור"
+            onClick={() => setState("minimized")}
+            title="סגור (נשאר כעיגול)"
+            aria-label="סגור"
           >
             <X className="w-3.5 h-3.5" />
           </Button>

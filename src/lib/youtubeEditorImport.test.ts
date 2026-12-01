@@ -72,3 +72,26 @@ describe("YouTube editor import", () => {
     expect(artifactLoader).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('שם השיעור ושם המנוע במעבר לעורך', () => {
+  it('שם הסרטון הוא שם התמלול, והמנוע המקומי מוצג עם שם המודל', async () => {
+    const { youtubeEditorIdentity } = await import('./youtubeEditorImport');
+    expect(youtubeEditorIdentity({
+      video_title: ' הדף היומי מסכת ערכין דף יד ',
+      resume_token: { engine: 'local-server', model: 'lora:night-20261201-1215' },
+    })).toEqual({ title: 'הדף היומי מסכת ערכין דף יד', engineLabel: 'Local CUDA (lora:night-20261201-1215)' });
+  });
+
+  it('מנוע בענן מוצג בשמו, ובלי שם סרטון נלקחת הכותרת של המשימה', async () => {
+    const { youtubeEditorIdentity } = await import('./youtubeEditorImport');
+    expect(youtubeEditorIdentity({ video_title: null, title: 'שיעור', resume_token: { engine: 'groq' } }))
+      .toEqual({ title: 'שיעור', engineLabel: 'groq' });
+  });
+
+  it('משימה ישנה בלי פרטים אינה ממציאה שם או מנוע', async () => {
+    const { youtubeEditorIdentity } = await import('./youtubeEditorImport');
+    expect(youtubeEditorIdentity({})).toEqual({ title: null, engineLabel: null });
+    expect(youtubeEditorIdentity(null)).toEqual({ title: null, engineLabel: null });
+    expect(youtubeEditorIdentity({ resume_token: { engine: 'local-server' } }).engineLabel).toBe('Local CUDA');
+  });
+});

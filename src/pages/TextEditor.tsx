@@ -1165,6 +1165,9 @@ const TextEditor = () => {
     }
     const navEngine = (location.state as any)?.engine;
     const engineName = typeof navEngine === 'string' && navEngine ? navEngine : 'manual';
+    // שם שהגיע מהמסך הקודם (למשל שם השיעור ביוטיוב) עדיף על שם קובץ השמע
+    const navTitle = (location.state as any)?.title;
+    const transcriptTitle = typeof navTitle === 'string' && navTitle.trim() ? navTitle.trim() : (audioFileName || undefined);
     try {
       const audioFile = audioBlob
         ? new File([audioBlob], audioFileName || 'recording.wav', { type: audioBlob.type || 'audio/wav' })
@@ -1172,7 +1175,7 @@ const TextEditor = () => {
       const created = await saveTranscript(
         baseText,
         engineName,
-        audioFileName || undefined,
+        transcriptTitle,
         audioFile,
         wordTimingsRef.current,
       );

@@ -90,3 +90,25 @@ export async function loadYoutubeEditorPayload(
     wordTimings,
   };
 }
+
+/**
+ * מה שהעורך צריך לדעת על השיעור מלבד הטקסט: איך קוראים לו, ואיזה מנוע תמלל אותו.
+ *
+ * עד 01.12.2026 שני הפרטים לא עברו: התמלול נשמר בשם "audio.m4a" ובמנוע "manual",
+ * כך שאי אפשר היה לזהות אותו ברשימה, ולא לדעת איזה מנוע יצר אותו כשמשווים גרסאות.
+ */
+export function youtubeEditorIdentity(job: {
+  video_title?: string | null;
+  title?: string | null;
+  resume_token?: Record<string, unknown> | null;
+} | null | undefined): { title: string | null; engineLabel: string | null } {
+  const title = (job?.video_title || job?.title || "").trim() || null;
+  const token = job?.resume_token ?? {};
+  const engine = typeof token.engine === "string" ? token.engine : "";
+  const model = typeof token.model === "string" ? token.model : "";
+  // אותו נוסח שהעורך נותן לתמלול נוסף, כדי ששתי גרסאות של אותו מנוע ייראו זהות
+  const engineLabel = engine === "local-server"
+    ? (model ? `Local CUDA (${model})` : "Local CUDA")
+    : (engine || null);
+  return { title, engineLabel };
+}

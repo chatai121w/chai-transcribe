@@ -6,6 +6,7 @@
  * fall back to the youtube-cobalt edge function (which can route to a self-host).
  */
 import { supabase } from "@/integrations/supabase/client";
+import { localFileUrl } from "@/lib/localFileUrl";
 import { fetchLocalServer, getServerUrl } from "@/lib/serverConfig";
 import { resolveLocalServerUrl } from "@/lib/localServerLauncher";
 import { createJob, patchJob, updateStage, nextResumableStage, fetchJob } from "../jobOrchestrator";
@@ -443,32 +444,38 @@ async function runYoutubePipeline(jobId: string): Promise<void> {
           await updateStage(jobId, "upload_audio", { status: "skipped" });
         } else {
           const uploadedPaths: Record<string, string> = {};
+          const notSaved: string[] = [];
           const srv = localServer();
           for (let i = 0; i < cloudFiles.length; i++) {
             const f = cloudFiles[i];
             await updateStage(jobId, "upload_audio", {
               percent: Math.round(10 + (i / cloudFiles.length) * 85),
             });
-            const fileUrl = /^https?:\/\//i.test(f.url)
-              ? f.url
-              : `${srv}${f.url.startsWith("/") ? f.url : `/${f.url}`}`;
-            const res = await fetchLocalServer(fileUrl);
-            if (!res.ok) continue;
+            // הכתובות נשמרות כבר עם קידומת השרת; אסור להוסיף אותה שוב (ראה localFileUrl)
+            const res = await fetchLocalServer(localFileUrl(srv, f.url));
+            if (!res.ok) {
+              notSaved.push(f.filename);
+              continue;
+            }
             const blob = await res.blob();
             const stage = f.kind === "audio" ? "audio" : "transcripts";
             const path = await uploadArtifact(job.user_id, job.id, stage, f.filename, blob);
             uploadedPaths[f.kind] = path;
           }
-          await updateStage(jobId, "upload_audio", {
-            status: "done",
-            percent: 100,
-            meta: { uploaded_paths: uploadedPaths },
-          });
           const cloudBackedOutputs = serverOutputFiles.map((file) => ({
             ...file,
             ...(uploadedPaths[file.kind] ? { artifactPath: uploadedPaths[file.kind] } : {}),
           }));
           await patchJob(jobId, { output_files: cloudBackedOutputs as never } as Partial<JobRecord>);
+          // קובץ שלא נשמר אינו מדווח כהצלחה. עד 01.12.2026 השלב הציג "100%" גם כשדבר לא נשמר.
+          // המשימה עצמה ממשיכה: התמלול מוכן במחשב, ורק הגיבוי בענן חסר.
+          await updateStage(jobId, "upload_audio", notSaved.length
+            ? {
+                status: "failed",
+                error: `לא נשמרו בענן: ${notSaved.join(", ")}`,
+                meta: { uploaded_paths: uploadedPaths, not_saved: notSaved },
+              }
+            : { status: "done", percent: 100, meta: { uploaded_paths: uploadedPaths } });
         }
       } catch (e) {
         await updateStage(jobId, "upload_audio", {
