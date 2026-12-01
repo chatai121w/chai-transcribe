@@ -44,7 +44,7 @@ from lesson_benchmark import summary_file_name  # noqa: E402
 # יהיה בדיוק מה שרץ כשלוחצים על הכפתור באתר.
 from text_correction import (  # noqa: E402,F401
     MissingKey, PRICES, api_key as _server_api_key, correct_chunk, correct_text,
-    cost_in_dollars, make_client, split_into_chunks,
+    correct_in_batch, cost_in_dollars, make_client, split_into_chunks,
 )
 
 PROMPT_PATH = os.path.join(HERE, "scripts", "prompts", "תיקון_שיעור_גמרא.md")
@@ -105,6 +105,10 @@ def main() -> int:
     parser.add_argument("--prompt", help="קובץ הנחיה חלופי, למדידת נוסח אחר")
     parser.add_argument("--no-table", action="store_true",
                         help="להריץ בלי טבלת השיבושים — כדי למדוד כמה היא תורמת")
+    parser.add_argument("--daf-text", action="store_true",
+                        help="להוסיף להנחיה את נוסח הדף הנלמד, ממאגר ספריא (לפי השדה daf של כל שיעור)")
+    parser.add_argument("--batch", action="store_true",
+                        help="עיבוד לא דחוף בחצי מחיר: התשובות מגיעות אחרי דקות עד שעה")
     parser.add_argument("--dry-run", action="store_true",
                         help="רק להראות כמה קטעים ומה ההערכה — בלי לשלוח ובלי לשלם")
     args = parser.parse_args()
@@ -130,6 +134,10 @@ def main() -> int:
         fields["טבלה"] = "בלי"
     if args.prompt:
         fields["הנחיה"] = os.path.basename(args.prompt)
+    if args.daf_text:
+        fields["טקסט הדף"] = "ספריא"
+    if args.batch:
+        fields["עיבוד"] = "לא דחוף"
     out_dir = os.path.join(folder, "runs", args.save)
 
     if args.dry_run:
@@ -159,6 +167,48 @@ def main() -> int:
     client = make_client(api_key())
     os.makedirs(out_dir, exist_ok=True)
 
+    def system_for(item) -> str:
+        source = ""
+        if args.daf_text:
+            from sefaria_daf import daf_text
+            source = daf_text(item.get("daf") or "")
+            if not source:
+                print(f"  אין נוסח דף ל-{item['lesson']} ({item.get('daf')}); השיעור הזה יתוקן בלי נוסח")
+        return build_prompt(item.get("teacher") or "", source, with_table=not args.no_table, path=args.prompt)
+
+    batched: dict[str, dict] = {}
+    if args.batch:
+        # כל הקטעים של כל השיעורים שעוד לא נמדדו נשלחים יחד, ונאספים כשהעיבוד מסתיים
+        jobs, plan = [], {}
+        for item in index:
+            lesson = item["lesson"]
+            saved = os.path.join(out_dir, lesson + ".json")
+            origin = os.path.join(source_dir, lesson + ".json")
+            if os.path.exists(saved) and json.load(io.open(saved, encoding="utf-8")).get("fields") == fields:
+                continue
+            if not os.path.exists(origin):
+                continue
+            chunks = split_into_chunks(json.load(io.open(origin, encoding="utf-8")).get("text", ""), args.chunk_words)
+            system = system_for(item)
+            plan[lesson] = len(chunks)
+            jobs += [(f"{lesson}--{number}", system, chunk) for number, chunk in enumerate(chunks)]
+        if jobs:
+            # קטע אחד נשלח קודם במסלול הרגיל: כך נקבעת צורת הבקשה שהמודל הזה מקבל
+            first_key, first_system, first_chunk = jobs[0]
+            text, went_in, came_out, cut = correct_chunk(client, args.model, first_system, first_chunk, args.max_tokens)
+            batched[first_key] = {"text": text or first_chunk, "tokens_in": went_in, "tokens_out": came_out,
+                                  "truncated": cut, "dollars": cost_in_dollars(args.model, went_in, came_out)}
+            print(f"  נשלחים {len(jobs) - 1} קטעים לעיבוד לא דחוף...")
+            batched.update(correct_in_batch(client, args.model, jobs[1:], args.max_tokens,
+                                            say=lambda text: print("  " + text)))
+        for lesson, count in plan.items():
+            parts = [batched[f"{lesson}--{number}"] for number in range(count)]
+            batched[lesson] = {"text": " ".join(part["text"] for part in parts if part["text"]),
+                               "tokens_in": sum(part["tokens_in"] for part in parts),
+                               "tokens_out": sum(part["tokens_out"] for part in parts), "chunks": count,
+                               "truncated": sum(bool(part["truncated"]) for part in parts),
+                               "dollars": sum(part["dollars"] for part in parts)}
+
     rows = []
     spent = 0.0
     for item in index:
@@ -176,19 +226,21 @@ def main() -> int:
             continue
         before = json.load(io.open(origin, encoding="utf-8"))
         reference = normalise(io.open(os.path.join(folder, lesson + ".txt"), encoding="utf-8").read())
-        system = build_prompt(item.get("teacher") or "", "", with_table=not args.no_table,
-                              path=args.prompt)
-
         began = time.time()
-        outcome = correct_text(client, args.model, system, before.get("text", ""),
-                               args.chunk_words, args.workers, args.max_tokens)
+        if args.batch:
+            if lesson not in batched:
+                continue
+            outcome = batched[lesson]
+        else:
+            outcome = correct_text(client, args.model, system_for(item), before.get("text", ""),
+                                   args.chunk_words, args.workers, args.max_tokens)
         fixed, went_in, came_out, chunks = (outcome["text"], outcome["tokens_in"],
                                             outcome["tokens_out"], outcome["chunks"])
         if outcome["truncated"]:
             print(f"  ⚠ {outcome['truncated']} קטעים נקטעו בגלל תקרת האורך ונשארו ללא תיקון. "
                   f"כדאי להקטין את --chunk-words.")
         took = time.time() - began
-        money = cost_in_dollars(args.model, went_in, came_out)
+        money = outcome["dollars"] if args.batch else cost_in_dollars(args.model, went_in, came_out)
         spent += money
 
         row = {"lesson": lesson, "set": item.get("set"), "teacher": item.get("teacher"),

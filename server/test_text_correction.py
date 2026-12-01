@@ -232,3 +232,74 @@ def test_an_error_from_the_service_is_reported_without_crashing(monkeypatch):
     response = post(application, GOOD)
     assert response.status_code == 502
     assert "credit balance" in response.get_json()["error"]
+
+
+# ── עיבוד לא דחוף, בחצי מחיר ──────────────────────────────────────────
+from types import SimpleNamespace  # noqa: E402
+
+from text_correction import BATCH_DISCOUNT, PRICES, correct_in_batch, usage_dollars  # noqa: E402
+
+
+def _usage(went_in=1000, came_out=1000, written=0, read=0):
+    return SimpleNamespace(input_tokens=went_in, output_tokens=came_out,
+                           cache_creation_input_tokens=written, cache_read_input_tokens=read)
+
+
+def _reply(key, text, stop="end_turn", kind="succeeded"):
+    message = SimpleNamespace(content=[SimpleNamespace(type="text", text=text)], stop_reason=stop, usage=_usage())
+    return SimpleNamespace(custom_id=key, result=SimpleNamespace(type=kind, message=message))
+
+
+class _Batches:
+    def __init__(self, replies, rounds=2):
+        self.replies, self.rounds, self.sent = replies, rounds, None
+
+    def create(self, requests):
+        self.sent = requests
+        return SimpleNamespace(id="b1")
+
+    def retrieve(self, batch_id):
+        self.rounds -= 1
+        status = "ended" if self.rounds <= 0 else "in_progress"
+        return SimpleNamespace(id=batch_id, processing_status=status, request_counts=SimpleNamespace(processing=1))
+
+    def results(self, batch_id):
+        return self.replies
+
+
+def _client(replies, rounds=2):
+    batches = _Batches(replies, rounds)
+    return SimpleNamespace(messages=SimpleNamespace(batches=batches)), batches
+
+
+def test_the_batch_price_is_half_and_counts_the_cached_instruction():
+    model = "claude-fable-5-2"
+    price_in, price_out = PRICES[model]
+    full = usage_dollars(model, _usage(1_000_000, 1_000_000))
+    assert abs(full - (price_in + price_out)) < 1e-9
+    assert abs(usage_dollars(model, _usage(1_000_000, 1_000_000), BATCH_DISCOUNT) - full / 2) < 1e-9
+    cached = usage_dollars(model, _usage(0, 0, written=1_000_000, read=1_000_000))
+    assert abs(cached - price_in * 1.35) < 1e-9                    # כתיבה 125% וקריאה 10%
+
+
+def test_every_chunk_is_sent_with_the_same_instruction_and_comes_back_by_its_name():
+    client, batches = _client([_reply("b--1", "תיקון שני"), _reply("a--0", "תיקון ראשון")])
+    naps = []
+    out = correct_in_batch(client, "claude-fable-5-2", [("a--0", "הנחיה", "קטע א"), ("b--1", "הנחיה", "קטע ב")],
+                           sleep=naps.append)
+    assert out["a--0"]["text"] == "תיקון ראשון" and out["b--1"]["text"] == "תיקון שני"
+    assert len(batches.sent) == 2 and len(naps) == 1                # המתין סיבוב אחד עד שהעיבוד הסתיים
+    params = batches.sent[0]["params"]
+    assert params["system"][0]["text"] == "הנחיה" and params["system"][0]["cache_control"] == {"type": "ephemeral"}
+    assert params["messages"] == [{"role": "user", "content": "קטע א"}]
+    assert out["a--0"]["dollars"] > 0
+
+
+def test_a_chunk_that_failed_was_cut_or_never_came_back_stays_as_it_was():
+    replies = [_reply("cut", "חצי תשו", stop="max_tokens"), _reply("bad", "", kind="errored")]
+    client, _ = _client(replies, rounds=1)
+    jobs = [("cut", "ה", "המקור של הקטוע"), ("bad", "ה", "המקור של הכושל"), ("lost", "ה", "המקור של האבוד")]
+    out = correct_in_batch(client, "claude-fable-5-2", jobs, sleep=lambda seconds: None)
+    assert out["cut"]["text"] == "המקור של הקטוע" and out["cut"]["truncated"]
+    assert out["bad"]["text"] == "המקור של הכושל" and out["bad"]["failed"] == "errored"
+    assert out["lost"]["text"] == "המקור של האבוד" and out["lost"]["failed"] == "missing"

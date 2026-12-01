@@ -22,6 +22,7 @@ from __future__ import annotations
 import concurrent.futures
 import io
 import os
+import time
 import re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -164,6 +165,67 @@ def correct_text(client, model: str, system: str, text: str, target_words: int =
             truncated += bool(cut)
     return {"text": " ".join(part for part in results if part), "tokens_in": went_in,
             "tokens_out": came_out, "chunks": len(chunks), "truncated": truncated}
+
+
+BATCH_DISCOUNT = 0.5       # עיבוד לא דחוף עולה חצי, לפי המחירון הרשמי
+
+
+def usage_dollars(model: str, usage, discount: float = 1.0) -> float:
+    """העלות של תשובה אחת, כולל ההנחיה שנשמרה בזיכרון השרת (כתיבה 125%, קריאה 10%)."""
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))
+    written = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    went_in = (usage.input_tokens or 0) + written * 1.25 + read * 0.1
+    return (went_in * price_in + (usage.output_tokens or 0) * price_out) / 1_000_000 * discount
+
+
+def correct_in_batch(client, model: str, jobs: list[tuple[str, str, str]], max_tokens: int = CHUNK_MAX_TOKENS,
+                     sleep=time.sleep, poll_seconds: float = 30, say=None) -> dict[str, dict]:
+    """מתקן הרבה קטעים בעיבוד לא דחוף, בחצי מחיר. jobs: (מזהה, הנחיה, קטע).
+
+    אותו מודל, אותה הנחיה ואותן הגדרות כמו בתיקון המיידי; ההבדל היחיד הוא שהתשובות
+    מגיעות אחרי דקות עד שעה, ולכן זה מתאים למדידות ולשיעורים שאינם דחופים. קטע
+    שנכשל או שנקטע בתקרת האורך חוזר כמו שהיה, עם סימון — כמו בתיקון המיידי.
+    מחזיר: מזהה ← {text, tokens_in, tokens_out, truncated, dollars}.
+    """
+    from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
+    from anthropic.types.messages.batch_create_params import Request
+
+    shape = THINKING_SHAPES_LIST[THINKING_SHAPES.get(model, 0)]
+    requests_list = [
+        Request(custom_id=key, params=MessageCreateParamsNonStreaming(
+            model=model, max_tokens=max_tokens,
+            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            messages=[{"role": "user", "content": chunk}], **shape))
+        for key, system, chunk in jobs
+    ]
+    batch = client.messages.batches.create(requests=requests_list)
+    while True:
+        batch = client.messages.batches.retrieve(batch.id)
+        if batch.processing_status == "ended":
+            break
+        if say:
+            say(f"ממתין לעיבוד: {batch.request_counts.processing} קטעים עוד בעבודה")
+        sleep(poll_seconds)
+
+    original = {key: chunk for key, _, chunk in jobs}
+    results: dict[str, dict] = {}
+    for item in client.messages.batches.results(batch.id):
+        key = item.custom_id
+        if item.result.type != "succeeded":
+            results[key] = {"text": original[key], "tokens_in": 0, "tokens_out": 0, "truncated": True,
+                            "dollars": 0.0, "failed": item.result.type}
+            continue
+        message = item.result.message
+        text = "".join(block.text for block in message.content if block.type == "text").strip()
+        cut = getattr(message, "stop_reason", None) == "max_tokens"
+        results[key] = {"text": original[key] if cut or not text else text,
+                        "tokens_in": message.usage.input_tokens, "tokens_out": message.usage.output_tokens,
+                        "truncated": cut, "dollars": usage_dollars(model, message.usage, BATCH_DISCOUNT)}
+    for key in original:                       # קטע שלא חזר כלל נשאר כמו שהיה
+        results.setdefault(key, {"text": original[key], "tokens_in": 0, "tokens_out": 0, "truncated": True,
+                                 "dollars": 0.0, "failed": "missing"})
+    return results
 
 
 def cost_in_dollars(model: str, went_in: int, came_out: int) -> float:
