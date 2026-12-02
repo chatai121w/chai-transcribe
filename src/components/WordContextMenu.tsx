@@ -36,6 +36,7 @@ import {
   Highlighter,
   Languages,
   Palette,
+  Play,
   ReplaceAll,
   Trash2,
   Wand2,
@@ -82,6 +83,8 @@ export interface WordContextMenuProps {
   isAnchor?: boolean;
   /** Called when the user toggles anchor status. */
   onToggleAnchor?: () => void;
+  /** משמיע את ההקלטה מהמילה הזו. חסר כשאין לה זמן. */
+  onPlayFrom?: () => void;
   /** The word span to wrap. */
   children: React.ReactNode;
 }
@@ -94,6 +97,7 @@ export const WordContextMenu = ({
   onApproveAsCorrect,
   isAnchor = false,
   onToggleAnchor,
+  onPlayFrom,
   children,
 }: WordContextMenuProps) => {
   const [customInput, setCustomInput] = useState(word);
@@ -545,6 +549,13 @@ export const WordContextMenu = ({
         </ContextMenuSub>
 
         <ContextMenuSeparator />
+
+        {onPlayFrom && (
+          <ContextMenuItem className="gap-2 text-xs" onSelect={onPlayFrom}>
+            <Play className="h-3.5 w-3.5" />
+            השמע מהמילה הזו
+          </ContextMenuItem>
+        )}
 
         {/* ─── Timing anchor ─── */}
         {onToggleAnchor && (

@@ -1,5 +1,4 @@
 import { readFileSync } from 'node:fs';
-import { useState } from 'react';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SyncMirrorLayout } from './SyncMirrorLayout';
@@ -54,15 +53,15 @@ describe('מי רשאי לשנות את הטקסט', () => {
 
 describe('עקיפות מוכרות שנשארו בכוונה', () => {
   /**
-   * מסלולים שמשנים טקסט בלי לעבור בשומר: העריכה המלאה (שאינה נפתחת
-   * כשצד העריכה נעול), והחזרה לגרסת בסיס, שהיא פעולה מפורשת מתפריט.
+   * המסלול היחיד שמשנה טקסט בלי לעבור בשומר: החזרה לגרסת בסיס, שהיא
+   * פעולה מפורשת מתפריט ומבקשת אישור.
    *
    * הבדיקה אינה אוסרת עליהם — היא רק מוודאת שמספרם לא גדל בלי
    * שאף אחד שם לב.
    */
   it('מספר המסלולים הישירים אינו גדל', () => {
     const direct = (SRC.match(/[^a-zA-Z]onTextChange\(/g) || []).length;
-    expect(direct).toBeLessThanOrEqual(5);
+    expect(direct).toBeLessThanOrEqual(2);
   });
 });
 
@@ -105,49 +104,15 @@ describe('המסך עדיין עובד', () => {
 
 });
 
-describe('עריכה מלאה', () => {
-  const Host = ({ onChange }: { onChange: (text: string) => void }) => {
-    const [text, setText] = useState(TEXT);
-    return (
-      <SyncMirrorLayout
-        wordTimings={[]} currentTime={0} text={text} syncEnabled={false} enableRichEdit
-        onTextChange={(next) => { onChange(next); setText(next); }}
-        onWordReplace={vi.fn()} onWordClick={vi.fn()}
-      />
-    );
-  };
-  const openEdit = () => fireEvent.click(screen.getByTitle('פתח עורך טקסט מלא'));
-
-  it('ביטול מחזיר את הטקסט, גם אחרי שהטיוטה כבר נשלחה לבד', async () => {
-    const onChange = vi.fn();
-    render(<Host onChange={onChange} />);
-    openEdit();
-    const box = await screen.findByTestId('full-edit-textarea');
-    fireEvent.change(box, { target: { value: 'טקסט אחר' } });
-    fireEvent.blur(box);
-    expect(onChange).toHaveBeenLastCalledWith('טקסט אחר');
-    fireEvent.click(screen.getByText('ביטול'));
-    expect(onChange).toHaveBeenLastCalledWith(TEXT);
-  });
-
-  it('החלה שומרת את מה שנכתב, וביטול בלי שינוי אינו שולח דבר', async () => {
-    const onChange = vi.fn();
-    render(<Host onChange={onChange} />);
-    openEdit();
-    fireEvent.blur(await screen.findByTestId('full-edit-textarea'));
-    fireEvent.click(screen.getByText('ביטול'));
-    expect(onChange).not.toHaveBeenCalled();
-    openEdit();
-    fireEvent.change(await screen.findByTestId('full-edit-textarea'), { target: { value: 'נוסח סופי' } });
-    fireEvent.click(screen.getByText('החל וסגור'));
-    expect(onChange).toHaveBeenLastCalledWith('נוסח סופי');
-  });
-
-  it('כשצד העריכה נעול היא אינה נפתחת', () => {
+describe('עריכה חופשית', () => {
+  it('כשצד העריכה נעול הכפתור אינו פותח אותה', () => {
     localStorage.setItem('sync_mirror_locked_pane', 'left');
-    render(<Host onChange={vi.fn()} />);
-    openEdit();
-    expect(screen.queryByTestId('full-edit-textarea')).toBeNull();
+    render(
+      <SyncMirrorLayout wordTimings={[]} currentTime={0} text={TEXT} syncEnabled={false} enableRichEdit
+        onTextChange={vi.fn()} onWordReplace={vi.fn()} onWordClick={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'עריכה חופשית' }));
+    expect(document.querySelector('[contenteditable="true"]')).toBeNull();
   });
 });
 

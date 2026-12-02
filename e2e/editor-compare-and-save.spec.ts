@@ -261,6 +261,83 @@ test.describe('עורך — השוואה לגרסה ושמירה', () => {
     await expect(page.locator('[contenteditable="true"]').first()).toHaveText('נוסח אחר לגמרי');
   });
 
+  test('עריכה חופשית: שום תו לא אובד ברענון מיידי, בשליטה+S ובמעבר לשונית', async ({ page }) => {
+    const { patches } = await prepareEditor(page, { versions: [] });
+    await page.addInitScript(() => localStorage.setItem('sync_mirror_precise_align', '0'));
+    await page.goto('/text-editor');
+    const rich = () => page.locator('[contenteditable="true"]').first();
+    await expect(rich()).toContainText('לבדיקת', { timeout: FIRST_LOAD_TIMEOUT });
+    const typeAtEnd = async (typed: string) => {
+      await rich().click();
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(typed, { delay: 0 });
+    };
+    // שליטה+S מיד אחרי התו האחרון, בלי לחכות
+    await typeAtEnd(' ראשון');
+    await page.keyboard.press('Control+s');
+    await expect.poll(() => patches.map((patch) => patch.edited_text)).toContain(`${EDITED_TEXT} ראשון`);
+    // מעבר לשונית
+    await typeAtEnd(' שני');
+    await page.getByRole('tab', { name: 'סיכום' }).click();
+    await page.getByRole('tab', { name: 'עורך טקסט' }).click();
+    await expect(rich()).toHaveText(`${EDITED_TEXT} ראשון שני`);
+    // רענון מיד אחרי התו האחרון
+    await typeAtEnd(' שלישי');
+    await page.reload();
+    await expect(rich()).toHaveText(`${EDITED_TEXT} ראשון שני שלישי`, { timeout: FIRST_LOAD_TIMEOUT });
+  });
+
+  test('עריכה חופשית: תיקון בכל הטקסט, השמעה ממילה, וביטול כל השינויים', async ({ page }) => {
+    const text = 'רש"י אמר כך\nואחר כך רש"י, אמר שוב';
+    await prepareEditor(page, { text, versions: [] });
+    await page.goto('/text-editor');
+    // הכפתור מחליף את "עריכה מלאה" הישנה
+    const toggle = page.getByRole('button', { name: 'עריכה חופשית', exact: true });
+    const words = page.getByRole('button', { name: 'תצוגת מילים', exact: true });
+    await expect(toggle.or(words)).toBeVisible({ timeout: FIRST_LOAD_TIMEOUT });
+    // עורך שנפתח לפני שהתמלול נטען מתחיל בעריכה חופשית; לחיצה אחת מחזירה לתצוגת המילים
+    if (await words.isVisible()) await words.click();
+    await expect(toggle).toBeVisible();
+    await expect(page.getByRole('button', { name: 'עריכה מלאה' })).toHaveCount(0);
+    await toggle.click();
+    const rich = page.locator('[contenteditable="true"]').first();
+    await expect(rich).toContainText('אמר שוב');
+    const saved = () => page.evaluate(() => localStorage.getItem('current_editing_text'));
+    const rightClick = async (word: string) => {
+      const point = await rich.evaluate((el, target) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const at = (walker.currentNode.nodeValue || '').indexOf(target);
+          if (at < 0) continue;
+          const range = document.createRange();
+          range.setStart(walker.currentNode, at); range.setEnd(walker.currentNode, at + target.length);
+          range.startContainer.parentElement?.scrollIntoView({ block: 'center' });
+          const box = range.getBoundingClientRect();
+          return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        }
+        return null;
+      }, word);
+      await page.mouse.click(point!.x, point!.y, { button: 'right' });
+    };
+
+    await rightClick('שוב');
+    await expect(page.getByRole('menuitem', { name: 'השמע מהמילה הזו' })).toBeVisible();
+    await page.keyboard.press('Escape');
+
+    await rightClick('רש"י');
+    await page.getByRole('menuitem', { name: 'תקן בכל הטקסט' }).click();
+    const input = page.getByRole('menu').last().getByRole('textbox');
+    await expect(input).toHaveValue('רש"י');
+    await input.fill('רבינו');
+    await input.press('Enter');
+    await expect.poll(saved).toBe('רבינו אמר כך\nואחר כך רבינו, אמר שוב');
+
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.getByRole('button', { name: 'בטל את כל השינויים מאז הכניסה' }).click();
+    await expect.poll(saved).toBe(text);
+    await expect(words).toBeVisible();
+  });
+
   test('שליטה+S בלי שינוי מודיעה שהכול כבר שמור ואינה שולחת עדכון', async ({ page }) => {
     const { patches } = await prepareEditor(page);
     await recordToasts(page);

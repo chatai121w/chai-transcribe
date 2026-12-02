@@ -1,4 +1,5 @@
-import { useState, useRef, useCallback, useEffect, useMemo, memo } from "react";
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, memo } from "react";
+import { flushSync } from "react-dom";
 import DOMPurify from "dompurify";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ import {
   AlignRight, AlignCenter, AlignLeft, AlignJustify, 
   Palette, List, ListOrdered, Eraser,
   Maximize2, Minimize2,
-  Search, X, ChevronDown, SpellCheck, Save, Trash2
+  Search, X, ChevronDown, SpellCheck, Save, Trash2, RotateCcw
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { FloatingFormatToolbar } from "@/components/FloatingFormatToolbar";
@@ -37,6 +38,7 @@ import { isWordApproved } from "@/lib/personalPronunciationModel";
 import { withoutApprovedWords } from "@/lib/spellSuspects";
 import { addDictionaryReplacement } from "@/utils/hebrewGrammarDictionary";
 import { openPrintWindow } from "@/lib/printDocument";
+import { replaceAllTextareaWordOccurrences } from "@/lib/replaceAllWords";
 import { htmlToPlain, richTextToPlain } from "@/lib/richTextToPlain";
 
 interface RichTextEditorProps {
@@ -53,7 +55,14 @@ interface RichTextEditorProps {
   onTextAlignChange?: (align: 'right' | 'left' | 'center' | 'justify') => void;
   /** תזמוני המילים האמיתיים, לייצוא כתוביות. בלעדיהם לא נוצר קובץ כתוביות. */
   wordTimings?: TimedWord[] | null;
+  /** הזמן בהקלטה של המילה, לפי מספרה בטקסט. */
+  getWordTime?: (wordIndex: number) => number | undefined;
+  /** קפיצה לזמן בהקלטה. */
+  onSeek?: (time: number) => void;
 }
+
+/** כמה זמן בלי הקלדה עד שהטקסט נשלח לשאר הדף. */
+const TYPING_PAUSE_MS = 250;
 
 const sanitize = (html: string): string => DOMPurify.sanitize(html, {
   ALLOWED_TAGS: ['b', 'i', 'u', 's', 'br', 'p', 'div', 'span', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'mark', 'font', 'strong', 'em'],
@@ -93,7 +102,7 @@ const ToolBtn = ({ icon: Icon, label, onClick, active, disabled }: {
   </TooltipProvider>
 );
 
-export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveReplaceOriginal, onDuplicateSave, textAlign, onTextAlignChange, wordTimings }: RichTextEditorProps) => {
+export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveReplaceOriginal, onDuplicateSave, textAlign, onTextAlignChange, wordTimings, getWordTime, onSeek }: RichTextEditorProps) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const [showFormatBar, setShowFormatBar] = useState(false);
   const [textColor, setTextColor] = useState("#000000");
@@ -120,6 +129,9 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
   const spellCheckTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const contextWordRangeRef = useRef<Range | null>(null);
   const [contextWord, setContextWord] = useState("");
+  const [contextWordTime, setContextWordTime] = useState<number | undefined>(undefined);
+  /** התוכן כפי שהיה כשנכנסו לעריכה, או כשהגיע טקסט חדש מבחוץ. אליו חוזר "בטל את כל השינויים". */
+  const startHtml = useRef(htmlContent);
 
   const highlightColors = [
     "#ffff00", "#00ff00", "#00ffff", "#ff00ff", "#ffa500", "#ff0000",
@@ -139,28 +151,61 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     }
     sentTexts.current = [];
     const newHtml = sanitize(prepareHtml(text));
+    startHtml.current = newHtml;
     setHtmlContent(newHtml);
     if (editorRef.current && editorRef.current.innerHTML !== newHtml) {
       editorRef.current.innerHTML = newHtml;
     }
   }, [text]);
 
-  const syncRafRef = useRef<number | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const pendingSync = useRef<number | null>(null);
 
-  const syncContent = useCallback(() => {
-    if (syncRafRef.current) cancelAnimationFrame(syncRafRef.current);
-    syncRafRef.current = requestAnimationFrame(() => {
-      if (editorRef.current) {
-        setHtmlContent(editorRef.current.innerHTML);
-        const next = richTextToPlain(editorRef.current);
-        // שינוי עיצוב בלבד אינו משנה את הטקסט, ולא יחזור משם כלום. בלי הבדיקה הזאת העדכון
-        // הבא מבחוץ (תיקון של בינה מלאכותית, שחזור גרסה) לא היה מוצג בעורך
-        if (next === textRef.current) return;
-        sentTexts.current.push(next);
-        onChange(next);
-      }
-    });
-  }, [onChange]);
+  /** שולח מיד את מה שכתוב עכשיו. */
+  const sendContent = useCallback(() => {
+    if (pendingSync.current !== null) window.clearTimeout(pendingSync.current);
+    pendingSync.current = null;
+    if (!editorRef.current) return;
+    setHtmlContent(editorRef.current.innerHTML);
+    const next = richTextToPlain(editorRef.current);
+    // שינוי עיצוב בלבד אינו משנה את הטקסט, ולא יחזור משם כלום. בלי הבדיקה הזאת העדכון
+    // הבא מבחוץ (תיקון של בינה מלאכותית, שחזור גרסה) לא היה מוצג בעורך
+    if (next === textRef.current) return;
+    sentTexts.current.push(next);
+    onChangeRef.current(next);
+  }, []);
+
+  /** הקלדה: שאר הדף מתעדכן בהפסקה הראשונה, ולא בכל תו. */
+  const queueContent = useCallback(() => {
+    if (pendingSync.current !== null) window.clearTimeout(pendingSync.current);
+    pendingSync.current = window.setTimeout(sendContent, TYPING_PAUSE_MS);
+  }, [sendContent]);
+
+  const flushContent = useCallback(() => {
+    if (pendingSync.current !== null) flushSync(sendContent);
+  }, [sendContent]);
+
+  // שום תו אינו מחכה כשעוזבים: לפני כל לחיצה, קיצור מקלדת עם שליטה או סגירת הדף
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.ctrlKey || event.metaKey) flushContent(); };
+    window.addEventListener('pointerdown', flushContent, true);
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('pagehide', flushContent, true);
+    window.addEventListener('beforeunload', flushContent, true);
+    document.addEventListener('visibilitychange', flushContent, true);
+    return () => {
+      window.removeEventListener('pointerdown', flushContent, true);
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('pagehide', flushContent, true);
+      window.removeEventListener('beforeunload', flushContent, true);
+      document.removeEventListener('visibilitychange', flushContent, true);
+    };
+  }, [flushContent]);
+  // היציאה מהרכיב (מעבר לתצוגה אחרת): האלמנט עדיין קיים בשלב הזה
+  useLayoutEffect(() => () => { if (pendingSync.current !== null) sendContent(); }, [sendContent]);
+
+  const syncContent = sendContent;
 
   const execCommand = useCallback((command: string, value?: string) => {
     editorRef.current?.focus();
@@ -419,11 +464,11 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     spellCheckTimerRef.current = setTimeout(runSpellCheck, 500);
   }, [syncContent, onWordCorrected, runSpellCheck]);
 
-  const rememberCorrection = useCallback((originalWord: string, correctedWord: string, engine: string) => {
+  const rememberCorrection = useCallback((originalWord: string, correctedWord: string, engine: string, frequency = 1) => {
     const entry: CorrectionEntry = {
       original: originalWord,
       corrected: correctedWord,
-      frequency: 1,
+      frequency,
       engine,
       category: correctedWord.includes(' ') ? 'phrase' : 'word',
       confidence: 0.7,
@@ -447,27 +492,39 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     }
 
     const value = node.textContent || '';
-    const isWordChar = (char: string) => /[\u0590-\u05FFa-zA-Z0-9]/.test(char);
+    const isLetter = (char: string) => /[\u0590-\u05F2a-zA-Z0-9]/.test(char);
+    // גרשיים באמצע מילה (רש"י, חז״ל) הם חלק ממנה
+    const isWordCharAt = (index: number) => isLetter(value[index] || '')
+      || (/["'׳״]/.test(value[index] || '') && isLetter(value[index - 1] || '') && isLetter(value[index + 1] || ''));
     let start = Math.min(caret.startOffset, value.length);
     let end = start;
-    if (start === value.length || !isWordChar(value[start] || '')) start--;
-    if (start < 0 || !isWordChar(value[start] || '')) {
+    if (start === value.length || !isWordCharAt(start)) start--;
+    if (start < 0 || !isWordCharAt(start)) {
       contextWordRangeRef.current = null;
       setContextWord('');
       event.preventDefault();
       event.stopPropagation();
       return;
     }
-    while (start > 0 && isWordChar(value[start - 1])) start--;
+    while (start > 0 && isWordCharAt(start - 1)) start--;
     end = Math.max(end, start + 1);
-    while (end < value.length && isWordChar(value[end])) end++;
+    while (end < value.length && isWordCharAt(end)) end++;
 
     const range = doc.createRange();
     range.setStart(node, start);
     range.setEnd(node, end);
     contextWordRangeRef.current = range;
     setContextWord(range.toString());
-  }, []);
+    if (getWordTime) {
+      // מספר המילה: כמה מילים יש לפניה. סימן שצמוד לפניה (גרשיים, סוגר) שייך לאותה מילה
+      const before = doc.createRange();
+      before.setStart(event.currentTarget, 0);
+      before.setEnd(node, start);
+      const textBefore = richTextToPlain(before.cloneContents());
+      const count = textBefore.split(/\s+/).filter(Boolean).length;
+      setContextWordTime(getWordTime(textBefore && !/\s$/.test(textBefore) ? count - 1 : count));
+    }
+  }, [getWordTime]);
 
   const handleContextReplace = useCallback((correctedWord: string) => {
     const range = contextWordRangeRef.current;
@@ -498,6 +555,42 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     addDictionaryReplacement(originalWord, correctedWord.trim());
     toast({ title: "התיקון נשמר", description: `"${originalWord}" → "${correctedWord.trim()}"` });
   }, [contextWord, rememberCorrection, syncContent]);
+
+  /** מחליף כל מופע של המילה, בתוך הטקסט שעל המסך, כך שהעיצוב והפסקאות נשארים. */
+  const handleReplaceAll = useCallback((correctedWord: string) => {
+    const editor = editorRef.current;
+    const originalWord = contextWord;
+    const fixed = correctedWord.trim();
+    if (!editor || !originalWord || !fixed || fixed === originalWord) return;
+    let count = 0;
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    for (const node of nodes) {
+      const result = replaceAllTextareaWordOccurrences(node.data, originalWord, fixed);
+      if (!result.count) continue;
+      node.data = result.text;
+      count += result.count;
+    }
+    contextWordRangeRef.current = null;
+    setContextWord('');
+    if (!count) {
+      toast({ title: 'לא נמצאו מופעים נוספים', description: originalWord });
+      return;
+    }
+    syncContent();
+    rememberCorrection(originalWord, fixed, 'context-menu-replace-all', count);
+    addDictionaryReplacement(originalWord, fixed);
+    toast({ title: 'התיקון הוחל בכל הטקסט', description: `${originalWord} → ${fixed} · ${count} מופעים` });
+  }, [contextWord, rememberCorrection, syncContent]);
+
+  const hasChanges = htmlContent !== startHtml.current;
+  const handleUndoAll = () => {
+    if (!editorRef.current || !confirm('לבטל את כל השינויים שנעשו כאן מאז שנכנסת לעריכה?')) return;
+    editorRef.current.innerHTML = startHtml.current;
+    syncContent();
+    toast({ title: 'כל השינויים בוטלו' });
+  };
 
   const handleExportTXT = () => {
     const blob = new Blob([plainText], { type: 'text/plain;charset=utf-8' });
@@ -578,6 +671,7 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
           {/* Undo / Redo */}
           <ToolBtn icon={Undo} label="ביטול (Ctrl+Z)" onClick={() => execCommand('undo')} />
           <ToolBtn icon={Redo} label="ביצוע מחדש (Ctrl+Y)" onClick={() => execCommand('redo')} />
+          <ToolBtn icon={RotateCcw} label="בטל את כל השינויים מאז הכניסה" onClick={handleUndoAll} disabled={!hasChanges} />
 
           <Separator orientation="vertical" className="h-6 mx-1" />
 
@@ -836,6 +930,8 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
                 <WordContextMenu
                   word={contextWord}
                   onReplace={handleContextReplace}
+                  onReplaceAll={handleReplaceAll}
+                  onPlayFrom={onSeek && contextWordTime !== undefined ? () => onSeek(contextWordTime) : undefined}
                 >
                 <div
                   ref={editorRef}
@@ -859,7 +955,8 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
                     whiteSpace: 'pre-wrap',
                     wordBreak: 'break-word',
                   }}
-                  onInput={syncContent}
+                  onInput={queueContent}
+                  onBlur={flushContent}
                   suppressContentEditableWarning
                 />
                 </WordContextMenu>

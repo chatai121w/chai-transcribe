@@ -7,7 +7,7 @@
  *
  * - Right column: "תמלול מסונכרן" — read-only, timing highlight
  * - Left column:  "עריכה מסונכרנת" — right-click any word to replace/delete;
- *                  "עריכה מלאה" button opens a textarea overlay for bulk edits
+ *                  "עריכה חופשית" switches the left column to the rich editor
  */
 
 import React, { useRef, useEffect, useState, useMemo, useCallback } from "react";
@@ -33,6 +33,7 @@ const BASELINE_VERSION_ID = 'sync-baseline';
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { normalizeWord } from "@/lib/replaceAllWords";
 import { Slider } from "@/components/ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
@@ -95,63 +96,6 @@ interface SyncMirrorLayoutProps {
   onWordCorrected?: (original: string, corrected: string) => void;
   /** הגרסאות של התמלול (תמלול ראשון, תיקונים, תמלול נוסף) — למצב ההשוואה שבתוך העורך. */
   compareVersions?: TextVersion[];
-}
-
-function normalizeWord(w: string) {
-  return w.replace(/[.,;:!?"'׳״()\[\]{}<>\-–—]/g, "").trim();
-}
-
-export function findTextareaWordRange(
-  value: string,
-  selectionStart: number,
-  selectionEnd: number,
-  selectionDirection: 'forward' | 'backward' | 'none' = 'none',
-) {
-  let start = Math.max(0, Math.min(selectionStart, value.length));
-  let end = Math.max(start, Math.min(selectionEnd, value.length));
-
-  if (end > start) {
-    while (start < end && /\s/.test(value[start] || "")) start += 1;
-    while (end > start && /\s/.test(value[end - 1] || "")) end -= 1;
-
-    // A correction target must always be a single word. RTL browsers can
-    // retain a previous drag selection, so reduce a multi-word range to the
-    // word at the selection anchor instead of passing the whole phrase on.
-    if (/\s/.test(value.slice(start, end))) {
-      let anchor = selectionDirection === 'backward' ? end - 1 : start;
-      while (anchor > start && /\s/.test(value[anchor] || "")) anchor -= 1;
-      while (anchor < end && /\s/.test(value[anchor] || "")) anchor += 1;
-      if (anchor >= end || /\s/.test(value[anchor] || "")) return null;
-      start = anchor;
-      end = anchor + 1;
-      while (start > 0 && !/\s/.test(value[start - 1])) start -= 1;
-      while (end < value.length && !/\s/.test(value[end])) end += 1;
-    }
-  } else {
-    if (start === value.length || /\s/.test(value[start] || "")) start -= 1;
-    if (start < 0 || /\s/.test(value[start] || "")) return null;
-    end = start + 1;
-    while (start > 0 && !/\s/.test(value[start - 1])) start -= 1;
-    while (end < value.length && !/\s/.test(value[end])) end += 1;
-  }
-
-  const word = value.slice(start, end);
-  return word ? { start, end, word } : null;
-}
-
-export function replaceAllTextareaWordOccurrences(value: string, target: string, replacement: string) {
-  const normalizedTarget = normalizeWord(target);
-  if (!normalizedTarget) return { text: value, count: 0 };
-
-  let count = 0;
-  const text = value.split(/(\s+)/).map((part) => {
-    if (!part || /^\s+$/.test(part) || normalizeWord(part) !== normalizedTarget) return part;
-    const start = part.indexOf(normalizedTarget);
-    if (start < 0) return part;
-    count += 1;
-    return `${part.slice(0, start)}${replacement}${part.slice(start + normalizedTarget.length)}`;
-  }).join("");
-  return { text, count };
 }
 
 const FONT_FAMILIES = [
@@ -281,7 +225,6 @@ export const SyncMirrorLayout = ({
   }, [correctionMarkersKey]);
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const fullEditScrollRef = useRef<HTMLDivElement>(null);
   const leftRichRef = useRef<HTMLDivElement>(null);
   const leftRowsRef = useRef<HTMLDivElement>(null);
   const rightRowsRef = useRef<HTMLDivElement>(null);
@@ -312,22 +255,15 @@ export const SyncMirrorLayout = ({
     if (enableRichEdit && !text.trim()) setStartedEmpty(true);
   }, [enableRichEdit, text]);
   const togglePreciseAlign = () => {
+    // לפי מה שמוצג עכשיו, ולא לפי ההעדפה השמורה: עורך שנפתח ריק מוצג בעריכה חופשית גם כשההעדפה
+    // היא תצוגת מילים, ואז הלחיצה הראשונה לא שינתה כלום
+    const next = !preciseAlign || startedEmpty;
     setStartedEmpty(false);
-    setPreciseAlign(v => {
-      const next = !v;
-      try { localStorage.setItem('sync_mirror_precise_align', next ? '1' : '0'); } catch {}
-      return next;
-    });
+    setPreciseAlign(next);
+    try { localStorage.setItem('sync_mirror_precise_align', next ? '1' : '0'); } catch {}
   };
   const effectiveRichEdit = enableRichEdit && (!preciseAlign || startedEmpty || !text.trim());
 
-  const [fullEditMode, setFullEditMode] = useState(false);
-  const [fullEditWordTarget, setFullEditWordTarget] = useState<{
-    start: number;
-    end: number;
-    word: string;
-  } | null>(null);
-  const [editDraft, setEditDraft] = useState(text);
   const [followPlayback, setFollowPlayback] = useState(() => {
     try { return localStorage.getItem('sync_mirror_follow_playback_v2') !== '0'; } catch { return true; }
   });
@@ -455,7 +391,7 @@ export const SyncMirrorLayout = ({
   // Measure the real editable surface. The read-only side receives only the
   // required spacer, instead of rendering a duplicate toolbar full of no-op buttons.
   useEffect(() => {
-    if ((!enableRichEdit && !versionCompareOpen) || fullEditMode) { setRightTopOffset(0); return; }
+    if (!enableRichEdit && !versionCompareOpen) { setRightTopOffset(0); return; }
     const wrapper = leftRichRef.current;
     const rightRows = rightRowsRef.current;
     if (!wrapper || !rightRows) return;
@@ -485,7 +421,7 @@ export const SyncMirrorLayout = ({
     ro.observe(wrapper);
     window.addEventListener('resize', schedule);
     return () => { ro.disconnect(); window.removeEventListener('resize', schedule); cancelAnimationFrame(raf); };
-  }, [enableRichEdit, effectiveRichEdit, fullEditMode, isMarkingActive, localFontSize, localFontFamily, localLineHeight, preciseAlign, versionCompareOpen, versionCompareId]);
+  }, [enableRichEdit, effectiveRichEdit, isMarkingActive, localFontSize, localFontFamily, localLineHeight, preciseAlign, versionCompareOpen, versionCompareId]);
 
 
   // ── User timing anchors ────────────────────────────────────────────────────
@@ -548,6 +484,9 @@ export const SyncMirrorLayout = ({
     return alignEditedToWhisper(words, wordTimings, anchorsArr.length ? anchorsArr : undefined);
   }, [text, wordTimings, alignMode, userAnchors]);
   const hasAudioTimings = wordTimings.length > 0;
+  const displayTimingsRef = useRef(displayTimings);
+  displayTimingsRef.current = displayTimings;
+  const getWordTime = useCallback((index: number) => displayTimingsRef.current[index]?.start, []);
 
   // A ResizeObserver used to watch both columns and feed their width into the
   // line-break measurement. With the browser doing the wrapping there is no
@@ -632,20 +571,13 @@ export const SyncMirrorLayout = ({
   useEffect(() => {
     if (activeIdx < 0 || !syncEnabled || !followPlayback) return;
 
-    if (fullEditMode) {
-      const container = fullEditScrollRef.current;
-      const target = container?.querySelector<HTMLElement>(`[data-word-index="${activeIdx}"]`);
-      if (container && target) scrollWithinContainer(container, target, "nearest");
-      return;
-    }
-
     // Follow the word, not the row: without measured line breaks the text is
     // one flowing run, so a row is the whole transcript and scrolling to it
     // would just jump to the top.
     const container = scrollRef.current;
     const target = container?.querySelector<HTMLElement>(`[data-word-index="${activeIdx}"]`);
     if (container && target) scrollWithinContainer(container, target, "nearest");
-  }, [activeIdx, syncEnabled, followPlayback, fullEditMode]);
+  }, [activeIdx, syncEnabled, followPlayback]);
 
   // ── Search highlighting ─────────────────────────────────────────────────────
   const searchMatchList = useMemo(() => {
@@ -857,155 +789,6 @@ export const SyncMirrorLayout = ({
   }, [onSaveReplace]);
 
 
-  // ── Full-text editing overlay ───────────────────────────────────────────────
-  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  /** הטקסט שהיה לפני העריכה המלאה, ומה שכבר נשלח ממנה. */
-  const beforeFullEditRef = useRef('');
-  const sentFromFullEditRef = useRef<string | null>(null);
-
-  const sendFullEdit = useCallback((draft: string) => {
-    if (sentFromFullEditRef.current === null && draft === beforeFullEditRef.current) return;
-    sentFromFullEditRef.current = draft;
-    onTextChange(draft);
-  }, [onTextChange]);
-
-  const scheduleTextSync = useCallback((draft: string) => {
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = setTimeout(() => { sendFullEdit(draft); }, 10000);
-  }, [sendFullEdit]);
-
-  const flushTextSync = useCallback((draft: string) => {
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    sendFullEdit(draft);
-  }, [sendFullEdit]);
-
-  useEffect(() => () => { if (syncTimerRef.current) clearTimeout(syncTimerRef.current); }, []);
-
-  const openFullEdit = () => {
-    // העריכה המלאה כותבת אל צד העריכה, ולכן היא כפופה לנעילה שלו
-    if (lockedPane === 'left') {
-      toast({ title: 'הצד הזה נעול', description: 'שחרר את הנעילה כדי לערוך' });
-      return;
-    }
-    beforeFullEditRef.current = text;
-    sentFromFullEditRef.current = null;
-    setEditDraft(text);
-    setFullEditMode(true);
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-  };
-  const saveFullEdit = () => {
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    onTextChange(editDraft.trim());
-    setFullEditMode(false);
-  };
-  const cancelFullEdit = () => {
-    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    // הטיוטה נשלחת לבד (אחרי 10 שניות, וביציאה מהתיבה — גם בלחיצה על "ביטול" עצמה), ולכן
-    // ביטול חייב להחזיר. אם הטקסט השתנה בינתיים ממקום אחר, לא דורסים אותו.
-    if (sentFromFullEditRef.current !== null && text === sentFromFullEditRef.current) onTextChange(beforeFullEditRef.current);
-    setFullEditMode(false);
-  };
-
-  const captureFullEditWord = useCallback((event: React.MouseEvent<HTMLTextAreaElement>) => {
-    const textarea = event.currentTarget;
-    setFullEditWordTarget(findTextareaWordRange(
-      textarea.value,
-      textarea.selectionStart,
-      textarea.selectionEnd,
-      textarea.selectionDirection,
-    ));
-  }, []);
-
-  const openFullEditWordMenu = useCallback((event: React.MouseEvent<HTMLTextAreaElement>) => {
-    const textarea = event.currentTarget;
-    const clientX = event.clientX;
-    const clientY = event.clientY;
-    captureFullEditWord(event);
-    window.setTimeout(() => {
-      textarea.dispatchEvent(new MouseEvent('contextmenu', {
-        bubbles: true,
-        cancelable: true,
-        button: 2,
-        clientX,
-        clientY,
-      }));
-    }, 0);
-  }, [captureFullEditWord]);
-
-  const applyFullEditWordCorrection = useCallback((replacement: string) => {
-    if (!fullEditWordTarget) return;
-    const { start, end, word } = fullEditWordTarget;
-    const corrected = replacement === "__DELETE__" ? "" : replacement.trim();
-    if (replacement !== "__DELETE__" && (!corrected || corrected === word)) return;
-
-    let before = editDraft.slice(0, start);
-    let after = editDraft.slice(end);
-    if (!corrected) {
-      if (/^\s/.test(after)) after = after.slice(1);
-      else if (/\s$/.test(before)) before = before.slice(0, -1);
-    }
-    const nextDraft = `${before}${corrected}${after}`;
-    setEditDraft(nextDraft);
-    flushTextSync(nextDraft);
-
-    const original = normalizeWord(word);
-    if (corrected && original) {
-      const now = Date.now();
-      addDictionaryReplacement(original, corrected);
-      learnFromCorrections([{
-        original,
-        corrected,
-        frequency: 1,
-        engine: "context-menu",
-        category: corrected.includes(" ") ? "phrase" : "word",
-        confidence: 0.75,
-        lastUsed: now,
-        createdAt: now,
-        note: "תיקון ידני בעריכה מלאה",
-      }]);
-      onWordCorrected?.(word, corrected);
-    }
-
-    toast({
-      title: corrected ? "המילה תוקנה ונשמרה" : "המילה נמחקה ונשמרה",
-      description: corrected ? `${word} → ${corrected}` : word,
-    });
-    setFullEditWordTarget(null);
-  }, [editDraft, flushTextSync, fullEditWordTarget, onWordCorrected]);
-
-  const applyFullEditCorrectionEverywhere = useCallback((replacement: string) => {
-    if (!fullEditWordTarget) return;
-    const corrected = replacement.trim();
-    const original = normalizeWord(fullEditWordTarget.word);
-    if (!corrected || !original || corrected === original) return;
-
-    const result = replaceAllTextareaWordOccurrences(editDraft, fullEditWordTarget.word, corrected);
-    if (!result.count) return;
-    setEditDraft(result.text);
-    flushTextSync(result.text);
-
-    const now = Date.now();
-    addDictionaryReplacement(original, corrected);
-    learnFromCorrections([{
-      original,
-      corrected,
-      frequency: result.count,
-      engine: "context-menu-replace-all",
-      category: corrected.includes(" ") ? "phrase" : "word",
-      confidence: 0.8,
-      lastUsed: now,
-      createdAt: now,
-      note: `תיקון ידני בכל הטקסט (${result.count} מופעים)`,
-    }]);
-    onWordCorrected?.(fullEditWordTarget.word, corrected);
-    toast({
-      title: "התיקון הוחל בכל הטקסט",
-      description: `${original} → ${corrected} · ${result.count} מופעים`,
-    });
-    setFullEditWordTarget(null);
-  }, [editDraft, flushTextSync, fullEditWordTarget, onWordCorrected]);
-
   // ── Shared text style ───────────────────────────────────────────────────────
   // Shared horizontal alignment — controlled here so BOTH columns (left RichTextEditor
   // and right renderLine column) get the same alignment. When set to 'justify', each
@@ -1036,8 +819,8 @@ export const SyncMirrorLayout = ({
   );
 
   const editedTextForLearning = useMemo(
-    () => (fullEditMode ? editDraft : text).trim(),
-    [fullEditMode, editDraft, text],
+    () => text.trim(),
+    [text],
   );
 
   const openLearningPicker = useCallback((mode: 'quick' | 'advanced') => {
@@ -1509,174 +1292,7 @@ export const SyncMirrorLayout = ({
       data-sync-following={followPlayback ? 'true' : 'false'}
     >
       {/* Full-text edit — two-panel side-by-side (replaces old overlay) */}
-      {fullEditMode && (
-        <div className="flex flex-col flex-1 min-h-0" dir="rtl">
-          {/* Header bar */}
-          <div className="flex items-center justify-between px-3 py-2 border-b bg-muted/10 shrink-0 gap-3">
-            <span className="text-sm font-semibold">עריכת טקסט מלאה</span>
-            <span className="text-[11px] text-muted-foreground">מתעדכן אוטומטית אחרי 10 שניות או בסיום מילה</span>
-            <div className="flex gap-2 ms-auto shrink-0">
-              <Button
-                size="sm"
-                variant={followPlayback ? "secondary" : "outline"}
-                onClick={() => updateFollowPlayback(!followPlayback)}
-                title={followPlayback ? "הפסק לעקוב אחרי המילה המתנגנת" : "עקוב אחרי המילה המתנגנת"}
-              >
-                <LocateFixed className="w-3.5 h-3.5 me-1" />
-                {followPlayback ? 'מעקב פעיל' : 'מעקב כבוי'}
-              </Button>
-              {onSaveLearning && (
-                <div className="inline-flex items-center">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => openLearningPicker('quick')}
-                    disabled={!learningEnabled || !learningProfiles.length || !editedTextForLearning}
-                    title="שמור ללמידה עם בחירת פרופיל"
-                    className="rounded-e-none"
-                  >
-                    <Brain className="w-3.5 h-3.5 me-1" />
-                    שמור ללמידה
-                  </Button>
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="rounded-s-none border-s-0 px-2"
-                        disabled={!learningEnabled || !learningProfiles.length || !editedTextForLearning}
-                        title="אפשרויות שמירה ללמידה"
-                      >
-                        <ChevronDown className="w-3.5 h-3.5" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="text-xs">
-                      {/* "שמירה מהירה ללמידה" הוסרה מהתפריט (01.12.2026, באישור בעל האתר):
-                          היא עשתה בדיוק מה שעושה הכפתור "שמור ללמידה" שלצידה. */}
-                      <DropdownMenuItem onClick={() => openLearningPicker('advanced')}>
-                        שמירה מתקדמת (עם הערה)
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
-              )}
-              <Button
-                size="sm"
-                variant="default"
-                onClick={saveFullEdit}
-                title="מעביר את הטקסט לעורך וסוגר את החלון. השמירה נעשית לבד, והתמלול המקורי אינו מוחלף"
-              >
-                <Check className="w-3.5 h-3.5 me-1" />
-                החל וסגור
-              </Button>
-              <Button size="sm" variant="ghost" onClick={cancelFullEdit}>
-                <X className="w-3.5 h-3.5 me-1" />
-                ביטול
-              </Button>
-            </div>
-          </div>
-          {/* Two panels */}
-          <div className="flex flex-1 min-h-0">
-            {/* Right (RTL) — original text with live sync highlight */}
-            <div className="flex-1 min-w-0 flex flex-col border-s border-border/40">
-              <div className="px-3 py-1.5 border-b border-border/20 bg-muted/10 text-xs font-medium text-muted-foreground shrink-0 flex items-center gap-1.5">
-                תמלול מקורי
-                <span className="text-[9px] opacity-60">(לעיון בלבד)</span>
-                {activeIdx >= 0 && (
-                  <span className="ms-auto text-[10px] tabular-nums text-blue-500 font-medium">
-                    {displayTimings[activeIdx]?.start.toFixed(1)}s
-                  </span>
-                )}
-              </div>
-              {/* Progress bar */}
-              {activeIdx >= 0 && (
-                <div className="h-0.5 bg-muted shrink-0">
-                  <div
-                    className="h-full bg-blue-400 transition-all duration-300"
-                    style={{ width: `${(activeIdx / Math.max(displayTimings.length - 1, 1)) * 100}%` }}
-                  />
-                </div>
-              )}
-              <div
-                ref={fullEditScrollRef}
-                className="flex-1 overflow-y-auto break-words select-none text-muted-foreground/80"
-                dir="rtl"
-                style={{ ...textStyle, padding: '8px 12px', boxSizing: 'border-box' }}
-              >
-                {displayTimings.map((wt, i) => (
-                  <React.Fragment key={i}>
-                    <span
-                      data-word-index={i}
-                      data-full-edit-original-word="true"
-                      data-active-word={i === activeIdx ? 'true' : undefined}
-                      style={i === activeIdx ? getActiveWordStyle(wordHighlightMode) : undefined}
-                      className={cn(
-                        "rounded-sm px-[1px] transition-colors duration-150",
-                        i === activeIdx && wordHighlightMode === 'word' && "font-bold",
-                        i === activeIdx && wordHighlightMode === 'underline' && "font-semibold pb-px",
-                        i === activeIdx && wordHighlightMode === 'glow' && "rounded-sm font-bold",
-                        i === activeIdx && wordHighlightMode === 'line' && "font-bold",
-                        hasAudioTimings && "cursor-pointer hover:bg-primary/10",
-                      )}
-                      onClick={() => {
-                        if (hasAudioTimings) onWordClick(wt.start);
-                      }}
-                      title={hasAudioTimings
-                        ? `קפוץ לנגינה (${wt.start.toFixed(1)}s)`
-                        : 'אין תזמון אודיו מאומת למילה זו'}
-                    >
-                      {wt.word}
-                    </span>
-                    {' '}
-                  </React.Fragment>
-                ))}
-              </div>
-            </div>
-            {/* Left (RTL) — editable textarea + current-word indicator */}
-            <div className="flex-1 min-w-0 flex flex-col">
-              <div className="px-3 py-1.5 border-b border-border/20 bg-muted/10 text-xs font-medium text-muted-foreground shrink-0 flex items-center gap-1.5">
-                עריכה מלאה
-                {activeIdx >= 0 && displayTimings[activeIdx] && (
-                  <span className="ms-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-blue-100 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 text-[10px] font-medium">
-                    {displayTimings[activeIdx].word}
-                  </span>
-                )}
-              </div>
-              {/* Progress bar */}
-              {activeIdx >= 0 && (
-                <div className="h-0.5 bg-muted shrink-0">
-                  <div
-                    className="h-full bg-blue-400 transition-all duration-300"
-                    style={{ width: `${(activeIdx / Math.max(displayTimings.length - 1, 1)) * 100}%` }}
-                  />
-                </div>
-              )}
-              <WordContextMenu
-                word={fullEditWordTarget?.word ?? ""}
-                onReplace={applyFullEditWordCorrection}
-                onReplaceAll={applyFullEditCorrectionEverywhere}
-              >
-                <Textarea
-                  value={editDraft}
-                  onChange={(e) => { setEditDraft(e.target.value); scheduleTextSync(e.target.value); }}
-                  onBlur={(e) => flushTextSync(e.target.value)}
-                  onContextMenuCapture={captureFullEditWord}
-                  onDoubleClick={openFullEditWordMenu}
-                  className="flex-1 resize-none text-right border-none rounded-none focus-visible:ring-0 focus-visible:ring-offset-0"
-                  dir="rtl"
-                  style={{ ...textStyle, padding: '8px 12px', boxSizing: 'border-box' } as React.CSSProperties}
-                  data-testid="full-edit-textarea"
-                  title="לחיצה ימנית על מילה פותחת אפשרויות תיקון"
-                  autoFocus
-                />
-              </WordContextMenu>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── Regular word-view (hidden in full-edit mode) ── */}
-      {!fullEditMode && <>
+      <>
       <div className={cn("grid grid-cols-2 items-stretch border-b bg-muted/10 sticky top-0 z-10 shrink-0 [&_svg]:text-[#0a1d3f] dark:[&_svg]:text-blue-300")} dir="rtl">
         {/* Visual mid-divider between right-half and left-half intent */}
         <div className="min-w-0 flex flex-wrap items-center justify-start gap-1.5 border-s border-border/40 px-3 py-2 text-right">
@@ -1997,16 +1613,6 @@ export const SyncMirrorLayout = ({
                 <DropdownMenuLabel className="text-[10px] font-normal text-muted-foreground">
                   תצוגה
                 </DropdownMenuLabel>
-                {enableRichEdit && (
-                  <DropdownMenuItem
-                    onClick={togglePreciseAlign}
-                    title={preciseAlign
-                      ? 'חוזר לעריכה חופשית. הטקסט לא יהיה נעול לשורות.'
-                      : 'נועל את העריכה לשורות, כדי ששני הצדדים יישארו מיושרים. העריכה החופשית תיכבה.'}
-                  >
-                    <Rows3 className="me-2 h-3.5 w-3.5" /> {preciseAlign ? 'עבור לעריכה חופשית' : 'הפעל יישור מדויק'}
-                  </DropdownMenuItem>
-                )}
                 {/* היישור הזה אינו עושה דבר בלי צד נעול — שתי נקודות
                     בקוד יוצאות מיד כשאין אחד. קודם הפריט נראה פעיל,
                     והלחיצה עליו פשוט לא עשתה כלום. */}
@@ -2259,17 +1865,29 @@ export const SyncMirrorLayout = ({
               </PopoverContent>
             </Popover>
 
-            {/* Full edit button */}
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-6 text-[10px] px-1.5 gap-0.5"
-              onClick={openFullEdit}
-              title="פתח עורך טקסט מלא"
-            >
-              <Edit3 className="w-2.5 h-2.5" />
-              עריכה מלאה
-            </Button>
+            {/* עד 02.12.2026 היה כאן "עריכה מלאה", עורך נוסף לאותו טקסט. היכולות שלו (תיקון בכל
+                הטקסט, ביטול כל השינויים, השמעה ממילה) עברו לעריכה החופשית, והיא גם מהירה יותר. */}
+            {enableRichEdit && (
+              <Button
+                size="sm"
+                variant={effectiveRichEdit ? "secondary" : "outline"}
+                className="h-6 text-[10px] px-1.5 gap-0.5"
+                onClick={() => {
+                  if (lockedPane === 'left' && !effectiveRichEdit) {
+                    toast({ title: 'הצד הזה נעול', description: 'שחרר את הנעילה כדי לערוך' });
+                    return;
+                  }
+                  setVersionCompareOpen(false);
+                  togglePreciseAlign();
+                }}
+                title={effectiveRichEdit
+                  ? 'חזרה לתצוגת המילים: שני הצדדים באותן שורות, ותיקון בלחיצה על מילה'
+                  : 'עריכה חופשית: הקלדה, עיצוב, תיקון בכל הטקסט וביטול כל השינויים'}
+              >
+                <Edit3 className="w-2.5 h-2.5" />
+                {effectiveRichEdit ? 'תצוגת מילים' : 'עריכה חופשית'}
+              </Button>
+            )}
           </div>
         </div>
       </div>
@@ -2496,6 +2114,8 @@ export const SyncMirrorLayout = ({
                     textAlign={sharedTextAlign}
                     onTextAlignChange={setSharedTextAlign}
                     wordTimings={wordTimings}
+                    getWordTime={hasAudioTimings ? getWordTime : undefined}
+                    onSeek={onWordClick}
                   />
                 </div>
               )}
@@ -2527,7 +2147,7 @@ export const SyncMirrorLayout = ({
         </div>
       </div>
       </WordContextMenu>
-      </>}
+      </>
 
       {/* Word-replace popover */}
 

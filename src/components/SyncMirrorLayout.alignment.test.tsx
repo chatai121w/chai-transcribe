@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { findTextareaWordRange, replaceAllTextareaWordOccurrences, SyncMirrorLayout } from './SyncMirrorLayout';
+import { replaceAllTextareaWordOccurrences } from '@/lib/replaceAllWords';
+import { SyncMirrorLayout } from './SyncMirrorLayout';
 
 vi.mock('./ExportButton', () => ({ ExportButton: () => null }));
 
@@ -46,12 +47,6 @@ describe('SyncMirrorLayout padded alignment', () => {
     });
   });
 
-  it('finds the word under the full-editor caret or selection', () => {
-    expect(findTextareaWordRange('שלום עולם טוב', 7, 7)).toEqual({ start: 5, end: 9, word: 'עולם' });
-    expect(findTextareaWordRange('שלום עולם טוב', 5, 9)).toEqual({ start: 5, end: 9, word: 'עולם' });
-    expect(findTextareaWordRange('שלום עולם טוב', 4, 4)).toEqual({ start: 0, end: 4, word: 'שלום' });
-  });
-
   it('replaces every exact word occurrence while preserving adjacent punctuation', () => {
     expect(replaceAllTextareaWordOccurrences('מומן אמר מומן, אבל מומנים נשאר', 'מומן', 'ממון')).toEqual({
       text: 'ממון אמר ממון, אבל מומנים נשאר',
@@ -59,16 +54,10 @@ describe('SyncMirrorLayout padded alignment', () => {
     });
   });
 
-  it('reduces an accidental multi-word selection to one anchored word', () => {
-    expect(findTextareaWordRange('מומן אמר ממון', 0, 8, 'forward')).toEqual({
-      start: 0,
-      end: 4,
-      word: 'מומן',
-    });
-    expect(findTextareaWordRange('מומן אמר ממון', 0, 8, 'backward')).toEqual({
-      start: 5,
-      end: 8,
-      word: 'אמר',
+  it('מחליף גם מילים עם גרשיים באמצע, ומשאיר פיסוק וסוגריים מסביב', () => {
+    expect(replaceAllTextareaWordOccurrences('רש"י אמר (רש"י), "רש״י" ולרש"י', 'רש"י', 'רבינו')).toEqual({
+      text: 'רבינו אמר (רבינו), "רבינו" ולרש"י',
+      count: 3,
     });
   });
 
@@ -130,76 +119,6 @@ describe('SyncMirrorLayout padded alignment', () => {
     await waitFor(() => expect(quickInput).toHaveFocus());
     await user.keyboard('חדש{Enter}');
     expect(onWordReplace).toHaveBeenCalledWith(2, 'חדש');
-  });
-
-  it('opens the shared correction menu in full edit mode', async () => {
-    const text = 'שלום עולם טוב';
-    const onTextChange = vi.fn();
-    const onWordClick = vi.fn();
-    render(
-      <SyncMirrorLayout
-        wordTimings={makeTimings(text.split(' '))}
-        currentTime={0}
-        text={text}
-        syncEnabled={false}
-        onTextChange={onTextChange}
-        onWordReplace={vi.fn()}
-        onWordClick={onWordClick}
-      />,
-    );
-
-    fireEvent.click(screen.getByRole('button', { name: 'עריכה מלאה' }));
-    const originalWord = await waitFor(() => {
-      const element = document.querySelector<HTMLElement>('[data-full-edit-original-word="true"][data-word-index="1"]');
-      expect(element).not.toBeNull();
-      return element!;
-    });
-    fireEvent.click(originalWord);
-    expect(onWordClick).toHaveBeenCalledWith(0.25);
-
-    const textarea = await screen.findByTestId('full-edit-textarea') as HTMLTextAreaElement;
-    textarea.setSelectionRange(5, 9);
-    fireEvent.contextMenu(textarea);
-
-    expect(await screen.findByText('מחק מילה', { exact: true })).toBeVisible();
-    expect(within(screen.getByRole('menu')).getByRole('textbox', { name: 'תיקון מהיר' })).toHaveValue('עולם');
-    expect(within(screen.getByRole('menu')).getAllByRole('menuitem')[0]).toHaveTextContent('מילים דומות');
-    fireEvent.click(screen.getByText('מחק מילה', { exact: true }));
-    expect(onTextChange).toHaveBeenCalledWith('שלום טוב');
-  });
-
-  it('opens the RTL correction menu on double click and can replace all occurrences', async () => {
-    const user = userEvent.setup();
-    const text = 'מומן אמר מומן';
-    const onTextChange = vi.fn();
-    render(
-      <SyncMirrorLayout
-        wordTimings={makeTimings(text.split(' '))}
-        currentTime={0}
-        text={text}
-        syncEnabled={false}
-        onTextChange={onTextChange}
-        onWordReplace={vi.fn()}
-        onWordClick={vi.fn()}
-      />,
-    );
-
-    await user.click(screen.getByRole('button', { name: 'עריכה מלאה' }));
-    const textarea = await screen.findByTestId('full-edit-textarea') as HTMLTextAreaElement;
-    textarea.setSelectionRange(0, 4);
-    fireEvent.doubleClick(textarea, { clientX: 40, clientY: 40 });
-
-    const replaceAll = await screen.findByText('תקן בכל הטקסט', { exact: true });
-    expect(screen.getByRole('menu')).toHaveAttribute('dir', 'rtl');
-    await user.click(replaceAll);
-    const menus = await screen.findAllByRole('menu');
-    const replaceAllMenu = menus[menus.length - 1];
-    const input = within(replaceAllMenu).getByDisplayValue('מומן');
-    fireEvent.change(input, { target: { value: 'ממון' } });
-    expect(within(replaceAllMenu).getByRole('menuitem', { name: 'החלף הכל' })).not.toHaveAttribute('data-disabled');
-    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
-
-    await waitFor(() => expect(onTextChange).toHaveBeenCalledWith('ממון אמר ממון'));
   });
 
   it('keeps a large locked snapshot block-aligned after distant edits', async () => {
