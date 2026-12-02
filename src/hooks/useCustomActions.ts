@@ -3,7 +3,8 @@
  * Stored in localStorage. Built-in actions can be hidden but not deleted.
  */
 
-import { useState, useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { DEFAULT_PROMPT_CATEGORY, moveLegacyActions, promptIcon, setPromptIcon, useSavedPrompts } from '@/hooks/useSavedPrompts';
 
 export type ActionCategory = 'language' | 'structure' | 'length' | 'special' | 'custom';
 
@@ -54,18 +55,32 @@ const CATEGORY_LABELS: Record<ActionCategory, string> = {
 
 const CATEGORY_ORDER: ActionCategory[] = ['language', 'structure', 'length', 'special', 'custom'];
 
+/** הקטגוריה כפי שהיא נשמרת: בשם, כמו בספריית ההנחיות. */
+const cloudCategory = (category: ActionCategory): string =>
+  category === 'custom' ? DEFAULT_PROMPT_CATEGORY : CATEGORY_LABELS[category];
+
 // ── Hook ─────────────────────────────────────────────────────
 
 export function useCustomActions() {
-  const [actions, setActions] = useState<CustomAction[]>(() => loadActions());
+  // רק הפעולות המובנות נשמרות כאן (הסתרה ועריכה). הפעולות האישיות הן אותה רשימה של ספריית ההנחיות
+  const [builtins, setActions] = useState<CustomAction[]>(() => loadActions());
+  const saved = useSavedPrompts();
+  const actions = useMemo<CustomAction[]>(() => [
+    ...builtins,
+    ...saved.prompts.map((p, i): CustomAction => ({
+      id: p.id, label: p.label, prompt: p.prompt, icon: promptIcon(p) ?? 'Wand2',
+      category: CATEGORY_ORDER.find(key => CATEGORY_LABELS[key] === p.category) ?? 'custom',
+      builtin: false, hidden: false, order: 1000 + i,
+    })),
+  ], [builtins, saved.prompts]);
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
     (localStorage.getItem(VIEW_MODE_KEY) as ViewMode) || 'grid'
   );
 
   // Persist on change
   useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(actions)); } catch {}
-  }, [actions]);
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(builtins)); } catch {}
+  }, [builtins]);
 
   useEffect(() => {
     try { localStorage.setItem(VIEW_MODE_KEY, viewMode); } catch {}
@@ -81,28 +96,29 @@ export function useCustomActions() {
     }))
     .filter(g => g.actions.length > 0);
 
-  const addAction = useCallback((action: Omit<CustomAction, 'id' | 'builtin' | 'hidden' | 'order'>) => {
-    const id = `custom_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const maxOrder = Math.max(...actions.map(a => a.order), 0);
-    setActions(prev => [...prev, { ...action, id, builtin: false, hidden: false, order: maxOrder + 1 }]);
-    return id;
-  }, [actions]);
+  const addAction = useCallback(async (action: Omit<CustomAction, 'id' | 'builtin' | 'hidden' | 'order'>) => {
+    setPromptIcon(action, action.icon);
+    const { row } = await saved.add({ label: action.label, prompt: action.prompt, category: cloudCategory(action.category) });
+    return row.id;
+  }, [saved]);
 
   const updateAction = useCallback((id: string, updates: Partial<Pick<CustomAction, 'label' | 'prompt' | 'icon' | 'category'>>) => {
-    setActions(prev => prev.map(a => a.id === id ? { ...a, ...updates } : a));
-  }, []);
+    const own = saved.prompts.find(p => p.id === id);
+    if (!own) {
+      setActions(prev => prev.map(a => a.id === id ? { ...a, ...updates } : a));
+      return;
+    }
+    const { icon, category, ...text } = updates;
+    const icon2 = icon ?? promptIcon(own);
+    if (icon2) setPromptIcon({ ...own, ...text }, icon2);
+    void saved.update(id, { ...text, ...(category ? { category: cloudCategory(category) } : {}) });
+  }, [saved]);
 
   const deleteAction = useCallback((id: string) => {
-    setActions(prev => {
-      const action = prev.find(a => a.id === id);
-      if (!action) return prev;
-      if (action.builtin) {
-        // Built-in: just hide
-        return prev.map(a => a.id === id ? { ...a, hidden: true } : a);
-      }
-      return prev.filter(a => a.id !== id);
-    });
-  }, []);
+    if (saved.prompts.some(p => p.id === id)) void saved.remove(id);
+    // פעולה מובנית רק מוסתרת, ואפשר להחזיר אותה באיפוס
+    else setActions(prev => prev.map(a => a.id === id ? { ...a, hidden: true } : a));
+  }, [saved]);
 
   const toggleHidden = useCallback((id: string) => {
     setActions(prev => prev.map(a => a.id === id ? { ...a, hidden: !a.hidden } : a));
@@ -110,7 +126,7 @@ export function useCustomActions() {
 
   const resetToDefaults = useCallback(() => {
     // רק הפעולות המובנות חוזרות למקור; פעולות שהמשתמש יצר נשארות
-    setActions(prev => [...BUILTIN_ACTIONS.map(a => ({ ...a })), ...prev.filter(a => !a.builtin)]);
+    setActions(BUILTIN_ACTIONS.map(a => ({ ...a })));
   }, []);
 
   const getActionPrompt = useCallback((id: string): string => {
@@ -137,10 +153,11 @@ export function useCustomActions() {
 // ── Load from localStorage ───────────────────────────────────
 
 function loadActions(): CustomAction[] {
+  moveLegacyActions();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const parsed: CustomAction[] = JSON.parse(raw);
+      const parsed = (JSON.parse(raw) as CustomAction[]).filter(a => a.builtin);
       if (Array.isArray(parsed) && parsed.length > 0) {
         // Merge: ensure all built-in actions exist (user may have old version)
         const existingIds = new Set(parsed.map(a => a.id));

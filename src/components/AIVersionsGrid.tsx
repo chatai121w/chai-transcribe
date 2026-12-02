@@ -154,7 +154,10 @@ export function AIVersionsGrid({ transcriptId, audioFilePath, onOpenInEditor, on
               selected={selected.has(v.id)}
               onSelectChange={toggleSelect}
               onOpen={onOpenInEditor}
-              onDelete={deleteVersion}
+              onDelete={async (id) => {
+                try { await deleteVersion(id); }
+                catch (e: any) { toast({ title: 'מחיקת הגרסה נכשלה', description: e.message, variant: 'destructive' }); }
+              }}
               onSaveLocal={handleSaveLocal}
               onAssignFolder={(id) => setFolderDialogIds([id])}
               onSendToCompare={onSendToCompare}

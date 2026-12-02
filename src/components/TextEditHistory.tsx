@@ -1,3 +1,4 @@
+import { versionSignature } from "@/lib/versionSignature";
 import { useMemo, memo } from "react";
 import { Card } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -70,7 +71,7 @@ interface TextEditHistoryProps {
 
 function mergeVersions(local: TextVersion[], cloud: CloudVersion[]): DisplayVersion[] {
   const result: DisplayVersion[] = [];
-  const cloudTextSet = new Set(cloud.map(c => c.text));
+  const cloudTextSet = new Set(cloud.map(c => versionSignature(c.text)));
 
   for (const cv of cloud) {
     result.push({
@@ -86,7 +87,7 @@ function mergeVersions(local: TextVersion[], cloud: CloudVersion[]): DisplayVers
   }
 
   for (const lv of local) {
-    if (!cloudTextSet.has(lv.text)) {
+    if (!cloudTextSet.has(versionSignature(lv.text))) {
       result.push({
         id: lv.id,
         text: lv.text,

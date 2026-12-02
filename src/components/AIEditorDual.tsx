@@ -397,6 +397,13 @@ function mapPullStatusLabel(status?: string): string {
   }
 }
 
+const countWords = (value: string) => value.trim().split(/\s+/).filter(Boolean).length;
+/** כמה מילים נוספו או חסרות לעומת המקור. */
+function wordDifference(source: string, output: string): string {
+  const diff = countWords(output) - countWords(source);
+  return diff === 0 ? 'כמו במקור' : diff > 0 ? `${diff} יותר מהמקור` : `${-diff} פחות מהמקור`;
+}
+
 function scoreText(source: string, output: string, latencyMs: number): CompareMetrics {
   const src = source.trim();
   const out = output.trim();
@@ -3252,6 +3259,7 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
               <div>מהירות: {metrics1.latencyMs}ms</div>
               <div>שימור: {(metrics1.preserveScore * 100).toFixed(0)}%</div>
               <div>עברית: {(metrics1.hebrewRatio * 100).toFixed(0)}%</div>
+              <div>מילים: {countWords(result1)} ({wordDifference(text, result1)})</div>
               <div className="font-semibold">ציון: {metrics1.qualityScore.toFixed(1)}</div>
             </div>
             <div className={`rounded-md border p-2 ${winner === 2 ? 'border-primary bg-primary/5' : ''}`}>
@@ -3259,6 +3267,7 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
               <div>מהירות: {metrics2.latencyMs}ms</div>
               <div>שימור: {(metrics2.preserveScore * 100).toFixed(0)}%</div>
               <div>עברית: {(metrics2.hebrewRatio * 100).toFixed(0)}%</div>
+              <div>מילים: {countWords(result2)} ({wordDifference(text, result2)})</div>
               <div className="font-semibold">ציון: {metrics2.qualityScore.toFixed(1)}</div>
             </div>
           </div>

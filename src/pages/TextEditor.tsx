@@ -41,7 +41,6 @@ const AudioLearningQueue = lazy(() => import("@/components/AudioLearningQueue").
 const DictionaryValidator = lazy(() => import("@/components/DictionaryValidator").then(m => ({ default: m.DictionaryValidator })));
 const AutoSummaryCard = lazy(() => import("@/components/AutoSummaryCard").then(m => ({ default: m.AutoSummaryCard })));
 const TranscriptSummary = lazy(() => import("@/components/TranscriptSummary").then(m => ({ default: m.TranscriptSummary })));
-const EngineCompare = lazy(() => import("@/components/EngineCompare").then(m => ({ default: m.EngineCompare })));
 const AnalyticsDashboard = lazy(() => import("@/components/AnalyticsDashboard").then(m => ({ default: m.AnalyticsDashboard })));
 const SpeakerDiarization = lazy(() => import("@/components/SpeakerDiarization").then(m => ({ default: m.SpeakerDiarization })));
 const FloatingPlayerPortal = lazy(() => import("@/components/FloatingPlayerPortal").then(m => ({ default: m.FloatingPlayerPortal })));
@@ -90,6 +89,7 @@ import { useUndoRedo } from "@/hooks/useUndoRedo";
 import { useCloudVersions } from "@/hooks/useCloudVersions";
 import { isOllamaModel } from "@/hooks/useOllama";
 import { useTranscriptFormatting, type TranscriptFormattingAction } from "@/hooks/useTranscriptFormatting";
+import { versionSignature } from "@/lib/versionSignature";
 import { checkFormattingResult, editorFormattingErrorMessage } from "@/lib/transcriptFormattingRoute";
 import { db, buildAudioFingerprint, clearLastAudioAlias, retainAudioBlob } from "@/lib/localDb";
 import { fingerprintFile } from "@/lib/recordingFingerprint";
@@ -1307,7 +1307,6 @@ const TextEditor = () => {
   const openCurrentTranscriptInCompare = useCallback(async () => {
     const id = transcriptIdRef.current || transcriptId || await ensureCloudTranscript();
     if (!id) return;
-    setCompareSubTab("versions");
     setActiveTab("compare");
     toast({ title: "התמלול הועבר להשוואה", description: "בחר גרסה נוספת מהרשימה או מעץ התיקיות." });
   }, [ensureCloudTranscript, transcriptId]);
@@ -1390,7 +1389,6 @@ const TextEditor = () => {
   );
   const [drivePickerOpen, setDrivePickerOpen] = useState(false);
   const [showCompareAi, setShowCompareAi] = useState(false);
-  const [compareSubTab, setCompareSubTab] = useState("versions");
   const [aiPreselectSourceId, setAiPreselectSourceId] = useState<string | undefined>(undefined);
 
   const compareVersions = useMemo<TextVersion[]>(() => {
@@ -1500,7 +1498,7 @@ const TextEditor = () => {
     const duplicateCounts = new Map<string, number>();
     for (const version of sorted) {
       if (typeof version.text !== 'string' || !version.text.trim()) continue;
-      const signature = version.text.normalize("NFKC").replace(/\s+/g, " ").trim();
+      const signature = versionSignature(version.text);
       if (!uniqueByText.has(signature)) {
         uniqueByText.set(signature, { ...version });
         duplicateCounts.set(signature, 1);
@@ -1565,7 +1563,6 @@ const TextEditor = () => {
       return;
     }
     setComparePreselect({ leftId: original.id, rightId: target.id });
-    setCompareSubTab("versions");
     setActiveTab('compare');
     toast({ title: 'נשלח להשוואה' });
   }, [compareVersions]);
@@ -1593,7 +1590,6 @@ const TextEditor = () => {
       leftId: current?.edited_text?.trim() && current.edited_text !== current.text ? "current-edited" : "current-original",
       rightId: saved.id,
     });
-    setCompareSubTab("versions");
     setActiveTab("compare");
     toast({ title: "התמלול הנוסף הושלם", description: `${result.engineLabel} נשמר כגרסה חדשה ונפתח להשוואה` });
   }, [saveCloudVersion, transcriptId, transcripts]);
@@ -3072,75 +3068,64 @@ const TextEditor = () => {
           </TabsContent>
 
           <TabsContent value="compare" className="flex flex-col gap-3">
-            <Tabs value={compareSubTab} onValueChange={setCompareSubTab} dir="rtl">
-              <TabsList dir="rtl" className="grid w-full max-w-md grid-cols-2 text-right">
-                <TabsTrigger value="versions" className="text-xs">גרסאות (Diff)</TabsTrigger>
-                <TabsTrigger value="engines" className="text-xs">מנועי AI (A/B)</TabsTrigger>
-              </TabsList>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
+              <p className="text-xs text-muted-foreground">
+                השוואה בין כל הגרסאות (מהמחשב ומהענן), ואפשר להריץ מכאן שני מנועים זה מול זה.
+              </p>
+              <Button
+                variant={showCompareAi ? "default" : "outline"}
+                size="sm"
+                className="h-auto min-h-7 max-w-full whitespace-normal text-xs"
+                onClick={() => {
+                  // העורך מוצג רק כשהוא פעיל; בלי זה הלחיצה לא עשתה כלום אצל מי שכיבה אותו
+                  if (!showCompareAi || !aiPolishEnabled) setAiPolishEnabled(true);
+                  setShowCompareAi((v) => !(v && aiPolishEnabled));
+                }}
+              >
+                {showCompareAi && aiPolishEnabled ? "הסתר את עורך הבינה המלאכותית" : "השוואת שני מנועים ועריכה"}
+              </Button>
+            </div>
 
-              <TabsContent value="versions" className="flex flex-col gap-3 mt-3">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
-                  <p className="text-xs text-muted-foreground">
-                    השוואה בין כל הגרסאות (מקומי + ענן) — וגם אפשרות להריץ עריכת AI ישירות מכאן.
-                  </p>
-                  <Button
-                    variant={showCompareAi ? "default" : "outline"}
-                    size="sm"
-                    className="h-auto min-h-7 max-w-full whitespace-normal text-xs"
-                    onClick={() => setShowCompareAi((v) => !v)}
-                  >
-                    {showCompareAi ? "הסתר עריכת AI" : "עריכת AI במסך ההשוואה"}
-                  </Button>
-                </div>
+            {compareVersions.length >= 1 ? (
+              <LazyErrorBoundary label="השוואה מתקדמת"><AdvancedDiffView 
+                versions={compareVersions}
+                fontSize={fontSize}
+                fontFamily={fontFamily}
+                textColor={textColor}
+                lineHeight={lineHeight}
+                preselectedLeftId={comparePreselect?.leftId}
+                preselectedRightId={comparePreselect?.rightId}
+                onApplyVersion={(newText, versionId) => {
+                  setText(newText);
+                  const selectedCloudVersion = versionId ? cloudVersions.find((version) => version.id === versionId) : undefined;
+                  if (selectedCloudVersion?.word_timings?.length) {
+                    const timings = selectedCloudVersion.word_timings as WordTiming[];
+                    wordTimingsRef.current = timings;
+                    wordTimingsRevisionRef.current += 1;
+                    setWordTimings(timings);
+                    toast({ title: "הגרסה והתזמונים נטענו לנגן", description: selectedCloudVersion.engine_label || undefined });
+                  }
+                }}
+                onSaveVerifiedVersion={(newText) => {
+                  addVersion(newText, 'manual', 'נוסח מאומת מהשוואה');
+                }}
+                onSaveImmediateVersion={(newText, label) => {
+                  addVersion(newText, 'manual', label);
+                }}
+                onSendToAiEditor={sendVersionToAiEditor}
+                preferenceStorageKey={transcriptIdRef.current || transcriptId || "current"}
+                transcripts={transcripts}
+                onSelectLibraryTranscript={selectLibraryTranscriptForCompare}
+              /></LazyErrorBoundary>
+            ) : (
+              <div className="text-center py-6 text-muted-foreground text-sm">
+                לא נמצא תמלול להשוואה. טען או צור תמלול תחילה.
+              </div>
+            )}
 
-                {compareVersions.length >= 1 ? (
-                  <LazyErrorBoundary label="השוואה מתקדמת"><AdvancedDiffView 
-                    versions={compareVersions}
-                    fontSize={fontSize}
-                    fontFamily={fontFamily}
-                    textColor={textColor}
-                    lineHeight={lineHeight}
-                    preselectedLeftId={comparePreselect?.leftId}
-                    preselectedRightId={comparePreselect?.rightId}
-                    onApplyVersion={(newText, versionId) => {
-                      setText(newText);
-                      const selectedCloudVersion = versionId ? cloudVersions.find((version) => version.id === versionId) : undefined;
-                      if (selectedCloudVersion?.word_timings?.length) {
-                        const timings = selectedCloudVersion.word_timings as WordTiming[];
-                        wordTimingsRef.current = timings;
-                        wordTimingsRevisionRef.current += 1;
-                        setWordTimings(timings);
-                        toast({ title: "הגרסה והתזמונים נטענו לנגן", description: selectedCloudVersion.engine_label || undefined });
-                      }
-                    }}
-                    onSaveVerifiedVersion={(newText) => {
-                      addVersion(newText, 'manual', 'נוסח מאומת מהשוואה');
-                    }}
-                    onSaveImmediateVersion={(newText, label) => {
-                      addVersion(newText, 'manual', label);
-                    }}
-                    onSendToAiEditor={sendVersionToAiEditor}
-                    preferenceStorageKey={transcriptIdRef.current || transcriptId || "current"}
-                    transcripts={transcripts}
-                    onSelectLibraryTranscript={selectLibraryTranscriptForCompare}
-                  /></LazyErrorBoundary>
-                ) : (
-                  <div className="text-center py-6 text-muted-foreground text-sm">
-                    לא נמצא תמלול להשוואה. טען או צור תמלול תחילה.
-                  </div>
-                )}
-
-                {showCompareAi && aiPolishEnabled && (
-                  renderAiEditor({ label: "עורך AI בתוך השוואה" })
-                )}
-              </TabsContent>
-
-              <TabsContent value="engines" className="flex flex-col gap-3 mt-3">
-                <CollapsibleWidget title="השוואת מנועי AI" storageKey="te_ab_compare">
-                  <LazyErrorBoundary label="השוואת מנועים"><EngineCompare text={text} /></LazyErrorBoundary>
-                </CollapsibleWidget>
-              </TabsContent>
-            </Tabs>
+            {showCompareAi && aiPolishEnabled && (
+              renderAiEditor({ label: "עורך AI בתוך השוואה" })
+            )}
           </TabsContent>
 
           <TabsContent value="pipeline" className="flex flex-col gap-3">

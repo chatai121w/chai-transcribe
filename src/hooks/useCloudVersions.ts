@@ -26,6 +26,11 @@ export interface CloudVersion {
   localOnly?: boolean;
 }
 
+/** לכל מסך יש רשימה משלו; אחרי שינוי כולן טוענות מחדש, כדי שלא יוצגו גרסאות שונות. */
+function announceVersionsChanged(transcriptId: string | null): void {
+  window.dispatchEvent(new CustomEvent('ai-version-saved', { detail: { transcriptId } }));
+}
+
 export const useCloudVersions = (transcriptId: string | null) => {
   const { user } = useAuth();
   const [versions, setVersions] = useState<CloudVersion[]>([]);
@@ -286,9 +291,7 @@ export const useCloudVersions = (transcriptId: string | null) => {
       }
 
       debugLog.info('Versions', `Saved version #${nextNumber} (${source})`);
-      try {
-        window.dispatchEvent(new CustomEvent('ai-version-saved', { detail: { transcriptId: targetTranscriptId } }));
-      } catch { /* noop */ }
+      announceVersionsChanged(targetTranscriptId);
       return cloudVersion;
     } catch (err) {
       debugLog.error('Versions', 'Error saving version to cloud', err instanceof Error ? err.message : String(err));
@@ -326,21 +329,26 @@ export const useCloudVersions = (transcriptId: string | null) => {
           }
         }
       }
+      announceVersionsChanged(transcriptId);
     } catch (err) {
       debugLog.error('Versions', 'Failed to assign folder', err instanceof Error ? err.message : String(err));
       throw err;
     }
-  }, [user]);
+  }, [transcriptId, user]);
 
   const deleteVersion = useCallback(async (id: string): Promise<void> => {
-    setVersions(prev => prev.filter(v => v.id !== id));
     try {
-      await (supabase.from('transcript_versions' as any).delete().eq('id', id) as any);
+      // הענן מחזיר שגיאה ולא זורק אותה. קודם הגרסה נעלמה מהמסך גם כשהמחיקה נכשלה, וחזרה ברענון
+      const { error } = await (supabase.from('transcript_versions' as any).delete().eq('id', id) as any);
+      if (error) throw error;
       if (await isDbAvailable()) await db.versions.delete(id);
+      setVersions(prev => prev.filter(v => v.id !== id));
+      announceVersionsChanged(transcriptId);
     } catch (err) {
       debugLog.error('Versions', 'Failed to delete version', err instanceof Error ? err.message : String(err));
+      throw err;
     }
-  }, []);
+  }, [transcriptId]);
 
   const renameVersion = useCallback(async (id: string, newLabel: string): Promise<void> => {
     const label = newLabel.trim() || null;
@@ -355,11 +363,12 @@ export const useCloudVersions = (transcriptId: string | null) => {
         const existing = await db.versions.get(id);
         if (existing) await db.versions.put({ ...existing, action_label: label });
       }
+      announceVersionsChanged(transcriptId);
     } catch (err) {
       debugLog.error('Versions', 'Failed to rename version', err instanceof Error ? err.message : String(err));
       throw err;
     }
-  }, []);
+  }, [transcriptId]);
 
   const saveVersionToLocalOnly = useCallback(async (v: CloudVersion): Promise<void> => {
     if (!(await isDbAvailable())) return;
