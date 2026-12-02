@@ -1,3 +1,5 @@
+import { RunReportBadge } from "@/components/RunReportBadge";
+import type { RunReport } from "@/lib/runReport";
 import { useState, useRef, useCallback, useEffect } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -34,6 +36,7 @@ interface CmpResult {
   avg_prob: number;
   words: { word: string; prob: number }[];
   error: string | null;
+  run_report?: RunReport;
 }
 
 interface AudioInfo {
@@ -192,6 +195,7 @@ function ResultCard({
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-sm font-bold text-muted-foreground w-5">{rank}.</span>
           <span className="font-semibold text-sm">{result.label}</span>
+          <RunReportBadge report={result.run_report} hideNormal />
           {isRecommended && (
             <Badge className="text-xs bg-primary/15 text-primary border-primary/30">
               <Star className="w-3 h-3 ml-1" /> מומלץ
@@ -457,6 +461,7 @@ function TabRun() {
                       avg_prob: r.avg_prob,
                       word_count: r.word_count,
                       server_session_id: evt.session_id ?? null,
+                      ...(r.run_report ? { run_report: r.run_report } : {}),
                     },
                   });
                 }

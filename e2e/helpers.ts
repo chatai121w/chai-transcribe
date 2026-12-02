@@ -270,6 +270,8 @@ export async function mockLocalServer(page: Page, options?: {
   stageDelayMs?: number;
   /** דוח על דיבור שהשרת השלים, כפי שהשרת האמיתי מצרף לאירוע הסיום. */
   repair?: Record<string, number>;
+  /** באילו תנאים רץ התמלול, כפי שהשרת האמיתי מצרף לאירוע הסיום. */
+  runReport?: Record<string, unknown>;
   /** נקרא עם גוף הבקשה שהאתר שלח לתמלול. */
   onTranscribeRequest?: (body: string) => void;
 }) {
@@ -282,6 +284,7 @@ export async function mockLocalServer(page: Page, options?: {
     stagedProgress = false,
     stageDelayMs = 400,
     repair,
+    runReport,
     onTranscribeRequest,
   } = options ?? {};
 
@@ -332,7 +335,8 @@ export async function mockLocalServer(page: Page, options?: {
       onTranscribeRequest?.(route.request().postData() ?? '');
       // Return a simple SSE mock with a done event
       const words = JSON.stringify(wordTimings);
-      const repairPart = repair ? `,"repair":${JSON.stringify(repair)}` : '';
+      const repairPart = (repair ? `,"repair":${JSON.stringify(repair)}` : '')
+        + (runReport ? `,"run_report":${JSON.stringify(runReport)}` : '');
 
       /*
         השהיה לפני התשובה.

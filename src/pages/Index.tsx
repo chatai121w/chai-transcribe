@@ -1,3 +1,5 @@
+import { RunReportBadge } from "@/components/RunReportBadge";
+import { describeRunReport, isRunAffected, withRunMark } from "@/lib/runReport";
 import "@/styles/mobile-pages.css";
 import { findRepetitionLoop, describeLoop } from '@/lib/repetitionLoop';
 import { useState, useEffect, useRef, lazy, Suspense, useCallback, type ChangeEvent } from "react";
@@ -1471,7 +1473,8 @@ const Index = () => {
 
       // Cloud save mode: 'immediate' (default), 'text-only' (no audio upload), 'skip' (local only)
       const cloudSaveMode = preferences.cuda_cloud_save || 'immediate';
-      const engineLabel = `Local CUDA (${result.model || 'server'})`;
+      // הסימון נשמר בשם המנוע, ולכן נראה ברשימות ובהשוואות
+      const engineLabel = withRunMark(`Local CUDA (${result.model || 'server'})`, result.runReport);
       const effectiveLanguage = result.language || lang;
       const recoveryCloudPath = resumeFrom ? recoverPartial()?.sourceFile?.cloudAudioPath : undefined;
       let finalText: string;
@@ -1498,6 +1501,7 @@ const Index = () => {
         computeType: result.stats?.compute_type,
         beamSize: result.stats?.beam_size,
         fastMode: result.stats?.fast_mode,
+        runReport: result.runReport,
       });
       perfMonitor.record({
         engine: engineLabel, status: 'success',
@@ -1509,9 +1513,12 @@ const Index = () => {
         beamSize: result.stats?.beam_size,
         model: result.model,
       });
+      // באותה הודעה: האתר מציג הודעה אחת בכל רגע, והודעה נפרדת הייתה נדרסת מיד
+      const weakened = isRunAffected(result.runReport) ? describeRunReport(result.runReport) : null;
       toast({
-        title: repairMessage ? "התמלול נבדק והושלם" : "הצלחה!",
-        description: transcriptionDoneMessage(result.processing_time, repairMessage),
+        title: weakened ? weakened.title : repairMessage ? "התמלול נבדק והושלם" : "הצלחה!",
+        description: `${weakened ? `${weakened.description} ` : ''}${transcriptionDoneMessage(result.processing_time, repairMessage)}`,
+        variant: weakened ? 'destructive' : undefined,
       });
       if (timings.length > 0) localStorage.setItem('last_word_timings', JSON.stringify(timings));
       setTimeout(() => {
@@ -2662,6 +2669,7 @@ const Index = () => {
                 ✕
               </Button>
               <div className="flex flex-wrap gap-3 text-xs text-right">
+                <RunReportBadge report={lastStats.runReport} />
                 <span>⏱ {lastStats.processing_time}s</span>
                 <span>📊 RTF={lastStats.rtf}</span>
                 <span>📐 {lastStats.compute_type}</span>

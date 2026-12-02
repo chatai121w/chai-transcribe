@@ -222,6 +222,8 @@ def regression_checks(folder: str, pinned_model: str, pinned_compute: str) -> li
         fields = data.get("fields") or {}
         if fields.get("model") != pinned_model or fields.get("compute_type") != pinned_compute:
             continue
+        if data.get("weakened"):
+            continue                    # רצה מוחלשת מעומס: אינה מעידה על המנוע
         if set(fields) - {"language", "model", "compute_type"} or not data.get("words"):
             continue                    # מדידה עם שדה נוסף היא ניסוי אחר, לא בדיקת הרגרסיה הקבועה
         stamp = dt.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")
@@ -303,6 +305,8 @@ def general_checks_by_engine(folder: str, trained_names: dict[str, str]) -> dict
             continue
         fields = data.get("fields") or {}
         if not fields.get("model") or set(fields) - {"language", "model", "compute_type"} or not data.get("words"):
+            continue
+        if data.get("weakened"):
             continue
         files.append((os.path.getmtime(path), data, fields))
     full = max((data["words"] for _, data, _ in files), default=0)

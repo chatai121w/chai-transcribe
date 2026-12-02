@@ -1,3 +1,4 @@
+import { readRunReport, withRunMark } from "@/lib/runReport";
 import { fetchLocalServer } from "@/lib/serverConfig";
 import { downloadArtifact } from "@/lib/jobs/artifactStorage";
 
@@ -101,6 +102,7 @@ export function youtubeEditorIdentity(job: {
   video_title?: string | null;
   title?: string | null;
   resume_token?: Record<string, unknown> | null;
+  stages?: Array<{ key?: string; meta?: Record<string, unknown> | null }> | null;
 } | null | undefined): { title: string | null; engineLabel: string | null } {
   const title = (job?.video_title || job?.title || "").trim() || null;
   const token = job?.resume_token ?? {};
@@ -108,7 +110,8 @@ export function youtubeEditorIdentity(job: {
   const model = typeof token.model === "string" ? token.model : "";
   // אותו נוסח שהעורך נותן לתמלול נוסף, כדי ששתי גרסאות של אותו מנוע ייראו זהות
   const engineLabel = engine === "local-server"
-    ? (model ? `Local CUDA (${model})` : "Local CUDA")
+    ? withRunMark(model ? `Local CUDA (${model})` : "Local CUDA",
+      readRunReport(job?.stages?.find((stage) => stage.key === "download")?.meta?.metrics))
     : (engine || null);
   return { title, engineLabel };
 }

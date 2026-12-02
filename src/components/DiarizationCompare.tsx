@@ -1,3 +1,5 @@
+import { RunReportBadge } from "@/components/RunReportBadge";
+import type { RunReport } from "@/lib/runReport";
 import { useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +24,7 @@ interface DiarizationResult {
   duration: number;
   processing_time: number;
   diarization_method: string;
+  run_report?: RunReport | null;
 }
 
 interface CompareEntry {
@@ -354,6 +357,7 @@ export const DiarizationCompare = ({ entries }: DiarizationCompareProps) => {
                     <div className="flex items-center gap-2">
                       <Badge variant="outline" className="text-xs">{entry.label}</Badge>
                       <span className="text-xs text-muted-foreground">{entry.result.diarization_method}</span>
+                      <RunReportBadge report={entry.result.run_report} hideNormal />
                     </div>
                     <div className="flex items-center gap-3 text-xs text-muted-foreground">
                       <span className="flex items-center gap-1">

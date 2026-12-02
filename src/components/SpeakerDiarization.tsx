@@ -1,3 +1,5 @@
+import { RunReportBadge } from "@/components/RunReportBadge";
+import { readRunReport, type RunReport } from "@/lib/runReport";
 import { useState, useRef, useMemo, useEffect, useCallback, lazy, Suspense } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card } from "@/components/ui/card";
@@ -78,6 +80,7 @@ interface DiarizationResult {
   diarization_method: string;
   /** דיבור שהתמלול הראשון דילג עליו והשרת השלים (רק בעבודה במחשב) */
   repair?: RepairReport | null;
+  run_report?: RunReport | null;
 }
 
 interface SpeakerStats {
@@ -448,7 +451,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
         file_name: currentFileName || null,
         segments: result.segments,
         speakers: result.speakers,
-        speaker_names: { ...speakerNames, __roles: speakerRoles },
+        speaker_names: { ...speakerNames, __roles: speakerRoles, ...(result.run_report ? { __run: result.run_report } : {}) },
         speaker_count: result.speaker_count,
         duration: result.duration,
         processing_time: result.processing_time,
@@ -471,8 +474,11 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
     const speakers = (data.speakers as unknown as string[]) || [];
     const names = (data.speaker_names as Record<string, string>) || {};
     const roles = (names as any).__roles || {};
+    const runReport = readRunReport({ run_report: (names as any).__run });
     delete (names as any).__roles;
+    delete (names as any).__run;
     setResult({
+      run_report: runReport,
       text: segments.map(s => s.text).join(" "),
       segments, speakers,
       speaker_count: data.speaker_count,
@@ -2110,6 +2116,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               {autoMerge && <span className="text-xs">(→ {mergeConsecutiveSegments(result.segments).length} אחרי מיזוג)</span>}
               <span>·</span><span>{formatTime(result.duration)}</span>
               <span>·</span><span data-testid="diarization-method">{methodLabel(result.diarization_method)}</span>
+              <RunReportBadge report={result.run_report} />
               {repairNote(result.repair) && (
                 <><span>·</span><span className="text-green-700 dark:text-green-400" data-testid="repair-note">{repairNote(result.repair)}</span></>
               )}

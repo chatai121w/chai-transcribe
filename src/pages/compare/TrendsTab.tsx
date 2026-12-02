@@ -12,6 +12,8 @@
  * obvious at a glance.
  */
 
+import { RunReportBadge } from "@/components/RunReportBadge";
+import { readRunReport, unfairComparison } from "@/lib/runReport";
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -337,6 +339,7 @@ function RecordingCard({
                       <td className="p-1.5">
                         <div className="truncate max-w-[140px]">{r.engine ?? '—'}</div>
                         {r.model && <div className="text-[10px] opacity-60 truncate max-w-[140px]">{r.model}</div>}
+                        <RunReportBadge report={readRunReport(r.config_snapshot)} hideNormal />
                       </td>
                       <td className="p-1.5 text-center">{r.hotwords_count ?? 0}</td>
                       <td className="p-1.5 text-center">{r.corrections_count ?? 0}</td>
@@ -377,7 +380,8 @@ function CompareTwoRuns({ a, b }: { a?: ComparisonRun; b?: ComparisonRun }) {
     );
   }
 
-  const configChanges = diffConfigs(a.config_snapshot, b.config_snapshot);
+  const configChanges = diffConfigs(a.config_snapshot, b.config_snapshot).filter((change) => change.key !== 'run_report');
+  const unfair = unfairComparison(readRunReport(a.config_snapshot), readRunReport(b.config_snapshot));
   const metricDelta = (ma: number | null, mb: number | null) =>
     ma != null && mb != null ? mb - ma : null;
   const fmtDelta = (d: number | null) => {
@@ -389,6 +393,12 @@ function CompareTwoRuns({ a, b }: { a?: ComparisonRun; b?: ComparisonRun }) {
 
   return (
     <div className="space-y-3">
+      {unfair && (
+        <div className="text-xs text-amber-700 dark:text-amber-300 flex items-center gap-1" role="alert">
+          <AlertTriangle className="w-3 h-3 shrink-0" />
+          {unfair}
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3 text-sm">
         <div className="bg-muted/40 rounded p-2 space-y-1">
           <div className="text-xs text-muted-foreground">הרצה א׳ — {fmtDate(a.created_at)}</div>

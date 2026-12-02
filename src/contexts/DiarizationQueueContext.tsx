@@ -1,3 +1,4 @@
+import type { RunReport } from "@/lib/runReport";
 import React, { createContext, useContext, useState, useCallback, useRef, useEffect } from 'react';
 import { localEngineParams, pyannoteModelId, type SpeakerModel } from "@/lib/speakerEngines";
 import { supabase } from '@/integrations/supabase/client';
@@ -29,6 +30,7 @@ export interface DiarizationResult {
   duration: number;
   processing_time: number;
   diarization_method: string;
+  run_report?: RunReport | null;
 }
 
 export interface QueueJob {
@@ -163,7 +165,7 @@ function persistJobs(jobs: QueueJob[]) {
     const lite = jobs.map(j => ({
       ...j,
       result: j.result ? { text: '', segments: [], speakers: j.result.speakers, speaker_count: j.result.speaker_count,
-        duration: j.result.duration, processing_time: j.result.processing_time, diarization_method: j.result.diarization_method } : null,
+        duration: j.result.duration, processing_time: j.result.processing_time, diarization_method: j.result.diarization_method, run_report: j.result.run_report } : null,
       audioUrl: null, // blob URLs don't survive refresh
     }));
     localStorage.setItem(STORAGE_KEY, JSON.stringify(lite));
@@ -306,7 +308,7 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
         file_name: fileName,
         segments: result.segments,
         speakers: result.speakers,
-        speaker_names: {},
+        speaker_names: result.run_report ? { __run: result.run_report } : {},
         speaker_count: result.speaker_count,
         duration: result.duration,
         processing_time: result.processing_time,

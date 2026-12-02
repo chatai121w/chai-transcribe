@@ -261,6 +261,49 @@ test.describe('תמלול עם מנוע CUDA (מוק)', () => {
     });
   });
 
+  for (const weakened of [true, false]) {
+    test(`תמלול ${weakened ? 'שרץ מוחלש מסומן בהודעה ונשמר עם הסימון' : 'איטי מעומס נשמר בלי סימון, כי הטקסט אינו מושפע'}`, async ({ page }) => {
+      let sent = '';
+      const saved: string[] = [];
+      await mockSupabase(page);
+      await injectAuthSession(page);
+      await page.addInitScript(() => {
+        localStorage.setItem('transcript_engine', 'local-server');
+        localStorage.setItem('transcript_sourceLanguage', 'he');
+      });
+      await mockLocalServer(page, {
+        connected: true,
+        runReport: weakened
+          ? { status: 'affected', reasons: ['ran-on-processor'], device: 'cpu', compute_type: 'int8_float32' }
+          : { status: 'slow', reasons: [], busy: true, device: 'cuda', compute_type: 'int8_float16' },
+        onTranscribeRequest: (body) => { if (body) sent = body; },
+      });
+      page.on('request', (request) => {
+        if (request.method() === 'POST' && /\/rest\/v1\/transcripts/.test(request.url())) saved.push(request.postData() ?? '');
+      });
+      await page.goto('/transcribe');
+      await page.locator('input[type="file"]').first().setInputFiles({
+        name: 'lesson.wav', mimeType: 'audio/wav', buffer: createTestAudioBuffer(),
+      });
+      const startButton = page.getByRole('button', { name: /תמלל|התחל|start/i });
+      await expect.poll(async () => {
+        if (!sent && await startButton.count() > 0) await startButton.first().click({ timeout: 2000 }).catch(() => {});
+        return sent.length;
+      }, { timeout: 30_000 }).toBeGreaterThan(0);
+
+      if (weakened) {
+        const notice = page.getByText(/התמלול רץ על המעבד.*אין לשפוט לפיו את המנוע.*התמלול הושלם/).first();
+        await expect(notice).toBeVisible({ timeout: 20_000 });
+      } else {
+        await expect(page.getByText('הצלחה!', { exact: true }).first()).toBeVisible({ timeout: 20_000 });
+      }
+      await expect.poll(() => saved.length, { timeout: 20_000 }).toBeGreaterThan(0);
+      const engine = JSON.parse(saved[0])?.engine ?? JSON.parse(saved[0])[0]?.engine;
+      if (weakened) expect(engine).toContain(', רץ מוחלש)');
+      else expect(engine).not.toContain('מוחלש');
+    });
+  }
+
   test('המנוע נשלח במפורש, והודעה מופיעה כשהשרת השלים דיבור שדילגו עליו', async ({ page }) => {
     let sent = '';
     await mockSupabase(page);

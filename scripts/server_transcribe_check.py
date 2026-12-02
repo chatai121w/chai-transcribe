@@ -55,6 +55,16 @@ def transcribe(audio_path: str, fields: dict[str, str]) -> dict:
     return final
 
 
+def run_status(result: dict) -> str:
+    """תקין, איטי, מוחלש או לא ידוע (שרת או מדידה מלפני 02.12.2026)."""
+    return str((result.get("run_report") or {}).get("status") or "unknown")
+
+
+def weakened(rows: list[dict], key: str = "name") -> list[str]:
+    """שמות הקטעים שהשרת דיווח שרצו מוחלשים. עומס שרק מאט אינו נספר."""
+    return [str(row.get(key)) for row in rows if run_status(row) == "affected"]
+
+
 def main() -> int:
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
     parser = argparse.ArgumentParser()
@@ -94,19 +104,25 @@ def main() -> int:
         total += len(reference)
         rows.append({"name": meta["name"], "correct": hits, "words": len(reference), "text": result.get("text", ""),
                      "repair": result.get("repair"), "model": result.get("model"),
-                     "compute_type": result.get("compute_type")})
+                     "compute_type": result.get("compute_type"), "run_report": result.get("run_report")})
     percent, low, high = wilson(correct, total)
+    weak = weakened(rows)
     models = sorted({str(row.get("model")) for row in rows})
     if len(models) != 1 or models[0] != fields.get("model"):
         print(f"⚠ השרת השתמש במנוע אחר ממה שהתבקש: {models}")
         return 2
     payload = {"label": args.save, "fields": fields, "correct": correct, "words": total,
                "percent": round(percent, 2), "ci": [round(low, 2), round(high, 2)],
-               "seconds": round(time.time() - started, 1), "clips": rows}
+               "seconds": round(time.time() - started, 1), "weakened": weak, "clips": rows}
     with io.open(os.path.join(OUT_DIR, f"{args.save}.json"), "w", encoding="utf-8") as handle:
         json.dump(payload, handle, ensure_ascii=False, indent=1)
     print(f"{args.save}: {correct}/{total} מילים נכונות ({percent:.2f}%, רווח סמך {low:.1f} עד {high:.1f}), "
           f"{len(rows)} קטעים, {payload['seconds']} שניות")
+
+    if weak:
+        print(f"⚠ {len(weak)} קטעים רצו מוחלשים ({', '.join(weak[:5])}). התוצאה אינה מעידה על המנוע. "
+              "לסגור תוכנות כבדות ולמדוד שוב.")
+        return 3
 
     if args.compare:
         before_path = os.path.join(OUT_DIR, f"{args.compare}.json")
@@ -117,6 +133,10 @@ def main() -> int:
         pinned = ("model", "compute_type", "language")
         if any(before.get("fields", {}).get(key) != fields.get(key) for key in pinned):
             print("⚠ המדידה הקודמת רצה על מנוע אחר או בדיוק חישוב אחר — אי אפשר להשוות.")
+            return 2
+        old_weak = weakened(before["clips"])
+        if old_weak:
+            print(f"⚠ במדידה הקודמת {len(old_weak)} קטעים רצו מוחלשים — אי אפשר להשוות.")
             return 2
         old = {row["name"]: row for row in before["clips"]}
         changed = [(row, old[row["name"]]) for row in rows if row["name"] in old and row["text"] != old[row["name"]]["text"]]

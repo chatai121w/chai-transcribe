@@ -1,3 +1,4 @@
+import type { RunReport } from "@/lib/runReport";
 import { supabase } from "@/integrations/supabase/client";
 import { extractAudioSegments } from "@/lib/audioSegment";
 import { getPersonalGeminiKey, getPersonalGeminiModel } from "@/lib/personalGemini";
@@ -30,6 +31,7 @@ export interface RetranscriptionResult {
   requestedModel?: string;
   provider?: "personal" | "lovable";
   fallbackReason?: string | null;
+  runReport?: RunReport | null;
 }
 
 interface RunCloudOptions {

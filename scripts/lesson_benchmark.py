@@ -203,7 +203,8 @@ def main() -> int:
         saved = os.path.join(out_dir, lesson + ".json")
         if os.path.exists(saved):
             row = json.load(io.open(saved, encoding="utf-8"))
-            if row.get("fields") == fields:
+            # שיעור שרץ מוחלש נמדד שוב: התוצאה שלו אינה מעידה על המנוע
+            if row.get("fields") == fields and (row.get("run_report") or {}).get("status") != "affected":
                 rows.append(row)
                 print(f"  (כבר נמדד) {lesson}: {row['score']['correct']}/{row['score']['words']}")
                 continue
@@ -226,7 +227,8 @@ def main() -> int:
         text = result.get("text", "")
         row = {"lesson": lesson, "set": item.get("set"), "teacher": item.get("teacher"), "fields": fields,
                "score": score_words(reference, normalise(text)), "audio_seconds": round(duration, 1),
-               "seconds": round(took, 1), "repair": result.get("repair"), "gpu": gpu_state(), "text": text}
+               "seconds": round(took, 1), "repair": result.get("repair"), "gpu": gpu_state(),
+               "run_report": result.get("run_report"), "text": text}
         with io.open(saved, "w", encoding="utf-8") as handle:
             json.dump(row, handle, ensure_ascii=False, indent=1)
         rows.append(row)
@@ -238,7 +240,11 @@ def main() -> int:
     if not rows:
         print("לא נמדד אף שיעור")
         return 2
+    from server_transcribe_check import weakened
+    weak = weakened(rows, "lesson")
+    unknown = sum(1 for row in rows if not row.get("run_report"))
     summary = {"label": args.save, "set": args.set, "fields": fields, "all": summarise(rows),
+               "weakened": weak, "conditions_unknown": unknown,
                "groups": {group: summarise([row for row in rows if row.get("set") == group])
                           for group in sorted({str(row.get("set")) for row in rows})},
                "lessons": [{key: row[key] for key in ("lesson", "set", "teacher", "score", "audio_seconds", "seconds")} for row in rows]}
@@ -249,6 +255,10 @@ def main() -> int:
               f"רווח סמך {part['ci'][0]} עד {part['ci'][1]}), שיעור שגיאה {part['error_rate']}%, "
               f"{part['lessons']} שיעורים, מהירות פי {part['speed']}")
 
+    if weak:
+        print(f"⚠ {len(weak)} שיעורים רצו מוחלשים ({', '.join(weak[:5])}). לא נרשם בהיסטוריה, כי זה לא המנוע. "
+              "לסגור תוכנות כבדות ולהריץ שוב: רק הם יימדדו מחדש.")
+        return 3
     if args.limit or args.only:
         print("מדידה חלקית — לא נרשמת בהיסטוריה ולא מושווית מול השיא.")
         return 0

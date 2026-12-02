@@ -1,3 +1,4 @@
+import { withRunMark } from "@/lib/runReport";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { allTranscriptionModels } from "@/lib/transcriptionModels";
 import { useTrainedModels } from "@/hooks/useTrainedModels";
@@ -264,7 +265,7 @@ export function RetranscribeDialog({
           text: serverResult.text,
           wordTimings: serverResult.wordTimings,
           engine,
-          engineLabel: `Local CUDA (${serverResult.model || cudaModel})`,
+          engineLabel: withRunMark(`Local CUDA (${serverResult.model || cudaModel})`, serverResult.runReport),
           detectedLanguage: serverResult.language,
           model: serverResult.model || cudaModel,
         };

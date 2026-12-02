@@ -1,3 +1,4 @@
+import { RUN_AFFECTED_MARK } from "@/lib/runReport";
 import { type ReactNode, useMemo, useState } from "react";
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { Badge } from "@/components/ui/badge";
@@ -464,7 +465,8 @@ export function ComparisonSourceDialog({
             <span className="block truncate text-sm font-medium">{label}</span>
             <span className="block truncate text-[11px] text-muted-foreground">
               {/* אותו שם עברי ואותו תאריך שלפיהם הרשימה ממוינת ומסווגת */}
-              {transcript.engine ? engineIdentity(transcript.engine).label : "לא ידוע"} · {new Date(transcriptSortDate(transcript)).toLocaleDateString("he-IL")}
+              {transcript.engine ? engineIdentity(transcript.engine).label : "לא ידוע"}
+              {transcript.engine?.includes(RUN_AFFECTED_MARK) && <span className="text-amber-700 dark:text-amber-300"> · {RUN_AFFECTED_MARK}</span>} · {new Date(transcriptSortDate(transcript)).toLocaleDateString("he-IL")}
               {purpose === "audio" ? " · כולל אודיו" : ""}
             </span>
             {/* רכיב נפרד מהשם, כדי שחיפוש לפי השם המדויק של ההקלטה ימשיך למצוא אותה */}

@@ -1,3 +1,5 @@
+import { RunReportBadge } from "@/components/RunReportBadge";
+import { readRunReport, type RunReport } from "@/lib/runReport";
 import { useState, useCallback, useRef, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,6 +42,7 @@ interface SystemResult {
   processingTime: number;
   error?: string;
   score?: number;
+  runReport?: RunReport | null;
 }
 
 interface DiffToken {
@@ -322,6 +325,7 @@ export default function Benchmark() {
             id: sys.id, label: sys.label, isBaseline: !!sys.isBaseline, status: "success",
             text, wordCount: text.split(/\s+/).filter(Boolean).length,
             avgProbability, processingTime: Number(data.processing_time) || (performance.now() - t0) / 1000,
+            runReport: readRunReport(data),
           });
         } catch (err: unknown) {
           allResults.push({
@@ -366,6 +370,7 @@ export default function Benchmark() {
               isBaseline: r.isBaseline,
               avgProbability: r.avgProbability,
               score: r.score ?? null,
+              ...(r.runReport ? { run_report: r.runReport } : {}),
             },
           });
         }
@@ -619,6 +624,7 @@ export default function Benchmark() {
                           <div className="flex items-center gap-2">
                             {running && i === results.length - 1 && <Loader2 className="w-3 h-3 animate-spin text-muted-foreground" />}
                             <span className="font-semibold text-sm">{r.label}</span>
+                            <RunReportBadge report={r.runReport} hideNormal />
                             {isWinner && !running && <Trophy className="w-4 h-4 text-amber-500" />}
                             {r.isBaseline && <Badge variant="outline" className="text-xs">בסיס</Badge>}
                             {r.status === "error" && <Badge variant="destructive" className="text-xs">שגיאה</Badge>}

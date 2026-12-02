@@ -1,3 +1,4 @@
+import { readRunReport, withRunMark, type RunReport } from "@/lib/runReport";
 import { computeCER, computeOrthographicCER, computeOrthographicWER, computeTermRecall, computeWER, lenRatio } from '@/lib/asrMetrics';
 import { recordRun } from '@/lib/comparisonRuns';
 import { getServerUrl } from '@/lib/serverConfig';
@@ -54,6 +55,7 @@ export interface LocalStreamParseResult {
   duration?: number;
   language?: string;
   model?: string;
+  runReport?: RunReport;
 }
 
 export interface PipelineRunResult {
@@ -113,6 +115,7 @@ export async function parseLocalTranscriptionStream(
   let language: string | undefined;
   let model: string | undefined;
   let completedText = '';
+  let runReport: RunReport | null = null;
   let completedTimings: RetranscriptionResult['wordTimings'] | undefined;
 
   const consumeLine = (line: string) => {
@@ -144,6 +147,7 @@ export async function parseLocalTranscriptionStream(
       duration = Number(event.duration) || duration;
       language = event.language || language;
       model = event.model || model;
+      runReport = readRunReport(event);
     }
   };
 
@@ -166,6 +170,7 @@ export async function parseLocalTranscriptionStream(
     duration,
     language,
     model,
+    ...(runReport ? { runReport } : {}),
   };
 }
 
@@ -195,7 +200,8 @@ async function runLocalServer(
     text,
     wordTimings: payload.wordTimings,
     engine: 'local-server',
-    engineLabel: `Local CUDA (${options.model || payload.model || 'default'})`,
+    engineLabel: withRunMark(`Local CUDA (${options.model || payload.model || 'default'})`, payload.runReport),
+    ...(payload.runReport ? { runReport: payload.runReport } : {}),
     detectedLanguage: payload.language,
     model: options.model || payload.model,
   };
@@ -357,6 +363,7 @@ export async function runTranscriptionPipeline(options: PipelineRunOptions): Pro
         termMetricScope: options.targetTerms?.length ? 'recording-targets' : 'verified-lexicon',
         audioPreprocessing: options.audioPreprocessing || { mode: 'off', preset: null, input: 'original' },
         localTransport: options.engine === 'local-server' ? 'transcribe-stream' : null,
+        ...(transcription.runReport ? { run_report: transcription.runReport } : {}),
       },
       hotwords_count: hotwords ? hotwords.split(',').filter(Boolean).length : 0,
       corrections_count: knowledge.totalApplied,

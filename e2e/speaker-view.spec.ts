@@ -35,6 +35,7 @@ const DONE_EVENT = {
   diarization_method: 'diarizen',
   // השרת השלים שני קטעים שהתמלול הראשון דילג עליהם
   repair: { regions: 2, repaired_regions: 2, words_before: 12, words_after: 86, loops_fixed: 0 },
+  run_report: { status: 'affected', reasons: ['speakers-fallback'] },
 };
 
 const sse = (events: unknown[]) => events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
@@ -108,6 +109,8 @@ test.describe('זיהוי דוברים — תצוגה, צבעים וסינון',
     await page.getByRole('tab', { name: 'סטטיסטיקות' }).click();
     await expect(page.getByTestId('repair-note')).toContainText('הושלמו 2 קטעים');
     await expect(page.getByTestId('repair-note')).toContainText('74 מילים');
+    await expect(page.getByTestId('run-report-badge')).toHaveText('התמלול רץ מוחלש');
+    await expect(page.getByTestId('run-report-badge')).toHaveAttribute('title', /מנוע הדוברים נכשל/);
 
     await transcriptTab.click();
 

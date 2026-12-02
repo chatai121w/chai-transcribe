@@ -1,3 +1,4 @@
+import { RunReportBadge } from "@/components/RunReportBadge";
 import { useState, useMemo } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
@@ -253,7 +254,10 @@ function RecentHistory({ records }: { records: AnalyticsSummary['recentRecords']
               </TableCell>
               <TableCell className="text-center">
                 {r.status === 'success' ? (
-                  <Badge variant="outline" className="text-green-500 border-green-500/30 text-xs">✓</Badge>
+                  <span className="inline-flex flex-col items-center gap-0.5">
+                    <Badge variant="outline" className="text-green-500 border-green-500/30 text-xs">✓</Badge>
+                    <RunReportBadge report={r.runReport} hideNormal />
+                  </span>
                 ) : (
                   <Tooltip>
                     <TooltipTrigger asChild>

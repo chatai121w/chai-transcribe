@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
+import type { RunReport } from '@/lib/runReport';
 
 export interface TranscriptionRecord {
   id: string;
@@ -19,6 +20,7 @@ export interface TranscriptionRecord {
   beamSize?: number;
   fastMode?: boolean;
   errorMessage?: string;
+  runReport?: RunReport | null;
 }
 
 export interface AnalyticsSummary {

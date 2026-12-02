@@ -40,6 +40,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { addNotification } from '@/hooks/useNotifications';
 import { getRunsByRecording, type ComparisonRun } from '@/lib/comparisonRuns';
+import { describeRunReport, isRunAffected, readRunReport } from '@/lib/runReport';
 
 // שינוי שמתחת לזה הוא רעש מדידה ולא תוצאה. 0.5 נקודות אחוז.
 const THRESHOLD = 0.005;
@@ -93,10 +94,22 @@ export default function RegressionWatcher() {
             const idx = all.findIndex(r => r.id === row.id);
             if (idx <= 0) return;
 
+            // הרצה מוחלשת אינה מעידה על המנוע: לא נסיגה, לא שיא, ולא בסיס להשוואה
+            if (isRunAffected(readRunReport(row.config_snapshot))) {
+              addNotification({
+                type: 'warning',
+                title: `הרצה מוחלשת של "${row.recording_label || row.recording_fingerprint.slice(0, 8)}"`,
+                description: describeRunReport(readRunReport(row.config_snapshot))?.description ?? '',
+                dedupeKey: `weakened_${row.id}`,
+              });
+              return;
+            }
+
             // רק הרצות קודמות מאותו סוג בדיקה. סוג אחר מודד דבר אחר.
             const earlier = all
               .slice(0, idx)
-              .filter(r => r.kind === row.kind && score(r) != null);
+              .filter(r => r.kind === row.kind && score(r) != null
+                && !isRunAffected(readRunReport(r.config_snapshot)));
             if (!earlier.length) return;
 
             const previous = earlier[earlier.length - 1];

@@ -1,6 +1,5 @@
 import { shareInFlight } from '@/lib/shareInFlight';
-import { toast } from '@/hooks/use-toast';
-import { precisionNotice } from '@/lib/precisionNotice';
+import { readRunReport, type RunReport } from '@/lib/runReport';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { appendCudaOptions } from '@/lib/systemTranscribeOptions';
 import { debugLog } from '@/lib/debugLogger';
@@ -30,6 +29,8 @@ export interface ServerTranscriptionResult {
   stats?: TranscriptionStats;
   /** דיבור שהתמלול הראשון דילג עליו והשרת השלים */
   repair?: RepairReport | null;
+  /** באילו תנאים רץ: כרגיל, תחת עומס, או מוחלש */
+  runReport?: RunReport | null;
 }
 
 export interface ModelUpdateInfo {
@@ -49,6 +50,7 @@ export interface TranscriptionStats {
   fast_mode: boolean;
   processing_time: number;
   duration: number;
+  runReport?: RunReport | null;
 }
 
 export interface CudaOptions {
@@ -432,6 +434,7 @@ export const useLocalServer = () => {
         language: data.language,
         model: data.model,
         processing_time: data.processing_time,
+        runReport: readRunReport(data),
       };
     } finally {
       setIsLoading(false);
@@ -635,10 +638,6 @@ export const useLocalServer = () => {
             savePartialDebounced(partial);
           } else if (evt.type === 'done') {
             setProgress(100);
-            const lowPrecision = precisionNotice(evt.precision_downgraded);
-            if (lowPrecision) {
-              toast({ title: 'התמלול רץ בדיוק נמוך מהרגיל', description: lowPrecision, variant: 'destructive' });
-            }
             const fullText = resumeFrom?.existingText
               ? resumeFrom.existingText + ' ' + evt.text
               : evt.text;
@@ -653,6 +652,7 @@ export const useLocalServer = () => {
               model: evt.model,
               processing_time: evt.processing_time,
               repair: evt.repair ?? null,
+              runReport: readRunReport(evt),
               stats: evt.rtf != null ? {
                 rtf: evt.rtf,
                 file_size: evt.file_size,
@@ -661,6 +661,7 @@ export const useLocalServer = () => {
                 fast_mode: evt.fast_mode,
                 processing_time: evt.processing_time,
                 duration: evt.duration,
+                runReport: readRunReport(evt),
               } : undefined,
             };
             localStorage.removeItem(PARTIAL_STORAGE_KEY);
@@ -864,6 +865,7 @@ export const useLocalServer = () => {
               model: evt.model,
               processing_time: evt.processing_time,
               repair: evt.repair ?? null,
+              runReport: readRunReport(evt),
               stats: evt.rtf != null ? {
                 rtf: evt.rtf,
                 file_size: evt.file_size,
@@ -872,6 +874,7 @@ export const useLocalServer = () => {
                 fast_mode: evt.fast_mode,
                 processing_time: evt.processing_time,
                 duration: evt.duration,
+                runReport: readRunReport(evt),
               } : undefined,
             };
             // Clear partial — we have the full result
@@ -1096,10 +1099,6 @@ export const useLocalServer = () => {
             onPartial?.(partial);
           } else if (evt.type === 'done') {
             setProgress(100);
-            const lowPrecision = precisionNotice(evt.precision_downgraded);
-            if (lowPrecision) {
-              toast({ title: 'התמלול רץ בדיוק נמוך מהרגיל', description: lowPrecision, variant: 'destructive' });
-            }
             finalResult = {
               text: evt.text,
               wordTimings: evt.wordTimings || [],
@@ -1108,6 +1107,7 @@ export const useLocalServer = () => {
               model: evt.model,
               processing_time: evt.processing_time,
               repair: evt.repair ?? null,
+              runReport: readRunReport(evt),
             };
           } else if (evt.type === 'error') {
             throw new Error(evt.error || 'שגיאה בתמלול');
