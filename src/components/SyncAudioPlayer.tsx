@@ -3001,7 +3001,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                   onClick={() => setPresetId(p.id)}
                 >
                   <Icon className={`h-4 w-4 shrink-0 no-theme-icon ${isActive ? '' : 'text-muted-foreground'}`} />
-                  <span className="whitespace-nowrap font-medium leading-tight">{p.nameHe}</span>
+                  <span className="font-medium leading-tight">{p.nameHe}</span>
                 </button>
               </TooltipTrigger>
               <TooltipContent side="bottom" className="text-xs">{p.description}</TooltipContent>
@@ -3017,7 +3017,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
               onClick={() => setPresetId('manual')}
             >
               <Settings2 className={`h-4 w-4 shrink-0 no-theme-icon ${isManualMode ? '' : 'text-muted-foreground'}`} />
-              <span className="whitespace-nowrap font-medium leading-tight">ידני</span>
+              <span className="font-medium leading-tight">ידני</span>
             </button>
           </TooltipTrigger>
           <TooltipContent side="bottom" className="text-xs">שליטה ידנית מלאה</TooltipContent>
@@ -3588,17 +3588,17 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-0.5">
               <Tooltip><TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={restart}><RotateCcw className="w-4 h-4 no-theme-icon" /></Button>
+                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={restart} aria-label="התחל מההתחלה"><RotateCcw className="w-4 h-4 no-theme-icon" /></Button>
               </TooltipTrigger><TooltipContent>התחל מההתחלה</TooltipContent></Tooltip>
 
               {wordTimings.length > 0 && isSyncEnabled && (
                 <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => jumpToWord('prev')}><SkipForward className="w-4 h-4 no-theme-icon" /></Button>
+                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => jumpToWord('prev')} aria-label="מילה קודמת"><SkipForward className="w-4 h-4 no-theme-icon" /></Button>
                 </TooltipTrigger><TooltipContent>מילה קודמת</TooltipContent></Tooltip>
               )}
 
               <Tooltip><TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => seek(-5)}><FastForward className="w-4 h-4 no-theme-icon" /></Button>
+                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => seek(-5)} aria-label="5 שניות אחורה"><FastForward className="w-4 h-4 no-theme-icon" /></Button>
               </TooltipTrigger><TooltipContent>5 שניות אחורה</TooltipContent></Tooltip>
 
               <Button
@@ -3612,12 +3612,12 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
               </Button>
 
               <Tooltip><TooltipTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => seek(5)}><Rewind className="w-4 h-4 no-theme-icon" /></Button>
+                <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => seek(5)} aria-label="5 שניות קדימה"><Rewind className="w-4 h-4 no-theme-icon" /></Button>
               </TooltipTrigger><TooltipContent>5 שניות קדימה</TooltipContent></Tooltip>
 
               {wordTimings.length > 0 && isSyncEnabled && (
                 <Tooltip><TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => jumpToWord('next')}><SkipBack className="w-4 h-4 no-theme-icon" /></Button>
+                  <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => jumpToWord('next')} aria-label="מילה הבאה"><SkipBack className="w-4 h-4 no-theme-icon" /></Button>
                 </TooltipTrigger><TooltipContent>מילה הבאה</TooltipContent></Tooltip>
               )}
 
@@ -3683,9 +3683,9 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                     <Label className="text-xs font-medium">התמקדות בקטע (A-B)</Label>
                     {hasValidFocusRange ? (
                       <Badge variant="outline" className="gap-1.5 text-[10px] font-normal">
-                        <span className="rounded-sm bg-amber-500 px-1 font-bold text-white">A</span>
+                        <span className="rounded-sm bg-amber-500 px-1 font-bold text-black">A</span>
                         {formatTime(focusStart)}
-                        <span className="rounded-sm bg-amber-500 px-1 font-bold text-white">B</span>
+                        <span className="rounded-sm bg-amber-500 px-1 font-bold text-black">B</span>
                         {formatTime(focusEnd)}
                         <span className="text-muted-foreground">· משך {formatRangeLength(focusEnd - focusStart, formatTime)}</span>
                       </Badge>
@@ -3739,11 +3739,11 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex gap-1">
                     <Button variant="outline" size="sm" className="h-6 gap-1 px-2" onClick={markFocusStartFromCurrent} title="מסמן כאן את תחילת הקטע">
-                      <span className="rounded-sm bg-amber-500 px-1 text-[10px] font-bold text-white">A</span>
+                      <span className="rounded-sm bg-amber-500 px-1 text-[10px] font-bold text-black">A</span>
                       התחלה כאן
                     </Button>
                     <Button variant="outline" size="sm" className="h-6 gap-1 px-2" onClick={markFocusEndFromCurrent} title="מסמן כאן את סוף הקטע">
-                      <span className="rounded-sm bg-amber-500 px-1 text-[10px] font-bold text-white">B</span>
+                      <span className="rounded-sm bg-amber-500 px-1 text-[10px] font-bold text-black">B</span>
                       סוף כאן
                     </Button>
                     <Popover>
@@ -3819,7 +3819,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                   <div className="flex gap-1">
                     <Button variant="ghost" size="sm" className="h-6 gap-1 px-2" onClick={() => seekTo(focusStart)}>
                       נגן מ-
-                      <span className="rounded-sm bg-amber-500 px-1 text-[10px] font-bold text-white">A</span>
+                      <span className="rounded-sm bg-amber-500 px-1 text-[10px] font-bold text-black">A</span>
                     </Button>
                     <Button variant="ghost" size="sm" className="h-6 px-2" onClick={() => { setFocusStart(0); setFocusEnd(Math.max(0.1, effectiveDuration || 1)); }}>
                       אפס טווח
@@ -4851,8 +4851,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                     </div>
                     {/* Controls Row */}
                     <div className="flex items-center justify-center gap-2">
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={restart}><RotateCcw className="w-4 h-4 no-theme-icon" /></Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => seek(-5)}><FastForward className="w-4 h-4 no-theme-icon" /></Button>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={restart} aria-label="התחל מההתחלה"><RotateCcw className="w-4 h-4 no-theme-icon" /></Button>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => seek(-5)} aria-label="5 שניות אחורה"><FastForward className="w-4 h-4 no-theme-icon" /></Button>
                       <Button
                         size="icon"
                         className="h-10 w-10 rounded-full"
@@ -4862,7 +4862,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                       >
                         {isPlaying ? <Pause className="w-5 h-5 no-theme-icon" /> : <Play className="w-5 h-5 mr-0.5 no-theme-icon" />}
                       </Button>
-                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => seek(5)}><Rewind className="w-4 h-4 no-theme-icon" /></Button>
+                      <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => seek(5)} aria-label="5 שניות קדימה"><Rewind className="w-4 h-4 no-theme-icon" /></Button>
                       <div className="flex items-center gap-2 mr-4">
                         <Button variant="ghost" size="icon" className="h-7 w-7" onClick={toggleMute}>
                           {isMuted || volume === 0 ? <VolumeX className="w-3.5 h-3.5 no-theme-icon" /> : volume < 0.5 ? <Volume1 className="w-3.5 h-3.5 no-theme-icon" /> : <Volume2 className="w-3.5 h-3.5 no-theme-icon" />}

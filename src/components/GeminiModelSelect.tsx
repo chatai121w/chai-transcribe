@@ -35,18 +35,13 @@ export function GeminiModelSelect({ value, onChange, storageKey, className, comp
   return (
     <Select value={value} onValueChange={handle}>
       <SelectTrigger className={className || (compact ? "w-[190px] h-8 text-xs" : "w-[220px] text-sm")} dir="rtl">
-        <div className="flex items-center gap-1.5 truncate">
-          <GeminiBadge size={12} />
-          <SelectValue />
-        </div>
+        {/* הערך כולל כבר את הסמל. עוטף נוסף הכפיל אותו והוציא את השם מהתיבה */}
+        <SelectValue />
       </SelectTrigger>
       <SelectContent dir="rtl">
         {GEMINI_MODELS.map((m) => (
           <SelectItem key={m.value} value={m.value}>
-            <div className="flex items-center gap-2">
-              <GeminiBadge size={11} />
-              <span>{m.label}</span>
-            </div>
+            <GeminiBadge size={11} /> {m.label}
           </SelectItem>
         ))}
       </SelectContent>

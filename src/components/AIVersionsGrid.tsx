@@ -112,7 +112,7 @@ export function AIVersionsGrid({ transcriptId, audioFilePath, onOpenInEditor, on
           <div className="relative">
             <Search className="w-3.5 h-3.5 absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
-              placeholder="חיפוש בפרומפט/תוצאה…"
+              placeholder="חיפוש בהנחיה או בתוצאה…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="h-8 w-48 ps-7 text-xs"

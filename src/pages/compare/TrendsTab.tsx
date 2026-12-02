@@ -256,7 +256,7 @@ function RecordingCard({
   return (
     <Card>
       <CardHeader className="pb-2 cursor-pointer" onClick={onToggle}>
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3 sm:flex-nowrap">
           <div className="flex items-start gap-2 min-w-0">
             {expanded ? <ChevronDown className="w-4 h-4 mt-1 shrink-0" /> : <ChevronRight className="w-4 h-4 mt-1 shrink-0" />}
             <div className="min-w-0">

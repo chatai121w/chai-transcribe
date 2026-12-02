@@ -31,14 +31,12 @@ export default function PersonalLearning() {
       </header>
 
       <GuidedTabs guidePrefix="personal-learning" value={activeTab} onValueChange={(tab) => setSearchParams({ tab })}>
-        <TabsList className="grid h-auto w-full grid-cols-2 md:grid-cols-5">
+        <TabsList className="flex h-auto w-full flex-wrap [&>[role=tab]]:flex-1">
           <TabsTrigger value="vocabulary"><BookOpen className="h-4 w-4 ml-1" />אוצר מילים</TabsTrigger>
           <TabsTrigger value="corrections"><BrainCircuit className="h-4 w-4 ml-1" />תיקונים נלמדים</TabsTrigger>
           <TabsTrigger value="definitive"><ShieldCheck className="h-4 w-4 ml-1" />תיקונים חד־משמעיים</TabsTrigger>
           <TabsTrigger value="profiles"><Users className="h-4 w-4 ml-1" />פרופילי הגייה</TabsTrigger>
           <TabsTrigger value="loshon-kodesh"><ScrollText className="h-4 w-4 ml-1" />לשון הקודש</TabsTrigger>
-          {/* דוחף את כפתור ההסבר לקצה השני של הרצועה. */}
-          <div className="flex-1" />
           <TabGuideButton />
         </TabsList>
 

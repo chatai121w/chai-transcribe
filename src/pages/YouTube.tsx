@@ -373,7 +373,7 @@ export default function YouTubePage() {
       </div>
 
       <GuidedTabs guidePrefix="youtube" defaultValue="new">
-        <TabsList className="mb-4">
+        <TabsList className="mb-4 h-auto max-w-full flex-wrap">
           <TabsTrigger value="new"><Youtube className="w-4 h-4 ml-2" />משימה חדשה</TabsTrigger>
           <TabsTrigger value="manager">
             <History className="w-4 h-4 ml-2" />מנהל הורדות

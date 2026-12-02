@@ -306,8 +306,8 @@ export const OllamaManager = () => {
             </Button>
           </div>
           <div className="text-xs text-muted-foreground space-y-1">
-            <div>גרסה מקומית: <span dir="ltr">{localVersion || 'לא נבדק'}</span></div>
-            <div>גרסה אחרונה: <span dir="ltr">{latestVersion || 'לא נבדק'}</span></div>
+            <div>גרסה מקומית: <span dir={localVersion ? 'ltr' : undefined}>{localVersion || 'לא נבדק'}</span></div>
+            <div>גרסה אחרונה: <span dir={latestVersion ? 'ltr' : undefined}>{latestVersion || 'לא נבדק'}</span></div>
           </div>
           {localVersion && latestVersion && isVersionNewer(latestVersion, localVersion) && (
             <Button size="sm" className="w-full" onClick={() => window.open('https://ollama.com/download/windows', '_blank', 'noopener,noreferrer')}>

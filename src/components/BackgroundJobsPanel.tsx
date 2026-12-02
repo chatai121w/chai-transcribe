@@ -36,12 +36,12 @@ export const BackgroundJobsPanel = ({ jobs, onRetry, onDelete, onUseResult }: Ba
 
   return (
     <Card className="p-4" dir="rtl">
-      <div className="flex items-center gap-2 mb-3 justify-end">
+      <div className="flex items-center gap-2 mb-3">
+        <Clock className="w-5 h-5 text-primary" />
+        <h3 className="font-semibold text-base">תמלולים ברקע</h3>
         <Badge variant="secondary" className="text-xs">
           {jobs.filter(j => j.status !== 'completed' && j.status !== 'failed').length} פעילים
         </Badge>
-        <h3 className="font-semibold text-base">תמלולים ברקע</h3>
-        <Clock className="w-5 h-5 text-primary" />
       </div>
 
       <ScrollArea className="max-h-[300px]">
@@ -54,7 +54,7 @@ export const BackgroundJobsPanel = ({ jobs, onRetry, onDelete, onUseResult }: Ba
             return (
               <div
                 key={job.id}
-                className="flex flex-row-reverse items-center gap-3 p-3 rounded-lg border border-border bg-card hover:bg-muted/50 transition-colors"
+                className="flex items-center gap-3 p-3 rounded-lg border border-border bg-card hover:bg-muted/50 transition-colors"
               >
                 <StatusIcon className={`w-5 h-5 shrink-0 ${isActive ? 'animate-spin text-primary' : job.status === 'completed' ? 'text-green-500' : 'text-destructive'}`} />
 
@@ -62,7 +62,7 @@ export const BackgroundJobsPanel = ({ jobs, onRetry, onDelete, onUseResult }: Ba
                   <p className="text-sm font-medium truncate">
                     {job.file_name || 'קובץ אודיו'}
                   </p>
-                  <div className="flex flex-row-reverse items-center gap-2 mt-0.5">
+                  <div className="flex items-center gap-2 mt-0.5">
                     <Badge variant="outline" className="text-xs py-0">
                       {job.engine}
                     </Badge>
@@ -100,7 +100,7 @@ export const BackgroundJobsPanel = ({ jobs, onRetry, onDelete, onUseResult }: Ba
                   )}
                 </div>
 
-                <div className="flex flex-row-reverse items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1 shrink-0">
                   {job.status === 'completed' && job.result_text && (
                     <Button
                       size="sm"

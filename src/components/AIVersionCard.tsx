@@ -105,7 +105,7 @@ export function AIVersionCard({ version, selected, onSelectChange, onOpen, onDel
       <Tabs defaultValue="result" className="w-full">
         <TabsList className="h-7">
           <TabsTrigger value="result" className="text-xs h-6">תוצאה</TabsTrigger>
-          <TabsTrigger value="prompt" className="text-xs h-6">פרומפט</TabsTrigger>
+          <TabsTrigger value="prompt" className="text-xs h-6">הנחיה</TabsTrigger>
           <TabsTrigger value="data" className="text-xs h-6">נתונים</TabsTrigger>
         </TabsList>
 
@@ -130,7 +130,7 @@ export function AIVersionCard({ version, selected, onSelectChange, onOpen, onDel
               </div>
             )}
             {!usage && (
-              <p className="text-muted-foreground">אין מידע פרומפט מקושר</p>
+              <p className="text-muted-foreground">אין הנחיה מקושרת</p>
             )}
           </ScrollArea>
         </TabsContent>

@@ -408,12 +408,12 @@ export default function SystemDashboard() {
       {/* ── Tabs ── */}
       <Tabs defaultValue="overview" dir="rtl">
         <TabsList className="w-full grid grid-cols-3 sm:grid-cols-6 bg-zinc-900 border border-zinc-800 rounded-xl mb-4 h-auto p-1">
-          <TabsTrigger value="overview"   className="text-xs py-2 data-[state=active]:bg-zinc-700">📊 סקירה</TabsTrigger>
-          <TabsTrigger value="whisper"    className="text-xs py-2 data-[state=active]:bg-zinc-700">🤖 Whisper</TabsTrigger>
-          <TabsTrigger value="hotkey"     className="text-xs py-2 data-[state=active]:bg-zinc-700">🎹 Hotkey</TabsTrigger>
-          <TabsTrigger value="vcmd"       className="text-xs py-2 data-[state=active]:bg-zinc-700">🔔 Voice Cmd</TabsTrigger>
-          <TabsTrigger value="frontend"   className="text-xs py-2 data-[state=active]:bg-zinc-700">🌐 Frontend</TabsTrigger>
-          <TabsTrigger value="logs"       className="text-xs py-2 data-[state=active]:bg-zinc-700">📋 לוגים</TabsTrigger>
+          <TabsTrigger value="overview"   className="text-xs py-2 text-zinc-300 data-[state=active]:bg-zinc-700 data-[state=active]:text-white">📊 סקירה</TabsTrigger>
+          <TabsTrigger value="whisper"    className="text-xs py-2 text-zinc-300 data-[state=active]:bg-zinc-700 data-[state=active]:text-white">🤖 Whisper</TabsTrigger>
+          <TabsTrigger value="hotkey"     className="text-xs py-2 text-zinc-300 data-[state=active]:bg-zinc-700 data-[state=active]:text-white">🎹 Hotkey</TabsTrigger>
+          <TabsTrigger value="vcmd"       className="text-xs py-2 text-zinc-300 data-[state=active]:bg-zinc-700 data-[state=active]:text-white">🔔 Voice Cmd</TabsTrigger>
+          <TabsTrigger value="frontend"   className="text-xs py-2 text-zinc-300 data-[state=active]:bg-zinc-700 data-[state=active]:text-white">🌐 Frontend</TabsTrigger>
+          <TabsTrigger value="logs"       className="text-xs py-2 text-zinc-300 data-[state=active]:bg-zinc-700 data-[state=active]:text-white">📋 לוגים</TabsTrigger>
         </TabsList>
 
         {/* ══════════════════════════════════════════════════════════════

@@ -191,7 +191,7 @@ export const PromptLibrary = ({ text, onTextChange }: PromptLibraryProps) => {
 
   const handleSavePrompt = async () => {
     if (!newLabel.trim() || !newPrompt.trim()) {
-      toast({ title: "שגיאה", description: "יש למלא שם ופרומפט", variant: "destructive" });
+      toast({ title: "שגיאה", description: "יש למלא שם והנחיה", variant: "destructive" });
       return;
     }
     const baseLabel = newLabel.trim();
@@ -222,7 +222,9 @@ export const PromptLibrary = ({ text, onTextChange }: PromptLibraryProps) => {
     setNewPrompt("");
     setNewCategory("");
     setShowSaveDialog(false);
-    toast({ title: "נשמר", description: user ? "הפרומפט נשמר בענן" : "הפרומפט נשמר מקומית" });
+    if (!user || !savedRow.id.startsWith('custom-')) {
+      toast({ title: "נשמר", description: user ? "ההנחיה נשמרה בענן" : "ההנחיה נשמרה במחשב הזה" });
+    }
   };
 
   const handleDeletePrompt = async (id: string) => {
@@ -232,10 +234,12 @@ export const PromptLibrary = ({ text, onTextChange }: PromptLibraryProps) => {
         if (error) throw error;
       } catch (err) {
         console.warn('[PromptLibrary] cloud delete failed:', err);
+        toast({ title: "המחיקה נכשלה", description: "לא ניתן למחוק מהענן כרגע. ההנחיה נשארה בספרייה.", variant: "destructive" });
+        return;
       }
     }
     persistLocal(savedPrompts.filter(p => p.id !== id));
-    toast({ title: "נמחק", description: "הפרומפט הוסר מהספרייה" });
+    toast({ title: "נמחק", description: "ההנחיה הוסרה מהספרייה" });
   };
 
   const handleRunPrompt = async (prompt: string, label: string) => {
@@ -307,16 +311,16 @@ export const PromptLibrary = ({ text, onTextChange }: PromptLibraryProps) => {
 
   return (
     <Card className="p-6" dir="rtl">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div className="flex flex-wrap items-center gap-2">
           <BookMarked className="w-5 h-5 text-primary" />
-          <h2 className="text-xl font-semibold">ספריית פרומפטים</h2>
+          <h2 className="text-xl font-semibold">ספריית הנחיות</h2>
           <Badge variant="secondary" className="text-xs">
-            {PRESET_CATEGORIES.reduce((n, c) => n + c.prompts.length, 0) + savedPrompts.length} פרומפטים
+            {PRESET_CATEGORIES.reduce((n, c) => n + c.prompts.length, 0) + savedPrompts.length} הנחיות
           </Badge>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Select value={selectedEngine} onValueChange={setSelectedEngine}>
             <SelectTrigger className="w-[180px] text-xs" dir="rtl">
               <SelectValue />
@@ -342,16 +346,16 @@ export const PromptLibrary = ({ text, onTextChange }: PromptLibraryProps) => {
             <DialogTrigger asChild>
               <Button variant="outline" size="sm">
                 <Plus className="w-4 h-4 ml-1" />
-                שמור פרומפט חדש
+                שמור הנחיה חדשה
               </Button>
             </DialogTrigger>
           <DialogContent dir="rtl">
             <DialogHeader>
-              <DialogTitle>שמירת פרומפט חדש</DialogTitle>
+              <DialogTitle>שמירת הנחיה חדשה</DialogTitle>
             </DialogHeader>
             <div className="space-y-3">
               <div>
-                <Label className="text-sm">שם הפרומפט</Label>
+                <Label className="text-sm">שם ההנחיה</Label>
                 <Input
                   value={newLabel}
                   onChange={(e) => setNewLabel(e.target.value)}
@@ -369,11 +373,11 @@ export const PromptLibrary = ({ text, onTextChange }: PromptLibraryProps) => {
                 />
               </div>
               <div>
-                <Label className="text-sm">פרומפט</Label>
+                <Label className="text-sm">הנחיה</Label>
                 <Textarea
                   value={newPrompt}
                   onChange={(e) => setNewPrompt(e.target.value)}
-                  placeholder="הוראות ל-AI..."
+                  placeholder="מה לבקש מהבינה המלאכותית..."
                   className="min-h-[100px] text-right"
                   dir="rtl"
                 />
@@ -394,7 +398,7 @@ export const PromptLibrary = ({ text, onTextChange }: PromptLibraryProps) => {
         <Input
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="חיפוש פרומפט..."
+          placeholder="חיפוש הנחיה..."
           className="pr-9 text-right"
           dir="rtl"
         />
@@ -456,7 +460,7 @@ export const PromptLibrary = ({ text, onTextChange }: PromptLibraryProps) => {
 
       {!text.trim() && (
         <p className="text-xs text-muted-foreground text-center mt-3 border-t pt-3">
-          יש להזין טקסט כדי להפעיל פרומפטים
+          יש להזין טקסט כדי להפעיל הנחיות
         </p>
       )}
     </Card>

@@ -68,22 +68,22 @@ const ComparisonsHub = () => {
       </div>
 
       <Tabs value={tab} onValueChange={onChange} dir="rtl">
-        <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4">
+        <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-4">
           <TabsTrigger value="trends" className="gap-1.5">
             <TrendingUp className="w-4 h-4" />
-            <span className="hidden sm:inline">מגמות</span>
+            <span>מגמות</span>
           </TabsTrigger>
           <TabsTrigger value="enhance" className="gap-1.5">
             <Wand2 className="w-4 h-4" />
-            <span className="hidden sm:inline">שיפור אודיו</span>
+            <span>שיפור אודיו</span>
           </TabsTrigger>
           <TabsTrigger value="transcripts" className="gap-1.5">
             <FileAudio className="w-4 h-4" />
-            <span className="hidden sm:inline">הגדרות תמלול</span>
+            <span>הגדרות תמלול</span>
           </TabsTrigger>
           <TabsTrigger value="diarization" className="gap-1.5">
             <Users className="w-4 h-4" />
-            <span className="hidden sm:inline">דוברים</span>
+            <span>דוברים</span>
           </TabsTrigger>
         </TabsList>
 

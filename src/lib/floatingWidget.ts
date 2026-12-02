@@ -38,6 +38,16 @@ export function clampToViewport(point: Point, size: Size, viewport: Size): Point
   };
 }
 
+/** מזיז את הרכיב אל מתחת לרכיב אחר שהוא מכסה, ואם אין מקום למטה - אל מעליו. */
+export function avoidOverlap(point: Point, size: Size, other: (Point & Size) | null, viewport: Size): Point {
+  if (!other) return point;
+  const apart = (p: Point) => p.x >= other.x + other.width || other.x >= p.x + size.width
+    || p.y >= other.y + other.height || other.y >= p.y + size.height;
+  if (apart(point)) return point;
+  const below = clampToViewport({ x: point.x, y: other.y + other.height + EDGE_MARGIN }, size, viewport);
+  return apart(below) ? below : clampToViewport({ x: point.x, y: other.y - size.height - EDGE_MARGIN }, size, viewport);
+}
+
 /** האם התזוזה מאז הלחיצה גדולה מספיק כדי להיחשב גרירה. */
 export function isDrag(start: Point, current: Point): boolean {
   return Math.abs(current.x - start.x) > DRAG_THRESHOLD || Math.abs(current.y - start.y) > DRAG_THRESHOLD;

@@ -1557,7 +1557,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               <Slider value={[minGap]} onValueChange={([v]) => setMinGap(v)} min={0.5} max={5} step={0.5} className="flex-1" />
               <span className="text-sm text-muted-foreground w-8">{minGap}</span>
             </div>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <Label className="text-sm whitespace-nowrap min-w-[100px]">מנוע הדוברים</Label>
               <div className="flex gap-1 flex-1" data-testid="speaker-model-picker">
                 {SPEAKER_MODELS.map((item) => (

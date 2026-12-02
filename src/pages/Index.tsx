@@ -2244,7 +2244,7 @@ const Index = () => {
 
         {/* Navigation Tabs */}
         <GuidedTabs guidePrefix="index" defaultValue="transcribe" className="w-full" dir="rtl">
-          <TabsList className="grid w-full grid-cols-3 mb-6">
+          <TabsList className="flex h-auto w-full flex-wrap [&>[role=tab]]:flex-1 mb-6">
             <TabsTrigger value="transcribe">תמלול</TabsTrigger>
             <TabsTrigger 
               value="edit"
@@ -2257,8 +2257,6 @@ const Index = () => {
               <Youtube className="w-4 h-4 ml-1 text-red-500" />
               YouTube
             </TabsTrigger>
-            {/* דוחף את כפתור ההסבר לקצה השני של הרצועה. */}
-            <div className="flex-1" />
             <TabGuideButton />
           </TabsList>
         </GuidedTabs>

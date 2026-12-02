@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -35,6 +35,13 @@ import {
 function RedirectKeepingState({ to }: { to: string }) {
   const location = useLocation();
   return <Navigate to={to} replace state={location.state} />;
+}
+
+/** רושם על הדף את הכתובת הנוכחית, כדי ששינוי עיצוב של רכיב אחד יחול רק בדף שלו. */
+function PageMarker() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => { document.documentElement.dataset.page = pathname; }, [pathname]);
+  return null;
 }
 
 function lazyWithLog(name: string, factory: () => Promise<{ default: React.ComponentType<any> }>) {
@@ -263,6 +270,7 @@ const App = () => {
         <Sonner />
         <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
           <DiarizationQueueProvider>
+          <PageMarker />
           <RouteLogger />
           <TouchHoverReveal />
           <ThemeShortcutListener />

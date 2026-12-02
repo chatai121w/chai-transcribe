@@ -38,7 +38,10 @@ export function computeSelector(el: Element): string {
     cur = parent;
     depth++;
   }
-  return parts.join(' > ');
+  // שרשרת של מיקומים בלבד מתאימה גם לרכיבים אקראיים בדפים אחרים, ולכן היא נקשרת לדף הנוכחי
+  const path = parts.join(' > ');
+  const page = document.documentElement.dataset.page;
+  return page && !/^[#[]/.test(path) ? `html[data-page="${CSS.escape(page)}"] ${path}` : path;
 }
 
 /** Class-signature selector for "all same kind on page". */

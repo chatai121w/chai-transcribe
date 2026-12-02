@@ -87,6 +87,7 @@ const ToolBtn = ({ icon: Icon, label, onClick, active, disabled }: {
           size="sm"
           onClick={onClick}
           disabled={disabled}
+          aria-label={label}
           className={cn("h-8 w-8 p-0", active && "bg-accent ring-1 ring-primary/30")}
         >
           <Icon className="w-4 h-4" />

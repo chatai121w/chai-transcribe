@@ -526,12 +526,10 @@ export default function Translation() {
       <section className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <Card className="space-y-4 rounded-md p-4">
           <GuidedTabs guidePrefix="translation" defaultValue="library" dir="rtl">
-            <TabsList className="grid w-full grid-cols-3">
+            <TabsList className="flex h-auto w-full flex-wrap [&>[role=tab]]:flex-1">
               <TabsTrigger value="library"><FolderOpen className="ml-2 h-4 w-4" /> מהתיקיות</TabsTrigger>
               <TabsTrigger value="file"><Upload className="ml-2 h-4 w-4" /> מהמחשב</TabsTrigger>
               <TabsTrigger value="paste"><FileText className="ml-2 h-4 w-4" /> הדבקת טקסט</TabsTrigger>
-              {/* דוחף את כפתור ההסבר לקצה השני של הרצועה. */}
-              <div className="flex-1" />
               <TabGuideButton />
             </TabsList>
             <TabsContent value="library" className="space-y-3 pt-2">

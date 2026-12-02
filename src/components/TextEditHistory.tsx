@@ -32,7 +32,7 @@ const sourceLabels: Record<string, string> = {
   'ai-improve': 'AI - שיפור ניסוח',
   'ai-sources': 'AI - הוספת מקורות',
   'ai-readable': 'AI - זורם לקריאה',
-  'ai-custom': 'AI - פרומפט מותאם',
+  'ai-custom': 'בינה מלאכותית - הנחיה מותאמת',
   'ai-fix': 'AI - תיקון ועיבוד',
   'ai-grammar': 'AI - דקדוק ואיות',
   'ai-punctuation': 'AI - פיסוק',

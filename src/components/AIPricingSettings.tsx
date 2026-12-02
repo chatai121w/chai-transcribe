@@ -90,7 +90,7 @@ export function AIPricingSettings() {
       <Card className="p-4 space-y-3">
         <div className="flex items-center justify-between">
           <h3 className="text-base font-semibold">מחירי מודלים (USD לכל 1M טוקנים)</h3>
-          <Button onClick={save} size="sm" className="bg-yellow-500 hover:bg-yellow-600 text-white">
+          <Button onClick={save} size="sm" className="bg-yellow-500 hover:bg-yellow-600 text-black">
             שמור
           </Button>
         </div>

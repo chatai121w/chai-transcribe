@@ -698,10 +698,6 @@ export const AdvancedDiffView = ({
   const resolvedCount = conflictUnits.filter((unit) => Boolean(resolutions[unit.id])).length;
   const unresolvedCount = conflictUnits.length - resolvedCount;
 
-  // Per-column inline streams (flattened from the aligned rows). When the two
-  // buffers are identical (mirror state) these contain no highlights at all.
-  const leftFlow = useMemo(() => wordDiff.rows.flatMap((r) => r.left), [wordDiff]);
-  const rightFlow = useMemo(() => wordDiff.rows.flatMap((r) => r.right), [wordDiff]);
 
   const stats = useMemo(() => {
     const maxWords = Math.max(wordDiff.leftWords, wordDiff.rightWords);
@@ -1042,7 +1038,7 @@ export const AdvancedDiffView = ({
           <span className="text-green-600 dark:text-green-400">+{stats.addedWords} מילים</span>
           <span className="text-destructive">-{stats.removedWords} מילים</span>
           {onApplyVersion && rightVersion && (
-            <div className="flex-1 flex justify-end gap-2">
+            <div className="min-w-fit flex-1 flex flex-wrap justify-end gap-2">
               <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={copyDiff}>
                 <Copy className="w-3 h-3 ml-1" />העתק
               </Button>

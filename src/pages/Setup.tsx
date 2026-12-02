@@ -304,7 +304,7 @@ const BrowserSetup = () => {
 
         {/* Tabs */}
         <GuidedTabs guidePrefix="setup" value={activeTab} onValueChange={(v) => setActiveTab(v as TabId)} dir="rtl" className="space-y-4">
-          <TabsList className="grid w-full grid-cols-4">
+          <TabsList className="flex h-auto w-full flex-wrap [&>[role=tab]]:flex-1">
             <TabsTrigger value="scan" className="gap-1.5 text-xs sm:text-sm">
               {statusIcon(tabStatus.scan)}
               <Search className="h-4 w-4 hidden sm:inline" />
@@ -325,8 +325,6 @@ const BrowserSetup = () => {
               <PlayCircle className="h-4 w-4 hidden sm:inline" />
               אימות
             </TabsTrigger>
-            {/* דוחף את כפתור ההסבר לקצה השני של הרצועה. */}
-            <div className="flex-1" />
             <TabGuideButton />
           </TabsList>
 

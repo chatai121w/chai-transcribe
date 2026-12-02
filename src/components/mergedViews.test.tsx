@@ -45,7 +45,7 @@ describe('ספריית ההנחיות', () => {
     expect(screen.getByText('תסריט')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /^עסקי/ }));
     expect(screen.queryByText('פרוטוקול ישיבה')).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText('חיפוש פרומפט...'), { target: { value: 'פרוטוקול ישיבה' } });
+    fireEvent.change(screen.getByPlaceholderText('חיפוש הנחיה...'), { target: { value: 'פרוטוקול ישיבה' } });
     expect(screen.getByText('פרוטוקול ישיבה')).toBeTruthy();
     expect(screen.queryByText('תסריט')).toBeNull();
   });

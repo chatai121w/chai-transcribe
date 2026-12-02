@@ -351,7 +351,7 @@ const ACTION_LABELS: Record<EditAction, string> = {
   translate: 'תרגום',
   speakers: 'זיהוי דוברים',
   tone: 'שינוי טון',
-  custom: 'פרומפט מותאם',
+  custom: 'הנחיה מותאמת',
 };
 
 function avg(arr: number[]): number {
@@ -1245,7 +1245,7 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
       return;
     }
     if (benchmarkAction === 'custom') {
-      toast({ title: "לא נתמך", description: "לבנצ'מרק יש לבחור פעולה מובנית ולא פרומפט מותאם", variant: "destructive" });
+      toast({ title: "לא נתמך", description: "לבנצ'מרק יש לבחור פעולה מובנית ולא הנחיה מותאמת", variant: "destructive" });
       return;
     }
 
@@ -1926,7 +1926,7 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
                 />
               </div>
               <p className="text-xs text-muted-foreground">
-                מוסיף לפרומפט הוראה חזקה לכתוב רק בעברית, בלי תרגום, בלי מילים בלועזית, בלי סימונים זרים.
+                מוסיף להנחיה הוראה חזקה לכתוב רק בעברית, בלי תרגום, בלי מילים בלועזית, בלי סימונים זרים.
                 לא חל על פעולת "תרגם".
               </p>
 
@@ -2609,12 +2609,12 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
             <DialogTrigger asChild>
               <Button variant="outline" size="sm" disabled={isLoading || noText}>
                 <MessageSquare className="w-3 h-3 ml-1" />
-                פרומפט מותאם
+                הנחיה מותאמת
               </Button>
             </DialogTrigger>
             <DialogContent dir="rtl">
               <DialogHeader>
-                <DialogTitle>פרומפט מותאם — יופעל על שני המנועים</DialogTitle>
+                <DialogTitle>הנחיה מותאמת — תופעל על שני המנועים</DialogTitle>
               </DialogHeader>
               <Textarea
                 value={customPrompt}
@@ -2631,7 +2631,7 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
                 }}
                 disabled={!customPrompt.trim()}
               >
-                שמור פרומפט (לחץ "הפעל מנוע" למטה)
+                שמור הנחיה (לחץ "הפעל מנוע" למטה)
               </Button>
             </DialogContent>
           </Dialog>

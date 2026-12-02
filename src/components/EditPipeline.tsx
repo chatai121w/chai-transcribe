@@ -228,7 +228,7 @@ export const EditPipeline = ({ text, onTextChange }: EditPipelineProps) => {
 
   return (
     <Card className="p-6" dir="rtl">
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
         <div className="flex items-center gap-2">
           <Workflow className="w-5 h-5 text-primary" />
           <h2 className="text-xl font-semibold">צינור עיבוד אוטומטי</h2>

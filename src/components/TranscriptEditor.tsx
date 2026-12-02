@@ -206,7 +206,7 @@ const TranscriptEditorInner = ({ transcript, originalTranscript, onTranscriptCha
     if (!customPrompt.trim()) {
       toast({
         title: "שגיאה",
-        description: "נא להזין פרומפט",
+        description: "נא להזין הנחיה",
         variant: "destructive",
       });
       return;
@@ -580,12 +580,12 @@ const TranscriptEditorInner = ({ transcript, originalTranscript, onTranscriptCha
                 disabled={!transcript.trim() || isEditing}
               >
                 <Settings2 className="w-4 h-4 ml-2" />
-                פרומפט מותאם
+                הנחיה מותאמת
               </Button>
             </DialogTrigger>
             <DialogContent dir="rtl">
               <DialogHeader>
-                <DialogTitle>פרומפט מותאם אישית</DialogTitle>
+                <DialogTitle>הנחיה מותאמת אישית</DialogTitle>
                 <DialogDescription>
                   הזן את ההוראות שלך ל-AI לעריכת הטקסט
                 </DialogDescription>

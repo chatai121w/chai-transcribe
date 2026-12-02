@@ -874,7 +874,7 @@ export default function VideoToMp3() {
         className="space-y-4"
         dir="rtl"
       >
-        <TabsList className="grid w-full grid-cols-3 max-w-full sm:max-w-[480px] h-11 sm:h-10">
+        <TabsList className="flex h-auto w-full flex-wrap [&>[role=tab]]:flex-1 max-w-full sm:max-w-[620px]">
           <TabsTrigger value="convert" className="gap-1.5">
             <Music className="w-4 h-4" />
             המרה
@@ -887,8 +887,6 @@ export default function VideoToMp3() {
             <Scissors className="w-4 h-4" />
             חיתוך קבצים
           </TabsTrigger>
-          {/* דוחף את כפתור ההסבר לקצה השני של הרצועה. */}
-          <div className="flex-1" />
           <TabGuideButton />
         </TabsList>
 

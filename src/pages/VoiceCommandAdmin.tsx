@@ -513,7 +513,7 @@ function QuickRecordPanel({
             onClick={() => switchMode(val)}
             className={cn(
               "flex-1 py-1.5 rounded-lg border-2 border-amber-400 text-sm font-bold transition-colors",
-              inputMode === val ? "bg-amber-400 text-white" : "text-blue-950 hover:bg-amber-50"
+              inputMode === val ? "bg-amber-400 text-blue-950" : "text-blue-950 hover:bg-amber-50"
             )}
           >
             {label}
@@ -1042,7 +1042,7 @@ function ConfigPanel() {
               value={groqKey}
               onChange={e => { setGroqKey(e.target.value); setFromSystem(false); }}
               placeholder="gsk_xxxxxxxxxxxxxxxxxxxx"
-              className="flex-1 bg-white border-2 border-amber-400 rounded-lg px-3 py-2 text-base text-black placeholder:text-blue-300 focus:outline-none focus:border-amber-500"
+              className="min-w-0 flex-1 bg-white border-2 border-amber-400 rounded-lg px-3 py-2 text-base text-black placeholder:text-blue-300 focus:outline-none focus:border-amber-500"
             />
             <button onClick={() => setShowKey(s => !s)}
               className="px-4 py-2 border-2 border-amber-400 rounded-lg text-blue-950 text-sm font-bold hover:bg-amber-50 transition-colors">
@@ -1160,7 +1160,7 @@ function EnginePanel({ connected }: { connected: boolean }) {
         <div className="text-xs text-blue-950 mb-2">
           נטען אוטומטית מהגדרות המערכת — שמור ב-Supabase / Settings
         </div>
-        <div className="rounded-lg px-3 py-2.5 border-2 border-amber-400 font-mono text-sm text-black">
+        <div className="rounded-lg px-3 py-2.5 border-2 border-amber-400 font-mono text-sm text-black break-all">
           {groqKey
             ? groqKey.slice(0, 6) + "•".repeat(Math.max(0, groqKey.length - 10)) + groqKey.slice(-4)
             : <span className="text-blue-800 not-italic text-xs">לא הוגדר מפתח Groq</span>

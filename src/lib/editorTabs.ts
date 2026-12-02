@@ -24,7 +24,7 @@ export const EDITOR_TABS: readonly TabConfig[] = [
   { id: "templates", label: "תבניות", group: "primary" },
   { id: "ai", label: "עריכה עם AI", group: "primary" },
   { id: "pipeline", label: "צינור עיבוד", group: "primary" },
-  { id: "prompts", label: "ספריית פרומפטים", group: "primary" },
+  { id: "prompts", label: "ספריית הנחיות", group: "primary" },
   { id: "ollama", label: "Ollama", group: "secondary" },
   { id: "vocab", label: "בדיקת איות", group: "secondary" },
   { id: "summary", label: "סיכום", group: "secondary" },

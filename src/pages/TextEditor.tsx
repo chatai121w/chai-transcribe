@@ -292,7 +292,7 @@ const sourceLabels: Record<string, string> = {
   'ai-improve': 'שיפור ניסוח',
   'ai-sources': 'הוספת מקורות',
   'ai-readable': 'זורם לקריאה',
-  'ai-custom': 'פרומפט מותאם',
+  'ai-custom': 'הנחיה מותאמת',
   'ai-fix': 'תיקון ועיבוד',
   'ai-grammar': 'דקדוק ואיות',
   'ai-punctuation': 'פיסוק',
@@ -641,15 +641,15 @@ const TextEditor = () => {
 
     // Keyboard shortcut: Ctrl+Shift+F → toggle floating player
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.shiftKey && e.key === 'F') {
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') {
         e.preventDefault();
         setIsPlayerFloating(p => !p);
       }
-      if (e.ctrlKey && e.shiftKey && e.key === 'E') {
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyE') {
         e.preventDefault();
         setIsEqFloating(p => !p);
       }
-      if (e.ctrlKey && !e.shiftKey && e.key === 'f') {
+      if (e.ctrlKey && !e.shiftKey && e.code === 'KeyF') {
         e.preventDefault();
         setTranscriptSearchOpen(p => {
           if (!p) setTimeout(() => searchInputRef.current?.focus(), 50);
@@ -667,10 +667,10 @@ const TextEditor = () => {
       const tag = (document.activeElement as HTMLElement)?.tagName;
       const isEditable = (document.activeElement as HTMLElement)?.isContentEditable;
       const inInput = tag === 'INPUT' || tag === 'TEXTAREA' || isEditable;
-      if (e.ctrlKey && e.shiftKey && e.key === 'Z' && !inInput) {
+      if (e.ctrlKey && e.shiftKey && e.code === 'KeyZ' && !inInput) {
         e.preventDefault();
         redoText();
-      } else if (e.ctrlKey && !e.shiftKey && e.key === 'z' && !inInput) {
+      } else if (e.ctrlKey && !e.shiftKey && e.code === 'KeyZ' && !inInput) {
         e.preventDefault();
         undoText();
       }
@@ -2450,21 +2450,21 @@ const TextEditor = () => {
         {/* Unified action bar — AI quick actions + save, single compact row */}
         {text.trim() && (
           <div className="flex items-center gap-2 flex-wrap py-2 px-3 rounded-xl border bg-muted/20">
-            <div className="inline-flex items-center gap-1" dir="rtl">
+            <div className="inline-flex max-w-full flex-wrap items-center gap-1" dir="rtl">
               <Button variant="default" size="sm" className="h-7 text-xs gap-1" onClick={() => handleAiQuickAction('fix_and_split')} disabled={!!aiAction}>
                 {aiAction === 'fix_and_split' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
                 פיסוק + פסקאות
               </Button>
               {renderAiModelSelect('fix_and_split', 'פיסוק ופסקאות')}
             </div>
-            <div className="inline-flex items-center gap-1" dir="rtl">
+            <div className="inline-flex max-w-full flex-wrap items-center gap-1" dir="rtl">
               <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => handleAiQuickAction('fix_errors')} disabled={!!aiAction}>
                 {aiAction === 'fix_errors' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <SpellCheck className="w-3.5 h-3.5" />}
                 תיקון
               </Button>
               {renderAiModelSelect('fix_errors', 'תיקון')}
             </div>
-            <div className="inline-flex items-center gap-1" dir="rtl">
+            <div className="inline-flex max-w-full flex-wrap items-center gap-1" dir="rtl">
               <Button variant="outline" size="sm" className="h-7 text-xs gap-1" onClick={() => handleAiQuickAction('split_paragraphs')} disabled={!!aiAction}>
                 {aiAction === 'split_paragraphs' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <SplitSquareVertical className="w-3.5 h-3.5" />}
                 פסקאות
@@ -3084,14 +3084,14 @@ const TextEditor = () => {
               </TabsList>
 
               <TabsContent value="versions" className="flex flex-col gap-3 mt-3">
-                <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3 py-2">
                   <p className="text-xs text-muted-foreground">
                     השוואה בין כל הגרסאות (מקומי + ענן) — וגם אפשרות להריץ עריכת AI ישירות מכאן.
                   </p>
                   <Button
                     variant={showCompareAi ? "default" : "outline"}
                     size="sm"
-                    className="h-7 text-xs"
+                    className="h-auto min-h-7 max-w-full whitespace-normal text-xs"
                     onClick={() => setShowCompareAi((v) => !v)}
                   >
                     {showCompareAi ? "הסתר עריכת AI" : "עריכת AI במסך ההשוואה"}
@@ -3161,8 +3161,8 @@ const TextEditor = () => {
           </TabsContent>
 
           <TabsContent value="prompts" className="flex flex-col gap-3">
-            <CollapsibleWidget title="ספריית פרומפטים" storageKey="te_prompts">
-              <LazyErrorBoundary label="ספריית פרומפטים"><PromptLibrary
+            <CollapsibleWidget title="ספריית הנחיות" storageKey="te_prompts">
+              <LazyErrorBoundary label="ספריית הנחיות"><PromptLibrary
                 text={text}
                 onTextChange={(newText, source, customPrompt) => {
                   setText(newText);

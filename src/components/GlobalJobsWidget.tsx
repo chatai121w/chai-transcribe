@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import {
-  CIRCLE_SIZE, clampToViewport, defaultCirclePosition, isDrag, normalizeFloatingState, parseSavedPosition,
+  CIRCLE_SIZE, avoidOverlap, clampToViewport, defaultCirclePosition, isDrag, normalizeFloatingState, parseSavedPosition,
   type FloatingState, type Point, type Size,
 } from "@/lib/floatingWidget";
+import { readLocalJobsCenterVisible } from "@/lib/jobsCenterPrefs";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTranscriptionJobs } from "@/hooks/useTranscriptionJobs";
@@ -33,6 +34,15 @@ const statusConfig: Record<string, { label: string; icon: React.ElementType; cla
 
 const STORAGE_KEY = "global-jobs-widget-state";
 const STORAGE_POS_KEY = "global-jobs-widget-position";
+
+/** המקום השמור של כפתור מרכז המשימות, כדי לא לכסות אותו. */
+function readJobsCenterButton(): (Point & Size) | null {
+  if (!readLocalJobsCenterVisible()) return null;
+  try {
+    const { left, top } = JSON.parse(localStorage.getItem("jobsCenter.button.pos") || "null") ?? {};
+    return Number.isFinite(left) && Number.isFinite(top) ? { x: left, y: top, width: 40, height: 40 } : null;
+  } catch { return null; }
+}
 const CIRCLE = { width: CIRCLE_SIZE, height: CIRCLE_SIZE };
 const currentViewport = (): Size => ({ width: window.innerWidth, height: window.innerHeight });
 const STORAGE_SIZE_KEY = "global-jobs-widget-size";
@@ -279,7 +289,8 @@ export const GlobalJobsWidget = () => {
 
   // ממוזערת: עיגול בלבד, בלי שורה. לחיצה פותחת, גרירה מזיזה.
   if (state === "minimized") {
-    const circle = clampToViewport(pos, CIRCLE, currentViewport());
+    // שני הכפתורים הצפים נגררים ונשמרים בנפרד, ויכלו להיגרר זה על זה
+    const circle = avoidOverlap(clampToViewport(pos, CIRCLE, currentViewport()), CIRCLE, readJobsCenterButton(), currentViewport());
     return (
       <button
         type="button"
@@ -340,7 +351,7 @@ export const GlobalJobsWidget = () => {
 
       {/* Header — גם ידית הגרירה של החלונית. לחיצה על כפתור בתוכה אינה מתחילה גרירה. */}
       <div
-        className="flex flex-row-reverse items-center justify-between gap-2 px-3 py-2 border-b bg-muted/30 rounded-t-lg touch-none cursor-grab active:cursor-grabbing"
+        className="flex items-center justify-between gap-2 px-3 py-2 border-b bg-muted/30 rounded-t-lg touch-none cursor-grab active:cursor-grabbing"
         title="גרירה מזיזה את החלונית"
         onPointerDown={(event) => {
           if ((event.target as HTMLElement).closest("button")) return;
@@ -349,7 +360,7 @@ export const GlobalJobsWidget = () => {
         onPointerMove={(event) => continueMove(event, panelSize)}
         onPointerUp={endMove}
       >
-        <div className="flex flex-row-reverse items-center gap-2 min-w-0">
+        <div className="flex items-center gap-2 min-w-0">
           <ListChecks className="w-4 h-4 text-primary shrink-0" />
           <h3 className="text-sm font-semibold truncate">תמלולים בתהליך</h3>
           {activeCount > 0 && (
@@ -450,7 +461,7 @@ export const GlobalJobsWidget = () => {
               return (
                 <div
                   key={job.id}
-                  className={`flex flex-row-reverse items-start gap-2 rounded-md border border-border bg-card hover:bg-muted/40 transition-colors ${
+                  className={`flex items-start gap-2 rounded-md border border-border bg-card hover:bg-muted/40 transition-colors ${
                     viewMode === "comfortable" ? "p-2" : viewMode === "multiline" ? "p-2" : "p-1.5"
                   }`}
                 >
@@ -463,7 +474,7 @@ export const GlobalJobsWidget = () => {
                     </p>
                     {viewMode !== "filename" && (
                       <>
-                        <div className="flex flex-row-reverse items-center gap-1.5 mt-0.5 text-[10px] text-muted-foreground">
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-muted-foreground">
                           <Badge variant="outline" className="text-[9px] py-0 px-1 h-4">{job.engine}</Badge>
                           <span>{config.label}</span>
                           {(viewMode === "comfortable" || viewMode === "multiline") && (

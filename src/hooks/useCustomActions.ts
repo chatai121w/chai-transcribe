@@ -109,7 +109,8 @@ export function useCustomActions() {
   }, []);
 
   const resetToDefaults = useCallback(() => {
-    setActions(BUILTIN_ACTIONS.map(a => ({ ...a })));
+    // רק הפעולות המובנות חוזרות למקור; פעולות שהמשתמש יצר נשארות
+    setActions(prev => [...BUILTIN_ACTIONS.map(a => ({ ...a })), ...prev.filter(a => !a.builtin)]);
   }, []);
 
   const getActionPrompt = useCallback((id: string): string => {

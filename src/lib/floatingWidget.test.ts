@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  CIRCLE_SIZE, EDGE_MARGIN, clampToViewport, defaultCirclePosition, isDrag,
+  CIRCLE_SIZE, EDGE_MARGIN, avoidOverlap, clampToViewport, defaultCirclePosition, isDrag,
   normalizeFloatingState, parseSavedPosition,
 } from './floatingWidget';
 
@@ -75,5 +75,19 @@ describe('מיקום שמור', () => {
     for (const bad of [null, '', 'לא מספר', '{"x":"a","y":1}', '{"x":1}', '{"x":null,"y":2}']) {
       expect(parseSavedPosition(bad)).toBeNull();
     }
+  });
+});
+
+describe('שני כפתורים צפים אינם מכסים זה את זה', () => {
+  const other = { x: 21, y: 102, width: 40, height: 40 };
+  it('עיגול שנגרר על הכפתור יורד אל מתחתיו, ומי שרחוק נשאר במקומו', () => {
+    expect(avoidOverlap({ x: 18, y: 95 }, CIRCLE, other, SCREEN)).toEqual({ x: 18, y: 142 + EDGE_MARGIN });
+    expect(avoidOverlap({ x: 300, y: 95 }, CIRCLE, other, SCREEN)).toEqual({ x: 300, y: 95 });
+    expect(avoidOverlap({ x: 18, y: 95 }, CIRCLE, null, SCREEN)).toEqual({ x: 18, y: 95 });
+  });
+  it('כשאין מקום למטה הוא עולה אל מעליו', () => {
+    const low = { ...other, y: SCREEN.height - 48 };
+    const placed = avoidOverlap({ x: 18, y: SCREEN.height - 60 }, CIRCLE, low, SCREEN);
+    expect(placed.y + CIRCLE_SIZE).toBeLessThanOrEqual(low.y);
   });
 });

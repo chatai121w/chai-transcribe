@@ -4,7 +4,10 @@ import { Check, ChevronDown, ChevronUp } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-const Select = SelectPrimitive.Root;
+/** האתר בעברית. בלי כיוון מפורש הספרייה קובעת משמאל לימין, גם בתוך דף עברי. */
+const Select = (props: React.ComponentPropsWithoutRef<typeof SelectPrimitive.Root>) => (
+  <SelectPrimitive.Root dir="rtl" {...props} />
+);
 
 const SelectGroup = SelectPrimitive.Group;
 
