@@ -1306,6 +1306,39 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
 
   const pendingBgJobs = bgJobs.filter(j => j.status === 'pending' || j.status === 'processing');
 
+  /** עריכת גבולות של קטע. מוצג בציר הזמן, ובלשונית התמלול מתחת לקטע שבו לחצו "ערוך זמן". */
+  const boundaryEditor = editingBoundary && result && (
+    <div className="border rounded-lg p-3 bg-muted/20 space-y-2" onClick={e => e.stopPropagation()}>
+      <Label className="text-xs font-semibold">✏️ עריכת גבולות — קטע #{editingBoundary.segIdx + 1}</Label>
+      <div className="flex gap-2 items-center flex-wrap">
+        <div className="flex gap-1">
+          <Button variant={editingBoundary.edge === 'start' ? 'default' : 'outline'} size="sm" className="text-xs h-7"
+            onClick={() => { setEditingBoundary({ ...editingBoundary, edge: 'start' }); setEditingBoundaryValue(result.segments[editingBoundary.segIdx].start.toFixed(2)); }}>
+            התחלה
+          </Button>
+          <Button variant={editingBoundary.edge === 'end' ? 'default' : 'outline'} size="sm" className="text-xs h-7"
+            onClick={() => { setEditingBoundary({ ...editingBoundary, edge: 'end' }); setEditingBoundaryValue(result.segments[editingBoundary.segIdx].end.toFixed(2)); }}>
+            סיום
+          </Button>
+        </div>
+        <Input
+          type="number"
+          step="0.1"
+          value={editingBoundaryValue}
+          onChange={e => setEditingBoundaryValue(e.target.value)}
+          className="w-24 h-7 text-xs"
+          onKeyDown={e => { if (e.key === 'Enter') saveBoundaryEdit(); if (e.key === 'Escape') setEditingBoundary(null); }}
+        />
+        <span className="text-xs text-muted-foreground">שניות</span>
+        <Button size="sm" className="h-7 text-xs" onClick={saveBoundaryEdit}><Check className="w-3 h-3 ml-1" />שמור</Button>
+        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setEditingBoundary(null)}><X className="w-3 h-3" /></Button>
+      </div>
+      <p className="text-[10px] text-muted-foreground">
+        מקור: {formatTime(result.segments[editingBoundary.segIdx].start)} – {formatTime(result.segments[editingBoundary.segIdx].end)} | {getSpeakerName(result.segments[editingBoundary.segIdx].speaker_label)}
+      </p>
+    </div>
+  );
+
   return (
     <Card className="p-4 sm:p-6 shadow-lg border-0 bg-card/95 backdrop-blur-sm" dir="rtl">
       {/* Header */}
@@ -2276,38 +2309,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
               <span>{formatTime(result.duration)}</span>
             </div>
 
-            {/* Boundary editor */}
-            {editingBoundary && (
-              <div className="border rounded-lg p-3 bg-muted/20 space-y-2" onClick={e => e.stopPropagation()}>
-                <Label className="text-xs font-semibold">✏️ עריכת גבולות — קטע #{editingBoundary.segIdx + 1}</Label>
-                <div className="flex gap-2 items-center flex-wrap">
-                  <div className="flex gap-1">
-                    <Button variant={editingBoundary.edge === 'start' ? 'default' : 'outline'} size="sm" className="text-xs h-7"
-                      onClick={() => { setEditingBoundary({ ...editingBoundary, edge: 'start' }); setEditingBoundaryValue(result.segments[editingBoundary.segIdx].start.toFixed(2)); }}>
-                      התחלה
-                    </Button>
-                    <Button variant={editingBoundary.edge === 'end' ? 'default' : 'outline'} size="sm" className="text-xs h-7"
-                      onClick={() => { setEditingBoundary({ ...editingBoundary, edge: 'end' }); setEditingBoundaryValue(result.segments[editingBoundary.segIdx].end.toFixed(2)); }}>
-                      סיום
-                    </Button>
-                  </div>
-                  <Input
-                    type="number"
-                    step="0.1"
-                    value={editingBoundaryValue}
-                    onChange={e => setEditingBoundaryValue(e.target.value)}
-                    className="w-24 h-7 text-xs"
-                    onKeyDown={e => { if (e.key === 'Enter') saveBoundaryEdit(); if (e.key === 'Escape') setEditingBoundary(null); }}
-                  />
-                  <span className="text-xs text-muted-foreground">שניות</span>
-                  <Button size="sm" className="h-7 text-xs" onClick={saveBoundaryEdit}><Check className="w-3 h-3 ml-1" />שמור</Button>
-                  <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => setEditingBoundary(null)}><X className="w-3 h-3" /></Button>
-                </div>
-                <p className="text-[10px] text-muted-foreground">
-                  מקור: {formatTime(result.segments[editingBoundary.segIdx].start)} – {formatTime(result.segments[editingBoundary.segIdx].end)} | {getSpeakerName(result.segments[editingBoundary.segIdx].speaker_label)}
-                </p>
-              </div>
-            )}
+            {boundaryEditor}
 
             <div className="flex flex-wrap gap-2 mt-3">
               {result.speakers.map((sp, i) => (
@@ -2463,6 +2465,7 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
                         אחד עם הבא
                       </Button>
                     </div>
+                    {editingBoundary?.segIdx === segIdx && boundaryEditor}
                     {isTextEditing ? (
                       <div className="space-y-2">
                         <Textarea

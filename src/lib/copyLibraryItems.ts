@@ -13,7 +13,7 @@ const PAGE = 1000;
 type CreateFolder = (input: Partial<FolderNode> & { name: string }) => Promise<FolderNode | null | undefined | void>;
 
 /** עותק מלא של תמלול, כולל העריכה, התזמונים והחיבור להקלטה. */
-export async function copyTranscript(id: string, folderId: string | null, title?: (original: string) => string): Promise<void> {
+export async function copyTranscript(id: string, folderId: string | null, folder: string, title?: (original: string) => string): Promise<void> {
   const { data, error } = await supabase
     .from('transcripts')
     .select('user_id, text, edited_text, engine, tags, notes, title, folder, category, audio_file_path, word_timings')
@@ -25,7 +25,7 @@ export async function copyTranscript(id: string, folderId: string | null, title?
   const name = (row.title as string) || 'תמלול';
   const { error: insertError } = await supabase
     .from('transcripts')
-    .insert({ ...row, title: title ? title(name) : name, folder_id: folderId } as never);
+    .insert({ ...row, title: title ? title(name) : name, folder_id: folderId, folder } as never);
   if (insertError) throw insertError;
 }
 
@@ -54,19 +54,22 @@ export async function copyFolder(
   parentId: string | null,
   allFolders: ReadonlyArray<FolderNode>,
   createFolder: CreateFolder,
+  parentPath: string,
   isTop = true,
 ): Promise<void> {
   // גם התמלולים נקראים לפני היצירה, מאותה סיבה
   const transcriptIds = await transcriptIdsInFolder(folder.id);
   const children = allFolders.filter((candidate) => candidate.parent_id === folder.id);
+  const name = isTop ? `${folder.name} (עותק)` : folder.name;
+  const path = parentPath ? `${parentPath} / ${name}` : name;
   const created = await createFolder({
-    name: isTop ? `${folder.name} (עותק)` : folder.name,
+    name,
     parent_id: parentId,
     color: folder.color,
     emoji: folder.emoji,
     position: folder.position,
   });
   if (!created) throw new Error('יצירת התיקייה נכשלה');
-  for (const id of transcriptIds) await copyTranscript(id, created.id);
-  for (const child of children) await copyFolder(child, created.id, allFolders, createFolder, false);
+  for (const id of transcriptIds) await copyTranscript(id, created.id, path);
+  for (const child of children) await copyFolder(child, created.id, allFolders, createFolder, path, false);
 }

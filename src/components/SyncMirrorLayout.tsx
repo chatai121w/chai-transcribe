@@ -873,29 +873,50 @@ export const SyncMirrorLayout = ({
   // ── Full-text editing overlay ───────────────────────────────────────────────
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  /** הטקסט שהיה לפני העריכה המלאה, ומה שכבר נשלח ממנה. */
+  const beforeFullEditRef = useRef('');
+  const sentFromFullEditRef = useRef<string | null>(null);
+
+  const sendFullEdit = useCallback((draft: string) => {
+    if (sentFromFullEditRef.current === null && draft === beforeFullEditRef.current) return;
+    sentFromFullEditRef.current = draft;
+    onTextChange(draft);
+  }, [onTextChange]);
+
   const scheduleTextSync = useCallback((draft: string) => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    syncTimerRef.current = setTimeout(() => { onTextChange(draft); }, 10000);
-  }, [onTextChange]);
+    syncTimerRef.current = setTimeout(() => { sendFullEdit(draft); }, 10000);
+  }, [sendFullEdit]);
 
   const flushTextSync = useCallback((draft: string) => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
-    onTextChange(draft);
-  }, [onTextChange]);
+    sendFullEdit(draft);
+  }, [sendFullEdit]);
 
   useEffect(() => () => { if (syncTimerRef.current) clearTimeout(syncTimerRef.current); }, []);
 
   const openFullEdit = () => {
+    // העריכה המלאה כותבת אל צד העריכה, ולכן היא כפופה לנעילה שלו
+    if (lockedPane === 'left') {
+      toast({ title: 'הצד הזה נעול', description: 'שחרר את הנעילה כדי לערוך' });
+      return;
+    }
+    beforeFullEditRef.current = text;
+    sentFromFullEditRef.current = null;
     setEditDraft(text);
     setFullEditMode(true);
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
   };
   const saveFullEdit = () => {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
     onTextChange(editDraft.trim());
     setFullEditMode(false);
   };
   const cancelFullEdit = () => {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current);
+    // הטיוטה נשלחת לבד (אחרי 10 שניות, וביציאה מהתיבה — גם בלחיצה על "ביטול" עצמה), ולכן
+    // ביטול חייב להחזיר. אם הטקסט השתנה בינתיים ממקום אחר, לא דורסים אותו.
+    if (sentFromFullEditRef.current !== null && text === sentFromFullEditRef.current) onTextChange(beforeFullEditRef.current);
     setFullEditMode(false);
   };
 

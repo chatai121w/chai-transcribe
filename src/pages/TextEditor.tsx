@@ -209,15 +209,13 @@ function TranscriptTitleEditor({
 function TranscriptFolderNameEditor({
   transcriptId,
   transcripts,
-  updateTranscript,
   onChooseFolder,
 }: {
   transcriptId: string | null;
   transcripts: any[];
-  updateTranscript: (id: string, updates: { folder?: string }) => Promise<unknown>;
   onChooseFolder: () => void;
 }) {
-  const { folders, updateFolder, getPath } = useFolderTree();
+  const { folders, updateFolder } = useFolderTree();
   const current = transcriptId ? transcripts.find((item) => item.id === transcriptId) : null;
   const folderId = (current?.folder_id as string | null | undefined) || null;
   const folder = folderId ? folders.find((item) => item.id === folderId) : null;
@@ -240,8 +238,6 @@ function TranscriptFolderNameEditor({
     setSaving(true);
     try {
       await updateFolder(folderId, { name: trimmed });
-      const fullPath = getPath(folderId).map((item) => item.id === folderId ? trimmed : item.name).join(' / ');
-      await updateTranscript(transcriptId, { folder: fullPath || trimmed });
       toast({ title: 'שם התיקייה עודכן' });
       setEditing(false);
     } catch (error) {
@@ -2614,7 +2610,6 @@ const TextEditor = () => {
             <TranscriptFolderNameEditor
               transcriptId={transcriptIdRef.current || transcriptId}
               transcripts={transcripts}
-              updateTranscript={updateTranscript}
               onChooseFolder={() => setFolderDialogOpen(true)}
             />
           </div>

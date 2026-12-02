@@ -168,6 +168,7 @@ export const FileManager = () => {
     fileClipboard.set(items, 'cut');
     toast({ title: `הוכנו לגזירה: ${items.length} פריטים` });
   };
+  const pathText = (id: string | null) => getPath(id).map((folder) => folder.name).join(' / ');
   const doPaste = async () => {
     if (fileClipboard.items.length === 0) return;
     const target = currentFolderId;
@@ -175,16 +176,16 @@ export const FileManager = () => {
       for (const it of fileClipboard.items) {
         if (it.kind === 'transcript') {
           if (fileClipboard.mode === 'cut') {
-            await updateTranscript(it.id, { folder_id: target } as any);
+            await updateTranscript(it.id, { folder_id: target, folder: pathText(target) });
           } else {
-            await copyTranscript(it.id, target, (title) => `${title} (עותק)`);
+            await copyTranscript(it.id, target, pathText(target), (title) => `${title} (עותק)`);
           }
         } else if (fileClipboard.mode === 'cut') {
           await moveFolder(it.id, target);
         } else {
           const source = folders.find((f) => f.id === it.id);
           if (!source) throw new Error('התיקייה שהועתקה כבר לא קיימת');
-          await copyFolder(source, target, folders, createFolder);
+          await copyFolder(source, target, folders, createFolder, pathText(target));
         }
       }
       toast({ title: 'הודבק בהצלחה' });
@@ -300,7 +301,7 @@ export const FileManager = () => {
                 throw new Error('לא ניתן היה לשמור את קובץ האודיו בענן');
               }
             }
-            await updateTranscript(candidate.id, { folder_id: targetId } as any);
+            await updateTranscript(candidate.id, { folder_id: targetId, folder: pathText(targetId) });
 
             // If target folder is linked to Drive — also upload there.
             if (targetFolder?.drive_folder_id) {
@@ -372,8 +373,10 @@ export const FileManager = () => {
 
   const handleRename = async () => {
     if (!renameOpen || !renameValue.trim()) return;
-    await updateFolder(renameOpen.id, { name: renameValue.trim() });
-    setRenameOpen(null); setRenameValue('');
+    try {
+      await updateFolder(renameOpen.id, { name: renameValue.trim() });
+      setRenameOpen(null); setRenameValue('');
+    } catch (e: any) { toast({ title: 'שינוי השם נכשל', description: e.message, variant: 'destructive' }); }
   };
 
   const handleRenameTranscript = useCallback(async (transcript: CloudTranscript, title: string) => {

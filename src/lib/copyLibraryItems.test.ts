@@ -54,17 +54,17 @@ beforeEach(() => {
 
 describe('העתקת תמלול', () => {
   it('העותק כולל את העריכה, התזמונים והשמע', async () => {
-    await copyTranscript('t1', 'יעד', (title) => `${title} (עותק)`);
+    await copyTranscript('t1', 'יעד', 'אב / יעד', (title) => `${title} (עותק)`);
     expect(cloud.inserted).toEqual([{
-      title: 'שיעור (עותק)', text: 'מקור', edited_text: 'ערוך', audio_file_path: 'a.mp3', word_timings: [1], folder_id: 'יעד',
+      title: 'שיעור (עותק)', text: 'מקור', edited_text: 'ערוך', audio_file_path: 'a.mp3', word_timings: [1], folder_id: 'יעד', folder: 'אב / יעד',
     }]);
   });
   it('כשהענן מסרב השגיאה נזרקת, ולא מוצגת הצלחה', async () => {
     cloud.failInsert = true;
-    await expect(copyTranscript('t1', null)).rejects.toThrow('הענן סירב');
+    await expect(copyTranscript('t1', null, '')).rejects.toThrow('הענן סירב');
   });
   it('תמלול שכבר לא קיים הוא כישלון', async () => {
-    await expect(copyTranscript('אין', null)).rejects.toThrow('לא נמצא');
+    await expect(copyTranscript('אין', null, '')).rejects.toThrow('לא נמצא');
   });
 });
 
@@ -76,7 +76,7 @@ describe('העתקת תיקייה', () => {
       created.push({ name: input.name, parent: input.parent_id });
       return folder(`חדש-${created.length}`, input.parent_id ?? null);
     });
-    await copyFolder(folders[0], 'אב', folders, createFolder);
+    await copyFolder(folders[0], 'אב', folders, createFolder, 'אב');
     expect(created).toEqual([{ name: 'אב (עותק)', parent: 'אב' }, { name: 'בן', parent: 'חדש-1' }]);
     expect(cloud.inserted.map((row) => [row.title, row.folder_id])).toEqual([['שיעור', 'חדש-1'], ['שני', 'חדש-2']]);
   });

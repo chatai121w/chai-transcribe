@@ -62,6 +62,21 @@ type StoreState = {
 };
 
 let state: StoreState = { transcripts: [], isLoading: false };
+
+/** מעדכן את נתיב התיקייה בכל התמלולים ששייכים אליה: בענן, בעותק המקומי ובמה שמוצג. */
+export async function setFolderPath(folderId: string, folder: string): Promise<void> {
+  const updated_at = new Date().toISOString();
+  const { error } = await supabase.from('transcripts').update({ folder, updated_at }).eq('folder_id', folderId);
+  if (error) throw error;
+  if (await isDbAvailable()) {
+    // סימון "ממתין להעלאה" אינו משתנה: שינויים אחרים שעוד לא עלו חייבים לעלות
+    await db.transcripts.filter((row) => row.folder_id === folderId).modify({ folder, updated_at });
+  }
+  setState({
+    transcripts: state.transcripts.map((row) => (row.folder_id === folderId ? { ...row, folder, updated_at } : row)),
+  });
+}
+
 const listeners = new Set<() => void>();
 
 function setState(next: Partial<StoreState>) {

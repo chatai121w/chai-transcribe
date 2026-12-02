@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/hooks/use-toast';
 import { shareInFlight } from '@/lib/shareInFlight';
 import { useRefreshAfterAbsence } from '@/hooks/useRefreshAfterAbsence';
+import { setFolderPath } from '@/hooks/useCloudTranscripts';
 
 export interface FolderNode {
   id: string;
@@ -24,6 +25,19 @@ export interface FolderNode {
 export interface FolderTreeNode extends FolderNode {
   children: FolderTreeNode[];
   depth: number;
+}
+
+/** הנתיב המלא נשמר כטקסט בכל תמלול, ולכן הוא מתעדכן בתיקייה ובכל תיקיות המשנה שלה. */
+async function updateTranscriptPaths(rootId: string, folders: FolderNode[]): Promise<void> {
+  const pathOf = (id: string | null): FolderNode[] => {
+    const path: FolderNode[] = [];
+    for (let cur = folders.find(f => f.id === id); cur && !path.includes(cur); cur = folders.find(f => f.id === cur!.parent_id)) path.unshift(cur);
+    return path;
+  };
+  for (const folder of folders) {
+    const path = pathOf(folder.id);
+    if (path.some(f => f.id === rootId)) await setFolderPath(folder.id, path.map(f => f.name).join(' / '));
+  }
 }
 
 export const useFolderTree = () => {
@@ -108,8 +122,15 @@ export const useFolderTree = () => {
   const updateFolder = useCallback(async (id: string, patch: Partial<FolderNode>) => {
     const { error } = await supabase.from('folders' as any).update(patch).eq('id', id);
     if (error) throw error;
-    await refetch();
-  }, [refetch]);
+    try {
+      const before = folders.find(f => f.id === id);
+      const moved = before && ((patch.name !== undefined && patch.name !== before.name)
+        || (patch.parent_id !== undefined && patch.parent_id !== before.parent_id));
+      if (moved) await updateTranscriptPaths(id, folders.map(f => (f.id === id ? { ...f, ...patch } : f)));
+    } finally {
+      await refetch();
+    }
+  }, [folders, refetch]);
 
   const deleteFolder = useCallback(async (id: string) => {
     const { error } = await supabase.from('folders' as any).delete().eq('id', id);

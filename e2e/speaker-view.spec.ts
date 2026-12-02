@@ -179,6 +179,13 @@ test.describe('זיהוי דוברים — תצוגה, צבעים וסינון',
     // טווח הזמנים נכתב משמאל לימין, כדי שלא יתהפך בתוך טקסט עברי
     await expect(editView.locator('span[dir="ltr"]').first()).toHaveText('0:00 – 0:03');
 
+    // "ערוך זמן" נפתח מתחת לקטע שבו לחצו (עד 02.12.2026 נפתח בלשונית אחרת, ונראה שלא קרה דבר)
+    await editView.getByRole('button', { name: 'ערוך זמן' }).nth(1).click();
+    await expect(editView.getByText('עריכת גבולות — קטע #2')).toBeVisible();
+    await editView.locator('input[type="number"]').fill('3.1');
+    await editView.getByRole('button', { name: 'שמור', exact: true }).click();
+    await expect(editView.getByText('עריכת גבולות')).toHaveCount(0);
+
     // הבחירה נשמרת
     expect(await page.evaluate(() => localStorage.getItem('diarization_transcript_view'))).toBe('edit');
     await page.getByTestId('transcript-view-read').click();
