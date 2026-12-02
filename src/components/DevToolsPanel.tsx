@@ -168,32 +168,29 @@ const DevToolsPanel = () => {
     mode === "debug" ? setIsDebugging(true) : setIsRunning(true);
 
     try {
-      const sqlToRun = mode === "debug"
-        ? `EXPLAIN (ANALYZE, COSTS, VERBOSE, BUFFERS, FORMAT JSON) ${sqlContent}`
-        : sqlContent;
-
+      // דרך פונקציית השרת, שבודקת שהפונה הוא מנהל. קודם נקראה ישירות פונקציה במסד.
       const startTime = Date.now();
-      const { data, error } = await supabase.rpc("exec_sql", { query: sqlToRun });
-
+      const { data, error } = await supabase.functions.invoke("run-migration", {
+        body: { sql: sqlContent, mode },
+      });
       const executionTime = Date.now() - startTime;
 
-      const rpcResult = data as Record<string, unknown> | null;
-
-      const result = {
-        status: rpcResult?.success ? "success" : "error",
-        result: rpcResult?.success
-          ? JSON.stringify(rpcResult, null, 2)
-          : "",
-        error: rpcResult?.success ? undefined : String(rpcResult?.error || ""),
-        executionTime: Number(rpcResult?.duration_ms ?? executionTime),
-      };
-
-      setActiveResult(result);
-      if (rpcResult?.success) {
-        toast.success(mode === "debug" ? "ניתוח הושלם" : "מיגרציה הורצה בהצלחה");
-      } else {
-        toast.error(String(rpcResult?.error || "שגיאה בהרצה"));
+      let failure = "";
+      if (error) {
+        const body = await (error as { context?: Response }).context?.json?.().catch(() => null);
+        failure = String(body?.error || error.message || "שגיאה בהרצה");
+      } else if (data?.status !== "success") {
+        failure = String(data?.error || "שגיאה בהרצה");
       }
+
+      setActiveResult({
+        status: failure ? "error" : "success",
+        result: failure ? "" : String(data?.result ?? ""),
+        error: failure || undefined,
+        executionTime: Number(data?.executionTime ?? executionTime),
+      });
+      if (failure) toast.error(failure);
+      else toast.success(mode === "debug" ? "ניתוח הושלם" : "מיגרציה הורצה בהצלחה");
 
       await loadLogs();
     } catch (err: any) {
