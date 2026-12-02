@@ -1132,7 +1132,8 @@ const TextEditor = () => {
     return () => clearTimeout(handle);
   }, [wordTimings, audioBlob, audioFileName, text]);
 
-  const addVersion = (newText: string, source: TextVersion['source'], customPrompt?: string) => {
+  /** apply=false: שומר גרסה בלי להחליף את מה שמוצג. */
+  const addVersion = (newText: string, source: TextVersion['source'], customPrompt?: string, apply = true) => {
     const newVersion: TextVersion = {
       id: crypto.randomUUID(),
       text: newText,
@@ -1141,8 +1142,10 @@ const TextEditor = () => {
       customPrompt
     };
     setVersions(prev => [...prev, newVersion]);
-    setSelectedVersionId(newVersion.id);
-    setText(newText);
+    if (apply) {
+      setSelectedVersionId(newVersion.id);
+      setText(newText);
+    }
     // Persist immediately to local + cloud so re-renders never lose AI output.
     // If no cloud transcript yet, create one first then save the version.
     (async () => {
@@ -1722,10 +1725,14 @@ const TextEditor = () => {
 
   const handleEditorChange = useCallback((newText: string) => {
     setText(newText);
+    // גם בלי ציור: מי שעובר למסך אחר מיד אחרי ההקלדה, הדף נסגר לפני שהטקסט החדש מצויר
+    latestTextRef.current = newText;
+    if (transcriptIdRef.current && newText) pendingCloudSaveRef.current = { id: transcriptIdRef.current, text: newText };
     // Debounce manual version creation (2s)
     if (manualVersionTimerRef.current) clearTimeout(manualVersionTimerRef.current);
     manualVersionTimerRef.current = setTimeout(() => {
-      addVersion(newText, 'manual');
+      // אם בינתיים הוצג טקסט אחר (שחזור גרסה, תיקון), ההקלדה נשמרת כגרסה ואינה דורסת אותו
+      addVersion(newText, 'manual', undefined, latestTextRef.current === newText);
       // Learn from user corrections — compare against the learning baseline
       // (latest AI/loaded text), so AI Polish changes don't pollute the dataset.
       const baseline = learningBaselineRef.current || originalTextRef.current;

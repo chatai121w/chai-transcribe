@@ -26,7 +26,7 @@ export function richTextToPlain(root: Node): string {
   const walk = (parent: Node) => {
     parent.childNodes.forEach((node) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        const value = (node.nodeValue ?? '').replace(/ /g, ' ');
+        const value = (node.nodeValue ?? '').replace(/\u00a0/g, ' ');
         if (!value) return;
         startLineIfNeeded();
         out += value;

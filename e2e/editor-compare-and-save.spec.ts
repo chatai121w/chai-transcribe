@@ -258,7 +258,11 @@ test.describe('עורך — השוואה לגרסה ושמירה', () => {
     await page.getByRole('tab', { name: 'היסטוריה' }).click();
     await page.getByRole('button', { name: 'שחזר' }).first().click();
     await page.getByRole('tab', { name: 'עורך טקסט' }).click();
-    await expect(page.locator('[contenteditable="true"]').first()).toHaveText('נוסח אחר לגמרי');
+    const restored = page.locator('[contenteditable="true"]').first();
+    await expect(restored).toHaveText('נוסח אחר לגמרי');
+    // גרסת ההקלדה נשמרת שתי שניות אחרי התו האחרון, ואסור לה לדרוס את השחזור
+    await page.waitForTimeout(3000);
+    await expect(restored).toHaveText('נוסח אחר לגמרי');
   });
 
   test('עריכה חופשית: שום תו לא אובד ברענון מיידי, בשליטה+S ובמעבר לשונית', async ({ page }) => {

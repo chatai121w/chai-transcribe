@@ -191,12 +191,14 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     const onKey = (event: KeyboardEvent) => { if (event.ctrlKey || event.metaKey) flushContent(); };
     window.addEventListener('pointerdown', flushContent, true);
     window.addEventListener('keydown', onKey, true);
+    window.addEventListener('popstate', flushContent, true);
     window.addEventListener('pagehide', flushContent, true);
     window.addEventListener('beforeunload', flushContent, true);
     document.addEventListener('visibilitychange', flushContent, true);
     return () => {
       window.removeEventListener('pointerdown', flushContent, true);
       window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('popstate', flushContent, true);
       window.removeEventListener('pagehide', flushContent, true);
       window.removeEventListener('beforeunload', flushContent, true);
       document.removeEventListener('visibilitychange', flushContent, true);
