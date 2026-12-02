@@ -5,6 +5,7 @@ import { toast } from '@/hooks/use-toast';
 import { debugLog } from '@/lib/debugLogger';
 import { isExpectedNavigationAbort } from '@/lib/navigationAbort';
 import { db, isDbAvailable } from '@/lib/localDb';
+import { isAudioStillUsed } from '@/lib/sharedAudio';
 import {
   getLocalTranscripts,
   saveTranscriptLocally,
@@ -672,11 +673,6 @@ export const useCloudTranscripts = () => {
       olderPageIds.delete(id);
       await deleteTranscriptLocally(id);
 
-      const transcript = state.transcripts.find(t => t.id === id);
-      if (transcript?.audio_file_path) {
-        await supabase.storage.from('permanent-audio').remove([transcript.audio_file_path]);
-      }
-
       // Optimistic
       setState({ transcripts: state.transcripts.filter(t => t.id !== id) });
 
@@ -689,6 +685,12 @@ export const useCloudTranscripts = () => {
         await db.transcripts.delete(id);
       }
       if (error) throw error;
+
+      // ההקלטה נמחקת רק אחרי שהתמלול נמחק, ורק אם שום תמלול אחר אינו משתמש בה: עותק של
+      // תמלול מחובר לאותו קובץ שמע, ומחיקת העותק מחקה גם את ההקלטה של המקור.
+      if (existing?.audio_file_path && !(await isAudioStillUsed(existing.audio_file_path))) {
+        await supabase.storage.from('permanent-audio').remove([existing.audio_file_path]);
+      }
     } catch (error) {
       debugLog.error('Cloud', 'Error deleting transcript', error instanceof Error ? error.message : String(error));
       toast({

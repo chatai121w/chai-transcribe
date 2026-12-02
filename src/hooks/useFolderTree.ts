@@ -117,8 +117,9 @@ export const useFolderTree = () => {
       return f ? isDescendant(f.parent_id) : false;
     };
     if (isDescendant(newParentId)) {
-      toast({ title: 'לא ניתן להעביר תיקייה אל תוך עצמה', variant: 'destructive' });
-      return;
+      // זורקים ולא רק מודיעים: מי שקרא חייב לדעת שהתיקייה לא זזה. קודם הופיעה אחרי
+      // הודעת השגיאה גם "התיקייה הועברה", כי החזרה הרגילה נראתה כמו הצלחה.
+      throw new Error('לא ניתן להעביר תיקייה אל תוך עצמה');
     }
     await updateFolder(id, { parent_id: newParentId });
   }, [folders, updateFolder]);

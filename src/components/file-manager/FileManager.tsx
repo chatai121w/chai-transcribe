@@ -21,6 +21,7 @@ import { DriveUploadStatus } from './DriveUploadStatus';
 import { driveUploadQueue } from '@/lib/driveUploadQueue';
 import { supabase } from '@/integrations/supabase/client';
 import { db } from '@/lib/localDb';
+import { copyFolder, copyTranscript } from '@/lib/copyLibraryItems';
 
 type DriveDropFile = {
   id: string;
@@ -176,16 +177,14 @@ export const FileManager = () => {
           if (fileClipboard.mode === 'cut') {
             await updateTranscript(it.id, { folder_id: target } as any);
           } else {
-            const orig = transcripts.find((t: any) => t.id === it.id);
-            if (!orig) continue;
-            await supabase.from('transcripts').insert({
-              user_id: orig.user_id, text: orig.text, engine: orig.engine, tags: orig.tags,
-              notes: orig.notes, title: `${orig.title} (עותק)`, folder: orig.folder,
-              category: orig.category, folder_id: target,
-            } as any);
+            await copyTranscript(it.id, target, (title) => `${title} (עותק)`);
           }
+        } else if (fileClipboard.mode === 'cut') {
+          await moveFolder(it.id, target);
         } else {
-          if (fileClipboard.mode === 'cut') await moveFolder(it.id, target);
+          const source = folders.find((f) => f.id === it.id);
+          if (!source) throw new Error('התיקייה שהועתקה כבר לא קיימת');
+          await copyFolder(source, target, folders, createFolder);
         }
       }
       toast({ title: 'הודבק בהצלחה' });
@@ -289,6 +288,7 @@ export const FileManager = () => {
 
     let movedCount = 0;
     const failedItems: string[] = [];
+    let failureReason = '';
     try {
       for (const candidate of itemsToMove) {
         try {
@@ -319,7 +319,8 @@ export const FileManager = () => {
             await moveFolder(candidate.id, targetId);
           }
           movedCount += 1;
-        } catch {
+        } catch (error) {
+          failureReason = error instanceof Error ? error.message : '';
           failedItems.push(resolveItemName(candidate.kind, candidate.id));
         }
       }
@@ -334,8 +335,8 @@ export const FileManager = () => {
       }
       if (failedItems.length > 0) {
         toast({
-          title: `${failedItems.length} פריטים לא הועברו`,
-          description: failedItems.slice(0, 3).join(', '),
+          title: failedItems.length === 1 ? 'הפריט לא הועבר' : `${failedItems.length} פריטים לא הועברו`,
+          description: [failedItems.slice(0, 3).join(', '), failureReason].filter(Boolean).join(' — '),
           variant: 'destructive',
         });
       }
