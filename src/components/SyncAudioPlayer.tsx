@@ -967,7 +967,11 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   }, [isPlaying]);
 
   // Noise reduction state
-  const [presetId, setPresetId] = useState(() => (_p.presetId as string) ?? 'off');
+  const [presetId, setPresetId] = useState(() => {
+    const saved = (_p.presetId as string) ?? 'off';
+    // 'balanced' אינו קיים ברשימה: המתג הציב אותו ולא הפחית דבר. מי ששמור אצלו כך מקבל את הבינונית.
+    return saved === 'manual' || NOISE_PRESETS.some((preset) => preset.id === saved) ? saved : 'medium';
+  });
   const currentPreset = NOISE_PRESETS.find(p => p.id === presetId) || NOISE_PRESETS[0];
 
   // Advanced manual overrides
@@ -1195,6 +1199,10 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     manualGate,
   ]);
 
+  // שרשרת הצליל נבנית רק בניגון הראשון. כל מי שמציב בה ערכים תלוי בסימן הזה: קודם
+  // ההגדרות השמורות הוצבו לפני שהשרשרת קיימת, ולא פעלו עד שהזיזו משהו.
+  const [audioGraphReady, setAudioGraphReady] = useState(false);
+
   // ─── Initialize Web Audio API ────────────────────────────────
   const initAudioContext = useCallback(() => {
     if (audioContextRef.current || !audioRef.current) return;
@@ -1377,6 +1385,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
 
     gain.connect(analyser);
     analyser.connect(ctx.destination);
+    setAudioGraphReady(true);
   }, []);
 
   // ─── Apply preset or manual params ───────────────────────────
@@ -1440,6 +1449,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     focusEnabled,
     hasValidFocusRange,
     isWithinFocusedSegment,
+    audioGraphReady,
   ]);
 
   useEffect(() => {
@@ -1450,26 +1460,26 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     } else {
       applyHumNotchOff(humNotchRef.current);
     }
-  }, [humNotchEnabled, humNotchFreq, isBypassEnhancement, enhancementStrength]);
+  }, [humNotchEnabled, humNotchFreq, isBypassEnhancement, enhancementStrength, audioGraphReady]);
 
   // ─── Output Gain (volume boost after processing) ─────────────
   useEffect(() => {
     if (outputGainRef.current) {
       outputGainRef.current.gain.value = outputGain;
     }
-  }, [outputGain]);
+  }, [outputGain, audioGraphReady]);
 
   // ─── 31-band EQ real-time update (gain + Q) ──────────────────
   useEffect(() => {
     eqBandsRef.current.forEach((node, i) => {
       if (node) node.gain.value = eqGains[i] || 0;
     });
-  }, [eqGains]);
+  }, [eqGains, audioGraphReady]);
   useEffect(() => {
     eqBandsRef.current.forEach((node, i) => {
       if (node && eqQValues[i] != null) node.Q.value = eqQValues[i];
     });
-  }, [eqQValues]);
+  }, [eqQValues, audioGraphReady]);
 
   // ─── Vocal Doubler real-time param sync ──────────────────────
   useEffect(() => {
@@ -1484,17 +1494,17 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
       doublerWet1Ref.current.gain.value = 0;
       doublerWet2Ref.current.gain.value = 0;
     }
-  }, [doublerEnabled, doublerMix]);
+  }, [doublerEnabled, doublerMix, audioGraphReady]);
 
   useEffect(() => {
     if (doublerDelay1Ref.current) doublerDelay1Ref.current.delayTime.value = doublerDelay1Ms / 1000;
     if (doublerDelay2Ref.current) doublerDelay2Ref.current.delayTime.value = doublerDelay2Ms / 1000;
-  }, [doublerDelay1Ms, doublerDelay2Ms]);
+  }, [doublerDelay1Ms, doublerDelay2Ms, audioGraphReady]);
 
   useEffect(() => {
     if (doublerLfo1Ref.current) doublerLfo1Ref.current.frequency.value = doublerRate;
     if (doublerLfo2Ref.current) doublerLfo2Ref.current.frequency.value = doublerRate * 1.37; // offset for natural feel
-  }, [doublerRate]);
+  }, [doublerRate, audioGraphReady]);
 
   useEffect(() => {
     // Update LFO depth (modulation amount) and detune offsets
@@ -1506,7 +1516,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     if (doublerDelay2Ref.current) {
       doublerDelay2Ref.current.delayTime.value = doublerDelay2Ms / 1000 + (Math.abs(doublerDetune2) * 0.00002);
     }
-  }, [doublerDetune1, doublerDetune2, doublerDelay1Ms, doublerDelay2Ms, doublerDepth]);
+  }, [doublerDetune1, doublerDetune2, doublerDelay1Ms, doublerDelay2Ms, doublerDepth, audioGraphReady]);
 
   useEffect(() => {
     // Mode presets
@@ -2024,10 +2034,12 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
       // Initialize only what is actually enabled.
       if (aiDenoiseEnabled && !aiDenoiseRef.current) {
         aiDenoiseRef.current = await rnnoiseModule.createNoiseSuppressionChain(ctx, gain, ctx.destination);
+        aiDenoiseRef.current.setStrength(aiDenoiseStrength / 100);
         aiDenoiseRef.current.enable();
       }
       if (spectralGateEnabled && !spectralGateRef.current) {
         spectralGateRef.current = spectralModule.createSpectralGate(ctx, gain, ctx.destination);
+        spectralGateRef.current.setReduction(spectralGateReduction);
         spectralGateRef.current.enable();
       }
       if (vadEnabled && !vadRef.current) {
@@ -2036,10 +2048,14 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
           setVadIsSpeech(state.isSpeech);
         });
         vadRef.current = vad;
+        vad.setThreshold(vadThreshold);
+        vad.setAutoMute(vadAutoMute);
         vadRef.current.enable();
       }
       if (deHumEnabled && !deHumRef.current) {
         deHumRef.current = deHumModule.createDeHum(ctx, gain, ctx.destination);
+        deHumRef.current.setHarmonics(deHumHarmonics);
+        if (deHumDetectedFreq) deHumRef.current.setFrequency(deHumDetectedFreq);
         deHumRef.current.enable();
       }
       if (lufsEnabled && !lufsRef.current) {
@@ -2050,10 +2066,26 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
           setLufsIntegrated(state.integrated);
         });
         lufsRef.current = lufs;
+        // הערכים השמורים: קודם רק המתגים נראו דלוקים, והרכיב עבד עם ברירת המחדל שלו
+        lufs.setTarget(lufsTarget);
+        if (lufsNormalize) lufs.enableNormalization();
         lufsRef.current.start();
       }
     })();
+    // הערכים נקראים פעם אחת, ביצירת הרכיב; מכאן והלאה המחוונים מעדכנים אותו ישירות
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPlaying, aiDenoiseEnabled, spectralGateEnabled, vadEnabled, deHumEnabled, lufsEnabled]); // Re-check when playing starts or when module toggles change
+
+  // זיהוי הזמזום דורש צליל שמתנגן. בהדלקה הראשונה הרכיב עוד לא קיים, ולכן הזיהוי לא רץ.
+  // מחכים רגע מתחילת הניגון, עד שיש נתונים למדוד.
+  useEffect(() => {
+    if (!isPlaying || !deHumEnabled || deHumDetectedFreq) return;
+    const timer = window.setTimeout(() => {
+      const freq = deHumRef.current?.autoDetect() ?? null;
+      if (freq) setDeHumDetectedFreq(freq);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [isPlaying, deHumEnabled, deHumDetectedFreq]);
 
   // ─── Cleanup AudioContext on unmount ─────────────────────────
   useEffect(() => {
@@ -3182,7 +3214,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                         <Switch
                           checked={!isBypassEnhancement && presetId !== 'off'}
                           onCheckedChange={(v) => {
-                            if (v) { setIsBypassEnhancement(false); if (presetId === 'off') setPresetId('balanced'); }
+                            if (v) { setIsBypassEnhancement(false); if (presetId === 'off') setPresetId('medium'); }
                             else setIsBypassEnhancement(true);
                           }}
                         />

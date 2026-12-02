@@ -14,7 +14,9 @@ export function createDeHum(
   input: AudioNode,
   output: AudioNode,
 ) {
-  const FFT_SIZE = 4096;
+  // הפרדה של כ-3 מחזורים. עם 4096 (כ-12 מחזורים) אזור "רעש הרקע" כלל את הזמזום עצמו,
+  // ולכן הזיהוי כמעט לא הצליח אף פעם.
+  const FFT_SIZE = 16384;
   const MAX_HARMONICS = 6;
 
   const analyser = ctx.createAnalyser();
@@ -71,7 +73,7 @@ export function createDeHum(
     const energy60 = getBinEnergy(60) + getBinEnergy(120) + getBinEnergy(180);
 
     // Need significant energy relative to nearby bins
-    const noiseFloor = getBinEnergy(75) + getBinEnergy(85); // between 50 and 100
+    const noiseFloor = getBinEnergy(75) + getBinEnergy(85) + getBinEnergy(135); // בין תדרי הזמזום, בלי לגעת בהם
 
     if (energy50 > noiseFloor * 3 && energy50 > energy60) return 50;
     if (energy60 > noiseFloor * 3 && energy60 > energy50) return 60;
