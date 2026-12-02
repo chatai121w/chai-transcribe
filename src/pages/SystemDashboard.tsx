@@ -184,7 +184,6 @@ export default function SystemDashboard() {
   const logRef = useRef<HTMLDivElement>(null);
 
   // ── Settings ──────────────────────────────────────────────────────────────
-  const [whisperBeam, setWhisperBeam]   = useSetting("whisper_beam", 3);
   const [wakeWord, setWakeWord]         = useSetting("wake_word", "ביג");
   const [rmsThreshold, setRmsThreshold] = useSetting("rms_threshold", 200);
   const [hotkey, setHotkey]             = useSetting("hotkey", "ctrl+shift+h");
@@ -581,29 +580,7 @@ export default function SystemDashboard() {
               </div>
               <Separator className="bg-zinc-800" />
 
-              <div className="space-y-2">
-                <Label className="text-zinc-400 text-xs">Beam Size: {whisperBeam}</Label>
-                <Slider
-                  min={1} max={10} step={1}
-                  value={[whisperBeam]}
-                  onValueChange={([v]) => setWhisperBeam(v)}
-                  className="w-full"
-                />
-                <p className="text-xs text-zinc-600">
-                  גבוה יותר = מדויק יותר אך איטי. 3-5 מומלץ.
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-zinc-400 text-xs">שפה</Label>
-                <div className="flex gap-2">
-                  {["he", "en", "ar", "auto"].map(lang => (
-                    <button key={lang}
-                      className="px-3 py-1.5 rounded-lg border border-zinc-700 text-xs hover:bg-zinc-700 transition text-zinc-300"
-                    >{lang}</button>
-                  ))}
-                </div>
-              </div>
+              <p className="text-xs text-zinc-500">דיוק החיפוש, השפה והמנוע נבחרים במסך התמלול.</p>
 
               <div className="space-y-1.5">
                 <Label className="text-zinc-400 text-xs">Endpoint</Label>

@@ -87,12 +87,14 @@ async function prepareEditor(page: Page, setup: EditorSetup = {}) {
     created_at: new Date(Date.now() - (index + 1) * 60_000).toISOString(),
   }));
   let insertedVersions = 0;
+  const savedVersions: PatchRecord[] = [];
   await page.route('**/rest/v1/transcript_versions**', async (route) => {
     const method = route.request().method();
     if (method === 'GET') return route.fulfill({ status: 200, json: versions });
     if (method === 'POST') {
       insertedVersions += 1;
       const body = (route.request().postDataJSON() || {}) as Record<string, unknown>;
+      savedVersions.push(body);
       return route.fulfill({
         status: 201,
         json: { ...body, id: `ver-saved-${insertedVersions}`, word_count: null, created_at: new Date().toISOString() },
@@ -101,7 +103,7 @@ async function prepareEditor(page: Page, setup: EditorSetup = {}) {
     return route.fulfill({ status: 200, json: [] });
   });
 
-  return { patches };
+  return { patches, savedVersions };
 }
 
 /**
@@ -389,5 +391,44 @@ test.describe('עורך — השוואה לגרסה ושמירה', () => {
     await accepted;
     await expect.poll(() => page.evaluate(() => localStorage.getItem('current_editing_text')))
       .toBe('זהו תמלול שני לבדיקת המערכת');
+  });
+
+  test('בחירת גרסה מהיסטוריית העריכה שומרת קודם את הטקסט שלא נשמר', async ({ page }) => {
+    const { savedVersions } = await prepareEditor(page);
+    await page.goto('/text-editor');
+
+    // עריכה שעוד אינה שמורה כגרסה: "שני" הופך ל"שלישי"
+    const compare = await openCompareWithVersion(page);
+    await compare.getByTestId('compare-selected-difference').getByRole('button', { name: 'קח את הנוסח מהגרסה' }).click();
+    await expect(compare.getByTestId('compare-difference-count')).toHaveText('הבדל 1 מתוך 2');
+    const unsaved = EDITED_TEXT.replace('שני', 'שלישי');
+    const before = savedVersions.filter((body) => body.text === unsaved).length;
+
+    await page.getByRole('tab', { name: 'היסטוריה', exact: true }).click();
+    await page.getByRole('button', { name: 'שחזר' }).first().click();
+    await expect(page.getByText('גרסה שוחזרה ✅', { exact: true })).toBeVisible();
+
+    expect(savedVersions.filter((body) => body.text === unsaved).length).toBe(before + 1);
+    // הנוסח הקודם נשמר לפני שהגרסה החדשה נרשמה, ובמספר נפרד
+    const numbers = savedVersions.map((body) => body.version_number);
+    expect(new Set(numbers).size).toBe(numbers.length);
+  });
+
+  test('סגנון "שורה מלאה" צובע יותר ממילה אחת, ו"רק צד עריכה" מצמצם לצד אחד', async ({ page }) => {
+    await prepareEditor(page);
+    await page.goto('/text-editor');
+    await expect(page.getByTestId('open-version-compare')).toBeVisible({ timeout: FIRST_LOAD_TIMEOUT });
+
+    const painted = () => page.locator('[data-word-index]').evaluateAll((elements) => elements
+      .filter((el) => (el as HTMLElement).style.backgroundColor.startsWith('rgba(59, 130, 246'))
+      .map((el) => (el as HTMLElement).dataset.wordSide));
+
+    await page.getByTitle('סגנון הדגשה').click();
+    await page.getByRole('button', { name: 'שורה מלאה' }).click();
+    await expect.poll(async () => (await painted()).length).toBeGreaterThan(1);
+    const all = await painted();
+    await page.getByText('רק צד עריכה').locator('..').getByRole('button').click();
+    await expect.poll(async () => (await painted()).every((side) => side === 'left')).toBe(true);
+    expect(all.length).toBeGreaterThanOrEqual((await painted()).length);
   });
 });

@@ -1154,7 +1154,10 @@ const TextEditor = () => {
         let id = transcriptIdRef.current || transcriptId;
         if (!id) id = await ensureCloudTranscript();
         if (id) {
-          await saveCloudVersion(newText, source, customPrompt || null, sourceLabels[source] || source, { transcriptId: id });
+          const saved = await saveCloudVersion(newText, source, customPrompt || null, sourceLabels[source] || source, { transcriptId: id });
+          // השמירה אינה זורקת שגיאה כשהענן מסרב, ולכן ההודעה למטה לא הופיעה אף פעם
+          if (!saved) toast({ title: 'שמירת הגרסה נכשלה', description: 'הטקסט נשאר בעורך. בדוק את החיבור ונסה שוב.', variant: 'destructive' });
+          else if (saved.localOnly) toast({ title: 'הגרסה לא הגיעה לענן', description: 'נשמרה במחשב הזה בלבד.', variant: 'destructive' });
         }
       } catch (e) {
         console.error('[addVersion] persist failed', e);
@@ -1313,24 +1316,71 @@ const TextEditor = () => {
     toast({ title: "התמלול הועבר להשוואה", description: "בחר גרסה נוספת מהרשימה או מעץ התיקיות." });
   }, [ensureCloudTranscript, transcriptId]);
 
-  const handleSaveVersion = async (text: string, source: string, engineLabel: string, actionLabel: string) => {
+  const handleSaveVersion = async (text: string, source: string, engineLabel: string, actionLabel: string): Promise<boolean> => {
     // Save version to cloud WITHOUT replacing the main text
     let id = transcriptId;
     if (!id) id = await ensureCloudTranscript();
-    if (id) {
-      saveCloudVersion(text, source, engineLabel, actionLabel, { transcriptId: id });
-      toast({ title: 'גרסה נשמרה בענן ☁️', description: `${engineLabel} — ${actionLabel}` });
-    } else {
+    if (!id) {
       toast({ title: 'לא ניתן לשמור', description: 'יש צורך בתמלול שמור בענן', variant: 'destructive' });
+      return false;
     }
+    // מחכים לתשובה: קודם הופיע "נשמרה בענן" מיד, גם כשהענן סירב
+    const saved = await saveCloudVersion(text, source, engineLabel, actionLabel, { transcriptId: id });
+    if (!saved) {
+      toast({ title: 'שמירת הגרסה נכשלה', description: 'בדוק את החיבור ונסה שוב.', variant: 'destructive' });
+      return false;
+    }
+    if (saved.localOnly) {
+      toast({ title: 'הגרסה לא הגיעה לענן', description: 'נשמרה במחשב הזה בלבד.', variant: 'destructive' });
+      return true;
+    }
+    toast({ title: 'גרסה נשמרה בענן ☁️', description: `${engineLabel} — ${actionLabel}` });
+    return true;
   };
 
-  const handleVersionSelect = (version: TextVersion) => {
+  /**
+   * לפני שגרסה אחרת מחליפה את הטקסט שבעורך, הנוסח הנוכחי נשמר כגרסה (אם הוא עדיין לא שמור).
+   * קודם לחיצה על גרסה ברשימה דרסה עריכות שלא נשמרו, בלי שאלה ובלי דרך חזרה.
+   */
+  const keepTextBeforeReplacing = async (nextText: string): Promise<boolean> => {
+    const current = text;
+    const savedTexts = [
+      ...versions.map((version) => version.text),
+      ...cloudVersions.map((version) => version.text),
+      originalTextRef.current,
+    ];
+    if (!originalNeedsBackup(current, nextText, savedTexts)) return true;
+    const id = transcriptIdRef.current || transcriptId;
+    if (id) {
+      const kept = await saveCloudVersion(current, 'manual', null, 'נשמר לפני מעבר לגרסה אחרת', { transcriptId: id });
+      if (!kept) {
+        toast({
+          title: 'הגרסה לא הוחלפה',
+          description: 'לא הצלחתי לשמור קודם את הטקסט הנוכחי, ולכן הוא נשאר בעורך.',
+          variant: 'destructive',
+        });
+        return false;
+      }
+    }
+    setVersions((previous) => [...previous, {
+      id: crypto.randomUUID(),
+      text: current,
+      timestamp: new Date(),
+      source: 'manual',
+      customPrompt: 'נשמר לפני מעבר לגרסה אחרת',
+    }]);
+    toast({ title: 'הטקסט הקודם נשמר כגרסה', description: 'אפשר לחזור אליו מרשימת הגרסאות.' });
+    return true;
+  };
+
+  const handleVersionSelect = async (version: TextVersion) => {
+    if (!(await keepTextBeforeReplacing(version.text))) return;
     setSelectedVersionId(version.id);
     setText(version.text);
   };
 
-  const handleRestoreVersion = (newText: string) => {
+  const handleRestoreVersion = async (newText: string) => {
+    if (!(await keepTextBeforeReplacing(newText))) return;
     setText(newText);
     addVersion(newText, 'manual', 'שחזור גרסה');
     toast({ title: 'גרסה שוחזרה ✅' });

@@ -57,7 +57,8 @@ import DiffMatchPatch from "diff-match-patch";
 interface AIEditorDualProps {
   text: string;
   onTextChange: (text: string, source: string, customPrompt?: string) => void;
-  onSaveVersion?: (text: string, source: string, engineLabel: string, actionLabel: string) => void;
+  /** מחזיר false כשהגרסה לא נשמרה; מי שאינו מחזיר תשובה נחשב כמצליח. */
+  onSaveVersion?: (text: string, source: string, engineLabel: string, actionLabel: string) => void | Promise<boolean>;
   onSaveAndReplaceOriginal?: (text: string, source: string, engineLabel: string, actionLabel: string) => Promise<void | boolean> | void;
   onDuplicateAndSave?: (text: string, source: string, engineLabel: string, actionLabel: string) => Promise<void> | void;
   onSyncToPlayer?: (editedText: string) => void;
@@ -568,11 +569,9 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
     if (pendingSourceId) applySourceLoad(pendingSourceId);
     setPendingSourceId(null);
   };
-  const handleDirtySaveThenLoad = () => {
-    if (onSaveVersion) {
-      onSaveVersion(text, 'manual', 'עורך', 'עריכה ידנית');
-      toast({ title: 'נשמרה גרסה חדשה' });
-    }
+  const handleDirtySaveThenLoad = async () => {
+    // לא טוענים מקור אחר עד שהשמירה הצליחה: הטעינה מוחקת את הטקסט שבעורך
+    if (onSaveVersion && (await onSaveVersion(text, 'manual', 'עורך', 'עריכה ידנית')) === false) return;
     setDirtyDialogOpen(false);
     if (pendingSourceId) applySourceLoad(pendingSourceId);
     setPendingSourceId(null);
@@ -2250,10 +2249,9 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
                 size="sm"
                 variant="secondary"
                 disabled={!result1 && !result2}
-                onClick={() => {
-                  if (result1) onSaveVersion(result1, `ai-${lastAction || 'improve'}`, getModelLabel(model1), `${lastAction || 'improve'} • מנוע 1`);
-                  if (result2) onSaveVersion(result2, `ai-${lastAction || 'improve'}`, getModelLabel(model2), `${lastAction || 'improve'} • מנוע 2`);
-                  toast({ title: 'נשמרו גרסאות', description: 'נשמרו כל התוצאות הזמינות' });
+                onClick={async () => {
+                  if (result1 && (await onSaveVersion(result1, `ai-${lastAction || 'improve'}`, getModelLabel(model1), `${lastAction || 'improve'} • מנוע 1`)) === false) return;
+                  if (result2) await onSaveVersion(result2, `ai-${lastAction || 'improve'}`, getModelLabel(model2), `${lastAction || 'improve'} • מנוע 2`);
                 }}
                 title="שמור היסטוריית גרסאות"
               >
@@ -3221,11 +3219,10 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                onSaveVersion(text, 'original', 'מקור', 'טקסט מקורי');
-                onSaveVersion(result1, `ai-${lastAction || 'improve'}`, getModelLabel(model1), lastAction || 'improve');
-                onSaveVersion(result2, `ai-${lastAction || 'improve'}`, getModelLabel(model2), lastAction || 'improve');
-                toast({ title: 'נשמרו 3 גרסאות', description: 'מקורי + מנוע 1 + מנוע 2' });
+              onClick={async () => {
+                if ((await onSaveVersion(text, 'original', 'מקור', 'טקסט מקורי')) === false) return;
+                if ((await onSaveVersion(result1, `ai-${lastAction || 'improve'}`, getModelLabel(model1), lastAction || 'improve')) === false) return;
+                await onSaveVersion(result2, `ai-${lastAction || 'improve'}`, getModelLabel(model2), lastAction || 'improve');
               }}
             >
               <Download className="w-3 h-3 ml-1" />

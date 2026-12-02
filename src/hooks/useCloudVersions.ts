@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { debugLog } from '@/lib/debugLogger';
@@ -22,12 +22,17 @@ export interface CloudVersion {
   word_timings?: Array<{ word: string; start: number; end: number; probability?: number }> | null;
   detected_language?: string | null;
   transcription_job_id?: string | null;
+  /** הענן לא קיבל את הגרסה; היא שמורה במחשב הזה בלבד. */
+  localOnly?: boolean;
 }
 
 export const useCloudVersions = (transcriptId: string | null) => {
   const { user } = useAuth();
   const [versions, setVersions] = useState<CloudVersion[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  // שתי שמירות ברצף מאותה פעולה קיבלו קודם אותו מספר גרסה, כי המספר חושב מהרשימה הישנה
+  const versionsRef = useRef(versions);
+  versionsRef.current = versions;
 
   const fetchVersions = useCallback(async () => {
     if (!transcriptId || !user) return;
@@ -166,8 +171,9 @@ export const useCloudVersions = (transcriptId: string | null) => {
     const targetTranscriptId = options?.transcriptId || transcriptId;
     if (!targetTranscriptId || !user) return null;
 
-    const nextNumber = versions.length > 0
-      ? Math.max(...versions.map(v => v.version_number)) + 1
+    const existing = versionsRef.current;
+    const nextNumber = existing.length > 0
+      ? Math.max(...existing.map(v => v.version_number)) + 1
       : 1;
 
     const localId = crypto.randomUUID();
@@ -210,12 +216,15 @@ export const useCloudVersions = (transcriptId: string | null) => {
       ai_usage_event_id: null,
     };
     setVersions(prev => [...prev, optimistic]);
+    versionsRef.current = [...existing, optimistic];
 
+    let savedLocally = false;
     // The IndexedDB copy is a cache/offline fallback. A closed, upgrading or
     // quota-limited local database must never prevent the Supabase write.
     try {
       if (await isDbAvailable()) {
         await db.versions.put(localVersion);
+        savedLocally = true;
       }
     } catch (localError) {
       debugLog.warn(
@@ -283,9 +292,10 @@ export const useCloudVersions = (transcriptId: string | null) => {
       return cloudVersion;
     } catch (err) {
       debugLog.error('Versions', 'Error saving version to cloud', err instanceof Error ? err.message : String(err));
-      return optimistic;
+      // הענן סירב: שמורה במחשב בלבד, או (כשגם זה נכשל) לא שמורה בשום מקום
+      return savedLocally ? { ...optimistic, localOnly: true } : null;
     }
-  }, [transcriptId, user, versions, findMatchingUsageEventId]);
+  }, [transcriptId, user, findMatchingUsageEventId]);
 
   const assignVersionsToFolder = useCallback(async (
     versionIds: string[],

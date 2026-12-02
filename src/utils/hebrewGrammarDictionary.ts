@@ -57,14 +57,6 @@ export function getDictionaryReplacements(word: string): string[] {
   return uniq(dict.replacementMap[clean] || []);
 }
 
-export function addIgnoredWord(word: string): void {
-  const clean = normalizeWord(word);
-  if (!clean) return;
-  const dict = getHebrewGrammarDictionary();
-  dict.ignoredWords = uniq([...dict.ignoredWords, clean]);
-  saveHebrewGrammarDictionary(dict);
-}
-
 export function removeIgnoredWord(word: string): void {
   const clean = normalizeWord(word);
   const dict = getHebrewGrammarDictionary();

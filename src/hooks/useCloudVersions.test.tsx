@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   localPut: vi.fn(),
   localDelete: vi.fn(),
   warn: vi.fn(),
+  cloudFails: false,
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -47,7 +48,7 @@ vi.mock('@/integrations/supabase/client', () => ({
           mocks.insertPayload(payload);
           return {
             select: () => ({
-              single: async () => ({
+              single: async () => mocks.cloudFails ? { data: null, error: new Error('הענן סירב') } : ({
                 data: {
                   ...payload,
                   id: 'cloud-version-1',
@@ -69,6 +70,7 @@ import { useCloudVersions } from './useCloudVersions';
 describe('useCloudVersions', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.cloudFails = false;
     mocks.localPut.mockRejectedValue(new Error('IndexedDB is closed'));
     mocks.localDelete.mockResolvedValue(undefined);
   });
@@ -93,5 +95,36 @@ describe('useCloudVersions', () => {
       'Local version cache failed; continuing with cloud save',
       'IndexedDB is closed',
     );
+  });
+
+  const save = async (result: { current: ReturnType<typeof useCloudVersions> }) => {
+    let saved: unknown = undefined;
+    await act(async () => {
+      saved = await result.current.saveVersion('טקסט', 'manual', null, null, { transcriptId: 'transcript-1' });
+    });
+    return saved as { localOnly?: boolean } | null;
+  };
+
+  it('כשהענן מסרב והמחשב שמר — התוצאה מסומנת כשמורה במחשב בלבד', async () => {
+    mocks.cloudFails = true;
+    mocks.localPut.mockResolvedValue(undefined);
+    const { result } = renderHook(() => useCloudVersions(null));
+    expect((await save(result))?.localOnly).toBe(true);
+  });
+
+  it('כשגם הענן וגם המחשב נכשלו — אין תוצאה, ואי אפשר לחשוב שנשמר', async () => {
+    mocks.cloudFails = true;
+    const { result } = renderHook(() => useCloudVersions(null));
+    expect(await save(result)).toBeNull();
+  });
+
+  it('שתי שמירות מאותה פעולה מקבלות מספרי גרסה שונים', async () => {
+    const { result } = renderHook(() => useCloudVersions(null));
+    const { saveVersion } = result.current;
+    await act(async () => {
+      await saveVersion('א', 'manual', null, null, { transcriptId: 'transcript-1' });
+      await saveVersion('ב', 'manual', null, null, { transcriptId: 'transcript-1' });
+    });
+    expect(mocks.insertPayload.mock.calls.map(([payload]) => payload.version_number)).toEqual([1, 2]);
   });
 });

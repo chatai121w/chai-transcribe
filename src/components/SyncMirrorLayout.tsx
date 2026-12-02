@@ -44,7 +44,8 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import type { WordTiming } from "./SyncAudioPlayer";
 import { useTextMarking } from "@/hooks/useTextMarking";
-import { addDictionaryReplacement, addIgnoredWord } from "@/utils/hebrewGrammarDictionary";
+import { addDictionaryReplacement } from "@/utils/hebrewGrammarDictionary";
+import { wordsOnSameVisualLine } from "@/lib/visualLine";
 import { learnFromCorrections, type CorrectionEntry } from "@/utils/correctionLearning";
 import { WordContextMenu } from "@/components/WordContextMenu";
 import { alignEditedToWhisper, findActiveWordIndex } from "@/lib/whisperAlignment";
@@ -676,8 +677,6 @@ export const SyncMirrorLayout = ({
     (globalIdx: number, next: string) => {
       if (next === "__DELETE__") {
         onWordReplace(globalIdx, "__DELETE__");
-        const clean = normalizeWord(displayTimings[globalIdx]?.word ?? "");
-        if (clean) addIgnoredWord(clean);
       } else {
         const fixed = next.trim();
         if (fixed && fixed !== displayTimings[globalIdx]?.word) {
@@ -958,8 +957,6 @@ export const SyncMirrorLayout = ({
         note: "תיקון ידני בעריכה מלאה",
       }]);
       onWordCorrected?.(word, corrected);
-    } else if (original) {
-      addIgnoredWord(original);
     }
 
     toast({
@@ -1090,7 +1087,7 @@ export const SyncMirrorLayout = ({
       textDecorationThickness: underlineWidth + 'px',
     };
     if (mode === 'glow')      return { boxShadow: `0 0 0 2px ${hexToRgba(color, op)}, 0 0 8px ${hexToRgba(color, Math.round(op * 0.5))}` };
-    return {}; // line — no per-word style
+    return { backgroundColor: hexToRgba(color, op) }; // line — נצבעות כל המילים שבשורה
   };
 
   // ── Single vs. two-column view ─────────────────────────────────────────────
@@ -1238,10 +1235,18 @@ export const SyncMirrorLayout = ({
       return side === 'right' ? rightWordHighlightOn : leftWordHighlightOn;
     });
 
-    for (const el of targets) {
+    // "שורה מלאה": כל המילים שבאותה שורה על המסך. הגוש הוא כל התמלול, ולכן השורה נמצאת לפי
+    // הגובה של המילים השכנות (כמה עשרות לכל היותר), ולא לפי הגוש.
+    const toDecorate = wordHighlightMode === 'line'
+      ? targets
+        .filter((el) => !lineLeftOnly || el.dataset.wordSide === 'left')
+        .flatMap((el) => wordsOnSameVisualLine(el))
+      : targets;
+
+    for (const el of toDecorate) {
       // Remember the span's own styling once, so restoring it is exact.
       if (el.dataset.baseStyle === undefined) el.dataset.baseStyle = el.style.cssText;
-      el.setAttribute('data-active-word', 'true');
+      if (targets.includes(el)) el.setAttribute('data-active-word', 'true');
       Object.assign(el.style, style);
       if (wordHighlightMode === 'word' || wordHighlightMode === 'glow') el.classList.add('font-bold');
       else if (wordHighlightMode === 'underline') el.classList.add('font-semibold');
@@ -1258,10 +1263,6 @@ export const SyncMirrorLayout = ({
   ) => {
     // A "row" is now the entire transcript, so row-level highlighting would
     // paint everything. Only the active word itself is marked.
-    const isActiveLine = false;
-    const wordHighlightOn = side === "right" ? rightWordHighlightOn : leftWordHighlightOn;
-    const showLineMode = false;
-    const showSubtleLine = false;
     return (
       <div
         key={lineIdx}
@@ -1271,11 +1272,7 @@ export const SyncMirrorLayout = ({
         // what keeps anything moving over the transcript — a sliding sidebar,
         // a scroll — from repainting thousands of words every frame.
         style={{ contentVisibility: 'auto', containIntrinsicSize: 'auto 140px' } as React.CSSProperties}
-        className={cn(
-          "min-h-[1.4em] py-[1px] rounded-sm transition-colors",
-          showSubtleLine && side === "right" && "bg-primary/8",
-          showSubtleLine && side === "left" && "bg-blue-50 dark:bg-blue-950/30",
-        )}
+        className="min-h-[1.4em] py-[1px] rounded-sm transition-colors"
       >
         {line.map((wt, wi) => {
           const globalIdx = lineOffset + wi;
