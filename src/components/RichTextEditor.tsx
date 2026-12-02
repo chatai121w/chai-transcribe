@@ -37,6 +37,7 @@ import { isWordApproved } from "@/lib/personalPronunciationModel";
 import { withoutApprovedWords } from "@/lib/spellSuspects";
 import { addDictionaryReplacement } from "@/utils/hebrewGrammarDictionary";
 import { openPrintWindow } from "@/lib/printDocument";
+import { htmlToPlain, richTextToPlain } from "@/lib/richTextToPlain";
 
 interface RichTextEditorProps {
   text: string;
@@ -67,12 +68,6 @@ const prepareHtml = (text: string): string => {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/\n/g, '<br>');
-};
-
-const stripHtml = (html: string): string => {
-  const div = document.createElement('div');
-  div.innerHTML = sanitize(html);
-  return div.innerText || '';
 };
 
 // מחוץ לרכיב: בתוכו הוא נוצר מחדש בכל ציור, וכל כפתורי הסרגל נהרסו ונבנו שוב
@@ -107,7 +102,10 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [htmlContent, setHtmlContent] = useState(() => sanitize(prepareHtml(text)));
-  const isInternalUpdate = useRef(false);
+  /** טקסטים שנשלחו מכאן ועוד לא חזרו כטקסט הנוכחי. */
+  const sentTexts = useRef<string[]>([]);
+  const textRef = useRef(text);
+  textRef.current = text;
 
   // Spell check state
   const [spellCheckEnabled, setSpellCheckEnabled] = useState(false);
@@ -133,10 +131,13 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
 
   // Sync external text changes (from parent / AI / version restore)
   useEffect(() => {
-    if (isInternalUpdate.current) {
-      isInternalUpdate.current = false;
+    const sent = sentTexts.current.indexOf(text);
+    if (sent >= 0) {
+      // מה שחזר הוא מה שהוקלד כאן; התצוגה כבר מעודכנת
+      sentTexts.current.splice(0, sent + 1);
       return;
     }
+    sentTexts.current = [];
     const newHtml = sanitize(prepareHtml(text));
     setHtmlContent(newHtml);
     if (editorRef.current && editorRef.current.innerHTML !== newHtml) {
@@ -150,10 +151,13 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     if (syncRafRef.current) cancelAnimationFrame(syncRafRef.current);
     syncRafRef.current = requestAnimationFrame(() => {
       if (editorRef.current) {
-        const html = editorRef.current.innerHTML;
-        setHtmlContent(html);
-        isInternalUpdate.current = true;
-        onChange(stripHtml(html));
+        setHtmlContent(editorRef.current.innerHTML);
+        const next = richTextToPlain(editorRef.current);
+        // שינוי עיצוב בלבד אינו משנה את הטקסט, ולא יחזור משם כלום. בלי הבדיקה הזאת העדכון
+        // הבא מבחוץ (תיקון של בינה מלאכותית, שחזור גרסה) לא היה מוצג בעורך
+        if (next === textRef.current) return;
+        sentTexts.current.push(next);
+        onChange(next);
       }
     });
   }, [onChange]);
@@ -175,7 +179,7 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
       navigator.clipboard.writeText(selectedText);
       toast({ title: "הועתק", description: "הטקסט הנבחר הועתק ללוח" });
     } else {
-      navigator.clipboard.writeText(stripHtml(htmlContent));
+      navigator.clipboard.writeText(htmlToPlain(htmlContent));
       toast({ title: "הועתק", description: "כל הטקסט הועתק ללוח" });
     }
   };
@@ -210,7 +214,7 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     (window as any).find?.(searchTerm, false, false, true);
   };
 
-  const plainText = useMemo(() => stripHtml(htmlContent), [htmlContent]);
+  const plainText = useMemo(() => htmlToPlain(htmlContent), [htmlContent]);
 
   const stats = useMemo(() => ({
     chars: plainText.length,

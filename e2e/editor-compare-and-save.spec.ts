@@ -235,6 +235,32 @@ test.describe('עורך — השוואה לגרסה ושמירה', () => {
     await expect(open).toBeVisible();
   });
 
+  test('עריכה חופשית: הקלדה שומרת על הפסקאות, ועדכון מבחוץ מוצג גם אחרי שינוי עיצוב', async ({ page }) => {
+    const text = 'פסקה ראשונה כאן\nפסקה שנייה כאן\n\nפסקה שלישית';
+    await prepareEditor(page, { text, versions: [{ id: 'ver-other', text: 'נוסח אחר לגמרי', action_label: 'אחר' }] });
+    await page.addInitScript(() => localStorage.setItem('sync_mirror_precise_align', '0'));
+    await page.goto('/text-editor');
+    const rich = page.locator('[contenteditable="true"]').first();
+    await expect(rich).toContainText('פסקה שלישית', { timeout: FIRST_LOAD_TIMEOUT });
+    const saved = () => page.evaluate(() => localStorage.getItem('current_editing_text'));
+    await rich.click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('!');
+    await expect.poll(saved).toBe(`${text}!`);
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('שורה חדשה');
+    await expect.poll(saved).toBe(`${text}!\nשורה חדשה`);
+
+    // הדגשה אינה משנה את הטקסט. אחריה, טעינת גרסה חייבת להחליף את מה שמוצג
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+b');
+    await expect.poll(saved).toBe(`${text}!\nשורה חדשה`);
+    await page.getByRole('tab', { name: 'היסטוריה' }).click();
+    await page.getByRole('button', { name: 'שחזר' }).first().click();
+    await page.getByRole('tab', { name: 'עורך טקסט' }).click();
+    await expect(page.locator('[contenteditable="true"]').first()).toHaveText('נוסח אחר לגמרי');
+  });
+
   test('שליטה+S בלי שינוי מודיעה שהכול כבר שמור ואינה שולחת עדכון', async ({ page }) => {
     const { patches } = await prepareEditor(page);
     await recordToasts(page);
