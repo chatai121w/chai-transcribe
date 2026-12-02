@@ -6,6 +6,7 @@ import { debugLog } from '@/lib/debugLogger';
 import { isExpectedNavigationAbort } from '@/lib/navigationAbort';
 import { db, isDbAvailable } from '@/lib/localDb';
 import { isAudioStillUsed } from '@/lib/sharedAudio';
+import { useRefreshAfterAbsence } from '@/hooks/useRefreshAfterAbsence';
 import {
   getLocalTranscripts,
   saveTranscriptLocally,
@@ -170,7 +171,8 @@ async function doFetch(userId: string, force = false) {
 
   lastFetchAt = now;
   const wantOlderPages = force || olderPagesLoadedFor !== userId;
-  setState({ isLoading: true });
+  // סימון הטעינה מחליף את כל הרשימה בסמל המתנה, ולכן רק כשאין מה להציג או כשביקשו רענון במפורש
+  setState({ isLoading: force || state.transcripts.length === 0 });
 
   inflightFetch = (async () => {
     try {
@@ -313,6 +315,8 @@ export const useCloudTranscripts = () => {
       }
     };
   }, [isAuthenticated, user]);
+
+  useRefreshAfterAbsence(() => { if (isAuthenticated && user) void doFetch(user.id); });
 
   const fetchTranscripts = useCallback(async () => {
     if (!user) return;

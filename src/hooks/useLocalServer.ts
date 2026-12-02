@@ -1,3 +1,4 @@
+import { shareInFlight } from '@/lib/shareInFlight';
 import { toast } from '@/hooks/use-toast';
 import { precisionNotice } from '@/lib/precisionNotice';
 import { useState, useEffect, useCallback, useRef } from 'react';
@@ -262,10 +263,13 @@ export const useLocalServer = () => {
     const baseUrl = getBaseUrl();
     const url = `${baseUrl}/health`;
     try {
-      const res = await fetchLocalServer(url, { signal: AbortSignal.timeout(3000) });
-      if (res.ok) {
-        const data = await res.json();
-        applyConnectedStatus(data as ServerStatus);
+      // כמה רכיבים בודקים באותו רגע; פנייה אחת מספיקה לכולם
+      const data = await shareInFlight(`health:${url}`, async () => {
+        const res = await fetchLocalServer(url, { signal: AbortSignal.timeout(3000) });
+        return res.ok ? (await res.json()) as ServerStatus : null;
+      });
+      if (data) {
+        applyConnectedStatus(data);
         return true;
       }
     } catch (err) {
@@ -317,8 +321,11 @@ export const useLocalServer = () => {
    *  @param intervalMs  base polling interval (default 10 000 ms)
    *  @param maxDurationMs  if > 0, auto-stop polling after this many ms (0 = unlimited) */
   const startPolling = useCallback((intervalMs = 10000, maxDurationMs = 0) => {
-    if (pollRef.current) clearInterval(pollRef.current);
+    if (pollRef.current) clearTimeout(pollRef.current as unknown as number);
+    // הפעלה חוזרת בלי לנקות השאירה את המאזין הקודם, וכל חזרה ללשונית הפעילה את כולם
+    if ((pollRef as any)._visCleanup) (pollRef as any)._visCleanup();
     checkConnection();
+    let stopped = false;
     let currentInterval = intervalMs;
     const maxInterval = 60000;
     let consecutiveFails = 0;
@@ -333,6 +340,8 @@ export const useLocalServer = () => {
         return;
       }
       const ok = await checkConnection();
+      // בזמן ההמתנה הלשונית הוסתרה או שהבדיקה הופסקה: לא מתזמנים את הבאה
+      if (stopped || document.visibilityState === 'hidden') return;
       if (ok) {
         consecutiveFails = 0;
         currentInterval = intervalMs;
@@ -340,6 +349,7 @@ export const useLocalServer = () => {
         consecutiveFails++;
         currentInterval = Math.min(intervalMs * Math.pow(2, consecutiveFails), maxInterval);
       }
+      if (pollRef.current) clearTimeout(pollRef.current as unknown as number);
       pollRef.current = setTimeout(poll, currentInterval) as unknown as ReturnType<typeof setInterval>;
     };
 
@@ -348,15 +358,18 @@ export const useLocalServer = () => {
       if (document.visibilityState === 'hidden') {
         if (pollRef.current) { clearTimeout(pollRef.current as unknown as number); pollRef.current = undefined; }
       } else {
-        checkConnection();
-        poll();
+        if (pollRef.current) { clearTimeout(pollRef.current as unknown as number); pollRef.current = undefined; }
+        void poll();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
     pollRef.current = setTimeout(poll, currentInterval) as unknown as ReturnType<typeof setInterval>;
 
     // Store cleanup for visibility listener
-    (pollRef as any)._visCleanup = () => document.removeEventListener('visibilitychange', handleVisibility);
+    (pollRef as any)._visCleanup = () => {
+      stopped = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, [checkConnection]);
 
   /** Stop polling — call this when the CUDA engine is deselected */

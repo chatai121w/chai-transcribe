@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, useMemo, useCallback, ReactNode } from "react";
+import { createContext, useContext, useState, useEffect, useMemo, useCallback, useRef, ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { debugLog } from "@/lib/debugLogger";
 import type { User, Session } from "@supabase/supabase-js";
@@ -42,7 +42,11 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   // Without this, session=null + isLoading=false causes / → /login → / flash.
   const [isLoading, setIsLoading] = useState(true);
 
+  // למי כבר נבדקה הרשאת הניהול. נבדק שוב רק כשמשתמש אחר נכנס או כשהבדיקה נכשלה.
+  const adminCheckedFor = useRef<string | null>(null);
+
   const checkAdmin = async (userId: string, email?: string | null) => {
+    adminCheckedFor.current = userId;
     const normalizedEmail = email?.toLowerCase() ?? "";
     const isPrimaryAdminEmail = normalizedEmail === PRIMARY_ADMIN_EMAIL;
 
@@ -51,13 +55,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
       setIsAdmin(true);
     }
 
-    const { data } = await supabase
+    const { data, error } = await supabase
       .from("user_roles")
       .select("role")
       .eq("user_id", userId)
       .eq("role", "admin")
       .maybeSingle();
 
+    if (error && adminCheckedFor.current === userId) adminCheckedFor.current = null;
     const isAdminUser = !!data || isPrimaryAdminEmail;
     setIsAdmin(isAdminUser);
     debugLog.info('Auth', `👤 Admin check: ${isAdminUser ? 'admin' : 'user'}`);
@@ -82,14 +87,21 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
           hasSession: !!session,
           email: session?.user?.email ?? null,
         });
-        setSession(session);
-        setUser(session?.user ?? null);
+        // חזרה ללשונית מודיעה "התחברת" עם אובייקט חדש של אותו משתמש. החלפתו גרמה לכל הרכיבים
+        // לטעון הכול מחדש, ולרשימות להיעלם לרגע. לכן מחליפים רק כשמשהו באמת השתנה.
+        const changed = event === 'USER_UPDATED';
+        setSession((prev) => (!changed && prev && prev.access_token === session?.access_token ? prev : session));
+        setUser((prev) => {
+          const next = session?.user ?? null;
+          return !changed && prev && next && prev.id === next.id && prev.updated_at === next.updated_at ? prev : next;
+        });
         // Set loading false BEFORE admin check so pages render immediately
         setIsLoading(false);
         if (session?.user) {
           // Admin check runs in background — doesn't block page load
-          checkAdmin(session.user.id, session.user.email);
+          if (adminCheckedFor.current !== session.user.id) checkAdmin(session.user.id, session.user.email);
         } else {
+          adminCheckedFor.current = null;
           setIsAdmin(false);
         }
       }

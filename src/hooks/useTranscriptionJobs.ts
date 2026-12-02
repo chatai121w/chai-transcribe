@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { shareInFlight } from '@/lib/shareInFlight';
+import { useRefreshAfterAbsence } from '@/hooks/useRefreshAfterAbsence';
 import { toast } from '@/hooks/use-toast';
 import { validateBackgroundTranscriptionFile } from '@/lib/backgroundTranscriptionLimits';
 import { debugLog } from '@/lib/debugLogger';
@@ -32,18 +34,21 @@ export const useTranscriptionJobs = () => {
   const [isLoading, setIsLoading] = useState(false);
   const deletedIdsRef = useRef<Set<string>>(new Set());
 
-  const loadJobs = useCallback(async () => {
+  const loadedOnce = useRef(false);
+  const load = useCallback(async (shared: boolean) => {
     if (!user) return;
-    setIsLoading(true);
+    if (!loadedOnce.current) setIsLoading(true);
     try {
-      const { data, error } = await supabase
+      const request = async () => await supabase
         .from('transcription_jobs')
         .select('*')
         .order('created_at', { ascending: false })
         .limit(20);
-      
+      const { data, error } = await (shared ? shareInFlight(`transcription_jobs:${user.id}`, request) : request());
+
       if (error) throw error;
       setJobs((data as TranscriptionJob[]) || []);
+      loadedOnce.current = true;
     } catch (err) {
       if (!isExpectedNavigationAbort(err)) {
         debugLog.error('Jobs', 'Error loading jobs', err instanceof Error ? err.message : String(err));
@@ -53,7 +58,9 @@ export const useTranscriptionJobs = () => {
     }
   }, [user]);
 
-  useEffect(() => { loadJobs(); }, [loadJobs]);
+  const loadJobs = useCallback(() => load(false), [load]);
+  useEffect(() => { load(true); }, [load]);
+  useRefreshAfterAbsence(() => { void load(true); });
 
   // Realtime subscription
   useEffect(() => {

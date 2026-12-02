@@ -66,12 +66,16 @@ const POOL_STORAGE_MAP: Partial<Record<keyof ApiKeys, string>> = {
 };
 
 let cachedKeys: ApiKeys | null = null;
+// של מי המפתחות שבזיכרון: משתמש אחר שנכנס באותה לשונית טוען את שלו
+let cachedFor: string | null = null;
 let loadPromise: Promise<ApiKeys> | null = null;
+let loadPromiseFor: string | null = null;
 
 export const useCloudApiKeys = () => {
   const { user } = useAuth();
-  const [keys, setKeys] = useState<ApiKeys>(cachedKeys || EMPTY_KEYS);
-  const [isLoaded, setIsLoaded] = useState(!!cachedKeys);
+  const hasCache = !!cachedKeys && !!user && cachedFor === user.id;
+  const [keys, setKeys] = useState<ApiKeys>(hasCache ? cachedKeys! : EMPTY_KEYS);
+  const [isLoaded, setIsLoaded] = useState(hasCache);
 
   const syncToLocalStorage = useCallback((apiKeys: ApiKeys) => {
     for (const [field, storageKey] of Object.entries(STORAGE_MAP)) {
@@ -92,14 +96,16 @@ export const useCloudApiKeys = () => {
     if (!user) return;
 
     // Prevent duplicate loads
-    if (loadPromise) {
+    if (loadPromise && loadPromiseFor === user.id) {
       const result = await loadPromise;
       setKeys(result);
       setIsLoaded(true);
       return;
     }
 
-    loadPromise = (async () => {
+    if (cachedFor !== user.id) cachedKeys = null;
+    loadPromiseFor = user.id;
+    const ownPromise = (async () => {
       try {
         // 1) Try local DB first (instant)
         const localKeys = await getLocalApiKeys();
@@ -123,6 +129,7 @@ export const useCloudApiKeys = () => {
             deepgram_keys_pool: rest.deepgram_keys_pool || [],
           };
           cachedKeys = loaded;
+          cachedFor = user.id;
           syncToLocalStorage(loaded);
         }
 
@@ -152,6 +159,7 @@ export const useCloudApiKeys = () => {
             deepgram_keys_pool: (Array.isArray(data.deepgram_keys_pool) ? data.deepgram_keys_pool : []) as string[],
           };
           cachedKeys = loaded;
+          cachedFor = user.id;
           syncToLocalStorage(loaded);
 
           // Save to local DB for next time
@@ -165,22 +173,31 @@ export const useCloudApiKeys = () => {
 
           return loaded;
         }
+        // אין מפתחות בענן: גם זו תשובה. בלי לזכור אותה כל רכיב שאל שוב.
+        if (!error && !cachedKeys) {
+          cachedKeys = EMPTY_KEYS;
+          cachedFor = user.id;
+        }
       } catch (err) {
         debugLog.error('ApiKeys', 'Error loading API keys from cloud', err instanceof Error ? err.message : String(err));
       }
       return cachedKeys || EMPTY_KEYS;
     })();
 
-    const result = await loadPromise;
-    loadPromise = null;
+    loadPromise = ownPromise;
+    const result = await ownPromise;
+    if (loadPromise === ownPromise) {
+      loadPromise = null;
+      loadPromiseFor = null;
+    }
     setKeys(result);
     setIsLoaded(true);
   }, [user, syncToLocalStorage]);
 
   useEffect(() => {
-    if (user && !cachedKeys) {
+    if (user && (!cachedKeys || cachedFor !== user.id)) {
       loadKeys();
-    } else if (cachedKeys) {
+    } else if (user && cachedKeys) {
       setKeys(cachedKeys);
       setIsLoaded(true);
     }
@@ -191,6 +208,7 @@ export const useCloudApiKeys = () => {
     const merged = { ...keys, ...newKeys };
     setKeys(merged);
     cachedKeys = merged;
+    cachedFor = user.id;
     syncToLocalStorage(merged);
 
     // Save to local DB
@@ -216,7 +234,9 @@ export const useCloudApiKeys = () => {
 
   const invalidateCache = useCallback(() => {
     cachedKeys = null;
+    cachedFor = null;
     loadPromise = null;
+    loadPromiseFor = null;
   }, []);
 
   return { keys, isLoaded, saveKeys, loadKeys, invalidateCache };

@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { toast } from '@/hooks/use-toast';
+import { shareInFlight } from '@/lib/shareInFlight';
+import { useRefreshAfterAbsence } from '@/hooks/useRefreshAfterAbsence';
 
 export interface FolderNode {
   id: string;
@@ -29,27 +31,34 @@ export const useFolderTree = () => {
   const [folders, setFolders] = useState<FolderNode[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const refetch = useCallback(async () => {
+  const loadedOnce = useRef(false);
+  const load = useCallback(async (shared: boolean) => {
     if (!user) return;
-    setLoading(true);
+    // סימון טעינה רק בפעם הראשונה; רענון ברקע אינו מחליף את מה שמוצג
+    if (!loadedOnce.current) setLoading(true);
     try {
-      const { data, error } = await supabase
+      const request = async () => await supabase
         .from('folders' as any)
         .select('*')
         .eq('user_id', user.id)
         .order('pinned', { ascending: false })
         .order('position', { ascending: true })
         .order('name', { ascending: true });
+      const { data, error } = await (shared ? shareInFlight(`folders:${user.id}`, request) : request());
       if (error) throw error;
       setFolders((data || []) as unknown as FolderNode[]);
+      loadedOnce.current = true;
     } catch (e: any) {
       toast({ title: 'שגיאה בטעינת תיקיות', description: e.message, variant: 'destructive' });
     } finally {
       setLoading(false);
     }
   }, [user]);
+  // אחרי שינוי תמיד פנייה חדשה, כדי לא לקבל את המצב שלפניו
+  const refetch = useCallback(() => load(false), [load]);
 
-  useEffect(() => { if (isAuthenticated) refetch(); }, [isAuthenticated, refetch]);
+  useEffect(() => { if (isAuthenticated) load(true); }, [isAuthenticated, load]);
+  useRefreshAfterAbsence(() => { if (isAuthenticated) void load(true); });
 
   // realtime
   useEffect(() => {

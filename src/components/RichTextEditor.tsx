@@ -75,6 +75,28 @@ const stripHtml = (html: string): string => {
   return div.innerText || '';
 };
 
+// מחוץ לרכיב: בתוכו הוא נוצר מחדש בכל ציור, וכל כפתורי הסרגל נהרסו ונבנו שוב
+const ToolBtn = ({ icon: Icon, label, onClick, active, disabled }: {
+  icon: React.ElementType; label: string; onClick: () => void; active?: boolean; disabled?: boolean;
+}) => (
+  <TooltipProvider delayDuration={300}>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant={active ? "secondary" : "ghost"}
+          size="sm"
+          onClick={onClick}
+          disabled={disabled}
+          className={cn("h-8 w-8 p-0", active && "bg-accent ring-1 ring-primary/30")}
+        >
+          <Icon className="w-4 h-4" />
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent side="bottom"><p>{label}</p></TooltipContent>
+    </Tooltip>
+  </TooltipProvider>
+);
+
 export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveReplaceOriginal, onDuplicateSave, textAlign, onTextAlignChange, wordTimings }: RichTextEditorProps) => {
   const editorRef = useRef<HTMLDivElement>(null);
   const [showFormatBar, setShowFormatBar] = useState(false);
@@ -535,27 +557,6 @@ export const RichTextEditor = memo(({ text, onChange, onWordCorrected, onSaveRep
     URL.revokeObjectURL(url);
     toast({ title: "ייצוא הצליח", description: "קובץ SRT (כתוביות) הורד" });
   };
-
-  const ToolBtn = ({ icon: Icon, label, onClick, active, disabled }: {
-    icon: React.ElementType; label: string; onClick: () => void; active?: boolean; disabled?: boolean;
-  }) => (
-    <TooltipProvider delayDuration={300}>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            variant={active ? "secondary" : "ghost"}
-            size="sm"
-            onClick={onClick}
-            disabled={disabled}
-            className={cn("h-8 w-8 p-0", active && "bg-accent ring-1 ring-primary/30")}
-          >
-            <Icon className="w-4 h-4" />
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent side="bottom"><p>{label}</p></TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
-  );
 
   const cardClass = cn(
     "p-2 transition-all duration-300",
