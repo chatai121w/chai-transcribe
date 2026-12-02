@@ -29,6 +29,7 @@ import {
 const syncRenderReporter = createRenderReporter('SyncMirrorLayout');
 /** רשימה ריקה קבועה, כדי שרכיב ההשוואה לא יצויר מחדש בגלל מערך חדש בכל ציור. */
 const NO_VERSIONS: TextVersion[] = [];
+const BASELINE_VERSION_ID = 'sync-baseline';
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -175,8 +176,7 @@ type FontMetrics = {
 /**
  * Break a flat list of word-timings into visual lines using canvas measureText,
  * so several columns can render IDENTICAL line breaks. Single source of truth
- * shared by every line-measuring memo below (current text, locked snapshot,
- * frozen compare snapshot) — previously this canvas logic was copy-pasted 3×.
+ * shared by every line-measuring memo below (current text, locked snapshot) — previously this canvas logic was copy-pasted 3×.
  */
 function measureLineBreaks(timings: WordTiming[], width: number, font: FontMetrics): WordTiming[][] {
   if (!timings.length) return [];
@@ -288,7 +288,7 @@ export const SyncMirrorLayout = ({
   const [isMarkingActive, setIsMarkingActive] = useState(false);
   const [rightTopOffset, setRightTopOffset] = useState(0);
   // מצב השוואה לגרסה אחרת: הצד השמאלי מציג גרסה לקריאה בלבד, עם ההבדלים צבועים.
-  // הוא נפרד מהנעילה ומ"הגרסה הקפואה": שם משווים לטקסט שהיה כאן קודם, וכאן לגרסה שמורה.
+  // הוא נפרד מהנעילה: שם רואים מה השתנה מאז שננעל, וכאן משווים לגרסה שמורה.
   const [versionCompareOpen, setVersionCompareOpen] = useState(false);
   const [versionCompareId, setVersionCompareId] = useState<string | null>(null);
   // "Precise row alignment" — when true (default), left column renders via the
@@ -741,10 +741,24 @@ export const SyncMirrorLayout = ({
     end: number;
   } | null>(null);
 
+  /**
+   * מילה בצילום שנשמר ברגע הנעילה, או בצד נעול. תיקון נעשה לפי מספר המילה בטקסט הנוכחי,
+   * ובצילום אותו מספר הוא מילה אחרת — ולכן שם מתקנים את המילה הלא נכונה.
+   */
+  const isReadOnlyWord = useCallback((el: HTMLElement) => (
+    el.dataset.readonly === 'true' || (lockedPane === 'right' && Boolean(rightRowsRef.current?.contains(el)))
+  ), [lockedPane]);
+
   const handleWordContextMenu = useCallback((event: React.MouseEvent) => {
     const el = (event.target as HTMLElement | null)?.closest?.('[data-word-index]') as HTMLElement | null;
     if (!el) {
       setMenuTarget(null);
+      return;
+    }
+    if (isReadOnlyWord(el)) {
+      event.preventDefault();
+      event.stopPropagation();
+      toast({ title: 'הצד הזה נעול', description: 'שחרר את הנעילה כדי לערוך' });
       return;
     }
     const globalIdx = Number(el.dataset.wordIndex);
@@ -763,7 +777,7 @@ export const SyncMirrorLayout = ({
       start: Number(el.dataset.wordStart) || 0,
       end: Number(el.dataset.wordEnd) || 0,
     });
-  }, []);
+  }, [isReadOnlyWord]);
 
   // Suggestions for the targeted word, using the same inputs the row render uses.
   const menuSuggestions = useMemo(() => {
@@ -796,66 +810,39 @@ export const SyncMirrorLayout = ({
   // Line mode sub-settings
   const [lineLeftOnly, setLineLeftOnly] = useState(false);
 
-  // ── Compare mode: freeze right panel at a snapshot ────────────────────────
-  const [compareMode, setCompareMode] = useState(false);
-  const [frozenTimings, setFrozenTimings] = useState<WordTiming[]>([]);
-
-  const toggleCompareMode = useCallback(() => {
-    setCompareMode(v => {
-      if (!v) {
-        // Entering compare mode — snapshot the current displayTimings
-        setFrozenTimings([...displayTimings]);
-      }
-      return !v;
-    });
-  }, [displayTimings]);
-
-  // Lines for the frozen (right) panel in compare mode
-  const frozenLines = useMemo<WordTiming[][]>(() => {
-    if (!compareMode || !frozenTimings.length) return [];
-    return [frozenTimings];
-  }, [compareMode, frozenTimings]);
-
-  // ── Baseline (original) snapshot — set once on first non-empty mount, persisted ──
-  const BASELINE_KEY = 'sync_mirror_baseline_v1';
-  const baselineInitRef = useRef(false);
-  const [baselineText, setBaselineText] = useState<string>(() => {
-    try { return localStorage.getItem(BASELINE_KEY) || ''; } catch { return ''; }
-  });
+  // ── גרסת בסיס ──────────────────────────────────────────────────────────────
+  // עד 02.12.2026 נשמר בסיס אחד לכל התמלולים, והוא נקבע לבד מהתמלול הראשון שנפתח אי פעם.
+  // "החזר לגרסת בסיס" בתמלול אחר החליף את כולו בטקסט של תמלול זר. עכשיו לכל תמלול בסיס
+  // משלו, ורק אחרי שהמשתמש קבע אותו. הערך הישן אינו נקרא יותר.
+  const baselineKey = `sync_mirror_baseline_v2:${correctionStorageKey}`;
+  const [baseline, setBaseline] = useState<{ text: string; at: number } | null>(null);
   useEffect(() => {
-    if (baselineInitRef.current) return;
-    if (!text || !text.trim()) return;
-    baselineInitRef.current = true;
-    if (!baselineText) {
-      try { localStorage.setItem(BASELINE_KEY, text); } catch {}
-      setBaselineText(text);
-    }
-  }, [text, baselineText]);
+    try { setBaseline(JSON.parse(localStorage.getItem(baselineKey) || 'null')); } catch { setBaseline(null); }
+  }, [baselineKey]);
+  const baselineText = baseline?.text ?? '';
 
   const hasBaseline = !!baselineText && baselineText.trim().length > 0;
   const isModifiedFromBaseline = hasBaseline && baselineText.trim() !== text.trim();
 
   const restoreToBaseline = useCallback(() => {
     if (!hasBaseline) return;
-    if (!confirm('להחזיר את הטקסט לגרסת הבסיס? כל השינויים מאז יאבדו.')) return;
+    // תחילת הטקסט מוצגת, כדי שיהיה ברור לאיזה טקסט חוזרים (תמלול שעוד לא נשמר מזוהה לפי שם הקובץ בלבד)
+    const opening = baselineText.trim().split(/\s+/).slice(0, 8).join(' ');
+    if (!confirm(`להחזיר את הטקסט לגרסת הבסיס? כל השינויים מאז יאבדו.\n\nגרסת הבסיס מתחילה כך: "${opening}…"`)) return;
     onTextChange(baselineText);
     toast({ title: 'הוחזר לגרסת בסיס', description: 'הטקסט שוחזר למצב המקורי שנשמר.' });
   }, [hasBaseline, baselineText, onTextChange]);
 
   const setNewBaseline = useCallback(() => {
     if (!text || !text.trim()) return;
-    try { localStorage.setItem(BASELINE_KEY, text); } catch {}
-    setBaselineText(text);
-    toast({ title: 'בסיס חדש נקבע', description: 'הטקסט הנוכחי הוגדר כגרסת הבסיס.' });
-  }, [text]);
-
-  const compareToBaseline = useCallback(() => {
-    if (!hasBaseline) return;
-    // Snapshot the baseline as the frozen panel and enter compare mode
-    setFrozenTimings(textToSyntheticTimings(baselineText));
-    setCompareMode(true);
-    toast({ title: 'משווה לגרסת בסיס', description: 'הצד הימני מציג כעת את גרסת הבסיס.' });
-  }, [hasBaseline, baselineText]);
+    const next = { text, at: Date.now() };
+    setBaseline(next);
+    try { localStorage.setItem(baselineKey, JSON.stringify(next)); } catch {
+      toast({ title: 'הבסיס נקבע רק לביקור הזה', description: 'אין מקום לשמור אותו בדפדפן.', variant: 'destructive' });
+      return;
+    }
+    toast({ title: 'בסיס חדש נקבע', description: 'הטקסט הנוכחי הוגדר כגרסת הבסיס של התמלול הזה.' });
+  }, [text, baselineKey]);
 
   // Wrap onSaveReplace with a unified local+cloud toast
   const handleSaveLocalAndCloud = useCallback(async () => {
@@ -1120,9 +1107,17 @@ export const SyncMirrorLayout = ({
   });
   // במצב ההשוואה נדרשות שתי העמודות. הבחירה השמורה של המשתמש אינה משתנה.
   const showSingleColumn = singleColumn && !versionCompareOpen;
+  // גרסת הבסיס מוצעת יחד עם שאר הגרסאות, באותה השוואה
+  const allCompareVersions = useMemo<TextVersion[]>(() => {
+    if (!baseline?.text.trim()) return compareVersions ?? NO_VERSIONS;
+    return [
+      { id: BASELINE_VERSION_ID, text: baseline.text, timestamp: new Date(baseline.at), source: 'manual', actionLabel: 'גרסת בסיס' },
+      ...(compareVersions ?? NO_VERSIONS),
+    ];
+  }, [baseline, compareVersions]);
   const versionCompareOptions = useMemo(
-    () => (compareVersions?.length ? comparableVersions(compareVersions, text) : []),
-    [compareVersions, text],
+    () => (allCompareVersions.length ? comparableVersions(allCompareVersions, text) : []),
+    [allCompareVersions, text],
   );
   const compareBlockSizes = useMemo(() => lines.map((line) => line.length), [lines]);
   // אותו סגנון כמו של העורך, אבל יציב בין ציורים: העורך מצויר מחדש כמה פעמים בשנייה
@@ -1143,10 +1138,12 @@ export const SyncMirrorLayout = ({
       if (current && versionCompareOptions.some((version) => version.id === current)) return current;
       return versionCompareOptions.length === 1 ? versionCompareOptions[0].id : null;
     });
-    // "הגרסה הקפואה" היא השוואה אחרת, לטקסט שהיה כאן קודם; שתיהן יחד אינן מסתדרות
-    setCompareMode(false);
     setVersionCompareOpen(true);
   }, [versionCompareOptions]);
+  const compareToBaseline = useCallback(() => {
+    setVersionCompareId(BASELINE_VERSION_ID);
+    setVersionCompareOpen(true);
+  }, []);
   const closeVersionCompare = useCallback(() => setVersionCompareOpen(false), []);
   const editedBlocksForCompare = useCallback(
     () => Array.from(rightRowsRef.current?.querySelectorAll<HTMLElement>('[data-line]') ?? []),
@@ -1281,6 +1278,7 @@ export const SyncMirrorLayout = ({
     lineOffset: number,
     lineIdx: number,
     side: "left" | "right",
+    readOnly = false,
   ) => {
     // A "row" is now the entire transcript, so row-level highlighting would
     // paint everything. Only the active word itself is marked.
@@ -1337,6 +1335,7 @@ export const SyncMirrorLayout = ({
               data-word-side={side}
               data-word-start={wt.start}
               data-word-end={wt.end}
+              data-readonly={readOnly || undefined}
               style={highlightStyle}
               className={clsx(
                 // transition-colors, not transition-all: the browser has to watch
@@ -1359,7 +1358,7 @@ export const SyncMirrorLayout = ({
                 trustedSuggestion && !wasManuallyCorrected && "bg-red-100 text-red-900 ring-1 ring-red-400/80 hover:bg-red-200 dark:bg-red-950/60 dark:text-red-100",
               )}
               onClick={(event) => {
-                if (trustedSuggestion && !wasManuallyCorrected) {
+                if (trustedSuggestion && !wasManuallyCorrected && !isReadOnlyWord(event.currentTarget)) {
                   event.preventDefault();
                   event.stopPropagation();
                   applyWordReplace(globalIdx, trustedSuggestion.text);
@@ -1423,12 +1422,9 @@ export const SyncMirrorLayout = ({
   // a function of the playing position: the active word is decorated on the DOM
   // afterwards, so the clock can tick without rebuilding any of this.
   const wordRows = useMemo(() => {
-    // במצב ההשוואה לגרסה אחרת הצד הזה חייב להציג את הטקסט הנערך עצמו, גם אם "הגרסה
-    // הקפואה" פעילה: אחרת נוסח שנלקח לא נראה, והמילה המקבילה מסומנת בטקסט אחר.
-    const src = compareMode && !versionCompareOpen ? frozenLines : lines;
     let offset = 0;
     let budget = renderBudget;
-    return src.map((line, li) => {
+    return lines.map((line, li) => {
       // Only the words within the current budget are built. The rest arrive in
       // the following frames, so opening a long transcript fills in instead of
       // blocking on one enormous render.
@@ -1441,7 +1437,7 @@ export const SyncMirrorLayout = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     renderBudget,
-    compareMode, versionCompareOpen, frozenLines, lines,
+    lines,
     rightWordHighlightOn, leftWordHighlightOn,
     // The marking hook hands back a fresh object every render, so depending on
     // it would invalidate this on every tick. The three pieces the rows read
@@ -1449,7 +1445,7 @@ export const SyncMirrorLayout = ({
     marking.getWordMarkingStyle, marking.localIssueMap, marking.resultMap,
     searchMatchSet, activeSearchGlobalIdx,
     userAnchors, manualCorrectionByIndex, hasAudioTimings,
-    applyWordReplace, onWordClick, dictionaryVersion,
+    applyWordReplace, onWordClick, dictionaryVersion, isReadOnlyWord,
     // textStyle is deliberately absent: it is rebuilt on every render and would
     // invalidate this memo continuously. The rows do not read it — the column
     // that contains them carries the typography.
@@ -1463,6 +1459,7 @@ export const SyncMirrorLayout = ({
     side: 'left' | 'right',
     sourceLines: WordTiming[][],
     realLineIdx: number, // index in sourceLines that this row corresponds to, or -1 for phantom
+    readOnly: boolean,
   ) => {
     const isPhantom = row.line === null;
     const offset = realLineIdx >= 0
@@ -1487,7 +1484,7 @@ export const SyncMirrorLayout = ({
     return (
       <div key={`r-${rowIdx}`} className="relative">
         {dot}
-        {renderLine(row.line!, offset, realLineIdx, side)}
+        {renderLine(row.line!, offset, realLineIdx, side, readOnly)}
       </div>
     );
   };
@@ -1684,9 +1681,7 @@ export const SyncMirrorLayout = ({
         {/* Visual mid-divider between right-half and left-half intent */}
         <div className="min-w-0 flex flex-wrap items-center justify-start gap-1.5 border-s border-border/40 px-3 py-2 text-right">
           <AlignRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-          <span className={cn("text-xs font-semibold", compareMode ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground")}>
-            {compareMode ? "גרסה קפואה להשוואה" : "תמלול מסונכרן"}
-          </span>
+          <span className="text-xs font-semibold text-muted-foreground">תמלול מסונכרן</span>
           <button
             type="button"
             onClick={toggleSingleColumn}
@@ -1861,16 +1856,7 @@ export const SyncMirrorLayout = ({
         {/* Left column label + controls */}
         <div className="min-w-0 flex flex-wrap items-center justify-start gap-1.5 px-3 py-2 text-right">
           <Edit3 className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-          <button
-            onClick={toggleCompareMode}
-            className={cn(
-              "text-xs font-semibold transition-colors",
-              compareMode ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground hover:text-foreground"
-            )}
-            title={compareMode ? "לחץ לחזרה לעריכה מסונכרנת" : "לחץ לעריכה לא מסונכרנת (השוואה)"}
-          >
-            {compareMode ? "לא מסונכרנת" : "עריכה מסונכרנת"}
-          </button>
+          <span className="text-xs font-semibold text-muted-foreground">עריכה מסונכרנת</span>
           <div className="flex min-w-0 flex-wrap items-center justify-start gap-1.5">
             {/* Left column sync toggle */}
             <button
@@ -1956,13 +1942,13 @@ export const SyncMirrorLayout = ({
                   <Bookmark className="me-2 h-3.5 w-3.5" /> קבע כגרסת בסיס
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={compareMode ? toggleCompareMode : compareToBaseline}
-                  disabled={!hasBaseline}
-                  title={hasBaseline
-                    ? 'מראה מה השתנה מאז גרסת הבסיס'
-                    : 'אין עדיין גרסת בסיס. קבע אחת כדי להשוות אליה.'}
+                  onClick={compareToBaseline}
+                  disabled={!isModifiedFromBaseline}
+                  title={!hasBaseline
+                    ? 'אין עדיין גרסת בסיס לתמלול הזה. קבע אחת כדי להשוות אליה.'
+                    : isModifiedFromBaseline ? 'מראה מה השתנה מאז גרסת הבסיס' : 'הטקסט זהה לגרסת הבסיס.'}
                 >
-                  <GitCompare className="me-2 h-3.5 w-3.5" /> {compareMode ? 'סיים השוואה' : 'השווה לגרסת בסיס'}
+                  <GitCompare className="me-2 h-3.5 w-3.5" /> השווה לגרסת בסיס
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   onClick={restoreToBaseline}
@@ -2362,13 +2348,13 @@ export const SyncMirrorLayout = ({
                 : effectiveRichEdit && !paddedAlignment ? rightTopOffset : 16,
             }}
           >
-            {paddedAlignment && !compareMode && !versionCompareOpen ? (() => {
+            {paddedAlignment && !versionCompareOpen ? (() => {
               const rows = lockedPane === 'right' ? paddedAlignment.snapshot : paddedAlignment.current;
               const src = lockedPane === 'right' ? snapshotLines : lines;
               let srcIdx = -1;
               return rows.map((row, ri) => {
                 if (row.line) srcIdx++;
-                return renderPaddedRow(row, ri, 'left', src, row.line ? srcIdx : -1);
+                return renderPaddedRow(row, ri, 'left', src, row.line ? srcIdx : -1, lockedPane === 'right');
               });
             })() : wordRows}
           </div>
@@ -2476,7 +2462,7 @@ export const SyncMirrorLayout = ({
             <div ref={leftRichRef} className="flex min-h-0 flex-1 flex-col">
               <EditorVersionCompare
                 editedText={text}
-                versions={compareVersions ?? NO_VERSIONS}
+                versions={allCompareVersions}
                 versionId={versionCompareId}
                 onVersionChange={setVersionCompareId}
                 onClose={closeVersionCompare}
@@ -2523,13 +2509,13 @@ export const SyncMirrorLayout = ({
 
               {!isMarkingActive && (
                 <div ref={leftRowsRef} className="p-4" style={textStyle}>
-                  {paddedAlignment && !compareMode ? (() => {
+                  {paddedAlignment ? (() => {
                     const rows = lockedPane === 'left' ? paddedAlignment.snapshot : paddedAlignment.current;
                     const src = lockedPane === 'left' ? snapshotLines : lines;
                     let srcIdx = -1;
                     return rows.map((row, ri) => {
                       if (row.line) srcIdx++;
-                      return renderPaddedRow(row, ri, 'left', src, row.line ? srcIdx : -1);
+                      return renderPaddedRow(row, ri, 'left', src, row.line ? srcIdx : -1, lockedPane === 'left');
                     });
                   })() : wordRows}
                 </div>

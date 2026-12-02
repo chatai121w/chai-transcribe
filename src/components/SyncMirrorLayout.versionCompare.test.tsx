@@ -178,3 +178,24 @@ describe('יציאה ממצב ההשוואה', () => {
     expect(screen.getByText(/שני הצדדים זהים כרגע/)).toBeTruthy();
   });
 });
+
+describe('גרסת בסיס', () => {
+  const BASE = 'דלא קרמר אמר רב הון כך למדנו בברייתא';
+  const saveBase = (key: string) => localStorage.setItem(`sync_mirror_baseline_v2:${key}`, JSON.stringify({ text: BASE, at: 1 }));
+
+  it('מוצעת באותה השוואה, ולקיחה ממנה מתקנת רק את ההבדל', () => {
+    saveBase('שיעור-א');
+    const { onTextChange } = renderSync({ compareVersions: undefined, correctionStorageKey: 'שיעור-א' });
+    fireEvent.click(openButton()!);
+    expect(screen.getByRole('combobox', { name: 'גרסה להשוואה' }).textContent).toContain('גרסת בסיס');
+    fireEvent.click(screen.getByRole('button', { name: 'קח את הנוסח מהגרסה' }));
+    expect(onTextChange).toHaveBeenCalledWith('דלא קרמר אמר רב הון כך למדנו בברייתא');
+  });
+
+  it('בסיס של שיעור אחד אינו מופיע בשיעור אחר', () => {
+    saveBase('שיעור-א');
+    localStorage.setItem('sync_mirror_baseline_v1', 'טקסט של שיעור אחר לגמרי');
+    renderSync({ compareVersions: undefined, correctionStorageKey: 'שיעור-ב' });
+    expect(openButton()).toBeNull();
+  });
+});

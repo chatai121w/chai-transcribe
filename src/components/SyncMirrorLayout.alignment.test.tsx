@@ -89,7 +89,7 @@ describe('SyncMirrorLayout padded alignment', () => {
     );
 
     const word = await waitFor(() => {
-      const element = view.container.querySelector<HTMLElement>('[data-word-index="1"][data-word-side="left"]');
+      const element = view.container.querySelector<HTMLElement>('[data-word-index="1"][data-word-side="left"]:not([data-readonly])');
       expect(element).not.toBeNull();
       return element!;
     });
@@ -117,7 +117,7 @@ describe('SyncMirrorLayout padded alignment', () => {
     expect(within(menu).getByRole('textbox', { name: 'תיקון מהיר' })).toHaveValue('עולם');
     expect(within(menu).queryByText('שלום עולם טוב', { exact: true })).not.toBeInTheDocument();
 
-    const nextWord = view.container.querySelector<HTMLElement>('[data-word-index="2"][data-word-side="left"]');
+    const nextWord = view.container.querySelector<HTMLElement>('[data-word-index="2"][data-word-side="left"]:not([data-readonly])');
     expect(nextWord).not.toBeNull();
     fireEvent.mouseDown(nextWord!, { detail: 2, button: 0 });
     fireEvent.doubleClick(nextWord!, { clientX: 80, clientY: 40 });

@@ -150,3 +150,35 @@ describe('עריכה מלאה', () => {
     expect(screen.queryByTestId('full-edit-textarea')).toBeNull();
   });
 });
+
+describe('מילה בצד נעול', () => {
+  /*
+    הצד הנעול מציג את הטקסט מרגע הנעילה. תיקון נעשה לפי מספר המילה בטקסט הנוכחי, ולכן אחרי
+    עריכה בצד השני תיקון מהצד הנעול פגע במילה אחרת.
+  */
+  const words = (container: HTMLElement, index: number) =>
+    Array.from(container.querySelectorAll<HTMLElement>(`[data-word-index="${index}"]`));
+  for (const alignment of ['free', 'mirrored-padded']) {
+    it(`אינה פותחת תפריט תיקון, והצד השני כן (${alignment})`, async () => {
+      localStorage.setItem('sync_mirror_locked_pane', 'right');
+      localStorage.setItem('sync_mirror_alignment_mode', alignment);
+      const view = render(
+        <SyncMirrorLayout wordTimings={[]} currentTime={0} text={TEXT} syncEnabled={false}
+          onTextChange={vi.fn()} onWordReplace={vi.fn()} onWordClick={vi.fn()} />,
+      );
+      await waitFor(() => expect(words(view.container, 1)).toHaveLength(2));
+      const [locked, open] = words(view.container, 1);
+      fireEvent.contextMenu(locked);
+      expect(screen.queryByRole('menu')).toBeNull();
+      fireEvent.contextMenu(open);
+      expect(await screen.findByRole('menu')).toBeTruthy();
+    });
+  }
+});
+
+describe('גרסת בסיס', () => {
+  it('הבסיס הישן, שהיה משותף לכל התמלולים, אינו בשימוש', () => {
+    expect(SRC).not.toContain('sync_mirror_baseline_v1');
+    expect(SRC).toContain('`sync_mirror_baseline_v2:${correctionStorageKey}`');
+  });
+});
