@@ -1,4 +1,4 @@
-import { test as base, type Page, type Route } from '@playwright/test';
+import { test as base, type APIRequestContext, type Page, type Route } from '@playwright/test';
 
 // ─── Supabase API mock helpers ───────────────────────────────────────────────
 
@@ -541,3 +541,11 @@ export const test = base.extend<{
 });
 
 export { expect } from '@playwright/test';
+
+/** מעיר את המנוע שכבר במחשב: השרת משחרר אותו אחרי עשר דקות, והבדיקות מדולגות כשהוא אינו טעון. */
+export async function warmLocalEngine(request: APIRequestContext): Promise<void> {
+  await request.post('http://localhost:3000/load-model', {
+    data: { model: 'ivrit-ai/whisper-large-v3-turbo-ct2', compute_type: 'int8_float16' },
+    timeout: 240_000,
+  }).catch(() => undefined);
+}

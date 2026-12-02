@@ -1060,6 +1060,9 @@ def _model_weights_bytes(model_id: str) -> int | None:
         return None
 
 
+_engine_load_lock = threading.RLock()
+
+
 def load_model(model_id: str, compute_type_override: str | None = None) -> faster_whisper.WhisperModel:
     """Load or retrieve cached Whisper model.
     compute_type_override: 'float16', 'int8_float16', 'int8', or None (auto)
@@ -1067,7 +1070,9 @@ def load_model(model_id: str, compute_type_override: str | None = None) -> faste
     # טעינה יכולה להימשך דקות כשהדיסק או כרטיס המסך עמוסים. הסימון נכנס לאות החיים
     # של השרת, כדי שהשומר האוטומטי לא יחשוב שהשרת תקוע ויהרוג אותו באמצע.
     import activity_marker
-    with activity_marker.loading(model_id):
+    # טעינה אחת בכל פעם. ב-02.12.2026 שתי טעינות רצו יחד והאטו זו את זו (356 ו-173 שניות).
+    # מי שממתין מקבל את המנוע שכבר נטען, במקום לטעון עותק שני.
+    with activity_marker.loading(model_id), _engine_load_lock:
         return _load_model_now(model_id, compute_type_override)
 
 

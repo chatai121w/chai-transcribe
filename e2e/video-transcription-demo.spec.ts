@@ -15,7 +15,7 @@
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
-import { mockSupabase, injectAuthSession } from './helpers';
+import { mockSupabase, injectAuthSession, warmLocalEngine } from './helpers';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -48,6 +48,11 @@ test.use({
 
 test.describe('דמו וידאו — תמלול עברי אמיתי', () => {
   test.describe.configure({ mode: 'serial' });
+
+  test.beforeAll(async ({ request }) => {
+    test.setTimeout(300_000);
+    await warmLocalEngine(request);
+  });
 
   test('תמלול קובץ עברי עם שרת CUDA מקומי', async ({ page, context }) => {
     // ── Check server is up ──

@@ -4,6 +4,7 @@
  * that LiveTranscriber.tsx uses.
  */
 import { test, expect } from '@playwright/test';
+import { warmLocalEngine } from './helpers';
 import fs from 'fs';
 import path from 'path';
 
@@ -36,6 +37,8 @@ async function sendLiveChunk(
 
 test.describe('CUDA Live Transcription - Debug Tests', () => {
   test.beforeAll(async ({ request }) => {
+    test.setTimeout(300_000);
+    await warmLocalEngine(request);
     // Verify server is up
     const health = await request.get(`${SERVER}/health`, { timeout: 5000 });
     expect(health.ok()).toBeTruthy();

@@ -15,7 +15,7 @@
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
-import { mockSupabase, injectAuthSession } from './helpers';
+import { mockSupabase, injectAuthSession, warmLocalEngine } from './helpers';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -195,6 +195,12 @@ const test = base.extend({});
 test.describe.configure({ mode: 'serial' });
 
 test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API', () => {
+
+  test.beforeAll(async ({ request }) => {
+    test.setTimeout(300_000);
+    await warmLocalEngine(request);
+  });
+
 
   test.beforeEach(async ({ page }) => {
     await mockSupabase(page);
@@ -472,6 +478,9 @@ test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API',
       localStorage.setItem('cuda_vad_aggressive', '1');
       localStorage.setItem('cuda_compute_type', 'int8_float16');
       localStorage.setItem('transcription_engine', 'local-server');
+      // המנוע שכבר במחשב. בלי זה האתר בחר מנוע כללי, והשרת הוריד 1.6 גיגה
+      localStorage.setItem('transcript_sourceLanguage', 'he');
+      localStorage.setItem('preferred_local_model', 'ivrit-ai/whisper-large-v3-turbo-ct2');
     });
 
     await page.goto('/transcribe');

@@ -19,7 +19,7 @@
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
-import { mockSupabase, injectAuthSession } from './helpers';
+import { mockSupabase, injectAuthSession, warmLocalEngine } from './helpers';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -51,6 +51,11 @@ test.use({
 
 test.describe('דמו וידאו — זיהוי דוברים', () => {
   test.describe.configure({ mode: 'serial' });
+
+  test.beforeAll(async ({ request }) => {
+    test.setTimeout(300_000);
+    await warmLocalEngine(request);
+  });
 
   test('זיהוי 2 דוברים בשיחה עברית עם שרת CUDA', async ({ page }) => {
     // Generous timeout for diarization (model load + inference)
