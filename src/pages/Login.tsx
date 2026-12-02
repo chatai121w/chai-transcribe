@@ -9,6 +9,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { toast } from "sonner";
+import { hebrewErrorText } from "@/lib/hebrewErrorText";
 import { Lock, Eye, EyeOff, Mail, KeyRound, Sparkles } from "lucide-react";
 
 const Login = () => {
@@ -42,7 +43,7 @@ const Login = () => {
     if (hash.includes("error=")) {
       const params = new URLSearchParams(hash.replace("#", ""));
       const errorDesc = params.get("error_description") || params.get("error") || "שגיאה בהתחברות";
-      toast.error(decodeURIComponent(errorDesc));
+      toast.error(hebrewErrorText(decodeURIComponent(errorDesc)));
       window.history.replaceState(null, "", window.location.pathname);
     }
   }, []);
@@ -81,7 +82,7 @@ const Login = () => {
         navigate("/");
       }
     } catch (error: any) {
-      toast.error(error.message || "שגיאה בהתחברות");
+      toast.error(hebrewErrorText(error.message || "שגיאה בהתחברות"));
     } finally {
       setIsLoading(false);
     }
@@ -95,7 +96,7 @@ const Login = () => {
       });
       if (error) throw error;
     } catch (error: any) {
-      toast.error(error.message || "שגיאה בהתחברות עם Google");
+      toast.error(hebrewErrorText(error.message || "שגיאה בהתחברות עם Google"));
       setIsLoading(false);
     }
   };

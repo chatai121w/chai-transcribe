@@ -13,7 +13,7 @@ export function isDeleteRequest(value: string): boolean {
   return value.trim() === DELETE_WORD_MARK;
 }
 
-const SPACE = /[  ]/;
+const SPACE = /[ \u00a0]/;
 
 /**
  * מוחק את תוכן הטווח. אם המילה מוקפת ברווחים, יורד איתה רווח אחד (זה שאחריה, ואם אין —

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { toast } from "sonner";
+import { hebrewErrorText } from "@/lib/hebrewErrorText";
 import { KeyRound, Eye, EyeOff, Sparkles, CheckCircle } from "lucide-react";
 
 const ResetPassword = () => {
@@ -56,7 +57,7 @@ const ResetPassword = () => {
       toast.success("הסיסמה עודכנה בהצלחה! 🎉");
       navigate("/");
     } catch (error: any) {
-      toast.error(error.message || "שגיאה בעדכון הסיסמה");
+      toast.error(hebrewErrorText(error.message || "שגיאה בעדכון הסיסמה"));
     } finally {
       setIsLoading(false);
     }

@@ -9,6 +9,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GuideSettings } from "@/components/settings/GuideSettings";
 import { DisplaySettings } from "@/components/settings/DisplaySettings";
 import { toast } from "sonner";
+import { hebrewErrorText } from "@/lib/hebrewErrorText";
 import { Settings as SettingsIcon, ArrowRight, LogOut, Eye, EyeOff, Wrench, Cpu, Palette, Key, Pencil, Trash2, BookOpen , Monitor } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useCloudApiKeys } from "@/hooks/useCloudApiKeys";
@@ -289,7 +290,7 @@ const Settings = () => {
 
       if (error) {
         console.error("[Settings] Cloud save error:", error);
-        toast.error(`שגיאת שמירה בענן: ${error.message} (code: ${error.code})`, { duration: 8000 });
+        toast.error(`שגיאת שמירה בענן: ${hebrewErrorText(error.message)}`, { duration: 8000 });
         return;
       }
       console.log('[Settings] Cloud save success. Row updated_at:', (saved as any)?.updated_at);
@@ -337,7 +338,7 @@ const Settings = () => {
     } catch (error) {
       console.error("Error saving keys:", error);
       const msg = error instanceof Error ? error.message : String(error);
-      toast.error(`שגיאה בשמירת המפתחות: ${msg}`, { duration: 8000 });
+      toast.error(`שגיאה בשמירת המפתחות: ${hebrewErrorText(msg)}`, { duration: 8000 });
     }
   };
 
@@ -358,7 +359,7 @@ const Settings = () => {
         .maybeSingle();
       if (error) {
         console.error('[Settings] Gemini save error:', error);
-        toast.error(`שמירה בענן נכשלה: ${error.message}`, { duration: 8000 });
+        toast.error(`שמירה בענן נכשלה: ${hebrewErrorText(error.message)}`, { duration: 8000 });
         return;
       }
       const savedLen = ((data as any)?.gemini_key || '').length;
@@ -374,7 +375,7 @@ const Settings = () => {
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error('[Settings] Gemini save exception:', e);
-      toast.error(`שגיאה: ${msg}`, { duration: 8000 });
+      toast.error(`שגיאה: ${hebrewErrorText(msg)}`, { duration: 8000 });
     }
   };
 
@@ -652,7 +653,7 @@ const Settings = () => {
                       setGeminiTestStatus('err');
                       const msg = e instanceof Error ? e.message : String(e);
                       setGeminiTestMsg(`✗ ${msg}`);
-                      toast.error(`בדיקה נכשלה: ${msg.slice(0, 120)}`);
+                      toast.error(`בדיקה נכשלה: ${hebrewErrorText(msg.slice(0, 120))}`);
                     }
                   }}
                 >

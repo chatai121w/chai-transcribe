@@ -28,6 +28,7 @@ import {
 } from "@/lib/tauri";
 import { setDiscoveredServerPort } from "@/lib/serverConfig";
 import { toast } from "sonner";
+import { hebrewErrorText } from "@/lib/hebrewErrorText";
 
 function formatSize(megabytes: number): string {
   return megabytes >= 1024 ? `${(megabytes / 1024).toFixed(1)} GB` : `${megabytes} MB`;
@@ -48,7 +49,7 @@ export function DesktopComponentManager() {
       setProfile(system);
       setComponents(statuses);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(hebrewErrorText(error instanceof Error ? error.message : String(error)));
     } finally {
       setLoading(false);
     }
@@ -77,7 +78,7 @@ export function DesktopComponentManager() {
           toast.success("התקנת הרקע הסתיימה בהצלחה");
           void refresh();
         } else if (next.status === "failed") {
-          toast.error(next.error || "התקנת הרקע נעצרה");
+          toast.error(hebrewErrorText(next.error || "התקנת הרקע נעצרה"));
           void refresh();
         }
       }),
@@ -104,7 +105,7 @@ export function DesktopComponentManager() {
       setInstalling(component.id);
       toast.success(`${component.label} עובר להתקנה ברקע; אפשר להמשיך לעבוד`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(hebrewErrorText(error instanceof Error ? error.message : String(error)));
       setInstalling(null);
     }
   };
@@ -115,7 +116,7 @@ export function DesktopComponentManager() {
       setDiscoveredServerPort(result.port);
       toast.success(`שרת התמלול פעיל בפורט ${result.port}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : String(error));
+      toast.error(hebrewErrorText(error instanceof Error ? error.message : String(error)));
     }
   };
 

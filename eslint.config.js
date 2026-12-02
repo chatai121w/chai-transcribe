@@ -9,7 +9,7 @@ export default tseslint.config(
     ignores: [
       "dist",
       ".venv/**",
-      ".venv-deepfilter/**",
+      ".venv-*/**",
       "venv-whisper/**",
       "src-tauri/target/**",
       "android-offline-whisper/third_party/**",

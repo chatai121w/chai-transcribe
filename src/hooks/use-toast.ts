@@ -1,6 +1,7 @@
 import * as React from "react";
 
 import type { ToastActionElement, ToastProps } from "@/components/ui/toast";
+import { hebrewErrorText } from "@/lib/hebrewErrorText";
 
 const TOAST_LIMIT = 1;
 const TOAST_REMOVE_DELAY = 500;
@@ -135,13 +136,23 @@ function dispatch(action: Action) {
 
 type Toast = Omit<ToasterToast, "id">;
 
-function toast({ ...props }: Toast) {
+/** הודעת כישלון מוצגת בעברית; הנוסח הטכני נשמר ביומן של הדפדפן לצורך בירור. */
+function withHebrewError<T extends Partial<Toast>>(props: T): T {
+  if (props.variant !== "destructive" || typeof props.description !== "string") return props;
+  const description = hebrewErrorText(props.description);
+  if (description === props.description) return props;
+  console.warn("[הודעת שגיאה]", props.title, props.description);
+  return { ...props, description };
+}
+
+function toast({ ...input }: Toast) {
+  const props = withHebrewError(input);
   const id = genId();
 
   const update = (props: ToasterToast) =>
     dispatch({
       type: "UPDATE_TOAST",
-      toast: { ...props, id },
+      toast: { ...withHebrewError(props), id },
     });
   const dismiss = () => dispatch({ type: "DISMISS_TOAST", toastId: id });
 
