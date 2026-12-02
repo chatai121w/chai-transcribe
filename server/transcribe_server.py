@@ -17,7 +17,7 @@ from transcript_quality import is_degenerate_transcript, lexical_diversity_score
 from speaker_assign import assign_speakers_by_word
 import diarizen_bridge
 from model_cache_policy import estimate_vram_mb, plan_model_load
-from model_preread import preread
+from process_priority import use_normal_disk_and_memory_priority
 from background_value import BackgroundValue
 from speech_holes import may_need_repair, repair_sparse_speech
 from transcribe_settings import (
@@ -1050,26 +1050,11 @@ def auto_batch_size() -> int:
     return 8
 
 
-def _model_weights_path(model_id: str) -> str | None:
-    """קובץ המשקולות של מנוע שכבר נמצא במחשב. None אם עוד לא הורד."""
-    try:
-        folder = model_id if os.path.isdir(model_id) else faster_whisper.utils.download_model(model_id, local_files_only=True)
-        path = os.path.join(folder, "model.bin")
-        return path if os.path.isfile(path) else None
-    except Exception:
-        return None
-
-
 def _model_weights_bytes(model_id: str) -> int | None:
     """גודל קובץ המשקולות של מנוע שכבר נמצא במחשב. None אם אינו ידוע — אז לא מעריכים."""
-    path = _model_weights_path(model_id)
-    return os.path.getsize(path) if path else None
-
-
-def _free_ram_bytes() -> int | None:
     try:
-        import psutil
-        return psutil.virtual_memory().available
+        folder = model_id if os.path.isdir(model_id) else faster_whisper.utils.download_model(model_id, local_files_only=True)
+        return os.path.getsize(os.path.join(folder, "model.bin"))
     except Exception:
         return None
 
@@ -1136,9 +1121,6 @@ def _load_model_now(model_id: str, compute_type_override: str | None = None) -> 
 
     print(f"\n  Loading model: {model_id} ({device}/{compute_type})...")
     start = time.time()
-    weights = _model_weights_path(actual_path)
-    if weights and preread(weights, _free_ram_bytes()):
-        print(f"  Weights read into memory in {time.time() - start:.1f}s")
 
     def _load(dev, ct):
         # Flash Attention 2: ~50% faster on CUDA (CTranslate2 4.x+), zero quality loss
@@ -7778,4 +7760,5 @@ def tts_speak():
     })
 
 if __name__ == "__main__":
+    use_normal_disk_and_memory_priority()
     main()
