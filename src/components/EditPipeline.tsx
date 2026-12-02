@@ -1,8 +1,6 @@
 import { useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -118,7 +116,7 @@ export const EditPipeline = ({ text, onTextChange }: EditPipelineProps) => {
   const [currentStepIndex, setCurrentStepIndex] = useState(-1);
   const [completedSteps, setCompletedSteps] = useState<number>(0);
   const [model, setModel] = useState('google/gemini-2.5-flash');
-  const [intermediateResults, setIntermediateResults] = useState<string[]>([]);
+  const [lastRun, setLastRun] = useState<string | null>(null);
   const [showPresets, setShowPresets] = useState(false);
   const ollama = useOllama();
 
@@ -166,10 +164,10 @@ export const EditPipeline = ({ text, onTextChange }: EditPipelineProps) => {
 
     setIsRunning(true);
     setCompletedSteps(0);
-    setIntermediateResults([]);
+    setLastRun(null);
 
     let currentText = text;
-    const results: string[] = [];
+    let done = 0;
 
     for (let i = 0; i < steps.length; i++) {
       setCurrentStepIndex(i);
@@ -195,9 +193,8 @@ export const EditPipeline = ({ text, onTextChange }: EditPipelineProps) => {
 
         if (responseText) {
           currentText = responseText;
-          results.push(currentText);
-          setIntermediateResults([...results]);
-          setCompletedSteps(i + 1);
+          done = i + 1;
+          setCompletedSteps(done);
         } else {
           throw new Error('No response from AI');
         }
@@ -214,8 +211,14 @@ export const EditPipeline = ({ text, onTextChange }: EditPipelineProps) => {
 
     if (currentText !== text) {
       onTextChange(currentText, 'ai-custom', `צינור: ${steps.map(s => s.label).join(' → ')}`);
-      toast({ title: "הצלחה", description: `צינור עיבוד הושלם (${results.length}/${steps.length} שלבים)` });
+      if (done === steps.length) toast({ title: "הצלחה", description: `צינור העיבוד הושלם (${done} שלבים)` });
     }
+
+    // הטקסט עצמו כבר בעורך ובהיסטוריה, ולכן כאן מספיקה שורה אחת שאומרת מה קרה
+    const ending = done === steps.length ? 'הצינור הסתיים' : `הצינור נעצר אחרי ${done} מתוך ${steps.length} שלבים`;
+    setLastRun(currentText !== text
+      ? `${ending}. הטקסט עודכן בעורך ונוספה גרסה להיסטוריה.`
+      : `${ending}. הטקסט לא השתנה.`);
 
     setIsRunning(false);
     setCurrentStepIndex(-1);
@@ -308,7 +311,7 @@ export const EditPipeline = ({ text, onTextChange }: EditPipelineProps) => {
       </div>
 
       {/* Pipeline steps */}
-      <ScrollArea className="max-h-[400px]">
+      <ScrollArea dir="rtl" className="max-h-[400px]">
         {steps.length === 0 ? (
           <div className="text-center py-8 text-muted-foreground text-sm">
             הוסף שלבים לצינור העיבוד או בחר תבנית מוכנה
@@ -393,27 +396,15 @@ export const EditPipeline = ({ text, onTextChange }: EditPipelineProps) => {
         </Button>
 
         {steps.length > 0 && !isRunning && (
-          <Button variant="outline" onClick={() => { setSteps([]); setIntermediateResults([]); setCompletedSteps(0); }}>
+          <Button variant="outline" onClick={() => { setSteps([]); setLastRun(null); setCompletedSteps(0); }}>
             <Trash2 className="w-4 h-4 ml-1" />
             נקה
           </Button>
         )}
       </div>
 
-      {/* Intermediate results preview */}
-      {intermediateResults.length > 0 && !isRunning && (
-        <div className="mt-4 pt-4 border-t space-y-2">
-          <Label className="text-sm font-semibold">תוצאה סופית:</Label>
-          <Textarea
-            value={intermediateResults[intermediateResults.length - 1]}
-            readOnly
-            className="min-h-[150px] text-right bg-accent/10"
-            dir="rtl"
-          />
-          <p className="text-xs text-muted-foreground">
-            הטקסט הראשי כבר עודכן עם התוצאה הסופית
-          </p>
-        </div>
+      {lastRun && !isRunning && (
+        <p role="status" className="mt-4 pt-4 border-t text-sm text-muted-foreground">{lastRun}</p>
       )}
     </Card>
   );
