@@ -37,7 +37,8 @@ jobs:
         run: npx vite build
 
   e2e:
-    runs-on: ubuntu-latest
+    # כלי בדיקות הדפדפן (1.59) אינו תומך עדיין ב-26.04, שהיא עכשיו ברירת המחדל
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - uses: actions/checkout@v4
