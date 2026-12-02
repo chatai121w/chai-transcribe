@@ -411,6 +411,8 @@ export function ComparisonSourceDialog({
           variant="ghost"
           className="h-8 w-8 shrink-0"
           aria-label={type === "folder" ? "ערוך שם תיקייה" : "ערוך שם הקלטה"}
+          // סיום השמירה סוגר את העריכה הפתוחה, ולכן לא פותחים אחרת באמצע
+          disabled={savingEdit}
           onClick={(event) => {
             event.stopPropagation();
             setEditing({ type, id, value: label });

@@ -328,6 +328,9 @@ test.describe('עורך — השוואה לגרסה ושמירה', () => {
     await rightClick('שוב');
     await expect(page.getByRole('menuitem', { name: 'השמע מהמילה הזו' })).toBeVisible();
     await page.keyboard.press('Escape');
+    // התפריט מחזיר את הסמן לעורך רגע אחרי שנסגר; פתיחה לפני כן נסגרת מיד
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await expect(rich).toBeFocused();
 
     await rightClick('רש"י');
     await page.getByRole('menuitem', { name: 'תקן בכל הטקסט' }).click();
