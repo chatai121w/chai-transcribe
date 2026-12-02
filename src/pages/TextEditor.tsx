@@ -21,7 +21,6 @@ import { SubtitleDropZone } from "@/components/SubtitleDropZone";
 import { SubtitleDropTarget } from "@/components/SubtitleDropTarget";
 import { TextStyleControl } from "@/components/TextStyleControl";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Pencil, Check as CheckIcon, Eraser, FolderOpen } from "lucide-react";
 
@@ -47,7 +46,7 @@ const FloatingPlayerPortal = lazy(() => import("@/components/FloatingPlayerPorta
 const KeyboardShortcutsDialog = lazy(() => import("@/components/KeyboardShortcutsDialog").then(m => ({ default: m.KeyboardShortcutsDialog })));
 const LoshonKodeshRules = lazy(() => import("@/pages/LoshonKodeshRules"));
 const AIVersionsGrid = lazy(() => import("@/components/AIVersionsGrid").then(m => ({ default: m.AIVersionsGrid })));
-import { Home, Wand2, SplitSquareVertical, SpellCheck, Loader2, Rows3, Save, Copy, LayoutPanelLeft, Square, PictureInPicture2, SlidersHorizontal, Search, ChevronUp, ChevronDown, X, Keyboard, Cloud, Type, ShoppingBasket, ScrollText, ArrowLeftCircle, Link, AudioWaveform, Captions, RotateCcw } from "lucide-react";
+import { Home, Wand2, SplitSquareVertical, SpellCheck, Loader2, Rows3, Save, Copy, LayoutPanelLeft, Square, PictureInPicture2, SlidersHorizontal, Search, ChevronUp, ChevronDown, X, Keyboard, Cloud, Type, ShoppingBasket, ScrollText, ArrowLeftCircle, AudioWaveform, Captions, RotateCcw } from "lucide-react";
 import type { RetranscriptionResult } from "@/lib/retranscriptionRunner";
 import { uploadToDrive } from "@/components/GoogleDriveBrowser";
 import { DriveFolderPicker } from "@/components/DriveFolderPicker";
@@ -90,6 +89,7 @@ import { useCloudVersions } from "@/hooks/useCloudVersions";
 import { isOllamaModel } from "@/hooks/useOllama";
 import { useTranscriptFormatting, type TranscriptFormattingAction } from "@/hooks/useTranscriptFormatting";
 import { versionSignature } from "@/lib/versionSignature";
+import { FastTranscriptEditor } from "@/components/FastTranscriptEditor";
 import { checkFormattingResult, editorFormattingErrorMessage } from "@/lib/transcriptFormattingRoute";
 import { db, buildAudioFingerprint, clearLastAudioAlias, retainAudioBlob } from "@/lib/localDb";
 import { fingerprintFile } from "@/lib/recordingFingerprint";
@@ -2931,39 +2931,24 @@ const TextEditor = () => {
 
             {/* ── Sync transcript mirror ── */}
             {playerLayout !== 'full' && shouldUseFastEditor && (
-              <div className="rounded-2xl border border-border/50 bg-card shadow-sm overflow-hidden p-3 space-y-3" dir="rtl">
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <div className="text-xs text-muted-foreground">
-                    מצב מהיר פעיל לתמלול גדול · {textWordCount.toLocaleString('he-IL')} מילים
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8 text-xs gap-1.5"
-                    onClick={() => {
-                      // The exact size of the job the view is about to be handed.
-                      syncLog('▶ full sync requested', {
-                        words: textWordCount,
-                        chars: text.length,
-                        wordTimings: wordTimings.length,
-                        // Each word becomes a span in both panes.
-                        expectedSpans: wordTimings.length * 2,
-                      });
-                      setForceFullSyncView(true);
-                    }}
-                  >
-                    <Link className="w-3.5 h-3.5" />
-                    פתח סנכרון מלא
-                  </Button>
-                </div>
-                <Textarea
-                  value={text}
-                  onChange={(event) => handlePlayerEditorChange(event.target.value)}
-                  dir="rtl"
-                  className="min-h-[55vh] resize-y text-base leading-8"
-                  style={{ fontFamily, fontSize: `${fontSize}px`, lineHeight }}
-                />
-              </div>
+              <FastTranscriptEditor
+                text={text}
+                wordCount={textWordCount}
+                versions={compareVersions}
+                textStyle={{ fontFamily, fontSize: `${fontSize}px`, lineHeight }}
+                onChange={handlePlayerEditorChange}
+                onOpenFullSync={() => {
+                  // The exact size of the job the view is about to be handed.
+                  syncLog('▶ full sync requested', {
+                    words: textWordCount,
+                    chars: text.length,
+                    wordTimings: wordTimings.length,
+                    // Each word becomes a span in both panes.
+                    expectedSpans: wordTimings.length * 2,
+                  });
+                  setForceFullSyncView(true);
+                }}
+              />
             )}
             {playerLayout !== 'full' && !shouldUseFastEditor && (
               <div className="rounded-2xl border border-border/50 bg-card shadow-sm overflow-hidden" style={{ minHeight: '55vh' }}>

@@ -190,6 +190,51 @@ test.describe('עורך — השוואה לגרסה ושמירה', () => {
     await expect(page.getByRole('button', { name: 'פתוח', exact: true })).toHaveCount(2);
   });
 
+  test('תמלול ארוך: השוואה לגרסה ליד העורך המהיר, לקיחה, ביטול והקלדה', async ({ page }) => {
+    const words = Array.from({ length: 3000 }, (_, i) => `מילה${i}`);
+    const other = words.map((word, i) => (i === 1500 ? 'נוסחאחר' : i === 2900 ? 'סוףאחר' : word)).join(' ');
+    await prepareEditor(page, { text: words.join(' '), versions: [{ id: 'ver-long', text: other, action_label: 'גרסה ארוכה' }] });
+    await page.goto('/text-editor');
+    const open = page.getByTestId('open-fast-compare');
+    await expect(open).toBeVisible({ timeout: FIRST_LOAD_TIMEOUT });
+    const box = page.getByLabel('עריכת התמלול');
+    const perKey = async (label: string, typed: string) => {
+      await box.click();
+      await page.keyboard.press('Control+End');
+      const started = Date.now();
+      await page.keyboard.type(typed, { delay: 0 });
+      await expect(box).toHaveValue(new RegExp(`${typed}$`));
+      const ms = (Date.now() - started) / typed.length;
+      console.log(`[מדידה] ${label}: ${Math.round(ms)} מילישניות לתו`);
+      return ms;
+    };
+    const plain = await perKey('עורך מהיר בלי השוואה', ' קודםבליהשוואה');
+    await box.fill(words.join(' '));
+    await open.click();
+    const compare = page.getByTestId('editor-version-compare');
+    await expect(compare.getByTestId('compare-difference-count')).toHaveText('הבדל 1 מתוך 2');
+
+    // התיבה נגללת אל ההבדל שנבחר, והמיקוד נשאר על הכפתור
+    await compare.getByRole('button', { name: 'ההבדל הבא' }).click();
+    await expect.poll(() => box.evaluate((el) => el.scrollTop / (el.scrollHeight - el.clientHeight))).toBeGreaterThan(0.9);
+    expect(await box.evaluate((el) => document.activeElement === el)).toBe(false);
+    await compare.getByRole('button', { name: 'ההבדל הקודם' }).click();
+    await expect.poll(() => box.evaluate((el) => Math.round(10 * el.scrollTop / (el.scrollHeight - el.clientHeight)))).toBe(5);
+
+    await compare.getByRole('button', { name: 'קח את הנוסח מהגרסה' }).click();
+    await expect.poll(() => box.inputValue().then((value) => value.split(' ')[1500])).toBe('נוסחאחר');
+    expect((await box.inputValue()).split(' ')).toHaveLength(3000);
+    await compare.getByRole('button', { name: 'בטל את הלקיחה האחרונה' }).click();
+    await expect.poll(() => box.inputValue()).toBe(words.join(' '));
+
+    // ההקלדה נשארת מהירה גם כשההשוואה פתוחה
+    expect(await perKey('עורך מהיר עם השוואה', ' עודמשפטקצר')).toBeLessThan(plain * 2 + 40);
+
+    await compare.getByRole('button', { name: 'סיום ההשוואה' }).click();
+    await expect(compare).toHaveCount(0);
+    await expect(open).toBeVisible();
+  });
+
   test('שליטה+S בלי שינוי מודיעה שהכול כבר שמור ואינה שולחת עדכון', async ({ page }) => {
     const { patches } = await prepareEditor(page);
     await recordToasts(page);
