@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [main]
 
+env:
+  # קובץ העזר לכרטיס מסך כבר אינו ברשת (404) וההתקנה נעצרת; אין כאן כרטיס מסך
+  ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
 jobs:
   build:
     runs-on: ubuntu-latest
