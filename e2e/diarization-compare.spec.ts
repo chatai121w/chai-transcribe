@@ -87,6 +87,31 @@ test.describe('השוואת זיהוי דוברים בין מנועים', () => 
     await expect(page.getByText('נהדר, קבעתי לך תור ליום שלישי בעשר בבוקר.').first()).toBeVisible();
   });
 
+  test('לחיצה על דובר מסננת את שני המנועים, ולחיצה שנייה מחזירה את כולם', async ({ page }) => {
+    await mockSupabase(page);
+    await injectAuthSession(page);
+    await page.addInitScript((data) => {
+      localStorage.setItem('diarization_compare_entries', JSON.stringify(data));
+    }, [MOCK_ENTRY_LOCAL, MOCK_ENTRY_WHISPERX]);
+    await page.goto('/diarization/compare');
+    const segments = page.locator('[data-seg-idx]');
+    await expect(segments.first()).toBeVisible({ timeout: 60_000 });
+    const all = await segments.count();
+
+    const speaker = page.getByRole('button', { name: /דובר 1 \(\d+%\)/ }).first();
+    await speaker.click();
+    await expect(speaker).toHaveAttribute('aria-pressed', 'true');
+    const filtered = await segments.count();
+    expect(filtered).toBeGreaterThan(0);
+    expect(filtered).toBeLessThan(all);
+    // בשתי העמודות נשאר דובר אחד בלבד
+    const names = await segments.evaluateAll((els) => [...new Set(els.map((el) => el.querySelector('.font-semibold')?.textContent))]);
+    expect(names.length).toBeLessThanOrEqual(2);
+
+    await speaker.click();
+    await expect(segments).toHaveCount(all);
+  });
+
   test('עמוד השוואה מלא עם נתונים מוזרקים', async ({ page }) => {
     test.setTimeout(60_000);
 

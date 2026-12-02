@@ -84,4 +84,26 @@ test.describe('נגן — עיבוד צליל', () => {
     await openPlayer(page, { presetId: 'balanced' });
     await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem('sap_audio_prefs_v1') || '{}').presetId)).toBe('medium');
   });
+
+  test('ציור הצלילים החי: כל שמונה הסגנונות מציירים', async ({ page }) => {
+    const play = await openPlayer(page, { showEqualizer: true });
+    await play.click();
+    const box = page.getByTestId('live-spectrum');
+    await expect(box).toBeVisible();
+    const colors = () => box.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+      const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+      const seen = new Set<string>();
+      for (let i = 0; i < data.length; i += 4 * 37) seen.add(`${data[i] >> 4},${data[i + 1] >> 4},${data[i + 2] >> 4}`);
+      return seen.size;
+    });
+    for (const style of ['bars', 'mirror', 'wave', 'circle', 'spectrum', 'flame', 'radar', 'dots']) {
+      await box.getByLabel('סגנון ציור הצלילים').selectOption(style);
+      await expect.poll(colors, { message: style }).toBeGreaterThan(2);
+    }
+  });
+
+  test('ציור הצלילים אינו מוצג למי שלא הדליק אותו', async ({ page }) => {
+    await openPlayer(page, {});
+    await expect(page.getByTestId('live-spectrum')).toHaveCount(0);
+  });
 });

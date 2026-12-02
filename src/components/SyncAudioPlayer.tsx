@@ -525,8 +525,6 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   const [speed, setSpeed] = useState(() => (_p.speed as number) ?? 1);
   const [showSpeedControl, setShowSpeedControl] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
-  const [showEnhance, setShowEnhance] = useState(false);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [showAdvancedDialog, setShowAdvancedDialog] = useState(false);
   const [isNoisePanelCollapsed, setIsNoisePanelCollapsed] = useState(() => (_p.isNoisePanelCollapsed as boolean) ?? false);
   const [isFocusPanelCollapsed, setIsFocusPanelCollapsed] = useState(() => (_p.isFocusPanelCollapsed as boolean) ?? false);
@@ -715,7 +713,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   }, [studioLayoutJson]);
 
   const [outputGain, setOutputGain] = useState(() => (_p.outputGain as number) ?? 1.0); // 0.0 to 3.0 (multiply)
-  const [showEqualizer, setShowEqualizer] = useState(true);
+  // ציור הצלילים החי. כבוי עד שמדליקים: עד 02.12.2026 המתג היה דלוק, אבל לא היה על מה לצייר.
+  const [showEqualizer, setShowEqualizer] = useState(() => (_p.showEqualizer as boolean) ?? false);
   // 31-band parametric EQ user controls (dB, -12 to +12)
   const [eqGains, setEqGains] = useState<number[]>(() => {
     const saved = _p.eqGains as number[] | undefined;
@@ -728,7 +727,6 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   const [eqBandCount, setEqBandCount] = useState<EqBandCount>(() => (_p.eqBandCount as EqBandCount) ?? 31);
   const [eqViewMode, setEqViewMode] = useState<'vertical' | 'horizontal' | 'circular' | 'parametric'>(() => (_p.eqViewMode as 'vertical' | 'horizontal' | 'circular' | 'parametric') ?? 'vertical');
   const [selectedParamBand, setSelectedParamBand] = useState<number | null>(null);
-  const [advVerticalView, setAdvVerticalView] = useState(() => (_p.advVerticalView as boolean) ?? false);
   const [eqVizStyle, setEqVizStyle] = useState<'bars' | 'mirror' | 'wave' | 'circle' | 'spectrum' | 'flame' | 'radar' | 'dots'>(() => (_p.eqVizStyle as 'bars' | 'mirror' | 'wave' | 'circle' | 'spectrum' | 'flame' | 'radar' | 'dots') ?? 'bars');
   const [eqSliderTheme, setEqSliderTheme] = useState<EqSliderTheme>(() => (_p.eqSliderTheme as EqSliderTheme) ?? 'default');
   const [userEqPresets, setUserEqPresets] = useState<UserEqPreset[]>(() => {
@@ -736,8 +734,6 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   });
   const [userEqPresetName, setUserEqPresetName] = useState('');
   const [showSaveEqPreset, setShowSaveEqPreset] = useState(false);
-  const [eqStyleBarCollapsed, setEqStyleBarCollapsed] = useState(() => (_p.eqStyleBarCollapsed as boolean) ?? false);
-  const [eqCanvasCollapsed, setEqCanvasCollapsed] = useState(() => (_p.eqCanvasCollapsed as boolean) ?? false);
   // Vocal Doubler state
   const [doublerEnabled, setDoublerEnabled] = useState(() => (_p.doublerEnabled as boolean) ?? false);
   const [doublerMix, setDoublerMix] = useState(() => (_p.doublerMix as number) ?? 0.4); // 0=dry only, 1=wet only
@@ -762,8 +758,6 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   const recordingTimerRef = useRef<number>(0);
   const [showOverlayPanel, setShowOverlayPanel] = useState(false);
   const overlayFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [eqStyleBarHover, setEqStyleBarHover] = useState(false);
-  const [eqCanvasHover, setEqCanvasHover] = useState(false);
   const [staticWaveCollapsed, setStaticWaveCollapsed] = useState(() => (_p.staticWaveCollapsed as boolean) ?? false);
   const [staticWaveHover, setStaticWaveHover] = useState(false);
   const [seekBarCollapsed, setSeekBarCollapsed] = useState(() => (_p.seekBarCollapsed as boolean) ?? false);
@@ -1059,7 +1053,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
         deHumEnabled, deHumHarmonics,
         lufsEnabled, lufsNormalize, lufsTarget,
         // EQ / mixer
-        eqGains, eqQValues, eqBandCount, eqViewMode, eqSliderTheme, eqVizStyle, advVerticalView,
+        eqGains, eqQValues, eqBandCount, eqViewMode, eqSliderTheme, eqVizStyle, showEqualizer,
         // Doubler
         doublerEnabled, doublerMix, doublerDetune1, doublerDetune2,
         doublerDelay1Ms, doublerDelay2Ms, doublerDepth, doublerRate, doublerMode,
@@ -1067,7 +1061,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
         volume, speed,
         // Panel collapse states
         isNoisePanelCollapsed, isFocusPanelCollapsed, isMixerConsoleCollapsed,
-        eqStyleBarCollapsed, eqCanvasCollapsed, staticWaveCollapsed, seekBarCollapsed,
+        staticWaveCollapsed, seekBarCollapsed,
       }));
     } catch { /* non-fatal */ }
   }, [
@@ -1079,12 +1073,12 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     vadEnabled, vadThreshold,
     deHumEnabled, deHumHarmonics,
     lufsEnabled, lufsNormalize, lufsTarget,
-    eqGains, eqQValues, eqBandCount, eqViewMode, eqSliderTheme, eqVizStyle, advVerticalView,
+    eqGains, eqQValues, eqBandCount, eqViewMode, eqSliderTheme, eqVizStyle, showEqualizer,
     doublerEnabled, doublerMix, doublerDetune1, doublerDetune2,
     doublerDelay1Ms, doublerDelay2Ms, doublerDepth, doublerRate, doublerMode,
     volume, speed,
     isNoisePanelCollapsed, isFocusPanelCollapsed, isMixerConsoleCollapsed,
-    eqStyleBarCollapsed, eqCanvasCollapsed, staticWaveCollapsed, seekBarCollapsed,
+    staticWaveCollapsed, seekBarCollapsed,
   ]);
 
   const saveCurrentAsUserPreset = useCallback(() => {
@@ -3251,7 +3245,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                         {handle}
                         <Label className="text-sm flex items-center gap-1.5 flex-1 cursor-default">
                           <Waves className="w-3.5 h-3.5 text-primary no-theme-icon shrink-0" />
-                          גלי צליל (Waveform)
+                          ציור צלילים חי
                         </Label>
                         <Switch checked={showEqualizer} onCheckedChange={setShowEqualizer} />
                       </div>
@@ -3382,6 +3376,31 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                 </Button>
               </div>
             </div>
+
+            {/* ─── ציור צלילים חי (נדלק מ"פיצ'רים") ── */}
+            {showEqualizer && (
+              <div className="relative" data-testid="live-spectrum">
+                <canvas ref={eqCanvasRef} className="w-full rounded-lg bg-muted/30" style={{ height: isExpanded ? 160 : 110 }} />
+                <select
+                  aria-label="סגנון ציור הצלילים"
+                  className="absolute top-1 right-1 h-6 rounded border bg-background/80 px-1 text-[11px]"
+                  value={eqVizStyle}
+                  onChange={(e) => setEqVizStyle(e.target.value as typeof eqVizStyle)}
+                >
+                  <option value="bars">עמודות</option>
+                  <option value="mirror">מראה</option>
+                  <option value="wave">גל</option>
+                  <option value="circle">עיגול</option>
+                  <option value="spectrum">מפת תדרים</option>
+                  <option value="flame">להבה</option>
+                  <option value="radar">מכ"ם</option>
+                  <option value="dots">נקודות</option>
+                </select>
+                {!isPlaying && (
+                  <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-muted-foreground">הציור נע בזמן ניגון</span>
+                )}
+              </div>
+            )}
 
             {/* ─── Static Waveform ── */}
             {!staticWaveCollapsed ? (

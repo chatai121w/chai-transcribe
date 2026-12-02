@@ -13,7 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   ArrowLeftRight, BarChart3, Clock, Copy, Download, FileText,
   GitCompareArrows, MessageSquare, Users, ArrowRight,
-  Maximize2, Minimize2, Eye, EyeOff, Filter, Printer, ChevronDown,
+  Maximize2, Minimize2, Eye, EyeOff, Printer, ChevronDown,
   Play, Volume2, Search, Square, Check, Merge, Subtitles, Pause,
   Loader2, Cloud, Globe, Mic, Server, Zap, Save, Pencil, Eraser, X,
 } from "lucide-react";
@@ -717,93 +717,6 @@ function EngineStatsCards({ entries }: { entries: CompareEntry[] }) {
   );
 }
 
-/** Side-by-side transcript comparison by segments */
-function TranscriptComparison({ entries, diffPair }: {
-  entries: CompareEntry[];
-  diffPair: [number, number];
-}) {
-  const [speakerFilter, setSpeakerFilter] = useState<string | null>(null);
-
-  const entryA = entries[diffPair[0]];
-  const entryB = entries[diffPair[1]];
-  if (!entryA || !entryB) return null;
-
-  const mergedA = getMergedSegments(entryA.result);
-  const mergedB = getMergedSegments(entryB.result);
-
-  const allSpeakers = [...new Set([...entryA.result.speakers, ...entryB.result.speakers])];
-
-  const filterSegs = (segs: DiarizedSegment[]) => {
-    if (!speakerFilter) return segs;
-    return segs.filter(s => s.speaker_label === speakerFilter);
-  };
-
-  return (
-    <div className="space-y-3">
-      {/* Speaker filter */}
-      <div className="flex items-center gap-2 flex-wrap">
-        <Filter className="w-3.5 h-3.5 text-muted-foreground" />
-        <span className="text-xs text-muted-foreground">סנן לפי דובר:</span>
-        <Button variant={!speakerFilter ? 'default' : 'outline'} size="sm" className="text-xs h-6" onClick={() => setSpeakerFilter(null)}>
-          הכל
-        </Button>
-        {allSpeakers.map((sp, i) => (
-          <Button
-            key={sp}
-            variant={speakerFilter === sp ? 'default' : 'outline'}
-            size="sm"
-            className="text-xs h-6 gap-1"
-            onClick={() => setSpeakerFilter(sp === speakerFilter ? null : sp)}
-          >
-            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: BAR_COLORS[i % BAR_COLORS.length] }} />
-            {resolveSpeakerLabel(entryA, sp)}
-          </Button>
-        ))}
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        {[{ entry: entryA, segs: filterSegs(mergedA) }, { entry: entryB, segs: filterSegs(mergedB) }].map(({ entry, segs }, sideNum) => {
-          const color = ENGINE_COLORS[entry.label] || '#888';
-          return (
-            <Card key={sideNum} className="flex flex-col" style={{ borderTopColor: color, borderTopWidth: '3px' }}>
-              <div className="sticky top-0 bg-card z-10 p-3 pb-2 flex items-center justify-between border-b">
-                <div className="flex items-center gap-2">
-                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: color }} />
-                  <span className="font-semibold text-sm">{entry.label}</span>
-                  <span className="text-xs text-muted-foreground">{segs.length} פסקאות</span>
-                </div>
-                <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={() => {
-                  const text = segs.map(s => `[${resolveSpeakerLabel(entry, s.speaker_label)}] (${formatTime(s.start)}-${formatTime(s.end)})\n${s.text}`).join('\n\n');
-                  navigator.clipboard.writeText(text);
-                }}>
-                  <Copy className="w-3 h-3 mr-1" />העתק
-                </Button>
-              </div>
-              <ScrollArea className="h-[500px] p-3" dir="rtl">
-                <div className="space-y-3">
-                  {segs.map((seg, i) => {
-                    const spIdx = entry.result.speakers.indexOf(seg.speaker_label);
-                    return (
-                      <div key={i} className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: BAR_COLORS[spIdx % BAR_COLORS.length] }} />
-                          <span className="text-xs font-semibold">{resolveSpeakerLabel(entry, seg.speaker_label)}</span>
-                          <span className="text-[10px] text-muted-foreground">{formatTime(seg.start)} – {formatTime(seg.end)}</span>
-                        </div>
-                        <p className="text-sm leading-relaxed pr-5">{seg.text}</p>
-                      </div>
-                    );
-                  })}
-                </div>
-              </ScrollArea>
-            </Card>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 /* ═══════════════════════ Split Column: Full Engine Result ═══════════════════════ */
 
 interface EngineColumnProps {
@@ -832,6 +745,9 @@ interface EngineColumnProps {
   onClearColumn: (idx: number) => void;
   onSaveColumn: (idx: number) => void;
   onRenameColumn: (idx: number, name: string) => void;
+  /** כשנבחר דובר: מוצגים רק הקטעים שלו. */
+  speakerFilter?: string | null;
+  onSpeakerFilter?: (idx: number, label: string | null) => void;
   dmp: DiffMatchPatch;
 }
 
@@ -842,6 +758,7 @@ function EngineColumn({
   mergeSelections, onToggleMerge, side, showMerge, scrollRef, onScroll,
   syncPlaybackEnabled, onSyncSeekPlay, onSyncPauseAll, onRegisterAudio,
   onClearColumn, onSaveColumn, onRenameColumn,
+  speakerFilter = null, onSpeakerFilter,
   dmp,
 }: EngineColumnProps) {
   const color = ENGINE_COLORS[entry.label] || '#888';
@@ -1051,7 +968,7 @@ function EngineColumn({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button variant="ghost" size="sm" className="h-7 text-xs gap-1" onClick={() => {
-                    const text = merged.map(s => `[${resolveSpeakerLabel(entry, s.speaker_label)}] (${formatTime(s.start)}-${formatTime(s.end)})\n${s.text}`).join('\n\n');
+                    const text = merged.filter(s => !speakerFilter || s.speaker_label === speakerFilter).map(s => `[${resolveSpeakerLabel(entry, s.speaker_label)}] (${formatTime(s.start)}-${formatTime(s.end)})\n${s.text}`).join('\n\n');
                     navigator.clipboard.writeText(text);
                   }}>
                     <Copy className="w-3 h-3" />
@@ -1096,10 +1013,18 @@ function EngineColumn({
         </div>
         <div className="flex flex-wrap gap-x-3 gap-y-0.5 mt-1">
           {dist.map((d, i) => (
-            <span key={d.label} className="flex items-center gap-1 text-[10px] text-muted-foreground">
+            <button
+              key={d.label}
+              type="button"
+              disabled={!onSpeakerFilter}
+              aria-pressed={speakerFilter === d.label}
+              title={speakerFilter === d.label ? 'הצג את כל הדוברים' : `הצג רק את ${resolveSpeakerLabel(entry, d.label)} בשני המנועים`}
+              className={`flex items-center gap-1 rounded px-1 text-[10px] ${speakerFilter === d.label ? 'bg-primary text-primary-foreground' : 'text-muted-foreground'} ${onSpeakerFilter ? 'hover:bg-muted hover:text-foreground' : ''}`}
+              onClick={() => onSpeakerFilter?.(idx, speakerFilter === d.label ? null : d.label)}
+            >
               <span className="w-2 h-2 rounded-full" style={{ backgroundColor: BAR_COLORS[i % BAR_COLORS.length] }} />
-              {d.label} ({Math.round(d.pct)}%)
-            </span>
+              {resolveSpeakerLabel(entry, d.label)} ({Math.round(d.pct)}%)
+            </button>
           ))}
         </div>
 
@@ -1150,7 +1075,12 @@ function EngineColumn({
 
       {/* Transcript segments — flowing continuously */}
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3" onScroll={onScroll}>
+        {speakerFilter && !merged.some((seg) => seg.speaker_label === speakerFilter) && (
+          <p className="py-6 text-center text-xs text-muted-foreground">אין במנוע הזה קטעים של הדובר שנבחר</p>
+        )}
         {merged.map((seg, i) => {
+          // מסתירים ולא מסננים את הרשימה: המיקום בה משמש לסימון, למיזוג ולהשוואה
+          if (speakerFilter && seg.speaker_label !== speakerFilter) return null;
           const spIdx = entry.result.speakers.indexOf(seg.speaker_label);
           const displaySpeaker = resolveSpeakerLabel(entry, seg.speaker_label);
           const isActive = i === activeIdx;
@@ -1260,6 +1190,23 @@ const DiarizationComparePage = () => {
     if (entries.length < 2) return new Map<string, string>();
     return buildSpeakerMap(entries[diffPair[0]]?.result, entries[diffPair[1]]?.result);
   }, [entries, diffPair]);
+
+  // סינון לפי דובר בכל המנועים יחד. כל מנוע נותן לדוברים שמות משלו, ולכן בזוג המושווה
+  // נבחר במנוע השני הדובר המקביל לפי המיפוי, ולא אותו שם.
+  const [speakerFilter, setSpeakerFilter] = useState<{ column: number; label: string } | null>(null);
+  useEffect(() => { setSpeakerFilter(null); }, [entries.length, diffPair]);
+  const handleSpeakerFilter = useCallback((column: number, label: string | null) => {
+    setSpeakerFilter(label === null ? null : { column, label });
+  }, []);
+  const speakerFilterFor = (column: number): string | null => {
+    if (!speakerFilter) return null;
+    if (column === speakerFilter.column) return speakerFilter.label;
+    if (speakerFilter.column === diffPair[0] && column === diffPair[1]) return speakerMap.get(speakerFilter.label) ?? speakerFilter.label;
+    if (speakerFilter.column === diffPair[1] && column === diffPair[0]) {
+      return [...speakerMap.entries()].find(([, other]) => other === speakerFilter.label)?.[0] ?? speakerFilter.label;
+    }
+    return speakerFilter.label;
+  };
 
   // Load entries from navigation state or localStorage
   useEffect(() => {
@@ -2131,6 +2078,8 @@ const DiarizationComparePage = () => {
                   onClearColumn={handleClearEntry}
                   onSaveColumn={handleSaveEntry}
                   onRenameColumn={handleRenameEntry}
+                  speakerFilter={speakerFilterFor(i)}
+                  onSpeakerFilter={handleSpeakerFilter}
                   dmp={dmp}
                 />
               </div>

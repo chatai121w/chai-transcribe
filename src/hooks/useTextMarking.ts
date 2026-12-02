@@ -9,7 +9,7 @@ import { markingSettingsStore, type MarkingSettings } from "@/lib/markingSetting
 /* ── Types ───────────────────────────────────────────────────── */
 
 // ההגדרות עצמן מוגדרות במקום אחד (src/lib/markingSettings.ts); כאן רק מעבירים את הסוג הלאה
-// כדי שמי שייבא אותו מכאן (למשל MarkingToolbar) ימשיך לעבוד.
+// כדי שמי שייבא אותו מכאן ימשיך לעבוד.
 export type { MarkingSettings };
 
 export interface DuplicateGroup {

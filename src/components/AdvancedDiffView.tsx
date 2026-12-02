@@ -406,7 +406,6 @@ export const AdvancedDiffView = ({
   const [rightText, setRightText] = useState(rightVersion?.text ?? "");
   const [leftDetached, setLeftDetached] = useState(false);
   const [rightDetached, setRightDetached] = useState(false);
-  const [editingSide, setEditingSide] = useState<"left" | "right" | null>(null);
 
   useEffect(() => {
     if (!leftDetached) setLeftText(leftVersion?.text ?? "");
@@ -416,10 +415,6 @@ export const AdvancedDiffView = ({
     if (!rightDetached) setRightText(rightVersion?.text ?? "");
   }, [rightVersion?.id, rightVersion?.text, rightDetached]);
 
-  const editLeft = (value: string) => { setLeftDetached(true); setLeftText(value); };
-  const editRight = (value: string) => { setRightDetached(true); setRightText(value); };
-  const revertLeft = () => { setLeftDetached(false); setLeftText(leftVersion?.text ?? ""); setEditingSide((s) => (s === "left" ? null : s)); };
-  const revertRight = () => { setRightDetached(false); setRightText(rightVersion?.text ?? ""); setEditingSide((s) => (s === "right" ? null : s)); };
 
   const selectLeftVersion = (nextId: string) => {
     const next = versions.find((version) => version.id === nextId);
