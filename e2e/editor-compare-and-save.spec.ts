@@ -256,7 +256,8 @@ test.describe('עורך — השוואה לגרסה ושמירה', () => {
     await page.keyboard.press('Control+b');
     await expect.poll(saved).toBe(`${text}!\nשורה חדשה`);
     await page.getByRole('tab', { name: 'היסטוריה' }).click();
-    await page.getByRole('button', { name: 'שחזר' }).first().click();
+    const row = page.locator('[role=tabpanel][data-state=active] .cursor-pointer').filter({ hasText: 'נוסח אחר לגמרי' });
+    await row.getByRole('button', { name: 'שחזר' }).click();
     await page.getByRole('tab', { name: 'עורך טקסט' }).click();
     const restored = page.locator('[contenteditable="true"]').first();
     await expect(restored).toHaveText('נוסח אחר לגמרי');

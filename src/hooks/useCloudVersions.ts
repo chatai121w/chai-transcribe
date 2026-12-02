@@ -69,7 +69,9 @@ export const useCloudVersions = (transcriptId: string | null) => {
             detected_language: l.detected_language ?? null,
             transcription_job_id: l.transcription_job_id ?? null,
           }));
-          setVersions(localVersions);
+          // רק כשאין עדיין מה להציג. ברענון, העותק המקומי יכול להיות חלקי, והרשימה הייתה
+          // מתקצרת לרגע ומתארכת שוב - כך שלחיצה על שורה פגעה בשורה אחרת
+          setVersions(prev => (prev.some(v => v.transcript_id === transcriptId) ? prev : localVersions));
         }
       }
 
