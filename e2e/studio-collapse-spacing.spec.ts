@@ -49,6 +49,8 @@ test.describe('Studio collapse spacing', () => {
       await page.waitForTimeout(800);
       const editButton = page.getByRole('button', { name: 'ערוך' }).first();
       if (await editButton.count()) {
+        // הכפתורים נחשפים רק כשמרחפים על השורה
+        await editButton.hover({ force: true });
         await editButton.click();
         await page.waitForTimeout(1200);
       }
