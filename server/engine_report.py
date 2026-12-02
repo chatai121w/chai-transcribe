@@ -38,3 +38,59 @@ def precision_downgrade(requested_compute: str | None, expected_device: str, act
     if requested.startswith("float") and compute.startswith("int8"):
         return {"reason": "lower-precision", "requested": requested, "actual": compute, "device": device}
     return None
+
+
+# מה שונה בהרצה, לפי מידת ההשפעה על הטקסט
+AFFECTING = ("ran-on-processor", "lower-precision", "repair-failed", "speakers-fallback")
+SLIGHT = ("smaller-batch",)          # נמדד: 7 מילים מתוך 1,960
+# מנה כזו ומטה נבחרת רק כשכמעט אין מקום בכרטיס, או אחרי שהזיכרון נגמר
+SMALL_BATCH = 4
+# מתחת לזיכרון הזה, או מעל העומס הזה, התמלול איטי, אבל הטקסט זהה
+LOW_FREE_RAM_MB = 2048
+BUSY_CPU_PERCENT = 85
+
+
+def machine_pressure() -> dict:
+    """זיכרון פנוי ועומס מעבד ברגע זה. ריק כשאי אפשר למדוד."""
+    try:
+        import psutil
+        return {"free_ram_mb": int(psutil.virtual_memory().available / (1024 * 1024)),
+                "cpu_percent": round(psutil.cpu_percent(interval=0.1))}
+    except Exception:
+        return {}
+
+
+def run_report(actual: dict, requested_compute: str | None, expected_device: str, *,
+               batch_size: int | None = None, extra=(), pressure: dict | None = None) -> dict:
+    """באילו תנאים רץ התמלול, כדי שתוצאה חלשה מעומס לא תיזקף לחובת המנוע.
+
+    status:
+      affected — התוצאה עלולה להיות שונה או חלקית, ואין להשוות לפיה מנועים
+      slight   — השפעה זעירה (פחות מחצי אחוז מהמילים)
+      slow     — רץ תחת עומס ולכן איטי, והטקסט זהה
+      normal   — רץ כרגיל
+      unknown  — המנוע לא דיווח באיזה דיוק רץ
+    """
+    pressure = pressure or {}
+    reasons = [str(reason) for reason in extra]
+    downgrade = precision_downgrade(requested_compute, expected_device, actual)
+    if downgrade:
+        reasons.insert(0, downgrade["reason"])
+    if batch_size is not None and batch_size <= SMALL_BATCH:
+        reasons.append("smaller-batch")
+    reasons = list(dict.fromkeys(reasons))
+    busy = (pressure.get("free_ram_mb") is not None and pressure["free_ram_mb"] < LOW_FREE_RAM_MB) or (
+        pressure.get("cpu_percent") is not None and pressure["cpu_percent"] >= BUSY_CPU_PERCENT)
+    if any(reason in AFFECTING for reason in reasons):
+        status = "affected"
+    elif any(reason in SLIGHT for reason in reasons):
+        status = "slight"
+    elif busy:
+        status = "slow"
+    elif not actual:
+        status = "unknown"
+    else:
+        status = "normal"
+    return {"status": status, "reasons": reasons, "busy": busy,
+            "device": actual.get("device"), "compute_type": actual.get("compute_type"),
+            "requested_compute_type": requested_compute, "batch_size": batch_size, **pressure}

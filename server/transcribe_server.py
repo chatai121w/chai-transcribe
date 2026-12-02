@@ -19,6 +19,7 @@ import diarizen_bridge
 from model_cache_policy import estimate_vram_mb, plan_model_load
 from process_priority import use_normal_disk_and_memory_priority
 from background_value import BackgroundValue
+import engine_report
 from speech_holes import may_need_repair, repair_sparse_speech
 from transcribe_settings import (
     DIARIZE_DEFAULTS, STREAM_DEFAULTS, build_transcribe_kwargs, resolve_transcribe_settings,
@@ -1717,6 +1718,7 @@ def transcribe():
             if norm_path != tmp_path:
                 transcribe_path = norm_path
 
+        pressure = engine_report.machine_pressure()
         model = load_model(resolved)
 
         print(f"\n  Transcribing: {audio_file.filename} (model={resolved}, lang={language})")
@@ -1802,10 +1804,13 @@ def transcribe():
             "language": info.language,
             "model": resolved,
             "processing_time": round(elapsed, 2),
+            "run_report": engine_report.run_report(
+                engine_report.actual_engine(model), None, get_device(), pressure=pressure),
         }
 
-        # Store in cache
-        _cache_put(cache_key, result)
+        # תוצאה שהושפעה מעומס אינה נשמרת: היא הייתה חוזרת גם כשהמחשב כבר פנוי
+        if result["run_report"]["status"] != "affected":
+            _cache_put(cache_key, result)
 
         return jsonify(result)
 
@@ -2051,6 +2056,9 @@ def transcribe_stream():
                         _cleanup_gpu_memory()
                         _log.info(f"[{request_id}] Pre-transcribe: freed {freed} Ollama model(s) from VRAM")
 
+            pressure = engine_report.machine_pressure()
+            run_reasons = []
+            used_batch = batch_size
             # Tell client we're loading the model
             _log.info(f"[{request_id}] SSE: sending 'loading' event")
             yield f"data: {json.dumps({'type': 'loading', 'message': 'Loading model...', 'model': resolved})}\n\n"
@@ -2110,6 +2118,7 @@ def transcribe_stream():
                     _cleanup_gpu_memory()
                     yield f"data: {json.dumps({'type': 'loading', 'message': f'GPU memory full — retrying with smaller batch ({retry_batch})...', 'model': resolved})}\n\n"
                     model = load_model(resolved, compute_type_override=compute_type_req)
+                    used_batch = retry_batch
                     segments_gen, info = _do_transcribe(model, override_batch=retry_batch)
                     segments_list = []
                     first_seg = next(iter(segments_gen), None)
@@ -2124,6 +2133,7 @@ def transcribe_stream():
                     _cleanup_gpu_memory()
                     yield f"data: {json.dumps({'type': 'loading', 'message': f'GPU memory full — freed {freed} model(s), retrying...', 'model': resolved})}\n\n"
                     model = load_model(resolved, compute_type_override=compute_type_req)
+                    used_batch = retry_batch
                     segments_gen, info = _do_transcribe(model, override_batch=retry_batch)
                     segments_list = []
                     first_seg = next(iter(segments_gen), None)
@@ -2221,6 +2231,7 @@ def transcribe_stream():
                         yield f"data: {json.dumps({'type': 'repairing', 'message': 'בודק שהתמלול לא דילג על דיבור'})}\n\n"
                 if "error" in fix:
                     _log.warning(f"[{request_id}] Missing-speech repair failed: {fix['error']} — keeping the transcript as is")
+                    run_reasons.append("repair-failed")
                 else:
                     fixed_segments, repair_report = fix["result"]
                     _log.info(f"[{request_id}] Missing-speech repair: {repair_report}")
@@ -2236,7 +2247,6 @@ def transcribe_stream():
             rtf = round(elapsed / duration, 2) if duration > 0 else 0
             _log.info(f"[{request_id}] DONE: {elapsed:.1f}s processing, {len(all_word_timings)} words, {duration:.1f}s audio, RTF={rtf}")
 
-            import engine_report
             _engine_now = engine_report.actual_engine(model)
             _precision_downgraded = engine_report.precision_downgrade(compute_type_req, get_device(), _engine_now)
             if _precision_downgraded:
@@ -2257,6 +2267,9 @@ def transcribe_stream():
                                 or ('float16' if get_device() == 'cuda' else 'int8'),
                 'device': _engine_now.get('device'),
                 'precision_downgraded': _precision_downgraded,
+                'run_report': engine_report.run_report(
+                    _engine_now, compute_type_req, get_device(),
+                    batch_size=used_batch if fast_mode else None, extra=run_reasons, pressure=pressure),
                 'beam_size': beam_size or (1 if fast_mode else 5),
                 'fast_mode': fast_mode,
                 'repair': repair_report,
@@ -2616,6 +2629,7 @@ def transcribe_live():
             "lock_wait_ms": round((time.time() - live_lock_wait) * 1000, 1),
             "final": is_final,
             "confidence": avg_confidence,
+            "run_report": engine_report.run_report(engine_report.actual_engine(model), None, get_device()),
         })
 
     except Exception as e:
@@ -2985,6 +2999,8 @@ def _yt_run_job(job_id: str, params: dict):
                 model_ready_sec=round(model_ready_sec, 3),
             )
             transcribe_started = time.perf_counter()
+            pressure = engine_report.machine_pressure()
+            yt_batch = auto_batch_size()
 
             def _run_yt_transcribe(m):
                 """Transcribe, reporting a real percentage as segments arrive.
@@ -3000,7 +3016,7 @@ def _yt_run_job(job_id: str, params: dict):
                     language=language if language != "auto" else None,
                     beam_size=3,
                     word_timestamps=True,
-                    batch_size=auto_batch_size(),
+                    batch_size=yt_batch,
                     initial_prompt="תמלול שיחה בעברית." if language == "he" else None,
                 )
                 total_sec_ = float(getattr(info_, "duration", 0) or 0)
@@ -3095,6 +3111,8 @@ def _yt_run_job(job_id: str, params: dict):
                 "profile": performance_profile,
                 "model": resolved,
                 "model_was_cached": model_was_cached,
+                "run_report": engine_report.run_report(
+                    engine_report.actual_engine(model), None, get_device(), batch_size=yt_batch, pressure=pressure),
                 "audio_duration_sec": round(audio_duration, 3),
                 "download_sec": round(download_sec, 3),
                 "model_ready_sec": round(model_ready_sec, 3),
@@ -5166,6 +5184,8 @@ def diarize_stream():
             start = time.time()
             yield f"data: {json.dumps({'type': 'progress', 'stage': 'טוען את מנוע התמלול...', 'percent': 5})}\n\n"
 
+            pressure = engine_report.machine_pressure()
+            run_reasons = []
             model = load_model(resolved, compute_type_override=tx_settings.compute_type)
 
             # ── זיהוי הדוברים מתחיל כבר עכשיו, במקביל לתמלול ──
@@ -5211,6 +5231,9 @@ def diarize_stream():
                     segments_raw, info = _run(model)
                 else:
                     raise
+
+            # נקרא עכשיו: בהמשך מנוע התמלול עשוי להתפנות מהכרטיס
+            engine_now = engine_report.actual_engine(model)
 
             # התמלול מתקדם תוך כדי המעבר על הקטעים, ולכן אפשר לדווח כמה
             # מההקלטה כבר תומלל — במקום לעמוד על אותו אחוז לאורך כל השלב.
@@ -5288,6 +5311,7 @@ def diarize_stream():
                         yield from _heartbeat(dz_worker, label)
                     if "error" in dz:
                         _log.warning(f"DiariZen failed: {dz['error']} — falling back to pyannote")
+                        run_reasons.append("speakers-fallback")
                         yield _sse_progress("המנוע החדש נכשל — ממשיך במודל הרגיל", 60, warning=str(dz["error"])[:200])
                     else:
                         speaker_segments = dz["result"]["turns"]
@@ -5331,6 +5355,7 @@ def diarize_stream():
                     _log.warning("pyannote.audio not installed — falling back to silence-gap")
                 except Exception as e:
                     _log.warning(f"pyannote failed: {e} — falling back to silence-gap")
+                    run_reasons.append("speakers-fallback")
                     # לא ליפול בשקט: המשתמש צריך לדעת שקיבל את השיטה הפשוטה
                     yield f"data: {json.dumps({'type': 'progress', 'stage': 'מודל הדוברים נכשל — ממשיך בשיטת הפסקות השקט', 'percent': 80, 'warning': str(e)[:200]})}\n\n"
 
@@ -5362,6 +5387,7 @@ def diarize_stream():
                         yield _sse_progress("משלים קטעים שהתמלול דילג עליהם...", 84)
                 if "error" in fix:
                     _log.warning(f"Missing-speech repair failed: {fix['error']} — keeping the transcript as is")
+                    run_reasons.append("repair-failed")
                 else:
                     raw_segments, repair_report = fix["result"]
                     _log.info(f"Missing-speech repair: {repair_report}")
@@ -5397,8 +5423,11 @@ def diarize_stream():
 
             elapsed = time.time() - start
             full_text = " ".join(s["text"] for s in raw_segments)
+            run_report = engine_report.run_report(
+                engine_now, tx_settings.compute_type, get_device(),
+                batch_size=tx_settings.batch_size if tx_settings.fast_mode else None, extra=run_reasons, pressure=pressure)
 
-            yield f"data: {json.dumps({'type': 'done', 'text': full_text, 'segments': raw_segments, 'speakers': list(seen_speakers.values()), 'speaker_count': speaker_counter, 'duration': round(info.duration, 2), 'language': info.language, 'model': resolved, 'processing_time': round(elapsed, 2), 'diarization_method': diarization_method, 'repair': repair_report})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'run_report': run_report, 'text': full_text, 'segments': raw_segments, 'speakers': list(seen_speakers.values()), 'speaker_count': speaker_counter, 'duration': round(info.duration, 2), 'language': info.language, 'model': resolved, 'processing_time': round(elapsed, 2), 'diarization_method': diarization_method, 'repair': repair_report})}\n\n"
 
         except Exception as e:
             _log.error(f"Diarize-stream error: {e}\n{_tb_module.format_exc()}")
@@ -5511,6 +5540,7 @@ def diarize():
                 _cleanup_gpu_memory()
 
                 diarization_method = "whisperx+silence-gap"
+                wx_reasons = []
 
                 # Optional neural diarization (pyannote via WhisperX)
                 if hf_token:
@@ -5540,6 +5570,7 @@ def diarize():
                         aligned = whisperx.assign_word_speakers(diarized_segments, aligned)
                         diarization_method = "whisperx+pyannote"
                     except Exception as wx_diar_err:
+                        wx_reasons.append("speakers-fallback")
                         _log.warning(f"WhisperX diarization pipeline failed: {wx_diar_err} — using silence-gap labels")
 
                 raw_segments = []
@@ -5634,6 +5665,8 @@ def diarize():
                     "model": whisperx_model,
                     "processing_time": round(elapsed, 2),
                     "diarization_method": diarization_method,
+                    "run_report": engine_report.run_report(
+                        {"device": wx_device, "compute_type": wx_compute_type}, None, get_device(), extra=wx_reasons),
                 })
 
             except ImportError:
@@ -5649,6 +5682,8 @@ def diarize():
                 _log.warning(f"WhisperX failed in auto mode: {wx_err} — falling back")
 
         # Load faster-whisper model for non-WhisperX path
+        pressure = engine_report.machine_pressure()
+        run_reasons = []
         model = load_model(resolved)
         hebrew_prompt = "תמלול שיחה בעברית." if language == "he" else None
 
@@ -5671,6 +5706,8 @@ def diarize():
             else:
                 raise
 
+        # נקרא עכשיו: בהמשך מנוע התמלול עשוי להתפנות מהכרטיס
+        engine_now = engine_report.actual_engine(model)
         # Collect raw segments
         raw_segments = []
         for seg in segments_raw:
@@ -5706,6 +5743,7 @@ def diarize():
                 diarization_method = "diarizen"
             except Exception as dz_err:
                 _log.warning(f"DiariZen failed: {dz_err} — falling back to pyannote")
+                run_reasons.append("speakers-fallback")
 
         if speaker_segments is None and diarization_engine in {"auto", "pyannote", "diarizen"} and _can_run_pyannote(pyannote_model_id, hf_token):
             try:
@@ -5726,6 +5764,7 @@ def diarize():
                 _log.warning("pyannote.audio not installed — falling back to silence-gap heuristic")
             except Exception as e:
                 _log.warning(f"pyannote diarization failed: {e} — falling back to silence-gap heuristic")
+                run_reasons.append("speakers-fallback")
 
         # השלמת דיבור שהתמלול דילג עליו — ראה speech_holes.py וההסבר בנתיב הזורם
         if (speaker_segments and diarization_method in {"pyannote", "diarizen"}
@@ -5737,6 +5776,7 @@ def diarize():
                 _log.info(f"Missing-speech repair: {repair_report}")
             except Exception as repair_err:
                 _log.warning(f"Missing-speech repair failed: {repair_err} — keeping the transcript as is")
+                run_reasons.append("repair-failed")
 
         # Assign speakers to segments
         if speaker_segments and diarization_method in {"pyannote", "diarizen"}:
@@ -5777,6 +5817,8 @@ def diarize():
             "model": resolved,
             "processing_time": round(elapsed, 2),
             "diarization_method": diarization_method,
+            "run_report": engine_report.run_report(
+                engine_now, None, get_device(), extra=run_reasons, pressure=pressure),
         })
 
     except Exception as e:
@@ -7026,11 +7068,12 @@ def compare_run():
 
                     from faster_whisper import BatchedInferencePipeline
                     pipeline = BatchedInferencePipeline(model=model)
+                    cmp_batch = auto_batch_size()
                     segs_iter, info = pipeline.transcribe(
                         audio_for_sys,
                         language="he",
                         beam_size=beam,
-                        batch_size=auto_batch_size(),
+                        batch_size=cmp_batch,
                         condition_on_previous_text=cond_prev,
                         word_timestamps=True,
                     )
@@ -7055,6 +7098,9 @@ def compare_run():
                         "text": full_text, "word_count": word_count,
                         "elapsed_s": elapsed, "avg_prob": avg_prob,
                         "words": words, "error": None,
+                        "run_report": engine_report.run_report(
+                            engine_report.actual_engine(model), None, get_device(), batch_size=cmp_batch,
+                            pressure=engine_report.machine_pressure()),
                     }
                 except Exception as e:
                     elapsed = round(time.time() - t0, 2)
