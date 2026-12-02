@@ -32,10 +32,12 @@ import {
 } from "@/lib/studioLayout";
 import { toast } from "sonner";
 import {
-  applyGain, applyHumNotchOff, encodeMp3, encodeWav, gainToDb, levelGain,
-  peakLevel, HUM_NOTCH_Q, MAX_BOOST,
+  applyGain, encodeMp3, encodeWav, gainToDb, levelGain,
+  peakLevel, MAX_BOOST,
   type AudioFormat,
 } from "@/lib/audioExport";
+import { createHumNotches, detectHum, HUM_FFT_SIZE, MAX_HUM_HARMONICS, setHumNotches } from '@/lib/humRemoval';
+import { createSerialSlots, type AudioSlot } from '@/lib/serialAudioChain';
 import {
   formatRangeLength, markEnd, markStart, MOVED_NOTE, type MarkResult,
 } from "@/lib/focusRange";
@@ -358,6 +360,8 @@ interface UserNoisePreset {
   manualGate: number;
   humNotchEnabled: boolean;
   humNotchFreq: '50' | '60' | '100' | '120';
+  /** חסר בערכות שנשמרו לפני 02.12.2026, כשנחתך תדר אחד בלבד. */
+  humHarmonics?: number;
 }
 
 const USER_PRESETS_KEY = 'sync_audio_user_presets_v1';
@@ -487,7 +491,9 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   const lowpassRef = useRef<BiquadFilterNode | null>(null);
   const voiceBoostRef = useRef<BiquadFilterNode | null>(null);
   const compressorRef = useRef<DynamicsCompressorNode | null>(null);
-  const humNotchRef = useRef<BiquadFilterNode | null>(null);
+  const humNotchesRef = useRef<BiquadFilterNode[]>([]);
+  const humAnalyserRef = useRef<AnalyserNode | null>(null);
+  const effectSlotsRef = useRef<AudioSlot[]>([]);
   // Multi-band EQ nodes
   const deSibilanceRef = useRef<BiquadFilterNode | null>(null);
   const deRumbleRef = useRef<BiquadFilterNode | null>(null);
@@ -974,11 +980,17 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   const [manualVoiceBoost, setManualVoiceBoost] = useState(() => (_p.manualVoiceBoost as number) ?? 0);
   const [manualGate, setManualGate] = useState(() => (_p.manualGate as number) ?? 0);
   const [manualCompRatio, setManualCompRatio] = useState(() => (_p.manualCompRatio as number) ?? 1);
-  const [humNotchEnabled, setHumNotchEnabled] = useState(() => (_p.humNotchEnabled as boolean) ?? false);
+  // מי שהדליק את "הסרת זמזום" הישנה ממשיך עם ההגדרות שלה במנגנון המאוחד
+  const [humNotchEnabled, setHumNotchEnabled] = useState(() => Boolean(_p.humNotchEnabled) || Boolean(_p.deHumEnabled));
   const [humNotchFreq, setHumNotchFreq] = useState<'50' | '60' | '100' | '120'>(() => (_p.humNotchFreq as '50' | '60' | '100' | '120') ?? '50');
+  const [humAuto, setHumAuto] = useState(() => (_p.humAuto as boolean) ?? !_p.humNotchEnabled);
+  const [humHarmonics, setHumHarmonics] = useState(() => (_p.humHarmonics as number) ?? (_p.humNotchEnabled ? 1 : (_p.deHumHarmonics as number) ?? 4));
+  const [humDetected, setHumDetected] = useState<50 | 60 | null>(null);
   const isManualMode = presetId === 'manual';
   const [enhancementStrength, setEnhancementStrength] = useState(() => (_p.enhancementStrength as number) ?? 55);
   const [isBypassEnhancement, setIsBypassEnhancement] = useState(() => (_p.isBypassEnhancement as boolean) ?? false);
+  /** התדר שנחתך בפועל. ריק: ההסרה כבויה, או שעוד לא זוהה זמזום. */
+  const humFrequency = !humNotchEnabled || isBypassEnhancement ? null : humAuto ? humDetected : Number(humNotchFreq);
   const [problemSegments, setProblemSegments] = useState<ProblemSegment[]>([]);
   const [userPresets, setUserPresets] = useState<UserNoisePreset[]>([]);
   const [userPresetName, setUserPresetName] = useState('');
@@ -994,9 +1006,6 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   const [vadAutoMute, setVadAutoMute] = useState(false);
   const [vadIsSpeech, setVadIsSpeech] = useState(false);
   const [vadThreshold, setVadThreshold] = useState(() => (_p.vadThreshold as number) ?? 0.015);
-  const [deHumEnabled, setDeHumEnabled] = useState(() => (_p.deHumEnabled as boolean) ?? false);
-  const [deHumDetectedFreq, setDeHumDetectedFreq] = useState<50 | 60 | null>(null);
-  const [deHumHarmonics, setDeHumHarmonics] = useState(() => (_p.deHumHarmonics as number) ?? 4);
   const [lufsEnabled, setLufsEnabled] = useState(() => (_p.lufsEnabled as boolean) ?? false);
   const [lufsNormalize, setLufsNormalize] = useState(() => (_p.lufsNormalize as boolean) ?? false);
   const [lufsTarget, setLufsTarget] = useState(() => (_p.lufsTarget as number) ?? -16);
@@ -1008,7 +1017,6 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   const aiDenoiseRef = useRef<Awaited<ReturnType<typeof import('@/lib/rnnoiseProcessor').createNoiseSuppressionChain>> | null>(null);
   const spectralGateRef = useRef<ReturnType<typeof import('@/lib/spectralGate').createSpectralGate> | null>(null);
   const vadRef = useRef<ReturnType<typeof import('@/lib/voiceActivityDetection').createVAD> | null>(null);
-  const deHumRef = useRef<ReturnType<typeof import('@/lib/deHum').createDeHum> | null>(null);
   const lufsRef = useRef<ReturnType<typeof import('@/lib/loudnessNorm').createLoudnessNorm> | null>(null);
 
   // Current word index for sync
@@ -1045,12 +1053,11 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
         // Noise / enhancement
         presetId, enhancementStrength, isBypassEnhancement, outputGain,
         manualHighpass, manualLowpass, manualVoiceBoost, manualGate, manualCompRatio,
-        humNotchEnabled, humNotchFreq,
+        humNotchEnabled, humNotchFreq, humAuto, humHarmonics,
         // Advanced processing
         aiDenoiseEnabled, aiDenoiseStrength,
         spectralGateEnabled, spectralGateReduction,
         vadEnabled, vadThreshold,
-        deHumEnabled, deHumHarmonics,
         lufsEnabled, lufsNormalize, lufsTarget,
         // EQ / mixer
         eqGains, eqQValues, eqBandCount, eqViewMode, eqSliderTheme, eqVizStyle, showEqualizer,
@@ -1067,11 +1074,10 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   }, [
     presetId, enhancementStrength, isBypassEnhancement, outputGain,
     manualHighpass, manualLowpass, manualVoiceBoost, manualGate, manualCompRatio,
-    humNotchEnabled, humNotchFreq,
+    humNotchEnabled, humNotchFreq, humAuto, humHarmonics,
     aiDenoiseEnabled, aiDenoiseStrength,
     spectralGateEnabled, spectralGateReduction,
     vadEnabled, vadThreshold,
-    deHumEnabled, deHumHarmonics,
     lufsEnabled, lufsNormalize, lufsTarget,
     eqGains, eqQValues, eqBandCount, eqViewMode, eqSliderTheme, eqVizStyle, showEqualizer,
     doublerEnabled, doublerMix, doublerDetune1, doublerDetune2,
@@ -1095,7 +1101,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
       manualCompRatio,
       manualGate,
       humNotchEnabled,
-      humNotchFreq,
+      humNotchFreq: humAuto && humDetected ? String(humDetected) as '50' | '60' : humNotchFreq,
+      humHarmonics,
     };
     setUserPresets((prev) => [next, ...prev].slice(0, 20));
     setUserPresetName('');
@@ -1110,6 +1117,9 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     manualGate,
     humNotchEnabled,
     humNotchFreq,
+    humAuto,
+    humDetected,
+    humHarmonics,
   ]);
 
   const applyUserPreset = useCallback((preset: UserNoisePreset) => {
@@ -1122,6 +1132,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     setManualGate(preset.manualGate);
     setHumNotchEnabled(preset.humNotchEnabled);
     setHumNotchFreq(preset.humNotchFreq);
+    setHumAuto(false);
+    setHumHarmonics(preset.humHarmonics ?? 1);
   }, []);
 
   const removeUserPreset = useCallback((id: string) => {
@@ -1276,12 +1288,13 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     compressor.release.value = 0.25;
     compressorRef.current = compressor;
 
-    // Hum notch (50/60Hz and harmonics)
-    const humNotch = ctx.createBiquadFilter();
-    humNotch.type = 'notch';
-    humNotch.frequency.value = 50;
-    humNotch.Q.value = 8;
-    humNotchRef.current = humNotch;
+    // הסרת זמזום החשמל. המנתח יושב על הצליל המקורי, לפני שסינון הנמוכים מסתיר את הזמזום
+    const humNotches = createHumNotches(ctx);
+    humNotchesRef.current = humNotches;
+    const humAnalyser = ctx.createAnalyser();
+    humAnalyser.fftSize = HUM_FFT_SIZE;
+    source.connect(humAnalyser);
+    humAnalyserRef.current = humAnalyser;
 
     // 31-band parametric EQ (1/3 octave, ISO standard)
     const eqNodes: BiquadFilterNode[] = EQ_BANDS_31.map((band, i) => {
@@ -1307,8 +1320,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     source.connect(deRumble);
     deRumble.connect(highpass);
     highpass.connect(lowpass);
-    lowpass.connect(humNotch);
-    humNotch.connect(voiceBoost);
+    lowpass.connect(humNotches[0]);
+    humNotches[humNotches.length - 1].connect(voiceBoost);
     voiceBoost.connect(deSibilance);
     deSibilance.connect(presence);
     presence.connect(warmth);
@@ -1377,7 +1390,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     overlayGainRef.current = overlayGain;
     overlayGain.connect(gain);
 
-    gain.connect(analyser);
+    // הפחתת רעש ← שער רעש ← גלאי דיבור ← יישור עוצמה, כל אחד במקום הצליל שלפניו
+    effectSlotsRef.current = createSerialSlots(ctx, gain, analyser, 4);
     analyser.connect(ctx.destination);
     setAudioGraphReady(true);
   }, []);
@@ -1447,14 +1461,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   ]);
 
   useEffect(() => {
-    if (!humNotchRef.current) return;
-    if (humNotchEnabled && !isBypassEnhancement && enhancementStrength > 10) {
-      humNotchRef.current.frequency.value = Number(humNotchFreq);
-      humNotchRef.current.Q.value = HUM_NOTCH_Q;
-    } else {
-      applyHumNotchOff(humNotchRef.current);
-    }
-  }, [humNotchEnabled, humNotchFreq, isBypassEnhancement, enhancementStrength, audioGraphReady]);
+    setHumNotches(humNotchesRef.current, humFrequency, humHarmonics);
+  }, [humFrequency, humHarmonics, audioGraphReady]);
 
   // ─── Output Gain (volume boost after processing) ─────────────
   useEffect(() => {
@@ -1999,45 +2007,40 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   // ─── Initialize advanced processing modules ──────────────────
   useEffect(() => {
     const ctx = audioContextRef.current;
-    const source = sourceRef.current;
-    const gain = gainNodeRef.current;
-    if (!ctx || !source || !gain) return;
+    const [denoiseSlot, gateSlot, vadSlot, lufsSlot] = effectSlotsRef.current;
+    if (!ctx || !lufsSlot) return;
 
     // Critical: don't initialize optional modules unless the user enabled them.
-    // Creating all modules eagerly adds multiple parallel pass-through paths,
-    // which can sound like repeated/echoed words.
     const anyAdvancedEnabled =
       aiDenoiseEnabled ||
       spectralGateEnabled ||
       vadEnabled ||
-      deHumEnabled ||
       lufsEnabled;
     if (!anyAdvancedEnabled) return;
 
     // Lazy-import and initialize modules
     (async () => {
-      const [rnnoiseModule, spectralModule, vadModule, deHumModule, lufsModule] = await Promise.all([
+      const [rnnoiseModule, spectralModule, vadModule, lufsModule] = await Promise.all([
         import('@/lib/rnnoiseProcessor'),
         import('@/lib/spectralGate'),
         import('@/lib/voiceActivityDetection'),
-        import('@/lib/deHum'),
         import('@/lib/loudnessNorm'),
       ]);
 
       // These modules connect input→processing→output internally.
       // Initialize only what is actually enabled.
       if (aiDenoiseEnabled && !aiDenoiseRef.current) {
-        aiDenoiseRef.current = await rnnoiseModule.createNoiseSuppressionChain(ctx, gain, ctx.destination);
+        aiDenoiseRef.current = await denoiseSlot.fill((from, to) => rnnoiseModule.createNoiseSuppressionChain(ctx, from, to));
         aiDenoiseRef.current.setStrength(aiDenoiseStrength / 100);
         aiDenoiseRef.current.enable();
       }
       if (spectralGateEnabled && !spectralGateRef.current) {
-        spectralGateRef.current = spectralModule.createSpectralGate(ctx, gain, ctx.destination);
+        spectralGateRef.current = await gateSlot.fill((from, to) => spectralModule.createSpectralGate(ctx, from, to));
         spectralGateRef.current.setReduction(spectralGateReduction);
         spectralGateRef.current.enable();
       }
       if (vadEnabled && !vadRef.current) {
-        const vad = vadModule.createVAD(ctx, gain, ctx.destination);
+        const vad = await vadSlot.fill((from, to) => vadModule.createVAD(ctx, from, to));
         vad.onStateChange((state) => {
           setVadIsSpeech(state.isSpeech);
         });
@@ -2046,14 +2049,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
         vad.setAutoMute(vadAutoMute);
         vadRef.current.enable();
       }
-      if (deHumEnabled && !deHumRef.current) {
-        deHumRef.current = deHumModule.createDeHum(ctx, gain, ctx.destination);
-        deHumRef.current.setHarmonics(deHumHarmonics);
-        if (deHumDetectedFreq) deHumRef.current.setFrequency(deHumDetectedFreq);
-        deHumRef.current.enable();
-      }
       if (lufsEnabled && !lufsRef.current) {
-        const lufs = lufsModule.createLoudnessNorm(ctx, gain, ctx.destination);
+        const lufs = await lufsSlot.fill((from, to) => lufsModule.createLoudnessNorm(ctx, from, to));
         lufs.onUpdate((state) => {
           setLufsMomentary(state.momentary);
           setLufsShortTerm(state.shortTerm);
@@ -2068,18 +2065,23 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     })();
     // הערכים נקראים פעם אחת, ביצירת הרכיב; מכאן והלאה המחוונים מעדכנים אותו ישירות
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isPlaying, aiDenoiseEnabled, spectralGateEnabled, vadEnabled, deHumEnabled, lufsEnabled]); // Re-check when playing starts or when module toggles change
+  }, [isPlaying, aiDenoiseEnabled, spectralGateEnabled, vadEnabled, lufsEnabled]); // Re-check when playing starts or when module toggles change
 
-  // זיהוי הזמזום דורש צליל שמתנגן. בהדלקה הראשונה הרכיב עוד לא קיים, ולכן הזיהוי לא רץ.
-  // מחכים רגע מתחילת הניגון, עד שיש נתונים למדוד.
+  // זיהוי הזמזום דורש צליל שמתנגן, ולכן הוא נמדד שוב ושוב עד שנמצא
   useEffect(() => {
-    if (!isPlaying || !deHumEnabled || deHumDetectedFreq) return;
-    const timer = window.setTimeout(() => {
-      const freq = deHumRef.current?.autoDetect() ?? null;
-      if (freq) setDeHumDetectedFreq(freq);
+    if (!isPlaying || !humNotchEnabled || !humAuto || humDetected) return;
+    const timer = window.setInterval(() => {
+      const analyser = humAnalyserRef.current;
+      if (!analyser) return;
+      const levels = new Float32Array(analyser.frequencyBinCount);
+      analyser.getFloatFrequencyData(levels);
+      const found = detectHum(levels, analyser.context.sampleRate);
+      if (found) setHumDetected(found);
     }, 800);
-    return () => window.clearTimeout(timer);
-  }, [isPlaying, deHumEnabled, deHumDetectedFreq]);
+    return () => window.clearInterval(timer);
+  }, [isPlaying, humNotchEnabled, humAuto, humDetected]);
+  // הקלטה אחרת יכולה לזמזם בתדר אחר, או בכלל לא
+  useEffect(() => { setHumDetected(null); }, [audioUrl]);
 
   // ─── Cleanup AudioContext on unmount ─────────────────────────
   useEffect(() => {
@@ -2087,7 +2089,6 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
       aiDenoiseRef.current?.destroy();
       spectralGateRef.current?.destroy();
       vadRef.current?.destroy();
-      deHumRef.current?.destroy();
       lufsRef.current?.destroy();
       if (audioContextRef.current) {
         audioContextRef.current.close();
@@ -2650,14 +2651,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
       lowpass.frequency.value = enhancementSettings.lp;
       lowpass.Q.value = 0.7;
 
-      const notch = offline.createBiquadFilter();
-      notch.type = 'notch';
-      if (humNotchEnabled && !isBypassEnhancement && enhancementStrength > 10) {
-        notch.frequency.value = Number(humNotchFreq);
-        notch.Q.value = HUM_NOTCH_Q;
-      } else {
-        applyHumNotchOff(notch);
-      }
+      const notches = createHumNotches(offline);
+      setHumNotches(notches, humFrequency, humHarmonics);
 
       const voice = offline.createBiquadFilter();
       voice.type = 'peaking';
@@ -2709,8 +2704,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
       src.connect(deRumble);
       deRumble.connect(highpass);
       highpass.connect(lowpass);
-      lowpass.connect(notch);
-      notch.connect(voice);
+      lowpass.connect(notches[0]);
+      notches[notches.length - 1].connect(voice);
       voice.connect(deSibilance);
       deSibilance.connect(presence);
       presence.connect(warmth);
@@ -2779,10 +2774,8 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
     focusStart,
     focusEnd,
     enhancementSettings,
-    humNotchEnabled,
-    humNotchFreq,
-    isBypassEnhancement,
-    enhancementStrength,
+    humFrequency,
+    humHarmonics,
     eqGains,
     eqQValues,
     outputGain,
@@ -4957,58 +4950,40 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                       )}
                     </div>
 
-                    {/* De-Hum */}
+                    {/* הסרת זמזום חשמל */}
                     <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
                       <div className="flex items-center justify-between">
                         <span className="text-sm font-medium flex items-center gap-1.5">
                           <Zap className="w-4 h-4 text-amber-500 no-theme-icon" />
-                          הסרת זמזום חשמל (De-Hum)
+                          הסרת זמזום חשמל
                         </span>
-                        <Switch checked={deHumEnabled} onCheckedChange={(v) => {
-                          setDeHumEnabled(v);
-                          if (v && deHumRef.current) {
-                            deHumRef.current.enable();
-                            const freq = deHumRef.current.autoDetect();
-                            setDeHumDetectedFreq(freq);
-                          } else if (deHumRef.current) {
-                            deHumRef.current.disable();
-                          }
-                        }} />
+                        <Switch checked={humNotchEnabled} onCheckedChange={setHumNotchEnabled} aria-label="הסרת זמזום חשמל" />
                       </div>
-                      {deHumEnabled && (
-                        <div className="space-y-2">
-                          <div className="flex items-center gap-2">
-                            <Button variant="outline" size="sm" className="h-8 text-xs"
-                              onClick={() => {
-                                if (!deHumRef.current) return;
-                                const freq = deHumRef.current.autoDetect();
-                                setDeHumDetectedFreq(freq);
-                              }}>
-                              🔍 זיהוי אוטומטי
-                            </Button>
-                            {deHumDetectedFreq && <Badge variant="secondary" className="text-[10px]">זוהה: {deHumDetectedFreq}Hz</Badge>}
-                            {!deHumDetectedFreq && <Badge variant="outline" className="text-[10px]">לא זוהה זמזום</Badge>}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-muted-foreground">תדר ידני:</span>
-                            <Select value={String(deHumDetectedFreq || '50')} onValueChange={(v) => {
-                              const freq = Number(v) as 50 | 60;
-                              setDeHumDetectedFreq(freq);
-                              if (deHumRef.current) deHumRef.current.setFrequency(freq);
-                            }}>
-                              <SelectTrigger className="h-7 w-20 text-xs"><SelectValue /></SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="50">50Hz</SelectItem>
-                                <SelectItem value="60">60Hz</SelectItem>
-                              </SelectContent>
-                            </Select>
-                            <span className="text-xs text-muted-foreground">הרמוניות:</span>
-                            <Slider value={[deHumHarmonics]} min={1} max={6} step={1} className="w-24" onValueChange={([v]) => {
-                              setDeHumHarmonics(v);
-                              if (deHumRef.current) deHumRef.current.setHarmonics(v);
-                            }} />
-                            <span className="text-xs font-mono">{deHumHarmonics}</span>
-                          </div>
+                      {humNotchEnabled && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs text-muted-foreground">תדר:</span>
+                          <Select value={humAuto ? 'auto' : humNotchFreq} onValueChange={(v) => {
+                            setHumAuto(v === 'auto');
+                            if (v === 'auto') setHumDetected(null);
+                            else setHumNotchFreq(v as '50' | '60' | '100' | '120');
+                          }}>
+                            <SelectTrigger className="h-7 w-36 text-xs" aria-label="תדר הזמזום"><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="auto">זיהוי אוטומטי</SelectItem>
+                              <SelectItem value="50">50 הרץ</SelectItem>
+                              <SelectItem value="60">60 הרץ</SelectItem>
+                              <SelectItem value="100">100 הרץ</SelectItem>
+                              <SelectItem value="120">120 הרץ</SelectItem>
+                            </SelectContent>
+                          </Select>
+                          {humAuto && (
+                            <Badge variant={humDetected ? 'secondary' : 'outline'} className="text-[10px]">
+                              {humDetected ? `זוהה: ${humDetected} הרץ` : 'עוד לא זוהה זמזום'}
+                            </Badge>
+                          )}
+                          <span className="text-xs text-muted-foreground">כפולות:</span>
+                          <Slider value={[humHarmonics]} min={1} max={MAX_HUM_HARMONICS} step={1} className="w-24" onValueChange={([v]) => setHumHarmonics(v)} />
+                          <span className="text-xs font-mono">{humHarmonics}</span>
                         </div>
                       )}
                     </div>
@@ -5112,38 +5087,16 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                         </div>
                       )}
                     </div>
-
-                    {/* Notch filter */}
-                    <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium">סינון זמזום חשמל (Notch)</span>
-                        <Switch checked={humNotchEnabled} onCheckedChange={setHumNotchEnabled} />
-                      </div>
-                      {humNotchEnabled && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs text-muted-foreground">תדר:</span>
-                          <Select value={humNotchFreq} onValueChange={(v) => setHumNotchFreq(v as '50' | '60' | '100' | '120')}>
-                            <SelectTrigger className="h-7 w-28 text-xs"><SelectValue placeholder="בחר תדר" /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="50">50Hz</SelectItem>
-                              <SelectItem value="60">60Hz</SelectItem>
-                              <SelectItem value="100">100Hz</SelectItem>
-                              <SelectItem value="120">120Hz</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                      )}
-                    </div>
                   </div>
                 </DialogContent>
               </Dialog>
 
               {/* Active advanced features status badges */}
-              {(aiDenoiseEnabled || spectralGateEnabled || deHumEnabled || vadEnabled || lufsEnabled) && (
+              {(aiDenoiseEnabled || spectralGateEnabled || humNotchEnabled || vadEnabled || lufsEnabled) && (
                 <div className="flex flex-wrap gap-1 mt-1">
                   {aiDenoiseEnabled && <Badge variant="secondary" className="text-[10px] gap-1"><Sparkles className="w-3 h-3 no-theme-icon" />AI Denoise</Badge>}
                   {spectralGateEnabled && <Badge variant="secondary" className="text-[10px] gap-1"><Search className="w-3 h-3 no-theme-icon" />Spectral Gate</Badge>}
-                  {deHumEnabled && <Badge variant="secondary" className="text-[10px] gap-1"><Zap className="w-3 h-3 no-theme-icon" />De-Hum</Badge>}
+                  {humNotchEnabled && <Badge variant="secondary" className="text-[10px] gap-1"><Zap className="w-3 h-3 no-theme-icon" />הסרת זמזום</Badge>}
                   {vadEnabled && <Badge variant={vadIsSpeech ? 'default' : 'secondary'} className="text-[10px] gap-1"><Activity className="w-3 h-3 no-theme-icon" />{vadIsSpeech ? 'דיבור' : 'שקט'}</Badge>}
                   {lufsEnabled && <Badge variant="secondary" className="text-[10px] gap-1"><BarChart3 className="w-3 h-3 no-theme-icon" />LUFS</Badge>}
                   {doublerEnabled && <Badge variant="secondary" className="text-[10px] gap-1"><Mic className="w-3 h-3 no-theme-icon" />Doubler</Badge>}

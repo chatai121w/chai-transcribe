@@ -68,7 +68,7 @@ test.describe('נגן — עיבוד צליל', () => {
     const play = await openPlayer(page, { deHumEnabled: true });
     await play.click();
     await page.getByRole('button', { name: /מתקדם/ }).first().click();
-    await expect(page.getByText('זוהה: 50Hz')).toBeVisible();
+    await expect(page.getByText('זוהה: 50 הרץ')).toBeVisible();
   });
 
   test('הפחתת הרעש השמורה פועלת כבר בניגון הראשון', async ({ page }) => {
@@ -105,5 +105,84 @@ test.describe('נגן — עיבוד צליל', () => {
   test('ציור הצלילים אינו מוצג למי שלא הדליק אותו', async ({ page }) => {
     await openPlayer(page, {});
     await expect(page.getByTestId('live-spectrum')).toHaveCount(0);
+  });
+});
+
+/*
+  עד 02.12.2026 כל מודולי הניקוי התחברו ישר לרמקול, לצד הצליל המקורי: הרעש לא הוסר והעוצמה עלתה.
+  כאן נמדד הצליל שיוצא, בעיבוד אמיתי של הדפדפן.
+*/
+test.describe('נגן — הצליל שנשמע בפועל', () => {
+  test('רק חוליה אחת מחוברת לרמקול, גם כשכל המודולים דולקים', async ({ page }) => {
+    await page.addInitScript(() => {
+      const toSpeaker: string[] = [];
+      (window as unknown as { __toSpeaker: string[] }).__toSpeaker = toSpeaker;
+      const connect = AudioNode.prototype.connect as (this: AudioNode, ...args: unknown[]) => unknown;
+      AudioNode.prototype.connect = function (this: AudioNode, ...args: unknown[]) {
+        if (args[0] instanceof AudioDestinationNode && this.context instanceof AudioContext) { toSpeaker.push(this.constructor.name); (window as unknown as { __out: AudioNode }).__out = this; }
+        return connect.apply(this, args);
+      } as typeof AudioNode.prototype.connect;
+    });
+    const play = await openPlayer(page, { aiDenoiseEnabled: true, spectralGateEnabled: true, vadEnabled: true, deHumEnabled: true, lufsEnabled: true, lufsNormalize: true, lufsTarget: -18 });
+    await play.click();
+    await expect.poll(() => page.evaluate(() => (window as unknown as { __ramps: number[] }).__ramps.length)).toBeGreaterThan(0);
+    expect(await page.evaluate(() => (window as unknown as { __toSpeaker: string[] }).__toSpeaker)).toEqual(['AnalyserNode']);
+    // ועדיין שומעים: הצליל שמגיע לרמקול אינו שקט
+    await expect.poll(() => page.evaluate(() => {
+      const out = (window as unknown as { __out: AnalyserNode }).__out;
+      const samples = new Float32Array(out.fftSize);
+      out.getFloatTimeDomainData(samples);
+      return Math.sqrt(samples.reduce((sum, value) => sum + value * value, 0) / samples.length);
+    })).toBeGreaterThan(0.01);
+  });
+
+  test('הזמזום נחתך, הדיבור נשאר, ומודול דולק אינו מכפיל את העוצמה', async ({ page }) => {
+    await mockSupabase(page);
+    await page.goto('/login');
+    const result = await page.evaluate(async () => {
+      const load = (path: string) => import(/* @vite-ignore */ path);
+      const { createHumNotches, setHumNotches } = await load('/src/lib/humRemoval.ts');
+      const { createSerialSlots } = await load('/src/lib/serialAudioChain.ts');
+      const { createSpectralGate } = await load('/src/lib/spectralGate.ts');
+      const rate = 44100;
+      const render = async (build: (ctx: OfflineAudioContext, input: AudioNode) => Promise<void> | void) => {
+        const ctx = new OfflineAudioContext(1, rate * 3, rate);
+        const mix = ctx.createGain();
+        for (const [freq, level] of [[50, 0.1], [100, 0.1], [440, 0.3]]) {
+          const osc = ctx.createOscillator(); const gain = ctx.createGain();
+          osc.frequency.value = freq; gain.gain.value = level; osc.connect(gain); gain.connect(mix); osc.start();
+        }
+        await build(ctx, mix);
+        const samples = (await ctx.startRendering()).getChannelData(0).slice(rate);
+        const level = (freq: number) => {
+          let re = 0, im = 0;
+          samples.forEach((value, i) => { const a = (2 * Math.PI * freq * i) / rate; re += value * Math.cos(a); im += value * Math.sin(a); });
+          return (2 * Math.hypot(re, im)) / samples.length;
+        };
+        return { hum: level(50), harmonic: level(100), voice: level(440) };
+      };
+      const withHum = (frequency: number | null, harmonics: number) => render((ctx, input) => {
+        const notches = createHumNotches(ctx);
+        setHumNotches(notches, frequency, harmonics);
+        input.connect(notches[0]); notches[notches.length - 1].connect(ctx.destination);
+      });
+      return {
+        off: await withHum(null, 4), single: await withHum(50, 1), full: await withHum(50, 4),
+        gate: await render(async (ctx, input) => {
+          const [slot] = createSerialSlots(ctx, input, ctx.destination, 1);
+          const gate = await slot.fill((from: AudioNode, to: AudioNode) => createSpectralGate(ctx as unknown as AudioContext, from, to));
+          gate.enable();
+        }),
+      };
+    });
+    expect(result.off.hum).toBeCloseTo(0.1, 2);
+    expect(result.off.voice).toBeCloseTo(0.3, 2);
+    expect(result.single.hum).toBeLessThan(0.005);
+    expect(result.single.harmonic).toBeGreaterThan(0.09);
+    expect(result.full.hum).toBeLessThan(0.005);
+    expect(result.full.harmonic).toBeLessThan(0.005);
+    expect(result.full.voice).toBeGreaterThan(0.29);
+    // שער רעש דולק בלי פרופיל נלמד: אותה עוצמה, לא כפולה
+    expect(result.gate.voice).toBeCloseTo(0.3, 2);
   });
 });

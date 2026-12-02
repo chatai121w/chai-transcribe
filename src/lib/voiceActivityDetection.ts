@@ -106,10 +106,11 @@ export function createVAD(
     disable() {
       enabled = false;
       stop();
+      vadGain.gain.cancelScheduledValues(ctx.currentTime);
       vadGain.gain.value = 1;
       isSpeech = false;
     },
-    setAutoMute(v: boolean) { autoMute = v; if (!v) vadGain.gain.value = 1; },
+    setAutoMute(v: boolean) { autoMute = v; if (!v) { vadGain.gain.cancelScheduledValues(ctx.currentTime); vadGain.gain.value = 1; } },
     setThreshold(v: number) { threshold = Math.max(0.001, Math.min(0.1, v)); },
     setHoldTime(ms: number) { holdTime = ms; },
     getState,

@@ -20,8 +20,6 @@ export function createLoudnessNorm(
 
   const analyser = ctx.createAnalyser();
   analyser.fftSize = BLOCK_SIZE;
-  input.connect(analyser);
-
   // K-weighting filters (simplified BS.1770)
   // Stage 1: High shelf at 1681Hz, +4dB
   const kWeightShelf = ctx.createBiquadFilter();
@@ -39,9 +37,11 @@ export function createLoudnessNorm(
   const normGain = ctx.createGain();
   normGain.gain.value = 1;
 
+  // המשקול משמש למדידה בלבד. קודם הוא עבר גם בצליל שנשמע והגביה את הצלילים הגבוהים
   input.connect(kWeightShelf);
   kWeightShelf.connect(kWeightHP);
-  kWeightHP.connect(normGain);
+  kWeightHP.connect(analyser);
+  input.connect(normGain);
   normGain.connect(output);
 
   let targetLUFS = -16; // podcast standard
@@ -120,6 +120,9 @@ export function createLoudnessNorm(
       clearInterval(intervalId);
       intervalId = null;
     }
+    // כיבוי המד מחזיר את העוצמה הרגילה
+    normGain.gain.cancelScheduledValues(ctx.currentTime);
+    normGain.gain.value = 1;
   }
 
   function getState(): LUFSState {
@@ -154,7 +157,7 @@ export function createLoudnessNorm(
     destroy() {
       stop();
       try {
-        input.disconnect(analyser);
+        input.disconnect(normGain);
         input.disconnect(kWeightShelf);
         kWeightShelf.disconnect();
         kWeightHP.disconnect();
