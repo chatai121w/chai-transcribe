@@ -462,7 +462,9 @@ test.describe('המרה אמיתית WAV → OPUS', () => {
     await expect(page.getByText('גרור קבצים לכאן או לחץ לבחירה')).toBeVisible({ timeout: 30000 });
   });
 
-  test('המרת קובץ WAV ל-OPUS מצליחה בדפדפן', async ({ page }) => {
+  // עד 02.12.2026 שתי האיכויות הגבוהות (שני ערוצים) קרסו בדפדפן, והבדיקה כיסתה רק את ברירת המחדל
+  for (const quality of ['מומלץ לתמלול', 'איכות גבוהה', 'האיכות המרבית']) {
+  test(`המרת קובץ WAV ל-OPUS מצליחה בדפדפן — ${quality}`, async ({ page }) => {
     test.setTimeout(180_000);
 
     // Capture browser console for FFmpeg diagnostic output
@@ -478,6 +480,8 @@ test.describe('המרה אמיתית WAV → OPUS', () => {
     const opusButton = page.getByRole('button', { name: 'OPUS' });
     await opusButton.click();
     await expect(page.getByText(/נבחר:.*OPUS/)).toBeVisible({ timeout: 3000 });
+
+    await page.getByRole('button', { name: quality }).click();
 
     // 2. Generate and upload a real WAV file
     const wavBuffer = createToneWavBuffer(2, 440, 16000);
@@ -512,4 +516,5 @@ test.describe('המרה אמיתית WAV → OPUS', () => {
     await expect(page.getByText('test-opus-tone.opus')).toBeVisible({ timeout: 10000 });
     await expect(page.getByText(/1\/1 הושלמו/)).toBeVisible({ timeout: 5000 });
   });
+  }
 });

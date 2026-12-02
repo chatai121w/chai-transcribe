@@ -37,8 +37,11 @@ const OUTPUT_FORMAT_CONFIG: Record<OutputFormat, OutputFormatConfig> = {
     mime: "audio/opus",
     ffmpegArgs: {
       recommended: ["-c:a", "libopus", "-b:a", "48k", "-vbr", "on", "-compression_level", "5", "-application", "voip", "-ar", "48000", "-ac", "1"],
-      high: ["-c:a", "libopus", "-b:a", "128k", "-vbr", "on", "-compression_level", "5", "-application", "audio", "-ar", "48000", "-ac", "2"],
-      maximum: ["-c:a", "libopus", "-b:a", "192k", "-vbr", "on", "-compression_level", "10", "-application", "audio", "-ar", "48000", "-ac", "2"],
+      // בשני ערוצים המקודד של מנוע הדפדפן קורס ("memory access out of bounds") בכל רמת מאמץ
+      // מ-5 ומעלה, ובמצב voip גם מתחת לה. נמדד ב-02.12.2026 על 90 צירופים. רמה 1 יציבה,
+      // והקול כמעט זהה למקודד הרגיל. ערוץ אחד עובד בכל רמה.
+      high: ["-c:a", "libopus", "-b:a", "128k", "-vbr", "on", "-compression_level", "1", "-application", "audio", "-ar", "48000", "-ac", "2"],
+      maximum: ["-c:a", "libopus", "-b:a", "192k", "-vbr", "on", "-compression_level", "1", "-application", "audio", "-ar", "48000", "-ac", "2"],
     },
   },
   aac: {
@@ -61,7 +64,7 @@ function getOutputMime(outputFormat: OutputFormat): string {
   return OUTPUT_FORMAT_CONFIG[outputFormat].mime;
 }
 
-function getOutputFfmpegArgs(outputFormat: OutputFormat, quality: OutputQuality): string[] {
+export function getOutputFfmpegArgs(outputFormat: OutputFormat, quality: OutputQuality): string[] {
   return OUTPUT_FORMAT_CONFIG[outputFormat].ffmpegArgs[quality];
 }
 
@@ -318,23 +321,51 @@ async function createFFmpegInstance(): Promise<FFmpeg> {
 const instancePool: FFmpeg[] = [];
 const MAX_PARALLEL = 3;
 let createdCount = 0;
-const waiters: Array<(inst: FFmpeg) => void> = [];
+const waiters: Array<{ resolve: (inst: FFmpeg) => void; reject: (err: unknown) => void }> = [];
+
+/** יוצר מנוע חדש ותופס לו מקום. טעינה שנכשלה משחררת את המקום, אחרת המאגר נסתם לצמיתות. */
+async function createPooledFFmpeg(): Promise<FFmpeg> {
+  createdCount++;
+  try {
+    return await createFFmpegInstance();
+  } catch (err) {
+    createdCount--;
+    throw err;
+  }
+}
 
 async function acquireFFmpeg(): Promise<FFmpeg> {
   const available = instancePool.pop();
   if (available) return available;
-  if (createdCount < MAX_PARALLEL) {
-    createdCount++;
-    return createFFmpegInstance();
-  }
+  if (createdCount < MAX_PARALLEL) return createPooledFFmpeg();
   // Wait for a released instance
-  return new Promise((resolve) => { waiters.push(resolve); });
+  return new Promise((resolve, reject) => { waiters.push({ resolve, reject }); });
 }
 
 function releaseFFmpeg(inst: FFmpeg) {
   const waiter = waiters.shift();
-  if (waiter) { waiter(inst); }
+  if (waiter) { waiter.resolve(inst); }
   else { instancePool.push(inst); }
+}
+
+/**
+ * מנוע שההמרה שלו נכשלה אינו חוזר לשימוש: אחרי קריסה הזיכרון שלו פגום וכל המרה נוספת בו
+ * תיכשל, וגם קובץ המקור נשאר בזיכרון שלו. ההמרה הבאה תקבל מנוע חדש.
+ */
+function discardFFmpeg(inst: FFmpeg) {
+  try { inst.terminate(); } catch { /* כבר נסגר */ }
+  createdCount--;
+  const waiter = waiters.shift();
+  if (waiter) createPooledFFmpeg().then(waiter.resolve, waiter.reject);
+}
+
+/** הודעת השגיאה שמוצגת למשתמש. קריסה של המנוע מוסברת בעברית; שאר השגיאות נשארות כמו שהן. */
+function conversionErrorMessage(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  if (/memory access out of bounds|RuntimeError|out of memory/i.test(message)) {
+    return "מנוע ההמרה בדפדפן קרס. אפשר לנסות שוב, לבחור פורמט אחר או להפעיל את השרת המקומי.";
+  }
+  return message || "שגיאה לא ידועה בהמרה";
 }
 
 // ─── Global listeners ────────────────────────────────────────────────────────
@@ -423,6 +454,7 @@ async function runWasmConversion(job: ConversionJob): Promise<void> {
   }
 
   let ffmpeg: FFmpeg | null = null;
+  let failed = false;
   try {
     debugLog.info("FFmpegConverter", "Starting browser conversion", {
       jobId: job.id,
@@ -589,18 +621,22 @@ async function runWasmConversion(job: ConversionJob): Promise<void> {
     const outputNameForSave = getOutputFileName(file.name, job.outputFormat);
     await Promise.all([persistJob(job), persistOutput(job.id, blob, outputNameForSave)]);
   } catch (err: unknown) {
+    failed = true;
     job.status = "error";
-    job.error = err instanceof Error ? err.message : String(err) || "שגיאה לא ידועה בהמרה";
+    job.error = conversionErrorMessage(err);
     job.finishedAt = Date.now();
     notifyAll(job);
     debugLog.error("FFmpegConverter", "Browser conversion failed", {
       jobId: job.id,
-      error: job.error,
+      error: err instanceof Error ? err.message : String(err),
       outputFormat: job.outputFormat,
     });
     await persistJob(job);
   } finally {
-    if (ffmpeg) releaseFFmpeg(ffmpeg);
+    if (ffmpeg) {
+      if (failed) discardFFmpeg(ffmpeg);
+      else releaseFFmpeg(ffmpeg);
+    }
     drainQueue();
   }
 }
