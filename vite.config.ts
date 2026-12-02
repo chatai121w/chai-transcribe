@@ -341,6 +341,13 @@ export default defineConfig(({ mode }) => {
       protocol: isLovableCloud ? "wss" : "ws",
       ...(isLovableCloud ? { clientPort: 443 } : { host: "localhost" }),
     },
+    // תיקיות שהאתר אינו נבנה מהן, ובהן כ-130 אלף קבצים. סריקתן בעלייה תקעה את שרת האתר:
+    // נמדד ב-02.12.2026 מהפעלה ועד דף הכניסה 89–102 שניות, ובלי המעקב הזה 4–5 שניות.
+    watch: {
+      ignored: [
+        '.venv*', 'venv-*', 'benchmark_private', 'android-offline-whisper', 'dist', 'server', 'logs', 'reports', 'src-tauri',
+      ].map((dir) => `${__dirname.replace(/\\/g, '/')}/${dir}/**`),
+    },
     // Allow Cloudflare Tunnel and external preview origins
     allowedHosts: ['localhost', '.trycloudflare.com', '.lovable.app', '.lovableproject.com'],
   },
