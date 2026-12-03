@@ -108,9 +108,10 @@ describe('בדיקת התשובה', () => {
     expect(() => checkFormattingResult('fix_and_split', source, '')).toThrow('התוצאה נפסלה כי המנוע שינה או השמיט מילים');
   });
 
-  it('תיקון שגיאות רשאי לשנות מילים, ואינו נבדק כאן', () => {
-    expect(() => checkFormattingResult('fix_errors', source, 'משהו אחר לגמרי')).not.toThrow();
-    expect(() => checkFormattingResult('fix_errors', source, '')).not.toThrow();
+  it('תיקון שגיאות רשאי לשנות מילים, אבל לא להחזיר ריק או טקסט באורך אחר', () => {
+    expect(() => checkFormattingResult('fix_errors', source, 'אמר רבי אליעזר הלכה כרבי מאיר')).not.toThrow();
+    expect(codeOf(() => checkFormattingResult('fix_errors', source, ''))).toBe('empty_result');
+    expect(codeOf(() => checkFormattingResult('fix_errors', source, 'משהו אחר'))).toBe('length_changed');
   });
 
   it('תיקון שיעור תורה שקיצר את הטקסט בהרבה נפסל', () => {

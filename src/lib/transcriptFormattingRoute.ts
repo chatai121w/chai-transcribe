@@ -121,7 +121,13 @@ export function checkFormattingResult(action: string, source: string, result: st
       'התוצאה נפסלה כי המנוע שינה או השמיט מילים',
     );
   }
-  if (action === 'fix_torah_lesson' && !keepsTranscriptLength(source, result)) {
+  // תיקון שגיאות משנה מילים בכוונה, אבל עד 03.12.2026 כל תשובה התקבלה — גם ריקה וגם טקסט אחר
+  // לגמרי, ובניסיון החוזר בענן היא נשמרה כגרסה. עכשיו הוא נבדק כמו תיקון שיעור תורה: לא ריק,
+  // ואורך קרוב למקור.
+  if (action === 'fix_errors' && source.trim() && !result.trim()) {
+    throw new TranscriptFormattingError('empty_result', 'לא התקבלה תשובה מהמנוע');
+  }
+  if ((action === 'fix_torah_lesson' || action === 'fix_errors') && !keepsTranscriptLength(source, result)) {
     throw new TranscriptFormattingError(
       'length_changed',
       'התוצאה נפסלה כי אורך הטקסט השתנה בהרבה — ייתכן שהתשובה נקטעה',
