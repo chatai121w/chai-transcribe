@@ -1,3 +1,5 @@
+import { recommendedModel } from "./transcriptionModels";
+
 export const TRANSCRIPTION_LANGUAGES = [
   { code: "he", label: "עברית", nativeLabel: "עברית", bcp47: "he-IL" },
   { code: "yi", label: "יידיש", nativeLabel: "יידיש", bcp47: "yi" },
@@ -65,7 +67,7 @@ export function resolveCudaModel(
   language: SourceLanguage,
   preferredModel?: string | null,
 ): string | undefined {
-  if (language === "he") return preferredModel || DEFAULT_HEBREW_CUDA_MODEL;
+  if (language === "he") return preferredModel || recommendedModel() || DEFAULT_HEBREW_CUDA_MODEL;
   if (language === "yi" && isYiddishOptimizedModel(preferredModel)) return preferredModel || undefined;
   if (preferredModel && !isHebrewOptimizedModel(preferredModel) && !isYiddishOptimizedModel(preferredModel)) {
     return preferredModel;

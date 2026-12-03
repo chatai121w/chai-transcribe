@@ -30,6 +30,11 @@ export async function loadTrainedModels(
 let cached: TranscriptionModel[] | null = null;
 let pending: Promise<TranscriptionModel[] | null> | null = null;
 
+/** השרת כבר ענה, ולכן ידוע אילו מנועים מאומנים יש במחשב הזה. */
+export function trainedModelsKnown(): boolean {
+  return cached !== null;
+}
+
 /** לבדיקות בלבד: מוחק את מה שנשמר. */
 export function forgetTrainedModels(): void {
   cached = null;

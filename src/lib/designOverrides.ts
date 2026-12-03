@@ -10,6 +10,31 @@ export interface DesignOverride {
   label?: string;          // human label for UI list
   css: Record<string, string>; // property -> value
   createdAt: number;
+  /** המשתמש החזיר כלל שכובה כתועה (ראה isStrayOverride). */
+  keep?: boolean;
+}
+
+/**
+ * כלל ישן שנקבע לפי מיקום בלבד, בלי שיוך לדף.
+ *
+ * עד 02.12.2026 כלל על רכיב בודד נשמר כשרשרת מיקומים ("הילד השני של הילד השלישי...").
+ * שרשרת כזו מתאימה גם לרכיבים אחרים לגמרי בדפים אחרים, ולכן רכיבים אקראיים נצבעו באפור.
+ * כללים חדשים נקשרים לדף. הישנים כבויים (03.12.2026, בהחלטת המשתמש) ונשמרים, ואפשר להחזיר
+ * אותם מסרגל מצב העיצוב.
+ */
+export function isStrayOverride(o: Pick<DesignOverride, 'scope' | 'selector' | 'keep'>): boolean {
+  if (o.keep || o.scope !== 'element') return false;
+  const selector = o.selector || '';
+  if (selector.startsWith('html[data-page=') || selector.includes('[data-testid')) return false;
+  // מזהה של רכיב מסוים מעגן את הכלל; מזהה השורש של האתר אינו מעגן דבר
+  const ids = selector.match(/#[^\s>:.[]+/g) || [];
+  if (ids.some((id) => id !== '#root')) return false;
+  return selector.includes(':nth-child(');
+}
+
+/** הכללים שחלים בפועל. */
+export function activeOverrides(list: DesignOverride[]): DesignOverride[] {
+  return list.filter((o) => !isStrayOverride(o));
 }
 
 const STORAGE_KEY = 'design_overrides_v1';
@@ -133,7 +158,7 @@ export function applyOverridesToDom(list: DesignOverride[]) {
     style.id = STYLE_ELEMENT_ID;
     document.head.appendChild(style);
   }
-  const css = list.map(o => {
+  const css = activeOverrides(list).map(o => {
     const decls = Object.entries(o.css).map(([k, v]) => `  ${k}: ${v} !important;`).join('\n');
     return `${o.selector} {\n${decls}\n}`;
   }).join('\n\n');

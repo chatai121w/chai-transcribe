@@ -5,6 +5,7 @@ import {
   saveOverrides,
   applyOverridesToDom,
   initDesignOverrides,
+  isStrayOverride,
 } from '@/lib/designOverrides';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
@@ -16,6 +17,8 @@ interface Ctx {
   addOverride: (o: Omit<DesignOverride, 'id' | 'createdAt'>) => void;
   undoLast: () => void;
   clearAll: () => void;
+  /** מחזיר את הכללים הישנים שכובו כתועים. */
+  restoreStray: () => void;
 }
 
 const DesignModeContext = createContext<Ctx | null>(null);
@@ -90,13 +93,17 @@ export function DesignModeProvider({ children }: { children: React.ReactNode }) 
     persist(overrides.slice(0, -1));
   }, [overrides]);
 
+  const restoreStray = useCallback(() => {
+    persist(overrides.map((o) => (isStrayOverride(o) ? { ...o, keep: true } : o)));
+  }, [overrides]);
+
   const clearAll = useCallback(() => {
     persist([]);
     applyOverridesToDom([]);
   }, []);
 
   return (
-    <DesignModeContext.Provider value={{ enabled, setEnabled, overrides, addOverride, undoLast, clearAll }}>
+    <DesignModeContext.Provider value={{ enabled, setEnabled, overrides, addOverride, undoLast, clearAll, restoreStray }}>
       {children}
     </DesignModeContext.Provider>
   );

@@ -288,6 +288,13 @@ export async function mockLocalServer(page: Page, options?: {
     onTranscribeRequest,
   } = options ?? {};
 
+  // רשימת המנועים המאומנים: ריקה, כדי שהבדיקה לא תקבל את המנוע המומלץ של המחשב האמיתי
+  for (const pattern of ['**/localhost:3000/training/models', '**/whisper/training/models']) {
+    await page.route(pattern, (route) => (connected
+      ? route.fulfill({ status: 200, json: { models: [] } })
+      : route.abort('connectionrefused')));
+  }
+
   // Mock both direct localhost:3000 AND the Vite /whisper proxy path
   const healthPatterns = ['**/localhost:3000/health', '**/whisper/health'];
   for (const pattern of healthPatterns) {

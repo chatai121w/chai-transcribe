@@ -261,6 +261,37 @@ test.describe('תמלול עם מנוע CUDA (מוק)', () => {
     });
   });
 
+  const TRAINED = [
+    { model_id: 'lora:night-20261201-0221', quality_gate: true, label: 'מאומן ראשון' },
+    { model_id: 'lora:night-20261201-1215', quality_gate: true, label: 'מאומן שני', recommended: true },
+  ];
+  for (const [name, saved, trained, expected] of [
+    ['המנוע המהיר מוחלף במנוע שהמחשב ממליץ עליו', 'ivrit-ai/whisper-large-v3-turbo-ct2', TRAINED, 'lora:night-20261201-1215'],
+    ['מנוע שהמשתמש בחר בעצמו נשאר', 'ivrit-ai/whisper-large-v3-ct2', TRAINED, 'ivrit-ai/whisper-large-v3-ct2'],
+    ['במחשב שאין בו את המנוע המאומן נבחר המהיר', 'lora:night-20261201-1215', [], 'ivrit-ai/whisper-large-v3-turbo-ct2'],
+  ] as const) {
+    test(`מנוע ברירת המחדל: ${name}`, async ({ page }) => {
+      await mockSupabase(page);
+      await injectAuthSession(page);
+      await page.addInitScript((model) => {
+        localStorage.setItem('transcript_engine', 'local-server');
+        localStorage.setItem('transcript_sourceLanguage', 'he');
+        localStorage.setItem('preferred_local_model', model);
+      }, saved);
+      await mockLocalServer(page, { connected: true });
+      for (const pattern of ['**/localhost:3000/training/models', '**/whisper/training/models']) {
+        await page.route(pattern, (route) => route.fulfill({ status: 200, json: { models: trained } }));
+      }
+      await page.goto('/transcribe');
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('preferred_local_model')), { timeout: 30_000 })
+        .toBe(expected);
+      // ולא מתחלף שוב אחרי רענון
+      await page.reload();
+      await page.waitForTimeout(3000);
+      expect(await page.evaluate(() => localStorage.getItem('preferred_local_model'))).toBe(expected);
+    });
+  }
+
   for (const weakened of [true, false]) {
     test(`תמלול ${weakened ? 'שרץ מוחלש מסומן בהודעה ונשמר עם הסימון' : 'איטי מעומס נשמר בלי סימון, כי הטקסט אינו מושפע'}`, async ({ page }) => {
       let sent = '';

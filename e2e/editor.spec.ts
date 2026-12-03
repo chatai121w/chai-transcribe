@@ -590,7 +590,7 @@ test.describe('עורך AI ו-Ollama', () => {
     await expect(page.locator('textarea[dir="rtl"][readonly]').first()).toContainText('תוצאה ערוכה');
   });
 
-  test('תצוגה רחבה ומזעור מנועים להורדה נשמרים אחרי ריענון', async ({ page }) => {
+  test('תצוגה מצומצמת ומזעור מנועים להורדה נשמרים אחרי ריענון, ותצוגה ישנה עוברת לרשת', async ({ page }) => {
     const emptyOllama = JSON.stringify({ models: [] });
     await page.route('http://localhost:11434/api/tags', route => route.fulfill({ status: 200, contentType: 'application/json', body: emptyOllama }));
     await page.route('http://127.0.0.1:11434/api/tags', route => route.fulfill({ status: 200, contentType: 'application/json', body: emptyOllama }));
@@ -598,10 +598,13 @@ test.describe('עורך AI ו-Ollama', () => {
     await page.goto('/text-editor');
     await page.getByRole('tab', { name: /עריכה עם AI|AI/i }).first().click();
 
-    const wideView = page.getByTestId('ai-actions-wide-view');
-    await expect(wideView).toBeVisible();
-    await wideView.click();
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('ai_editor_view_mode'))).toBe('wide');
+    // רק שתי תצוגות נשארו
+    await expect(page.getByTestId('ai-actions-wide-view')).toHaveCount(0);
+    await expect(page.getByTitle('תצוגת רשימה')).toHaveCount(0);
+    const compactView = page.getByTitle('תצוגה מצומצמת');
+    await expect(compactView).toBeVisible();
+    await compactView.click();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('ai_editor_view_mode'))).toBe('compact');
 
     const downloadToggle = page.getByTestId('toggle-recommended-model-downloads');
     await expect(downloadToggle).toHaveAttribute('aria-expanded', 'true');
@@ -612,7 +615,14 @@ test.describe('עורך AI ו-Ollama', () => {
     await page.reload();
     await page.getByRole('tab', { name: /עריכה עם AI|AI/i }).first().click();
     await expect(page.getByTestId('toggle-recommended-model-downloads')).toHaveAttribute('aria-expanded', 'false');
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('ai_editor_view_mode'))).toBe('wide');
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('ai_editor_view_mode'))).toBe('compact');
+    await expect(page.getByTitle('תצוגה מצומצמת')).toHaveClass(/bg-primary/);
+
+    // מי שבחר בעבר תצוגה שהוסרה מקבל את הרשת, והכפתורים עדיין לחיצים
+    await page.evaluate(() => localStorage.setItem('ai_editor_view_mode', 'wide'));
+    await page.reload();
+    await page.getByRole('tab', { name: /עריכה עם AI|AI/i }).first().click();
+    await expect(page.getByTitle('תצוגת רשת')).toHaveClass(/bg-primary/);
   });
 
   test('טאב Ollama נפתח ומציג ניהול מודלים', async ({ page }) => {

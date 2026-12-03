@@ -1,3 +1,4 @@
+import { isStrayOverride } from '@/lib/designOverrides';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Rnd } from 'react-rnd';
@@ -142,7 +143,8 @@ function selectorForScope(el: Element, scope: OverrideScope): string {
 }
 
 export function DesignModeOverlay() {
-  const { enabled, setEnabled, overrides, addOverride, undoLast, clearAll } = useDesignMode();
+  const { enabled, setEnabled, overrides, addOverride, undoLast, clearAll, restoreStray } = useDesignMode();
+  const strayCount = overrides.filter(isStrayOverride).length;
   const initialLayout = loadEditorLayout();
   const [hoverRect, setHoverRect] = useState<DOMRect | null>(null);
   const [hoverLabel, setHoverLabel] = useState('');
@@ -541,6 +543,12 @@ export function DesignModeOverlay() {
             {collapsed ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
           </Button>
           <span className="text-[10px] text-muted-foreground">{overrides.length} שינויים</span>
+          {strayCount > 0 && (
+            <Button size="sm" variant="ghost" onClick={restoreStray} data-testid="restore-stray-overrides"
+              title="כללים ישנים שנקבעו לפי מיקום בלבד צבעו רכיבים אקראיים בדפים אחרים, ולכן כובו. לחיצה מחזירה אותם.">
+              <span className="text-[11px]">{strayCount} כבויים · החזר</span>
+            </Button>
+          )}
           {overrides.length > 0 && (
             <Button size="sm" variant="ghost" onClick={() => { if (confirm('למחוק את כל השינויים?')) clearAll(); }} title="נקה הכל">
               <Trash2 className="h-3.5 w-3.5 text-destructive" />

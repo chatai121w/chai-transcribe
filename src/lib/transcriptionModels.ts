@@ -17,6 +17,8 @@ export interface TranscriptionModel {
   hint: string;
   /** שפת היעד שלו. */
   language: "he" | "yi" | "multi";
+  /** המחשב הזה סימן אותו כמומלץ, על סמך מדידה (scripts/recommend_model.py). */
+  recommended?: boolean;
 }
 
 export const TRANSCRIPTION_MODELS: TranscriptionModel[] = [
@@ -63,6 +65,7 @@ export interface TrainedModelRow {
   model_id?: string;
   label?: string;
   quality_gate?: boolean;
+  recommended?: boolean;
 }
 
 /**
@@ -77,8 +80,9 @@ export function trainedModels(rows?: TrainedModelRow[] | null): TranscriptionMod
     .map((row) => ({
       value: row.model_id as string,
       label: row.label?.trim() || "מנוע שאומן",
-      hint: "אומן על שיעורי תורה — עברית",
+      hint: row.recommended ? "מומלץ — אומן על שיעורי תורה, הכי מדויק שנמדד" : "אומן על שיעורי תורה — עברית",
       language: "he" as const,
+      recommended: row.recommended === true,
     }));
 }
 
@@ -95,8 +99,18 @@ export function allTranscriptionModels(trained: TranscriptionModel[] = knownTrai
   return [...TRANSCRIPTION_MODELS, ...trained];
 }
 
-/** המנוע שנבחר, כשאין העדפה שמורה. */
+/** המנוע שנבחר, כשאין העדפה שמורה והמחשב לא המליץ על מנוע משלו. */
 export const DEFAULT_TRANSCRIPTION_MODEL = TRANSCRIPTION_MODELS[0].value;
+
+/**
+ * המנוע שהמחשב הזה ממליץ עליו, או null.
+ *
+ * מנוע שאומן קיים רק במחשב שבו אומן, ולכן ההמלצה באה מהשרת המקומי ולא נכתבת
+ * כאן: במחשב אחר, או כשהשרת כבוי, נשארת ברירת המחדל הרגילה.
+ */
+export function recommendedModel(trained: TranscriptionModel[] = knownTrained): string | null {
+  return trained.find((model) => model.recommended)?.value ?? null;
+}
 
 /** המפתח שבו נשמרת הבחירה, משותף לכל המסכים. */
 export const PREFERRED_MODEL_KEY = "preferred_local_model";
@@ -115,9 +129,9 @@ export function modelLabel(value: string | null | undefined): string {
 export function readPreferredModel(storage?: Pick<Storage, "getItem">): string {
   try {
     const store = storage ?? window.localStorage;
-    return store.getItem(PREFERRED_MODEL_KEY) || DEFAULT_TRANSCRIPTION_MODEL;
+    return store.getItem(PREFERRED_MODEL_KEY) || recommendedModel() || DEFAULT_TRANSCRIPTION_MODEL;
   } catch {
-    return DEFAULT_TRANSCRIPTION_MODEL;
+    return recommendedModel() || DEFAULT_TRANSCRIPTION_MODEL;
   }
 }
 

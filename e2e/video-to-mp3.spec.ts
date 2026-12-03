@@ -81,7 +81,8 @@ test.describe('ממיר וידאו ואודיו', () => {
     });
 
     // Should show toast about unsupported format
-    await expect(page.getByText('פורמט לא נתמך')).toBeVisible({ timeout: 5000 });
+    // ההודעה מופיעה גם בהקראה לקורא מסך; כאן בודקים את זו שעל המסך
+    await expect(page.getByText('פורמט לא נתמך', { exact: true })).toBeVisible({ timeout: 5000 });
     // No job card should appear
     await expect(page.getByText('אין קבצים בתור')).toBeVisible();
   });

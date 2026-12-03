@@ -6,6 +6,8 @@ import {
   readPreferredModel,
   writePreferredModel,
   availableModels,
+  recommendedModel,
+  trainedModels,
 } from "./transcriptionModels";
 
 describe("רשימת מנועי התמלול", () => {
@@ -147,5 +149,23 @@ describe("מנועים שאומנו במחשב", () => {
     rememberTrainedModels(trainedModels(rows));
     expect(modelLabel("lora:night")).toBe("מהיר + לשון הקודש");
     rememberTrainedModels([]);
+  });
+});
+
+describe("המנוע שהמחשב הזה ממליץ עליו", () => {
+  const rows = [
+    { model_id: "lora:a", quality_gate: true, label: "א" },
+    { model_id: "lora:b", quality_gate: true, label: "ב", recommended: true },
+    { model_id: "lora:c", quality_gate: false, label: "ג", recommended: true },
+  ];
+
+  it("רק מנוע שעבר את שער האיכות ומסומן כמומלץ", () => {
+    expect(recommendedModel(trainedModels(rows))).toBe("lora:b");
+    expect(trainedModels(rows).find((model) => model.value === "lora:b")?.hint).toContain("מומלץ");
+  });
+
+  it("בלי המלצה, או כשהשרת לא ענה, נשארת ברירת המחדל הרגילה", () => {
+    expect(recommendedModel(trainedModels(rows.slice(0, 1)))).toBeNull();
+    expect(recommendedModel([])).toBeNull();
   });
 });

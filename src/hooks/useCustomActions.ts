@@ -22,7 +22,8 @@ export interface CustomAction {
 const STORAGE_KEY = 'ai_editor_custom_actions_v1';
 const VIEW_MODE_KEY = 'ai_editor_view_mode';
 
-export type ViewMode = 'grid' | 'compact' | 'list' | 'masonry' | 'wide';
+/** רשת (רגילה) או מצומצמת (סמלים בלבד). שלוש התצוגות האחרות הוסרו ב-03.12.2026: הן הציגו אותן פעולות בסידור אחר בלבד. */
+export type ViewMode = 'grid' | 'compact';
 
 // ── Built-in defaults ──────────────────────────────────────
 
@@ -74,7 +75,8 @@ export function useCustomActions() {
     })),
   ], [builtins, saved.prompts]);
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    (localStorage.getItem(VIEW_MODE_KEY) as ViewMode) || 'grid'
+    // מי שבחר בעבר תצוגה שהוסרה עובר לרשת
+    (localStorage.getItem(VIEW_MODE_KEY) === 'compact' ? 'compact' : 'grid')
   );
 
   // Persist on change

@@ -20,7 +20,7 @@ import {
   Languages, Users, List, Heading, Maximize2, Minimize2, ChevronUp, ChevronDown,
   CheckCheck, Volume2, AlignJustify, Quote, Cpu, Save, Gauge, Trophy,
   Eye, EyeOff, GitCompareArrows, Download, PlayCircle, StopCircle, RotateCcw, Trash2,
-  Pencil, Plus, LayoutGrid, LayoutList, Rows3, Columns3, RotateCw, ShieldCheck, Star, Settings, GripVertical, Filter, ArrowUpDown, Plug, Clock3,
+  Pencil, Plus, LayoutGrid, Rows3, RotateCw, ShieldCheck, Star, Settings, GripVertical, Filter, ArrowUpDown, Plug, Clock3,
   type LucideIcon
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
@@ -2393,30 +2393,11 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
               title="תצוגת רשת"
             ><LayoutGrid className="w-3.5 h-3.5" /></Button>
             <Button
-              variant={customActions.viewMode === 'list' ? 'default' : 'ghost'}
-              size="sm" className="h-7 w-7 p-0"
-              onClick={() => customActions.setViewMode('list')}
-              title="תצוגת רשימה"
-            ><LayoutList className="w-3.5 h-3.5" /></Button>
-            <Button
               variant={customActions.viewMode === 'compact' ? 'default' : 'ghost'}
               size="sm" className="h-7 w-7 p-0"
               onClick={() => customActions.setViewMode('compact')}
               title="תצוגה מצומצמת"
             ><Rows3 className="w-3.5 h-3.5" /></Button>
-            <Button
-              variant={customActions.viewMode === 'masonry' ? 'default' : 'ghost'}
-              size="sm" className="h-7 w-7 p-0"
-              onClick={() => customActions.setViewMode('masonry')}
-              title="תצוגת אבנים"
-            ><AlignJustify className="w-3.5 h-3.5" /></Button>
-            <Button
-              variant={customActions.viewMode === 'wide' ? 'default' : 'ghost'}
-              size="sm" className="h-7 w-7 p-0"
-              onClick={() => customActions.setViewMode('wide')}
-              title="תצוגה רחבה"
-              data-testid="ai-actions-wide-view"
-            ><Columns3 className="w-3.5 h-3.5" /></Button>
           </div>
           <div className="flex items-center gap-1">
             <Button
@@ -2442,43 +2423,18 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
         </div>
 
         {/* Dynamic action categories */}
-        <div className={customActions.viewMode === 'wide' ? 'grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4' : 'contents'}>
+        <div className="contents">
         {customActions.groupedActions.map(group => (
-          <div key={group.category} className={customActions.viewMode === 'wide' ? 'min-w-0 rounded-md border bg-background/80 p-3' : undefined}>
+          <div key={group.category}>
             <Label className="text-xs text-muted-foreground mb-1.5 block">{group.label}</Label>
-            <div className={
-              customActions.viewMode === 'grid' ? 'flex flex-wrap gap-1.5' :
-              customActions.viewMode === 'list' ? 'flex flex-col gap-1' :
-              customActions.viewMode === 'masonry' ? 'columns-2 md:columns-3 xl:columns-4 gap-2 space-y-2' :
-              customActions.viewMode === 'wide' ? 'grid grid-cols-1 gap-1.5 2xl:grid-cols-2' :
-              'flex flex-wrap gap-0.5'
-            }>
+            <div className={customActions.viewMode === 'compact' ? 'flex flex-wrap gap-0.5' : 'flex flex-wrap gap-1.5'}>
               {group.actions.map(action => {
                 // Special built-in actions (translate, tone) are rendered separately below
                 if (action.id === 'translate' || action.id === 'tone') return null;
                 const IconComp = getIconComponent(action.icon);
                 return (
-                  <div key={action.id} className={customActions.viewMode === 'masonry' ? 'group relative mb-2 break-inside-avoid' : 'group relative inline-flex'}>
-                    {customActions.viewMode === 'list' ? (
-                      <div className="flex items-center gap-2 w-full">
-                        <Button
-                          variant={lastAction === action.id ? "default" : "secondary"}
-                          size="sm"
-                          disabled={isLoading || noText}
-                          className="text-xs flex-1 justify-start"
-                          onClick={() => selectAction(action.id as EditAction)}
-                        >
-                          <IconComp className="w-3 h-3 ml-1 flex-shrink-0" />
-                          {action.label}
-                        </Button>
-                        <Button variant="ghost" size="sm" className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity" onClick={() => setEditingAction(action)} title="ערוך">
-                          <Pencil className="w-3 h-3" />
-                        </Button>
-                        <Button variant="ghost" size="sm" className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity text-destructive" onClick={() => customActions.deleteAction(action.id)} title="מחק">
-                          <Trash2 className="w-3 h-3" />
-                        </Button>
-                      </div>
-                    ) : customActions.viewMode === 'compact' ? (
+                  <div key={action.id} className="group relative inline-flex max-w-full">
+                    {customActions.viewMode === 'compact' ? (
                       <>
                         <Button
                           variant={lastAction === action.id ? "default" : "secondary"}
@@ -2495,23 +2451,6 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
                           <Button variant="ghost" size="sm" className="h-5 w-5 p-0 text-destructive" onClick={() => customActions.deleteAction(action.id)}><Trash2 className="w-2.5 h-2.5" /></Button>
                         </div>
                       </>
-                    ) : customActions.viewMode === 'masonry' || customActions.viewMode === 'wide' ? (
-                      <>
-                        <Button
-                          variant={lastAction === action.id ? "default" : "secondary"}
-                          size="sm"
-                          disabled={isLoading || noText}
-                          className="h-auto w-full justify-start whitespace-normal px-3 py-2 text-xs"
-                          onClick={() => selectAction(action.id as EditAction)}
-                        >
-                          <IconComp className="w-3 h-3 ml-1 mt-0.5 flex-shrink-0" />
-                          <span className="text-right leading-5">{action.label}</span>
-                        </Button>
-                        <div className="absolute -top-1 -right-1 hidden group-hover:flex gap-0.5 z-10 bg-background rounded shadow-sm border p-0.5">
-                          <Button variant="ghost" size="sm" className="h-5 w-5 p-0" onClick={() => setEditingAction(action)}><Pencil className="w-2.5 h-2.5" /></Button>
-                          <Button variant="ghost" size="sm" className="h-5 w-5 p-0 text-destructive" onClick={() => customActions.deleteAction(action.id)}><Trash2 className="w-2.5 h-2.5" /></Button>
-                        </div>
-                      </>
                     ) : (
                       /* grid (default) */
                       <>
@@ -2519,10 +2458,10 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
                           variant={lastAction === action.id ? "default" : "secondary"}
                           size="sm"
                           disabled={isLoading || noText}
-                          className="text-xs"
+                          className="h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-right text-xs"
                           onClick={() => selectAction(action.id as EditAction)}
                         >
-                          <IconComp className="w-3 h-3 ml-1" />
+                          <IconComp className="w-3 h-3 ml-1 flex-shrink-0" />
                           {action.label}
                         </Button>
                         <div className="absolute -top-1 -right-1 hidden group-hover:flex gap-0.5 z-10 bg-background rounded shadow-sm border p-0.5">
@@ -2541,11 +2480,7 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
 
         {/* Special: translate + tone (always shown in special category) */}
         <div>
-          <div className={
-            customActions.viewMode === 'grid' ? 'flex flex-wrap gap-1.5' :
-            customActions.viewMode === 'list' ? 'flex flex-col gap-1' :
-            'flex flex-wrap gap-0.5'
-          }>
+          <div className={customActions.viewMode === 'compact' ? 'flex flex-wrap gap-0.5' : 'flex flex-wrap gap-1.5'}>
             {/* Translate with language picker */}
             <Popover>
               <PopoverTrigger asChild>

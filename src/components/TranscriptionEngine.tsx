@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, memo, useRef } from "react";
-import { allTranscriptionModels } from "@/lib/transcriptionModels";
-import { useTrainedModels } from "@/hooks/useTrainedModels";
+import { allTranscriptionModels, DEFAULT_TRANSCRIPTION_MODEL, readPreferredModel, recommendedModel } from "@/lib/transcriptionModels";
+import { trainedModelsKnown, useTrainedModels } from "@/hooks/useTrainedModels";
 import { LayoutSwitch } from "@/components/ui/LayoutSwitch";
 import { Columns3, LayoutGrid, Rows3 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
@@ -111,7 +111,7 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
 
   const L = enginePanelClasses(panelLayout);
   const [preset, setPreset] = useState<'fast' | 'balanced' | 'accurate'>(() => (localStorage.getItem('cuda_preset') as 'fast' | 'balanced' | 'accurate') || 'balanced');
-  const [cudaModel, setCudaModel] = useState(() => localStorage.getItem('preferred_local_model') || 'ivrit-ai/whisper-large-v3-turbo-ct2');
+  const [cudaModel, setCudaModel] = useState(() => readPreferredModel());
   // הרשימה משותפת לכל המסכים, ובסופה המנועים שאומנו במחשב הזה ואושרו
   const trainedModels = useTrainedModels(isConnected);
   const CUDA_TRANSCRIPTION_MODELS = allTranscriptionModels(trainedModels).map(
@@ -131,12 +131,46 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
   }, [cloudLoaded, cloudPrefs.tab_settings_json]);
 
   const handleCudaModelChange = useCallback((model: string) => {
+    // הבורר שולח ערך ריק כשהמנוע השמור עוד לא ברשימה: המנועים המאומנים מגיעים מהשרת
+    // רק אחרי שהדף נטען. בלי זה, כל רענון מחק בשקט בחירה של מנוע מאומן.
+    if (!model) return;
     setCudaModel(model);
     localStorage.setItem('preferred_local_model', model);
     localStorage.setItem('preferred_local_model_runtime', 'server');
     patchTabSettings({ preferredLocalTranscriptionModel: model });
     toast({ title: 'מודל התמלול נשמר', description: 'הבחירה תישמר אחרי רענון ותסונכרן לענן' });
   }, [patchTabSettings]);
+
+  /*
+    המנוע המומלץ במחשב הזה נבחר פעם אחת במקום ברירת המחדל הישנה (03.12.2026, בהחלטת
+    המשתמש: הוא מדויק יותר בשיעורי גמרא ובעברית רגילה אינו נופל). מי שבחר מנוע אחר
+    נשאר עם בחירתו, ומי שחוזר למהיר בבורר לא יוחלף שוב.
+
+    ובכיוון ההפוך: הבחירה עוברת בענן בין מחשבים. במחשב שאין בו את המנוע המאומן היא
+    הייתה נכשלת, ולכן שם נבחר מה שהמחשב הזה ממליץ, בלי לשנות את הבחירה בענן.
+  */
+  useEffect(() => {
+    if (!cloudLoaded || !trainedModelsKnown()) return;
+    const recommended = recommendedModel(trainedModels);
+    let applied: string | undefined;
+    try { applied = JSON.parse(cloudPrefs.tab_settings_json || '{}').recommendedModelApplied; } catch { /* ריק */ }
+    if (recommended && applied !== recommended) {
+      patchTabSettings({ recommendedModelApplied: recommended });
+      if (cudaModel === DEFAULT_TRANSCRIPTION_MODEL) {
+        setCudaModel(recommended);
+        localStorage.setItem('preferred_local_model', recommended);
+        localStorage.setItem('preferred_local_model_runtime', 'server');
+        patchTabSettings({ preferredLocalTranscriptionModel: recommended, recommendedModelApplied: recommended });
+        toast({ title: 'נבחר המנוע המומלץ', description: 'המנוע שאומן על שיעורי תורה, הכי מדויק שנמדד. אפשר לחזור למנוע אחר בבורר.' });
+      }
+      return;
+    }
+    if (cudaModel.startsWith('lora:') && !trainedModels.some((model) => model.value === cudaModel)) {
+      const fallback = recommended || DEFAULT_TRANSCRIPTION_MODEL;
+      setCudaModel(fallback);
+      localStorage.setItem('preferred_local_model', fallback);
+    }
+  }, [cloudLoaded, cloudPrefs.tab_settings_json, trainedModels, cudaModel, patchTabSettings]);
 
   /**
    * החלפת מודל מהסרגל העליון.
