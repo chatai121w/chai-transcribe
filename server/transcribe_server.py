@@ -6317,6 +6317,17 @@ def main():
         print("  ✍️ Text correction route registered (/claude-edit)")
     except Exception as e:
         print(f"  ⚠️ Text correction route not loaded: {e}")
+
+    # השוואה לשירותי תמלול חיצוניים (מילאי, אלף בוט...), באותו סרגל של המנועים שלנו.
+    # קורא את שיעורי המבחן הפרטיים, ולכן פתוח רק מהמחשב הזה (או עם מפתח שרת).
+    try:
+        from external_services import register_external_routes  # type: ignore
+        from text_correction import comes_from_this_computer  # type: ignore
+        register_external_routes(
+            app, allowed=lambda req: bool(_api_key) or comes_from_this_computer(req.remote_addr, req.headers))
+        print("  📊 External services comparison registered (/external/*)")
+    except Exception as e:
+        print(f"  ⚠️ External services comparison not loaded: {e}")
     print()
 
 

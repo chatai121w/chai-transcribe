@@ -1,15 +1,17 @@
 import { useEffect, useState, lazy, Suspense } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { GitCompareArrows, Users, FileAudio, TrendingUp, Wand2, Loader2 } from "lucide-react";
+import { GitCompareArrows, Users, FileAudio, TrendingUp, Wand2, Loader2, Building2 } from "lucide-react";
 import CompareReport from "./CompareReport";
 import DiarizationComparePage from "./DiarizationComparePage";
 import TrendsTab from "./compare/TrendsTab";
 
 // Lazy-load the heavy pages so they only mount when their tab is opened
 const Benchmark = lazy(() => import("./Benchmark"));
-type TabId = "trends" | "enhance" | "transcripts" | "diarization";
-const VALID: TabId[] = ["trends", "enhance", "transcripts", "diarization"];
+// שירותי תמלול חיצוניים (מילאי, אלף בוט...) מול המנועים שלנו — 03.12.2026
+const ExternalServicesTab = lazy(() => import("./compare/ExternalServicesTab"));
+type TabId = "trends" | "enhance" | "transcripts" | "diarization" | "external";
+const VALID: TabId[] = ["trends", "enhance", "transcripts", "diarization", "external"];
 
 // Back-compat for old query params
 const LEGACY_MAP: Record<string, TabId> = {
@@ -68,7 +70,7 @@ const ComparisonsHub = () => {
       </div>
 
       <Tabs value={tab} onValueChange={onChange} dir="rtl">
-        <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-4">
+        <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-5">
           <TabsTrigger value="trends" className="gap-1.5">
             <TrendingUp className="w-4 h-4" />
             <span>מגמות</span>
@@ -85,6 +87,10 @@ const ComparisonsHub = () => {
             <Users className="w-4 h-4" />
             <span>דוברים</span>
           </TabsTrigger>
+          <TabsTrigger value="external" className="gap-1.5">
+            <Building2 className="w-4 h-4" />
+            <span>שירותים חיצוניים</span>
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="trends" className="mt-4">
@@ -98,6 +104,9 @@ const ComparisonsHub = () => {
         </TabsContent>
         <TabsContent value="diarization" className="mt-4">
           <DiarizationComparePage />
+        </TabsContent>
+        <TabsContent value="external" className="mt-4">
+          <Suspense fallback={<TabFallback />}><ExternalServicesTab /></Suspense>
         </TabsContent>
       </Tabs>
     </div>
