@@ -116,6 +116,11 @@ def build_spots(lesson: str) -> dict:
     if second:
         for a1, a2, text in differing(main, second["text"].split()):
             add(a1, a2, text, "דעה שנייה")
+    # תמלול של שירות חיצוני ששמע את ההקלטה (מילאי, 03.12.2026) — עד עצמאי, כשיש
+    outside = os.path.join(HERE, "benchmark_private", "milai", lesson + ".txt")
+    if os.path.exists(outside):
+        for a1, a2, text in differing(main, io.open(outside, encoding="utf-8").read().split()):
+            add(a1, a2, text, "שירות חיצוני")
     for i in unsure:
         reasons.setdefault(i, set()).add("ספק")
 
@@ -196,7 +201,7 @@ function render(){const t=document.getElementById('t');let h='',w=0;
  document.getElementById('prog').textContent=`נבדקו ${done} מתוך ${D.items.length}`;panel()}
 function esc(s){return s.replace(/&/g,'&amp;').replace(/</g,'&lt;')}
 function panel(){const it=D.items[cur];if(!it)return;const p=document.getElementById('panel');
- const why=it.why.map(r=>({'מאגר':'שונה מטקסט המאגר','דעה שנייה':'שני המודלים חלוקים','ספק':'המודל לא היה בטוח','אקראי':'בדיקה אקראית: כולם הסכימו'}[r]||r)).join(' · ');
+ const why=it.why.map(r=>({'מאגר':'שונה מטקסט המאגר','דעה שנייה':'שני המודלים חלוקים','ספק':'המודל לא היה בטוח','אקראי':'בדיקה אקראית: כולם הסכימו','שירות חיצוני':'שונה מתמלול של שירות חיצוני'}[r]||r)).join(' · ');
  p.innerHTML=`<div class="why">מקום ${cur+1} מתוך ${D.items.length} — ${why}. מה נאמר?</div><div class="opts">`+
  it.options.map((o,j)=>`<button class="opt" onclick="choose(${j})">${j+1}. ${esc(o)}</button>`).join('')+
  `</div><input id="own" placeholder="נוסח אחר — להקליד ולהקיש אנטר" onkeydown="if(event.key==='Enter'){event.stopPropagation();own()}">`;
