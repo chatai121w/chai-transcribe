@@ -14,6 +14,15 @@ describe('בחירת עד שני', () => {
     expect(found).toEqual([{ id: 'v1', label: 'מהיר + לשון הקודש', text: OTHER }]);
   });
 
+  it('גרסה מתוקנת או ערוכה אינה עד, גם כשנשמר לה שם המנוע', () => {
+    const versions = [
+      { id: 'fix', text: OTHER, engineLabel: 'מדויק', source: 'ai-fix', timestamp: at(2) },
+      { id: 'hand', text: OTHER, engineLabel: 'מדויק', source: 'manual', timestamp: at(2) },
+      { id: 'engine', text: OTHER, engineLabel: 'מהיר', source: 'original', timestamp: at(1) },
+    ];
+    expect(witnessCandidates(versions, MAIN).map((item) => item.id)).toEqual(['engine']);
+  });
+
   it('גרסה בלי שם מנוע אינה תמלול, ולכן אינה מוצעת', () => {
     expect(witnessCandidates([{ id: 'v1', text: OTHER, engineLabel: null }, { id: 'v2', text: OTHER }], MAIN)).toEqual([]);
   });

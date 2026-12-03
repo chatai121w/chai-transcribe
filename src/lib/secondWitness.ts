@@ -43,6 +43,9 @@ export function witnessCandidates(versions: WitnessSource[], mainText: string): 
   for (const version of versions) {
     const engine = (version.engineLabel || '').trim();
     if (!engine || typeof version.text !== 'string') continue;
+    // רק תמלול מקורי של מנוע הוא עד עצמאי. גרסה מתוקנת או ערוכה (גם אם נשמר לה שם המנוע)
+    // כבר מכילה את הכרעות המתקן, ושליחתה כעד מוסיפה רק רעש (נמצא ב-03.12.2026).
+    if (version.source && version.source !== 'original') continue;
     const text = squash(version.text);
     if (!text || seen.has(text)) continue;
     const ratio = wordCount(text) / mainWords;

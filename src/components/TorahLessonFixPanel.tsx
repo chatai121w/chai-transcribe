@@ -90,7 +90,11 @@ export function TorahLessonFixPanel({ text, versions = [], disabled = false, onR
           <SelectValue placeholder="בחר מנוע" />
         </SelectTrigger>
         <SelectContent dir="rtl" align="end">
-          {formatter.options.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+          {formatter.options.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.value === 'auto' ? 'מומלץ אוטומטית: הטוב ביותר (קלוד Fable)' : option.label}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
       {candidates.length > 0 && (

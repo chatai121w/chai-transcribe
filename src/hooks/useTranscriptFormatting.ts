@@ -63,7 +63,7 @@ export function useTranscriptFormatting() {
   }, []);
 
   const options = useMemo(() => [
-    { value: 'auto', label: 'מומלץ אוטומטית (בתיקון שיעור תורה: הטוב ביותר, קלוד Fable)' },
+    { value: 'auto', label: 'מומלץ אוטומטית' },
     { value: 'cloud:auto', label: 'ענן אוטומטי' },
     { value: 'cloud:gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
     { value: 'cloud:gemini-2.5-pro', label: 'Gemini 2.5 Pro' },

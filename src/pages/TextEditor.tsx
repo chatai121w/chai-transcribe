@@ -8,6 +8,7 @@ import { SyncMirrorLayout } from "@/components/SyncMirrorLayout";
 import { TranscriptFolderDialog } from "@/components/TranscriptFolderDialog";
 import { RetranscribeDialog } from "@/components/RetranscribeDialog";
 import { TorahLessonFixPanel } from "@/components/TorahLessonFixPanel";
+import { AbbreviationsDialog } from "@/components/AbbreviationsDialog";
 import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
 import { originalNeedsBackup } from "@/lib/originalBackup";
 import { resumedTranscriptId } from "@/lib/editorSessionResume";
@@ -2476,6 +2477,12 @@ const TextEditor = () => {
               versions={compareVersions}
               disabled={!!aiAction}
               onResult={(fixed, label) => addVersion(fixed, 'ai-fix', label)}
+            />
+            {/* ראשי תיבות: כל שכן ← כ״ש וכו'. רק מה שהמשתמש סימן; נשמר כגרסה (03.12.2026) */}
+            <AbbreviationsDialog
+              text={text}
+              disabled={!!aiAction}
+              onResult={(next, label) => addVersion(next, 'manual', label)}
             />
             {/* Nikud — split button: main action uses the chosen style, caret picks style */}
             <div className="inline-flex">
