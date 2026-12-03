@@ -14,6 +14,7 @@ import { replaceWholeTextOccurrences } from "@/lib/hebrewTextReplacement";
 import { RepeatedWordsDialog } from "@/components/RepeatedWordsDialog";
 import { MaxAccuracyButton } from "@/components/MaxAccuracyButton";
 import { ChaptersButton } from "@/components/ChaptersButton";
+import { DifficultyCheck } from "@/components/DifficultyCheck";
 import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
 import { originalNeedsBackup } from "@/lib/originalBackup";
 import { resumedTranscriptId } from "@/lib/editorSessionResume";
@@ -2502,6 +2503,13 @@ const TextEditor = () => {
               </Button>
               {renderAiModelSelect('split_paragraphs', 'פסקאות')}
             </div>
+            {/* בדיקת קושי: 3 דקות ראשונות במנוע שני, וממליץ אם כדאי דיוק מרבי (03.12.2026) */}
+            <DifficultyCheck
+              text={text}
+              audioBlob={audioBlob}
+              audioFileName={audioFileName || transcripts.find((item) => item.id === (transcriptIdRef.current || transcriptId))?.title || undefined}
+              currentEngine={transcripts.find((item) => item.id === (transcriptIdRef.current || transcriptId))?.engine}
+            />
             {/* דיוק מרבי בלחיצה: עוד שני מנועים בכרטיס המסך, ותיקון בקלוד עם שלושת התמלולים (03.12.2026) */}
             <MaxAccuracyButton
               text={text}
