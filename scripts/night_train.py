@@ -563,9 +563,15 @@ def main() -> int:
     parser.add_argument("--no-measure", action="store_true",
                         help="לא למדוד את המנוע בסוף האימון (ברירת המחדל: למדוד ולפסוק מול השיא)")
     parser.add_argument("--max-resumes", type=int, default=8, help="כמה פעמים להמשיך אחרי נפילה")
+    parser.add_argument("--data-dir", default="", help="תיקיית חומר האימון (ברירת מחדל: benchmark_private/daf-yomi-train)")
     parser.add_argument("--job-name", default="",
                         help="שם הריצה. שם של ריצה קיימת ממשיך אותה מנקודת הביניים האחרונה שלה")
     args = parser.parse_args()
+    if args.data_dir:
+        # חומר האימון יכול לשבת בדיסק החיצוני (נתיב ישיר, בלי הפניה מהכונן הראשי). התוצאה זהה;
+        # רק נקודות השמירה של האימון נשארות בכונן הראשי (03.12.2026).
+        global DATA_DIR
+        DATA_DIR = os.path.abspath(args.data_dir)
 
     if args.pause or args.resume_paused:
         target = os.path.join(JOBS_DIR, args.job_name) if args.job_name else latest_job(JOBS_DIR)
