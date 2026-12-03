@@ -199,7 +199,7 @@ def _cache_path(ref: str, version: str) -> str:
     return os.path.join(CACHE, safe + ".json")
 
 
-def fetch_text(ref: str, opener=urllib.request.urlopen) -> str:
+def fetch_text(ref: str, opener=urllib.request.urlopen, timeout: float = 20) -> str:
     """הטקסט העברי של ההפניה, מהמחשב אם כבר נשלף; אחרת מספריא. מחרוזת ריקה כשאין."""
     book = ref.rsplit(" ", 1)[0]
     version = TALMUD_VERSION if book in TALMUD_BOOKS else "hebrew"
@@ -210,7 +210,7 @@ def fetch_text(ref: str, opener=urllib.request.urlopen) -> str:
            + urllib.parse.urlencode({"version": version, "return_format": "text_only"}))
     request = urllib.request.Request(url, headers={"User-Agent": "chai-transcribe/1.0"})
     try:
-        with opener(request, timeout=20) as response:
+        with opener(request, timeout=timeout) as response:
             data = json.loads(response.read().decode("utf-8"))
     except Exception:
         return ""

@@ -724,6 +724,8 @@ export const useLocalServer = () => {
     const form = new FormData();
     if (audioSessionId) form.append('audio_session_id', audioSessionId);
     else form.append('file', file, file.name);
+    // שם הקובץ גם כשהקובץ עצמו כבר בשרת: ממנו השרת מזהה מסכת ודף לרמז על שמות החכמים
+    form.append('daf_hint', file.name);
     if (model) form.append('model', model);
     form.append('language', language);
     if (resumeFrom) {

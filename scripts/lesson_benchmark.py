@@ -171,6 +171,10 @@ def main() -> int:
     parser.add_argument("--only", help="להריץ רק קבוצה אחת (לפי השדה set ב-index.json)")
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--field", action="append", default=[], help="שדה נוסף לבקשה, בצורת שם=ערך")
+    parser.add_argument("--daf-hint-server", action="store_true",
+                        help="לכל שיעור: שולח את שם המסכת והדף (daf_hint), והשרת עצמו בונה את הרמז — כמו באתר")
+    parser.add_argument("--daf-hints", action="store_true",
+                        help="לכל שיעור: שמות החכמים השכיחים בדף שלו כרשימת מילים מועדפות (scripts/daf_hints.py)")
     parser.add_argument("--engine", choices=("server", "qwen"), default="server",
                         help="server: דרך שרת התמלול (ברירת מחדל). qwen: מנוע ניסיוני שנטען ישירות")
     parser.add_argument("--batch", type=int, default=4, help="גודל מנה למנוע הניסיוני")
@@ -219,13 +223,23 @@ def main() -> int:
         reference = normalise(io.open(os.path.join(folder, lesson + ".txt"), encoding="utf-8").read())
         duration = audio_seconds(audio)
         began = time.time()
-        result = transcribe(audio, fields)
+        lesson_fields = dict(fields)
+        if args.daf_hint_server and item.get("daf"):
+            name, _, number = item["daf"].rpartition("_")
+            lesson_fields["daf_hint"] = f"{ {'menachot': 'מנחות', 'chulin': 'חולין'}.get(name, name)} {number}"
+        if args.daf_hints and item.get("daf"):
+            from daf_hints import hotwords_for_daf
+            hints = hotwords_for_daf(item["daf"])
+            if hints:
+                lesson_fields["hotwords"] = hints
+        result = transcribe(audio, lesson_fields)
         took = time.time() - began
         if str(result.get("model")) != args.model:
             print(f"⚠ השרת השתמש במנוע אחר ממה שהתבקש: {result.get('model')}")
             return 2
         text = result.get("text", "")
         row = {"lesson": lesson, "set": item.get("set"), "teacher": item.get("teacher"), "fields": fields,
+               "hotwords": lesson_fields.get("hotwords", ""),
                "score": score_words(reference, normalise(text)), "audio_seconds": round(duration, 1),
                "seconds": round(took, 1), "repair": result.get("repair"), "gpu": gpu_state(),
                "run_report": result.get("run_report"), "text": text}
