@@ -53,7 +53,7 @@ const FloatingPlayerPortal = lazy(() => import("@/components/FloatingPlayerPorta
 const KeyboardShortcutsDialog = lazy(() => import("@/components/KeyboardShortcutsDialog").then(m => ({ default: m.KeyboardShortcutsDialog })));
 const LoshonKodeshRules = lazy(() => import("@/pages/LoshonKodeshRules"));
 const AIVersionsGrid = lazy(() => import("@/components/AIVersionsGrid").then(m => ({ default: m.AIVersionsGrid })));
-import { Home, Wand2, SplitSquareVertical, SpellCheck, Loader2, Rows3, Save, Copy, LayoutPanelLeft, Square, PictureInPicture2, SlidersHorizontal, Search, ChevronUp, ChevronDown, X, Keyboard, Cloud, Type, ShoppingBasket, ScrollText, ArrowLeftCircle, AudioWaveform, Captions, RotateCcw, Undo2, Redo2, Replace } from "lucide-react";
+import { Home, Wand2, SplitSquareVertical, SpellCheck, Loader2, Rows3, Save, Copy, LayoutPanelLeft, Square, PictureInPicture2, SlidersHorizontal, Search, ChevronUp, ChevronDown, X, Keyboard, Cloud, Type, ShoppingBasket, ScrollText, ArrowLeftCircle, AudioWaveform, Captions, RotateCcw, Undo2, Redo2, Replace, Wrench } from "lucide-react";
 import type { RetranscriptionResult } from "@/lib/retranscriptionRunner";
 import { uploadToDrive } from "@/components/GoogleDriveBrowser";
 import { DriveFolderPicker } from "@/components/DriveFolderPicker";
@@ -563,6 +563,13 @@ const TextEditor = () => {
   const [transcriptSearchIdx, setTranscriptSearchIdx] = useState(0);
   // "החלף ב..." בתיבת החיפוש (03.12.2026): מילים שלמות, כולל אותיות שימוש לפני המילה
   const [transcriptReplaceWith, setTranscriptReplaceWith] = useState("");
+  const [lessonToolsOpen, setLessonToolsOpen] = useState(() => {
+    try { return localStorage.getItem('editor-lesson-tools-open') === '1'; } catch { return false; }
+  });
+  const toggleLessonTools = () => setLessonToolsOpen((open) => {
+    try { localStorage.setItem('editor-lesson-tools-open', open ? '0' : '1'); } catch { /* בלי אחסון: רק לפעם הזאת */ }
+    return !open;
+  });
   const [transcriptMatchCount, setTranscriptMatchCount] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const playerRef = useRef<SyncAudioPlayerRef>(null);
@@ -2527,30 +2534,46 @@ const TextEditor = () => {
               disabled={!!aiAction}
               onResult={(fixed, label) => addVersion(fixed, 'ai-fix', label)}
             />
-            {/* ראשי תיבות: כל שכן ← כ״ש וכו'. רק מה שהמשתמש סימן; נשמר כגרסה (03.12.2026) */}
-            <AbbreviationsDialog
-              text={text}
-              disabled={!!aiAction}
-              onResult={(next, label) => addVersion(next, 'manual', label)}
-            />
-            {/* פרקים וכותרות: פסקאות לפי נושא עם כותרת, בלי לשנות מילים; נשמר כגרסה (03.12.2026) */}
-            <ChaptersButton
-              text={text}
-              disabled={!!aiAction}
-              onResult={(next, label) => addVersion(next, 'ai-paragraphs', label)}
-            />
-            {/* חזרות ברצף ("של של"): רק מה שהמשתמש סימן; נשמר כגרסה (03.12.2026) */}
-            <RepeatedWordsDialog
-              text={text}
-              disabled={!!aiAction}
-              onResult={(next, label) => addVersion(next, 'manual', label)}
-            />
-            {/* זיהוי מקורות: קלוד מזהה ציטוטים, השרת מאמת מול ספריא; נשמר כגרסה (03.12.2026) */}
-            <SourcesDialog
-              text={text}
-              disabled={!!aiAction}
-              onResult={(next, label) => addVersion(next, 'ai-sources', label)}
-            />
+            {/* כלי עריכה לשיעור (03.12.2026): ארבעה כלים מאחורי כפתור אחד, כדי שהסרגל לא יהיה עמוס.
+                כשהם סגורים הם רק מוסתרים ולא מוסרים — חלון שכבר נפתח ממשיך לעבוד. */}
+            <Button
+              variant={lessonToolsOpen ? 'secondary' : 'outline'}
+              size="sm"
+              className="h-7 gap-1 text-xs"
+              onClick={() => toggleLessonTools()}
+              aria-expanded={lessonToolsOpen}
+              title="ראשי תיבות, חזרות, זיהוי מקורות, פרקים וכותרות"
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              כלי עריכה לשיעור
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${lessonToolsOpen ? 'rotate-180' : ''}`} />
+            </Button>
+            <div className={lessonToolsOpen ? 'contents' : 'hidden'} data-testid="lesson-tools">
+              {/* ראשי תיבות: כל שכן ← כ״ש וכו'. רק מה שהמשתמש סימן; נשמר כגרסה (03.12.2026) */}
+              <AbbreviationsDialog
+                text={text}
+                disabled={!!aiAction}
+                onResult={(next, label) => addVersion(next, 'manual', label)}
+              />
+              {/* פרקים וכותרות: פסקאות לפי נושא עם כותרת, בלי לשנות מילים; נשמר כגרסה (03.12.2026) */}
+              <ChaptersButton
+                text={text}
+                disabled={!!aiAction}
+                onResult={(next, label) => addVersion(next, 'ai-paragraphs', label)}
+              />
+              {/* חזרות ברצף ("של של"): רק מה שהמשתמש סימן; נשמר כגרסה (03.12.2026) */}
+              <RepeatedWordsDialog
+                text={text}
+                disabled={!!aiAction}
+                onResult={(next, label) => addVersion(next, 'manual', label)}
+              />
+              {/* זיהוי מקורות: קלוד מזהה ציטוטים, השרת מאמת מול ספריא; נשמר כגרסה (03.12.2026) */}
+              <SourcesDialog
+                text={text}
+                disabled={!!aiAction}
+                onResult={(next, label) => addVersion(next, 'ai-sources', label)}
+              />
+            </div>
             {/* Nikud — split button: main action uses the chosen style, caret picks style */}
             <div className="inline-flex">
               <Button
