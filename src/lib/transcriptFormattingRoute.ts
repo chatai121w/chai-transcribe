@@ -39,6 +39,20 @@ export type TranscriptFormattingRoute =
  * - אחרת: המנוע המקומי שנבחר, או המתאים ביותר מבין המותקנים. מנוע שאינו מותקן נפסל
  *   כאן, לפני השליחה, כדי שהמשתמש יקבל הודעה ברורה ולא תשובה ממנוע אחר.
  */
+/**
+ * המודל של "מומלץ אוטומטית" בתיקון שיעור תורה (03.12.2026): המודל החזק ביותר של קלוד, דרך
+ * השרת המקומי. נמדד: 93.62% עם תמלול נוסף אחד ו-94.01% עם שניים, מול 92.30% לאופוס.
+ * קודם "אוטומטי" שלח למנוע שפה מקומי או למודל הזול של גוגל, והתמלולים הנוספים נזרקו בדרך.
+ */
+export const BEST_TORAH_FIX_MODEL = 'claude-fable-5-2';
+
+/** האם השגיאה אומרת שקלוד עצמו אינו זמין כאן (ולא שהתשובה פגומה): השרת המקומי כבוי, ישן,
+ *  בלי מפתח, או שהאתר נפתח מכתובת ציבורית ולא מהמחשב הזה. */
+export function claudeUnavailable(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /שרת התמלול המקומי|אין מפתח גישה לקלוד|זמינים רק כשהאתר פתוח מהמחשב הזה/.test(message);
+}
+
 export function chooseFormattingRoute(input: {
   action: string;
   selectedModel: string;
@@ -46,9 +60,14 @@ export function chooseFormattingRoute(input: {
   thirdText?: string;
   isConnected: boolean;
   models: Array<{ name: string }>;
+  /** הדרך הישנה של "אוטומטי", בלי קלוד — כשקלוד אינו זמין (שרת כבוי או בלי מפתח). */
+  plainAuto?: boolean;
 }): TranscriptFormattingRoute {
-  const { action, selectedModel, isConnected, models } = input;
+  const { action, isConnected, models } = input;
   const secondText = action === 'fix_torah_lesson' ? (input.secondText || '').trim() : '';
+  const selectedModel = action === 'fix_torah_lesson' && input.selectedModel === 'auto' && !input.plainAuto
+    ? `cloud:${BEST_TORAH_FIX_MODEL}`
+    : input.selectedModel;
   const useCloud = !!secondText || selectedModel.startsWith('cloud:') || (!isConnected && selectedModel === 'auto');
   if (!useCloud && isConnected && models.length) {
     const model = selectedModel.startsWith('ollama:')

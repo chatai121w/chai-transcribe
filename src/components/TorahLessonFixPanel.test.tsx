@@ -2,13 +2,15 @@
  * בדיקות לכפתור "תיקון שיעור תורה" שבעורך, כולל מצב "דיוק מרבי".
  *
  * מה שחשוב כאן: בלי תמלול נוסף הכפתור מתנהג בדיוק כמו שנמדד; עם תמלול נוסף —
- * הוא נשלח רק אם המשתמש בחר בו; ותוצאה שנפסלה אינה נכנסת לעורך.
+ * הוא נבחר מראש (03.12.2026: הבחירה הטובה ביותר כברירת מחדל), ואפשר לבטל; ותוצאה
+ * שנפסלה אינה נכנסת לעורך.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 const run = vi.fn();
+let fallbackNote = '';
 const toastCalls: Array<Record<string, unknown>> = [];
 
 vi.mock('@/hooks/useTranscriptFormatting', () => ({
@@ -16,6 +18,7 @@ vi.mock('@/hooks/useTranscriptFormatting', () => ({
     run,
     selected: () => 'cloud:claude-fable-5-2',
     saveSelection: vi.fn(),
+    takeFallbackNote: () => { const note = fallbackNote; fallbackNote = ''; return note; },
     options: [{ value: 'cloud:claude-fable-5-2', label: 'קלוד' }],
   }),
 }));
@@ -42,6 +45,7 @@ const VERSIONS = [{ id: 'v1', text: OTHER, engineLabel: 'מהיר + לשון ה�
 beforeEach(() => {
   run.mockReset();
   toastCalls.length = 0;
+  fallbackNote = '';
 });
 
 describe('תיקון שיעור תורה בעורך', () => {
@@ -61,23 +65,23 @@ describe('תיקון שיעור תורה בעורך', () => {
     expect(screen.queryByText(/דיוק מרבי/)).toBeNull();
   });
 
-  it('תמלול נוסף קיים מוצע, אבל אינו נשלח עד שהמשתמש בוחר בו', async () => {
+  it('תמלול נוסף קיים נבחר מראש, ומי שמבטל אותו שולח רק את הטקסט', async () => {
     run.mockResolvedValue('טקסט מתוקן');
     render(<TorahLessonFixPanel text={MAIN} versions={VERSIONS} onResult={vi.fn()} />);
     expect(screen.getByText('דיוק מרבי, עם: מהיר + לשון הקודש')).toBeTruthy();
 
+    const selects = screen.getAllByTestId('select');
+    await userEvent.selectOptions(selects[selects.length - 1], 'none');
     await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
 
     await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson'));
   });
 
-  it('כשהמשתמש בוחר דיוק מרבי, התמלול השני נשלח והגרסה נקראת בהתאם', async () => {
+  it('תמלול נוסף אחד: נשלח מראש כעד שני, והגרסה נקראת בהתאם', async () => {
     run.mockResolvedValue('טקסט מתוקן');
     const onResult = vi.fn();
     render(<TorahLessonFixPanel text={MAIN} versions={VERSIONS} onResult={onResult} />);
 
-    const selects = screen.getAllByTestId('select');
-    await userEvent.selectOptions(selects[selects.length - 1], 'v1');
     await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
 
     await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson', { secondText: OTHER }));
@@ -91,8 +95,7 @@ describe('תיקון שיעור תורה בעורך', () => {
     const versions = [...VERSIONS, { id: 'v2', text: THIRD, engineLabel: 'מדויק', timestamp: new Date(2026, 10, 30) }];
     render(<TorahLessonFixPanel text={MAIN} versions={versions} onResult={onResult} />);
 
-    const selects = screen.getAllByTestId('select');
-    await userEvent.selectOptions(selects[selects.length - 1], 'both');
+    // שני תמלולים נוספים: "עם שניהם" נבחר מראש, בלי שהמשתמש צריך לבחור
     await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
 
     await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson', { secondText: OTHER, thirdText: THIRD }));
@@ -114,6 +117,17 @@ describe('תיקון שיעור תורה בעורך', () => {
     await waitFor(() => expect(toastCalls.length).toBe(1));
     expect(toastCalls[0].variant).toBe('destructive');
     expect(onResult).not.toHaveBeenCalled();
+  });
+
+  it('כשקלוד לא זמין והתיקון עבר לדרך הרגילה — הגרסה והודעה אומרות זאת', async () => {
+    run.mockImplementation(async () => { fallbackNote = 'שרת התמלול המקומי אינו זמין'; return 'טקסט מתוקן'; });
+    const onResult = vi.fn();
+    render(<TorahLessonFixPanel text={MAIN} versions={VERSIONS} onResult={onResult} />);
+
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+
+    await waitFor(() => expect(onResult).toHaveBeenCalledWith('טקסט מתוקן', 'תיקון שיעור תורה (דרך רגילה, קלוד לא זמין)'));
+    expect(String(toastCalls[0].title)).toContain('בדרך הרגילה');
   });
 
   it('בלי טקסט לא נשלח דבר', async () => {

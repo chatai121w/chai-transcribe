@@ -6,8 +6,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
+  BEST_TORAH_FIX_MODEL,
   TranscriptFormattingError,
   checkFormattingResult,
+  claudeUnavailable,
   chooseFormattingRoute,
   editorFormattingErrorMessage,
 } from './transcriptFormattingRoute';
@@ -55,8 +57,32 @@ describe('לאן נשלחת הפעולה', () => {
   });
 
   it('תמלול שני בתיקון שיעור תורה עובר תמיד בענן', () => {
-    expect(chooseFormattingRoute({ ...base, action: 'fix_torah_lesson', selectedModel: 'auto', secondText: '  עד  ' }))
+    expect(chooseFormattingRoute({ ...base, action: 'fix_torah_lesson', selectedModel: 'cloud:auto', secondText: '  עד  ' }))
       .toEqual({ kind: 'cloud', model: undefined, secondText: 'עד' });
+  });
+
+  it('תיקון שיעור תורה באוטומטי: המודל הטוב ביותר שנמדד, גם כשיש מנוע מקומי', () => {
+    expect(chooseFormattingRoute({ ...base, action: 'fix_torah_lesson', selectedModel: 'auto' }))
+      .toEqual({ kind: 'cloud', model: BEST_TORAH_FIX_MODEL });
+    expect(chooseFormattingRoute({ ...base, action: 'fix_torah_lesson', selectedModel: 'auto', secondText: 'עד', thirdText: 'שלישי' }))
+      .toEqual({ kind: 'cloud', model: BEST_TORAH_FIX_MODEL, secondText: 'עד', thirdText: 'שלישי' });
+  });
+
+  it('בחירה מפורשת של משתמש גוברת על "הטוב ביותר"', () => {
+    expect(chooseFormattingRoute({ ...base, action: 'fix_torah_lesson', selectedModel: 'cloud:claude-opus-5-5' }))
+      .toEqual({ kind: 'cloud', model: 'claude-opus-5-5' });
+  });
+
+  it('כשקלוד לא זמין: אוטומטי חוזר לדרך הקודמת (מנוע מקומי)', () => {
+    expect(chooseFormattingRoute({ ...base, action: 'fix_torah_lesson', selectedModel: 'auto', plainAuto: true }))
+      .toEqual({ kind: 'local', model: 'gemma3:4b' });
+  });
+
+  it('מזהה שגיאה של "קלוד לא זמין", ולא שגיאה של תשובה פגומה', () => {
+    expect(claudeUnavailable(new Error('מודלי קלוד פועלים דרך שרת התמלול המקומי, והוא אינו זמין.'))).toBe(true);
+    expect(claudeUnavailable(new Error('אין מפתח גישה לקלוד במחשב. הרץ: ...'))).toBe(true);
+    expect(claudeUnavailable(new Error('מודלי קלוד זמינים רק כשהאתר פתוח מהמחשב הזה עצמו'))).toBe(true);
+    expect(claudeUnavailable(new Error('התוצאה נפסלה כי אורך הטקסט השתנה בהרבה'))).toBe(false);
   });
 
   it('תמלול שני בפעולה אחרת מתעלמים ממנו', () => {

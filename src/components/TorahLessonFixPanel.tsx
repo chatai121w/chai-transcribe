@@ -7,6 +7,8 @@
  * דיוק מרבי: אם לאותה הקלטה יש "תמלול נוסף" ממנוע אחר, אפשר לבחור אותו כעד שני.
  * המתקן מקבל את שני התמלולים ומכריע ביניהם. במדידה: 93.54% הצלחה מול 93.06%.
  * כשיש שני תמלולים נוספים אפשר לשלוח את שניהם: 93.87% (03.12.2026), ומומלץ.
+ * מ-03.12.2026 הבחירה המוגדרת מראש היא הטובה ביותר שיש: שני התמלולים כשיש שניים, אחרת
+ * התמלול הנוסף היחיד. מי שבוחר אחרת — הבחירה שלו נשמרת עד שמחליפים הקלטה.
  */
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -32,8 +34,10 @@ interface Props {
 export function TorahLessonFixPanel({ text, versions = [], disabled = false, onResult }: Props) {
   const formatter = useTranscriptFormatting();
   const [running, setRunning] = useState(false);
-  const [witnessId, setWitnessId] = useState(NO_WITNESS);
+  const [chosenWitness, setWitnessId] = useState<string | null>(null);
   const candidates = useMemo(() => witnessCandidates(versions, text), [versions, text]);
+  const bestWitness = candidates.length >= 2 ? BOTH_WITNESSES : candidates[0]?.id ?? NO_WITNESS;
+  const witnessId = chosenWitness ?? bestWitness;
   const both = witnessId === BOTH_WITNESSES && candidates.length >= 2;
   const witness = both ? candidates[0] : candidates.find((item) => item.id === witnessId);
   const third = both ? candidates[1] : undefined;
@@ -51,6 +55,12 @@ export function TorahLessonFixPanel({ text, versions = [], disabled = false, onR
       const label = third
         ? `תיקון שיעור תורה, דיוק מרבי (עדים: ${witness?.label}, ${third.label})`
         : witness ? `תיקון שיעור תורה, דיוק מרבי (עד שני: ${witness.label})` : 'תיקון שיעור תורה';
+      const fallback = formatter.takeFallbackNote();
+      if (fallback) {
+        onResult(result, 'תיקון שיעור תורה (דרך רגילה, קלוד לא זמין)');
+        toast({ title: 'התיקון הושלם בדרך הרגילה', description: `התיקון המדויק בקלוד לא זמין כאן: ${fallback}` });
+        return;
+      }
       onResult(result, label);
       toast({ title: 'התיקון הושלם', description: third ? 'נעשה שימוש בשלושה תמלולים' : witness ? 'נעשה שימוש בשני תמלולים' : 'הטקסט המתוקן נשמר כגרסה' });
     } catch (error) {
