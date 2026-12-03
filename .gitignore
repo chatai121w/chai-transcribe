@@ -94,6 +94,8 @@ model.bin
 
 # חומר בדיקה והקלטות — פרטי, ואין טעם לשמור אותו במאגר
 benchmark_private/
+# טקסטים שנשלפו מספריא לאימות מקורות (מטמון מקומי)
+server/source_cache/
 scripts/_roundtrip/
 research_notes/
 *.wav

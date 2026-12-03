@@ -6328,6 +6328,16 @@ def main():
         print("  📊 External services comparison registered (/external/*)")
     except Exception as e:
         print(f"  ⚠️ External services comparison not loaded: {e}")
+
+    # זיהוי מקורות בשיעור תורה ואימותם מול ספריא. מוציא כסף (קלוד) — רק מהמחשב הזה.
+    try:
+        from source_finder import register_source_routes  # type: ignore
+        from text_correction import comes_from_this_computer  # type: ignore
+        register_source_routes(
+            app, allowed=lambda req: bool(_api_key) or comes_from_this_computer(req.remote_addr, req.headers))
+        print("  📚 Source finder registered (/sources/find)")
+    except Exception as e:
+        print(f"  ⚠️ Source finder not loaded: {e}")
     print()
 
 

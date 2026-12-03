@@ -9,6 +9,7 @@ import { TranscriptFolderDialog } from "@/components/TranscriptFolderDialog";
 import { RetranscribeDialog } from "@/components/RetranscribeDialog";
 import { TorahLessonFixPanel } from "@/components/TorahLessonFixPanel";
 import { AbbreviationsDialog } from "@/components/AbbreviationsDialog";
+import { SourcesDialog } from "@/components/SourcesDialog";
 import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
 import { originalNeedsBackup } from "@/lib/originalBackup";
 import { resumedTranscriptId } from "@/lib/editorSessionResume";
@@ -2483,6 +2484,12 @@ const TextEditor = () => {
               text={text}
               disabled={!!aiAction}
               onResult={(next, label) => addVersion(next, 'manual', label)}
+            />
+            {/* זיהוי מקורות: קלוד מזהה ציטוטים, השרת מאמת מול ספריא; נשמר כגרסה (03.12.2026) */}
+            <SourcesDialog
+              text={text}
+              disabled={!!aiAction}
+              onResult={(next, label) => addVersion(next, 'ai-sources', label)}
             />
             {/* Nikud — split button: main action uses the chosen style, caret picks style */}
             <div className="inline-flex">
