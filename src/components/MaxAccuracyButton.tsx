@@ -61,7 +61,11 @@ export function MaxAccuracyButton({ text, audioBlob, audioFileName, currentEngin
         });
       }
       setStatus('מתקן בקלוד עם שלושה תמלולים');
-      const fixed = await formatter.run(text, 'fix_torah_lesson', { secondText: witnesses[0], thirdText: witnesses[1] });
+      // אותה בחירת "חצי מחיר" של כפתור תיקון שיעור תורה (עיבוד לא דחוף, דקות עד שעה)
+      let halfPrice = false;
+      try { halfPrice = localStorage.getItem('torah-fix-half-price') === '1'; } catch { /* בלי אחסון: מחיר רגיל */ }
+      if (halfPrice) setStatus('מתקן בקלוד בחצי מחיר (דקות עד שעה)');
+      const fixed = await formatter.run(text, 'fix_torah_lesson', { secondText: witnesses[0], thirdText: witnesses[1], ...(halfPrice ? { batch: true } : {}) });
       const fallback = formatter.takeFallbackNote();
       onResult(fixed, fallback ? 'דיוק מרבי (דרך רגילה, קלוד לא זמין)' : 'דיוק מרבי: שלושה תמלולים ותיקון בקלוד');
       toast({ title: 'דיוק מרבי הושלם', description: 'שני התמלולים הנוספים והטקסט המתוקן נשמרו כגרסאות' });
