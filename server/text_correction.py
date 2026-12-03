@@ -212,8 +212,20 @@ def correct_text_batch(client, model: str, system: str, text: str, max_tokens: i
     chunks = split_into_chunks(text, CHUNK_WORDS)
     messages = witness_messages(chunks, second_text, third_text)
     with_second = bool((second_text or "").strip())
-    done = batch(client, model, [(f"part-{index}", system, message) for index, message in enumerate(messages)],
-                 max_tokens)
+    jobs = [(f"part-{index}", system, message) for index, message in enumerate(messages)]
+    done: dict[str, dict] = {}
+    if model not in THINKING_SHAPES and jobs:
+        # הקטע הראשון בדרך הרגילה: כך השרת לומד איזו צורת חשיבה המודל מקבל, והקטעים שבעיבוד
+        # הלא דחוף נשלחים בצורה הנכונה. בלי זה הם נדחו כולם, והמקור חזר בשקט (נמצא ב-03.12.2026).
+        key, _system, message = jobs.pop(0)
+        fixed, tokens_in, tokens_out, cut = correct_chunk(client, model, system, message, max_tokens)
+        done[key] = {"text": fixed or message, "tokens_in": tokens_in, "tokens_out": tokens_out,
+                     "truncated": cut, "dollars": cost_in_dollars(model, tokens_in, tokens_out)}
+    if jobs:
+        done.update(batch(client, model, jobs, max_tokens))
+    failed = [part.get("failed") for part in done.values() if part.get("failed")]
+    if failed and len(failed) == len(done):
+        raise RuntimeError(f"כל הקטעים נדחו בעיבוד הלא דחוף ({failed[0]})")
     results, went_in, came_out, truncated, dollars = [], 0, 0, 0, 0.0
     for index, chunk in enumerate(chunks):
         part = done[f"part-{index}"]

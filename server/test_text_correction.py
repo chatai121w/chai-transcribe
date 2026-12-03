@@ -397,6 +397,7 @@ def test_batch_correction_keeps_witness_rules_and_sums_the_cost():
                         "tokens_in": 10, "tokens_out": 5, "truncated": False, "dollars": 0.5}
         return out
     text = " ".join(["מילה"] * 1500) + "."
+    tc.THINKING_SHAPES["claude-opus-5-5"] = 0       # הצורה כבר ידועה: הכול בעיבוד הלא דחוף
     result = tc.correct_text_batch(None, "claude-opus-5-5", "תקן", text, second_text=text, batch=fake_batch)
     assert result["chunks"] >= 2
     assert result["text"].startswith("מילה")        # תשובה שהחזירה את העד נפסלה, והקטע המקורי נשמר
@@ -424,3 +425,23 @@ def test_job_lookup_is_local_only_and_validates_the_id(app):
     client = app.test_client()
     assert client.get("/claude-edit/job/abc", environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code == 400
     assert client.get("/claude-edit/job/" + "a" * 32, environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code == 403
+
+
+def test_batch_learns_the_thinking_shape_with_one_live_chunk_first(monkeypatch):
+    monkeypatch.setattr(tc, "THINKING_SHAPES", {})
+    live, batched = [], []
+    monkeypatch.setattr(tc, "correct_chunk", lambda c, m, s, message, mt: (live.append(message) or ("חי", 1, 1, False)))
+    def fake_batch(client, model, jobs, max_tokens):
+        batched.extend(key for key, _, _ in jobs)
+        return {key: {"text": "באצווה", "tokens_in": 1, "tokens_out": 1, "truncated": False, "dollars": 0.1} for key, _, _ in jobs}
+    text = " ".join(["מילה"] * 1500) + "."
+    result = tc.correct_text_batch(None, "claude-opus-5-5", "תקן", text, batch=fake_batch)
+    assert len(live) == 1 and "part-0" not in batched and batched
+    assert result["text"].startswith("חי")
+
+
+def test_batch_where_every_part_failed_is_an_error_not_the_original(monkeypatch):
+    monkeypatch.setattr(tc, "THINKING_SHAPES", {"claude-opus-5-5": 0})
+    failing = lambda client, model, jobs, mt: {key: {"text": c, "truncated": True, "failed": "errored"} for key, _, c in jobs}  # noqa: E731
+    with pytest.raises(RuntimeError):
+        tc.correct_text_batch(None, "claude-opus-5-5", "תקן", "אמר רבי.", batch=failing)
