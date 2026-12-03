@@ -81,7 +81,24 @@ def api_key() -> str:
 def make_client(key: str):
     """יוצר את הלקוח של ממשק קלוד. מופרד כדי שבדיקות יוכלו להחליף אותו."""
     import anthropic
-    return anthropic.Anthropic(api_key=key)
+    # עוד ניסיונות חוזרים מברירת המחדל (2): ב-03.12.2026 נפילת חיבור רגעית הפילה תיקון שלם.
+    return anthropic.Anthropic(api_key=key, max_retries=5)
+
+
+# תקלות רגעיות בדרך לקלוד (חיבור, עומס, תקלה בצד שלהם) — כדאי לנסות שוב.
+# תקלה אחרת (מפתח שגוי, בקשה פגומה, אין יתרה) עולה מיד: ניסיון חוזר לא ישנה אותה.
+TRANSIENT_ERRORS = {"APIConnectionError", "APITimeoutError", "InternalServerError", "RateLimitError",
+                    "OverloadedError", "ServiceUnavailableError"}
+CHUNK_ATTEMPTS = 3          # כמה פעמים שולחים קטע שנפל באמצע בגלל תקלה רגעית
+RETRY_WAIT_SECONDS = 20     # המתנה לפני ניסיון חוזר (גדלה בכל ניסיון)
+POLL_MISSES = 20            # כמה בדיקות מצב רצופות מותר שייכשלו בהמתנה לעיבוד הלא דחוף (כ-10 דקות)
+
+
+def is_transient(error: BaseException) -> bool:
+    if any(cls.__name__ in TRANSIENT_ERRORS for cls in type(error).__mro__):
+        return True
+    status = getattr(error, "status_code", None)
+    return isinstance(status, int) and (status >= 500 or status == 429)
 
 
 def split_into_chunks(text: str, target_words: int) -> list[str]:
@@ -118,7 +135,21 @@ def split_into_chunks(text: str, target_words: int) -> list[str]:
     return chunks or [text]
 
 
-def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int) -> tuple[str, int, int, bool]:
+def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int,
+                  sleep=time.sleep) -> tuple[str, int, int, bool]:
+    """כמו _correct_chunk_once, ועם ניסיון חוזר כשהחיבור נפל באמצע (03.12.2026): הזרימה של
+    קטע ארוך נמשכת דקות, ונפילה רגעית בתוכה לא נוסתה שוב בכלל — והפילה את כל התיקון."""
+    for attempt in range(CHUNK_ATTEMPTS):
+        try:
+            return _correct_chunk_once(client, model, system, chunk, max_tokens)
+        except Exception as error:
+            if not is_transient(error) or attempt == CHUNK_ATTEMPTS - 1:
+                raise
+            sleep(RETRY_WAIT_SECONDS * (attempt + 1))
+    raise RuntimeError("לא התקבלה תשובה")
+
+
+def _correct_chunk_once(client, model: str, system: str, chunk: str, max_tokens: int) -> tuple[str, int, int, bool]:
     """שולח קטע אחד ומחזיר (הטקסט, יחידות נכנסות, יחידות יוצאות, האם נקטע).
 
     התשובה מתקבלת בזרימה, כי קטע ארוך עלול לחרוג מזמן ההמתנה של בקשה רגילה.
@@ -272,8 +303,19 @@ def correct_in_batch(client, model: str, jobs: list[tuple[str, str, str]], max_t
         for key, system, chunk in jobs
     ]
     batch = client.messages.batches.create(requests=requests_list)
+    # ההמתנה נמשכת דקות עד שעה. בדיקת מצב אחת שנכשלה בגלל תקלה רגעית לא מפילה את העבודה —
+    # העיבוד אצל קלוד ממשיך (ומשולם) גם כשהחיבור שלנו נפל לרגע.
+    misses = 0
     while True:
-        batch = client.messages.batches.retrieve(batch.id)
+        try:
+            batch = client.messages.batches.retrieve(batch.id)
+            misses = 0
+        except Exception as error:
+            misses += 1
+            if not is_transient(error) or misses > POLL_MISSES:
+                raise
+            sleep(poll_seconds)
+            continue
         if batch.processing_status == "ended":
             break
         if say:
@@ -282,7 +324,15 @@ def correct_in_batch(client, model: str, jobs: list[tuple[str, str, str]], max_t
 
     original = {key: chunk for key, _, chunk in jobs}
     results: dict[str, dict] = {}
-    for item in client.messages.batches.results(batch.id):
+    for attempt in range(CHUNK_ATTEMPTS):
+        try:
+            items = list(client.messages.batches.results(batch.id))
+            break
+        except Exception as error:
+            if not is_transient(error) or attempt == CHUNK_ATTEMPTS - 1:
+                raise
+            sleep(poll_seconds)
+    for item in items:
         key = item.custom_id
         if item.result.type != "succeeded":
             results[key] = {"text": original[key], "tokens_in": 0, "tokens_out": 0, "truncated": True,

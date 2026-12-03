@@ -454,3 +454,52 @@ def test_a_job_left_running_by_a_restarted_server_is_reported_as_cut(app, monkey
     (tmp_path / f"{job}.json").write_text(_json.dumps({"status": "running", "model": "m"}), encoding="utf-8")
     state = app.test_client().get(f"/claude-edit/job/{job}", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
     assert state["status"] == "failed" and "הופעל מחדש" in state["error"]
+
+
+class APIConnectionError(Exception):
+    """באותו שם כמו התקלה של ספריית קלוד — הזיהוי הוא לפי שם הסוג."""
+
+
+def test_a_moment_without_connection_while_waiting_does_not_lose_the_batch():
+    client, batches = _client([_reply("a", "תוקן")], rounds=2)
+    real, fails = batches.retrieve, [2]
+    def flaky(batch_id):
+        if fails[0]:
+            fails[0] -= 1
+            raise APIConnectionError("Connection error.")
+        return real(batch_id)
+    batches.retrieve = flaky
+    out = correct_in_batch(client, "claude-fable-5-2", [("a", "הנחיה", "קטע")], sleep=lambda s: None)
+    assert out["a"]["text"] == "תוקן"
+
+
+def test_a_real_error_while_waiting_is_not_retried():
+    client, batches = _client([_reply("a", "תוקן")])
+    def broken(batch_id):
+        raise ValueError("מפתח שגוי")
+    batches.retrieve = broken
+    with pytest.raises(ValueError):
+        correct_in_batch(client, "claude-fable-5-2", [("a", "הנחיה", "קטע")], sleep=lambda s: None)
+
+
+def test_a_chunk_whose_connection_dropped_is_sent_again(monkeypatch):
+    calls, naps = [], []
+    def once(client, model, system, chunk, max_tokens):
+        calls.append(chunk)
+        if len(calls) == 1:
+            raise APIConnectionError("Connection error.")
+        return "תוקן", 1, 1, False
+    monkeypatch.setattr(tc, "_correct_chunk_once", once)
+    assert tc.correct_chunk(None, "claude-fable-5-2", "הנחיה", "קטע", 100, sleep=naps.append) == ("תוקן", 1, 1, False)
+    assert len(calls) == 2 and len(naps) == 1
+
+
+def test_a_chunk_with_a_real_error_is_not_sent_again(monkeypatch):
+    calls = []
+    def once(client, model, system, chunk, max_tokens):
+        calls.append(chunk)
+        raise ValueError("בקשה פגומה")
+    monkeypatch.setattr(tc, "_correct_chunk_once", once)
+    with pytest.raises(ValueError):
+        tc.correct_chunk(None, "claude-fable-5-2", "הנחיה", "קטע", 100, sleep=lambda s: None)
+    assert len(calls) == 1
