@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { MessageSquareText, Pause, Play, Send, X } from 'lucide-react';
+import { Minus, MessageSquareText, Pause, Play, Send } from 'lucide-react';
 import { fetchLocalServer, getServerUrl } from '@/lib/serverConfig';
 import {
   TARGET_EVENT, getAssistantState, installLiveAssistant, liveAssistant, setPaused, setShowClicks, subscribeAssistant,
@@ -15,6 +15,27 @@ import {
 interface Row { n: number; role: 'user' | 'assistant' | 'control' | 'step'; text: string; at: string }
 
 const OPEN_KEY = 'live-assistant-open';
+const POS_KEY = 'live-assistant-pos';
+const BUBBLE = 44;          // קוטר העיגול
+/** תזוזה קטנה מזו היא לחיצה; גדולה ממנה — גרירה. */
+const DRAG_PX = 5;
+
+interface Pos { x: number; y: number }
+
+function readPos(): Pos | null {
+  try {
+    const value = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+    return value && typeof value.x === 'number' && typeof value.y === 'number' ? value : null;
+  } catch { return null; }
+}
+
+/** שומר את העיגול בתוך המסך, גם אחרי שהחלון קטן יותר. */
+function clampPos(pos: Pos): Pos {
+  return {
+    x: Math.min(Math.max(4, pos.x), window.innerWidth - BUBBLE - 4),
+    y: Math.min(Math.max(4, pos.y), window.innerHeight - BUBBLE - 4),
+  };
+}
 const POLL_OPEN_MS = 2000;
 const POLL_CLOSED_MS = 6000;
 
@@ -39,6 +60,9 @@ export function LiveAssistantPanel() {
   const box = useRef<HTMLDivElement>(null);
   // באיזה צד של המסך החלון: עובר לצד השני כשהוא מסתיר את מה שמדגימים
   const [side, setSide] = useState<'left' | 'right'>('left');
+  // מיקום העיגול הממוזער: נגרר לכל מקום ונזכר
+  const [pos, setPos] = useState<Pos | null>(readPos);
+  const drag = useRef<{ startX: number; startY: number; from: Pos; moved: boolean } | null>(null);
 
   useEffect(() => { installLiveAssistant(); }, []);
 
@@ -114,11 +138,45 @@ export function LiveAssistantPanel() {
   const unread = rows.slice(seen).filter((row) => row.role === 'assistant').length;
   const waiting = rows.length > 0 && rows[rows.length - 1].role === 'user';
 
+  const onBubbleDown = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    drag.current = { startX: event.clientX, startY: event.clientY, from: { x: rect.left, y: rect.top }, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const onBubbleMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const state = drag.current;
+    if (!state) return;
+    const dx = event.clientX - state.startX;
+    const dy = event.clientY - state.startY;
+    if (!state.moved && Math.hypot(dx, dy) < DRAG_PX) return;
+    state.moved = true;
+    setPos(clampPos({ x: state.from.x + dx, y: state.from.y + dy }));
+  };
+  const onBubbleUp = () => {
+    const state = drag.current;
+    drag.current = null;
+    if (!state) return;
+    if (!state.moved) {
+      // החלון נפתח באותו צד של המסך שבו העיגול נמצא
+      if (pos) setSide(pos.x + BUBBLE / 2 > window.innerWidth / 2 ? 'right' : 'left');
+      toggleOpen(true);
+      return;
+    }
+    setPos((current) => {
+      if (current) { try { localStorage.setItem(POS_KEY, JSON.stringify(current)); } catch { /* בלי אחסון */ } }
+      return current;
+    });
+  };
+
   if (!open) {
+    const placed = pos ? clampPos(pos) : null;
     return (
-      <button type="button" data-live-assistant="button" onClick={() => toggleOpen(true)}
-        className="fixed left-4 bottom-[160px] z-[60] h-11 w-11 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center"
-        title="עוזר חי: לכתוב לקלוד ולראות אותו מדגים באתר" aria-label="פתח עוזר חי">
+      <button type="button" data-live-assistant="button"
+        onPointerDown={onBubbleDown} onPointerMove={onBubbleMove} onPointerUp={onBubbleUp}
+        onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleOpen(true); } }}
+        style={placed ? { left: placed.x, top: placed.y } : undefined}
+        className={`fixed ${placed ? '' : 'left-4 bottom-[160px]'} z-[60] h-11 w-11 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center touch-none cursor-grab active:cursor-grabbing`}
+        title="עוזר חי: לחיצה פותחת; אפשר לגרור לכל מקום במסך" aria-label="פתח עוזר חי">
         <MessageSquareText className="h-5 w-5" />
         {unread > 0 && <span className="absolute -top-1 -right-1 h-5 min-w-5 rounded-full bg-amber-500 text-[11px] text-white px-1">{unread}</span>}
         {assistant.paused && <span className="absolute -bottom-1 -right-1 rounded-full bg-red-600 p-0.5"><Pause className="h-3 w-3 text-white" /></span>}
@@ -136,8 +194,9 @@ export function LiveAssistantPanel() {
           onClick={() => void togglePause()} aria-pressed={assistant.paused}>
           {assistant.paused ? <><Play className="h-3.5 w-3.5" /> המשך</> : <><Pause className="h-3.5 w-3.5" /> עצור</>}
         </Button>
-        <button type="button" onClick={() => toggleOpen(false)} aria-label="סגור את העוזר" className="p-1 text-muted-foreground hover:text-foreground">
-          <X className="h-4 w-4" />
+        <button type="button" onClick={() => toggleOpen(false)} aria-label="מזער לעיגול" title="מזער לעיגול קטן שצף (ההדגמה ממשיכה)"
+          className="p-1 rounded text-muted-foreground hover:text-foreground hover:bg-muted">
+          <Minus className="h-4 w-4" />
         </button>
       </div>
       <label className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-muted-foreground border-b">
