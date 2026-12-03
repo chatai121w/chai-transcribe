@@ -96,6 +96,8 @@ model.bin
 benchmark_private/
 # טקסטים שנשלפו מספריא לאימות מקורות (מטמון מקומי)
 server/source_cache/
+# תוצאות תיקון בחצי מחיר שרצו ברקע
+server/claude_jobs/
 scripts/_roundtrip/
 research_notes/
 *.wav

@@ -385,3 +385,42 @@ def test_a_huge_second_transcript_is_refused_and_costs_nothing(monkeypatch):
     fake = WitnessClient()
     response = post(_witness_app(monkeypatch, fake), {**TWO, "second_text": "מילה " * 100_000})
     assert response.status_code == 413 and fake.calls == []
+
+
+# ── חצי מחיר: עיבוד לא דחוף ברקע (03.12.2026) ──────────────────────────────────
+
+def test_batch_correction_keeps_witness_rules_and_sums_the_cost():
+    def fake_batch(client, model, jobs, max_tokens):
+        out = {}
+        for key, _system, message in jobs:
+            out[key] = {"text": "<second_transcript>x</second_transcript>" if key == "part-0" else "תוקן",
+                        "tokens_in": 10, "tokens_out": 5, "truncated": False, "dollars": 0.5}
+        return out
+    text = " ".join(["מילה"] * 1500) + "."
+    result = tc.correct_text_batch(None, "claude-opus-5-5", "תקן", text, second_text=text, batch=fake_batch)
+    assert result["chunks"] >= 2
+    assert result["text"].startswith("מילה")        # תשובה שהחזירה את העד נפסלה, והקטע המקורי נשמר
+    assert result["dollars"] == 0.5 * result["chunks"]
+
+
+def test_batch_request_returns_a_job_and_the_result_is_kept(app, monkeypatch, tmp_path):
+    import time as _time
+    monkeypatch.setattr(tc, "JOBS_DIR", str(tmp_path))
+    monkeypatch.setattr(tc, "correct_text_batch", lambda *a, **k: {
+        "text": "טקסט מתוקן", "tokens_in": 1, "tokens_out": 1, "chunks": 1, "truncated": 0, "dollars": 0.01})
+    response = post(app, {**GOOD, "batch": True})
+    assert response.status_code == 202
+    job = response.get_json()["job"]
+    for _ in range(50):
+        state = app.test_client().get(f"/claude-edit/job/{job}", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        if state["status"] != "running":
+            break
+        _time.sleep(0.05)
+    assert state == {"status": "done", "text": "טקסט מתוקן", "model": "claude-opus-5-5", "chunks": 1,
+                     "truncated": 0, "dollars": 0.01}
+
+
+def test_job_lookup_is_local_only_and_validates_the_id(app):
+    client = app.test_client()
+    assert client.get("/claude-edit/job/abc", environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code == 400
+    assert client.get("/claude-edit/job/" + "a" * 32, environ_base={"REMOTE_ADDR": "10.0.0.5"}).status_code == 403

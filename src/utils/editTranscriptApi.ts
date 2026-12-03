@@ -24,6 +24,8 @@ interface EditTranscriptParams {
   secondText?: string;
   /** תמלול שלישי, יחד עם secondText. */
   thirdText?: string;
+  /** חצי מחיר (עיבוד לא דחוף). רק במודלי קלוד. */
+  batch?: boolean;
   signal?: AbortSignal;
   personalGeminiTimeoutMs?: number;
 }

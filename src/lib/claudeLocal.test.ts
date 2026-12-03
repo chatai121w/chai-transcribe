@@ -200,3 +200,36 @@ describe('תמלול שני כעד נוסף (דיוק מרבי)', () => {
     expect(ACTION_PROMPTS.fix_torah_lesson).not.toContain('<second_transcript>');
   });
 });
+
+describe('חצי מחיר: עיבוד לא דחוף ברקע', () => {
+  it('שולח batch, מחכה לעבודה עד שהיא מסתיימת, ומוחק את הזיכרון שלה', async () => {
+    const { pendingJobKey, waitForClaudeJob } = await import('./claudeLocal');
+    const job = 'a'.repeat(32);
+    fetchLocalServer
+      .mockResolvedValueOnce({ ok: true, status: 202, json: async () => ({ job, status: 'running' }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ status: 'running' }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ status: 'done', text: 'מתוקן', dollars: 0.5, truncated: 0 }) });
+    vi.useFakeTimers();
+    const promise = editWithLocalClaude({ text: 'אמר אברייסה', action: 'fix_torah_lesson', model: 'claude-fable-5-2', batch: true });
+    await vi.runAllTimersAsync();
+    const result = await promise;
+    vi.useRealTimers();
+    expect(sentBody().batch).toBe(true);
+    expect(fetchLocalServer.mock.calls[1][0]).toBe(`http://127.0.0.1:3000/claude-edit/job/${job}`);
+    expect(result).toEqual({ text: 'מתוקן', truncated: 0, dollars: 0.5 });
+    expect(localStorage.getItem(pendingJobKey('אמר אברייסה'))).toBeNull();
+    expect(typeof waitForClaudeJob).toBe('function');
+  });
+
+  it('עבודה שנכשלה מחזירה שגיאה ברורה', async () => {
+    const { waitForClaudeJob } = await import('./claudeLocal');
+    fetchLocalServer.mockResolvedValueOnce({ ok: false, status: 404, json: async () => ({ status: 'missing', error: 'העבודה לא נמצאה' }) });
+    await expect(waitForClaudeJob('b'.repeat(32), 'טקסט', undefined, async () => {})).rejects.toThrow('העבודה לא נמצאה');
+  });
+
+  it('בלי batch לא נשלח שדה batch', async () => {
+    fetchLocalServer.mockResolvedValue({ ok: true, status: 200, json: async () => ({ text: 'x', truncated: 0, dollars: 0 }) });
+    await editWithLocalClaude({ text: 'אמר', action: 'fix_torah_lesson', model: 'claude-fable-5-2' });
+    expect(sentBody().batch).toBeUndefined();
+  });
+});

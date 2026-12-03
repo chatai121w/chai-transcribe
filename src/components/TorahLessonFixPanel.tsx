@@ -10,13 +10,21 @@
  * מ-03.12.2026 הבחירה המוגדרת מראש היא הטובה ביותר שיש: שני התמלולים כשיש שניים, אחרת
  * התמלול הנוסף היחיד. מי שבוחר אחרת — הבחירה שלו נשמרת עד שמחליפים הקלטה.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { BookOpen, Loader2 } from 'lucide-react';
 import { toast } from '@/hooks/use-toast';
 import { useTranscriptFormatting } from '@/hooks/useTranscriptFormatting';
 import { witnessCandidates, type WitnessSource } from '@/lib/secondWitness';
+import { readPendingJob, waitForClaudeJob } from '@/lib/claudeLocal';
+import { checkFormattingResult } from '@/lib/transcriptFormattingRoute';
+
+/** חצי מחיר (עיבוד לא דחוף): הבחירה נשמרת בדפדפן. */
+const HALF_PRICE_KEY = 'torah-fix-half-price';
+function readHalfPrice(): boolean {
+  try { return localStorage.getItem(HALF_PRICE_KEY) === '1'; } catch { return false; }
+}
 
 const NO_WITNESS = 'none';
 /** שני התמלולים הנוספים החדשים ביותר, יחד. */
@@ -41,6 +49,35 @@ export function TorahLessonFixPanel({ text, versions = [], disabled = false, onR
   const both = witnessId === BOTH_WITNESSES && candidates.length >= 2;
   const witness = both ? candidates[0] : candidates.find((item) => item.id === witnessId);
   const third = both ? candidates[1] : undefined;
+  const [halfPrice, setHalfPrice] = useState(readHalfPrice);
+
+  const toggleHalfPrice = (on: boolean) => {
+    setHalfPrice(on);
+    try { localStorage.setItem(HALF_PRICE_KEY, on ? '1' : '0'); } catch { /* בלי אחסון: רק לפעם הזאת */ }
+  };
+
+  // עבודה בחצי מחיר שנשלחה קודם ועוד לא חזרה (למשל, העורך נסגר באמצע): ממשיכים לחכות לה
+  useEffect(() => {
+    const job = text.trim() ? readPendingJob(text) : null;
+    if (!job) return undefined;
+    const controller = new AbortController();
+    setRunning(true);
+    waitForClaudeJob(job, text, controller.signal)
+      .then((result) => {
+        checkFormattingResult('fix_torah_lesson', text, result.text);
+        onResult(result.text, 'תיקון שיעור תורה (חצי מחיר)');
+        toast({ title: 'התיקון בחצי מחיר הושלם', description: 'הטקסט המתוקן נשמר כגרסה' });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) {
+          toast({ title: 'התיקון בחצי מחיר נכשל', description: error instanceof Error ? error.message : 'שגיאה', variant: 'destructive' });
+        }
+      })
+      .finally(() => { if (!controller.signal.aborted) setRunning(false); });
+    return () => controller.abort();
+    // רק בפתיחה ובהחלפת טקסט — לא בכל שינוי של onResult
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text]);
 
   const apply = async () => {
     if (!text.trim()) {
@@ -48,13 +85,18 @@ export function TorahLessonFixPanel({ text, versions = [], disabled = false, onR
       return;
     }
     setRunning(true);
+    if (halfPrice) {
+      toast({ title: 'נשלח לתיקון בחצי מחיר', description: 'התוצאה תגיע תוך דקות עד שעה. אפשר להמשיך לעבוד, וגם לסגור את העורך ולחזור.' });
+    }
     try {
+      const batch = halfPrice ? { batch: true } : {};
       const result = witness
-        ? await formatter.run(text, 'fix_torah_lesson', { secondText: witness.text, ...(third ? { thirdText: third.text } : {}) })
-        : await formatter.run(text, 'fix_torah_lesson');
-      const label = third
+        ? await formatter.run(text, 'fix_torah_lesson', { secondText: witness.text, ...(third ? { thirdText: third.text } : {}), ...batch })
+        : halfPrice ? await formatter.run(text, 'fix_torah_lesson', { batch: true }) : await formatter.run(text, 'fix_torah_lesson');
+      const base = third
         ? `תיקון שיעור תורה, דיוק מרבי (עדים: ${witness?.label}, ${third.label})`
         : witness ? `תיקון שיעור תורה, דיוק מרבי (עד שני: ${witness.label})` : 'תיקון שיעור תורה';
+      const label = halfPrice ? `${base}, חצי מחיר` : base;
       const fallback = formatter.takeFallbackNote();
       if (fallback) {
         onResult(result, 'תיקון שיעור תורה (דרך רגילה, קלוד לא זמין)');
@@ -85,6 +127,12 @@ export function TorahLessonFixPanel({ text, versions = [], disabled = false, onR
         {running ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <BookOpen className="h-3.5 w-3.5" />}
         תיקון שיעור תורה
       </Button>
+      <label className="inline-flex cursor-pointer items-center gap-1 text-xs text-muted-foreground"
+        title="עיבוד לא דחוף: אותו תיקון בדיוק, בחצי מחיר. התוצאה מגיעה תוך דקות עד שעה.">
+        <input type="checkbox" className="h-3.5 w-3.5" checked={halfPrice} disabled={running}
+          onChange={(event) => toggleHalfPrice(event.target.checked)} aria-label="חצי מחיר (לא דחוף)" />
+        חצי מחיר
+      </label>
       <Select value={formatter.selected('fix_torah_lesson')} onValueChange={(value) => formatter.saveSelection('fix_torah_lesson', value)}>
         <SelectTrigger className="h-7 w-[150px] min-w-0 text-xs" dir="rtl" aria-label="בחירת מנוע עבור תיקון שיעור תורה">
           <SelectValue placeholder="בחר מנוע" />

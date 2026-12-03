@@ -136,3 +136,17 @@ describe('תיקון שיעור תורה בעורך', () => {
     expect(run).not.toHaveBeenCalled();
   });
 });
+
+describe('חצי מחיר בכפתור התיקון', () => {
+  it('כשמסומן — נשלח batch, והגרסה נקראת בהתאם; הבחירה נזכרת', async () => {
+    localStorage.clear();
+    run.mockResolvedValue('טקסט מתוקן');
+    const onResult = vi.fn();
+    render(<TorahLessonFixPanel text={MAIN} onResult={onResult} />);
+    await userEvent.click(screen.getByLabelText('חצי מחיר (לא דחוף)'));
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson', { batch: true }));
+    expect(onResult).toHaveBeenCalledWith('טקסט מתוקן', 'תיקון שיעור תורה, חצי מחיר');
+    expect(localStorage.getItem('torah-fix-half-price')).toBe('1');
+  });
+});

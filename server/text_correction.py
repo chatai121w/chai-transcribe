@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import io
+import json
 import os
 import time
 import re
@@ -200,6 +201,33 @@ def correct_text(client, model: str, system: str, text: str, target_words: int =
 
 
 BATCH_DISCOUNT = 0.5       # עיבוד לא דחוף עולה חצי, לפי המחירון הרשמי
+JOBS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_jobs")
+
+
+def correct_text_batch(client, model: str, system: str, text: str, max_tokens: int = CHUNK_MAX_TOKENS,
+                       second_text: str = "", third_text: str = "", batch=None) -> dict:
+    """כמו correct_text, בעיבוד לא דחוף ובחצי מחיר (03.12.2026). אותם קטעים, אותם עדים,
+    אותה בדיקה של כל תשובה; ההבדל היחיד הוא שהתשובה מגיעה אחרי דקות עד שעה."""
+    batch = batch or correct_in_batch
+    chunks = split_into_chunks(text, CHUNK_WORDS)
+    messages = witness_messages(chunks, second_text, third_text)
+    with_second = bool((second_text or "").strip())
+    done = batch(client, model, [(f"part-{index}", system, message) for index, message in enumerate(messages)],
+                 max_tokens)
+    results, went_in, came_out, truncated, dollars = [], 0, 0, 0, 0.0
+    for index, chunk in enumerate(chunks):
+        part = done[f"part-{index}"]
+        cut = bool(part.get("truncated"))
+        if with_second:
+            results.append(chunk if cut else clean_answer(part["text"], chunk))
+        else:
+            results.append(part["text"] or chunk)
+        went_in += part.get("tokens_in", 0)
+        came_out += part.get("tokens_out", 0)
+        truncated += cut
+        dollars += part.get("dollars", 0.0)
+    return {"text": " ".join(item for item in results if item), "tokens_in": went_in, "tokens_out": came_out,
+            "chunks": len(chunks), "truncated": truncated, "dollars": dollars}
 
 
 def usage_dollars(model: str, usage, discount: float = 1.0) -> float:
@@ -322,9 +350,41 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
     key_is_enforced: מחזיר אמת כשהשרת כולו דורש מפתח שרת, והבקשה כבר עברה את
     הבדיקה הזאת. רק אז מותרת גם בקשה שלא מהמחשב הזה.
     """
+    import threading
+    import uuid
     from flask import jsonify, request
 
     clients: dict[str, object] = {}
+
+    def save_job(job_id: str, state: dict) -> None:
+        os.makedirs(JOBS_DIR, exist_ok=True)
+        with io.open(os.path.join(JOBS_DIR, job_id + ".json"), "w", encoding="utf-8") as handle:
+            json.dump(state, handle, ensure_ascii=False)
+
+    def run_job(job_id, client, model, system, text, second_text, third_text):
+        try:
+            result = correct_text_batch(client, model, system, text, max_tokens=WITNESS_MAX_TOKENS,
+                                        second_text=second_text, third_text=third_text)
+            if not result["text"]:
+                raise RuntimeError("התקבלה תשובה ריקה")
+            save_job(job_id, {"status": "done", "text": result["text"], "model": model,
+                              "chunks": result["chunks"], "truncated": result["truncated"],
+                              "dollars": round(result["dollars"], 4)})
+        except Exception as error:      # שגיאה מהממשק: מפתח פסול, עומס, יתרה
+            save_job(job_id, {"status": "failed", "error": f"הפנייה לקלוד נכשלה: {str(error)[:300]}"})
+
+    @app.route("/claude-edit/job/<job_id>", methods=["GET"])
+    def claude_edit_job(job_id):
+        if not key_is_enforced() and not comes_from_this_computer(request.remote_addr, request.headers):
+            return jsonify({"error": "מודלי קלוד זמינים רק כשהאתר פתוח מהמחשב הזה עצמו."}), 403
+        if not re.fullmatch(r"[0-9a-f]{32}", job_id or ""):
+            return jsonify({"error": "מזהה עבודה לא תקין"}), 400
+        path = os.path.join(JOBS_DIR, job_id + ".json")
+        if not os.path.exists(path):
+            return jsonify({"status": "missing",
+                            "error": "העבודה לא נמצאה. ייתכן ששרת התמלול הופעל מחדש באמצע — שלח שוב."}), 404
+        with io.open(path, encoding="utf-8") as handle:
+            return jsonify(json.load(handle))
 
     @app.route("/claude-edit", methods=["POST"])
     def claude_edit():
@@ -359,6 +419,16 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
             key = api_key()
         except MissingKey as error:
             return jsonify({"error": str(error), "missing_key": True}), 503
+
+        if bool(data.get("batch")) and chunked:
+            # חצי מחיר: העבודה רצה ברקע, והאתר שואל מדי פעם אם הסתיימה (03.12.2026)
+            client = clients.get(key) or make_client(key)
+            clients[key] = client
+            job_id = uuid.uuid4().hex
+            save_job(job_id, {"status": "running", "model": model})
+            threading.Thread(target=run_job, args=(job_id, client, model, system, text, second_text, third_text),
+                             daemon=True).start()
+            return jsonify({"job": job_id, "status": "running"}), 202
 
         try:
             client = clients.get(key) or make_client(key)

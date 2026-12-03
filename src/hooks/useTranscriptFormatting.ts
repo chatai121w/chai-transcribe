@@ -25,7 +25,7 @@ export function useTranscriptFormatting() {
   // המהירים בעורך, את ייצוא הוורד עם הפיסוק, את תיקון שיעור תורה ואת לוח הפעולות.
   // הבחירה לאן לשלוח והבדיקה עצמן נמצאות בחישוב נפרד (transcriptFormattingRoute).
   const lastFallback = useRef<string>('');
-  const send = useCallback(async (text: string, action: TranscriptFormattingAction, extra: { secondText?: string; thirdText?: string } | undefined, plainAuto: boolean): Promise<string> => {
+  const send = useCallback(async (text: string, action: TranscriptFormattingAction, extra: { secondText?: string; thirdText?: string; batch?: boolean } | undefined, plainAuto: boolean): Promise<string> => {
     // תמלול שני עובר רק דרך מסלול הענן (שמנתב מודלי קלוד לשרת המקומי). מנוע מקומי אחר אינו מכיר אותו.
     const route = chooseFormattingRoute({
       action,
@@ -38,13 +38,13 @@ export function useTranscriptFormatting() {
     });
     const result = route.kind === 'local'
       ? await ollama.editText({ text, action, model: route.model })
-      : await editTranscriptCloud({ text, action, model: route.model, ...(route.secondText ? { secondText: route.secondText } : {}), ...(route.thirdText ? { thirdText: route.thirdText } : {}) });
+      : await editTranscriptCloud({ text, action, model: route.model, ...(route.secondText ? { secondText: route.secondText } : {}), ...(route.thirdText ? { thirdText: route.thirdText } : {}), ...(extra?.batch && !plainAuto ? { batch: true } : {}) });
     checkFormattingResult(action, text, result);
     return result;
   }, [ollama, selected]);
 
   /** כשהתיקון האוטומטי בקלוד לא זמין ועבר לדרך הרגילה — כאן נשמרת הסיבה, כדי שהמסך יציג אותה. */
-  const run = useCallback(async (text: string, action: TranscriptFormattingAction, extra?: { secondText?: string; thirdText?: string }): Promise<string> => {
+  const run = useCallback(async (text: string, action: TranscriptFormattingAction, extra?: { secondText?: string; thirdText?: string; batch?: boolean }): Promise<string> => {
     const bestByDefault = action === 'fix_torah_lesson' && selected(action) === 'auto';
     try {
       return await send(text, action, extra, false);
