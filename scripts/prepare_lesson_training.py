@@ -77,7 +77,8 @@ def benchmark_lesson_ids(folder: str) -> set[str]:
     path = os.path.join(folder, "index.json")
     if not os.path.exists(path):
         return set()
-    return {str(item.get("id")) for item in json.load(io.open(path, encoding="utf-8"))}
+    # במבחן השיעורים המלאים המזהה הוא id; ב-27 השיעורים החדשים מזהה השיעור במאגר נשמר כ-teacher
+    return {str(item.get("id") or item.get("teacher")) for item in json.load(io.open(path, encoding="utf-8"))}
 
 
 def usable(text: str, min_words: int = 3, max_words: int = 110) -> bool:
@@ -96,13 +97,25 @@ def main() -> int:
     parser.add_argument("--min-quality", type=float, default=0.0,
                         help="לדלג על קטעים שציון האיכות שלהם במאגר נמוך מזה (תמלול שאינו תואם לשמע)")
     parser.add_argument("--benchmark", default=os.path.join(HERE, "benchmark_private", "daf-yomi"))
+    parser.add_argument("--also-exclude", default=os.path.join(HERE, "benchmark_private", "daf-yomi-unseen"),
+                        help="ערכת מבחן נוספת שהשיעורים שלה אינם נכנסים לאימון (27 השיעורים החדשים)")
+    parser.add_argument("--shards-dir", default="",
+                        help="תיקייה שבה קובצי המאגר (למשל בדיסק החיצוני). בלי זה: המחסן המשותף")
+    parser.add_argument("--max-shards", type=int, default=0, help="כמה קובצי מאגר לקרוא לכל היותר (0 = הכול)")
     args = parser.parse_args()
 
     out = args.out if os.path.isabs(args.out) else os.path.join(HERE, args.out)
     clips_dir = os.path.join(out, "clips")
     os.makedirs(clips_dir, exist_ok=True)
     excluded_ids = benchmark_lesson_ids(args.benchmark)
-    shards = sorted(glob.glob(os.path.join(DATASET_CACHE, "snapshots", "*", "data", "train-*.parquet")))
+    if args.also_exclude and os.path.isdir(args.also_exclude):
+        excluded_ids |= benchmark_lesson_ids(args.also_exclude)
+    if args.shards_dir:
+        shards = sorted(glob.glob(os.path.join(args.shards_dir, "data", "train-*.parquet")))
+    else:
+        shards = sorted(glob.glob(os.path.join(DATASET_CACHE, "snapshots", "*", "data", "train-*.parquet")))
+    if args.max_shards:
+        shards = shards[:args.max_shards]
     if not shards:
         print("לא נמצאו קובצי מאגר במחסן המשותף")
         return 2
