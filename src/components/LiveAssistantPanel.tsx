@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Minus, MessageSquareText, Pause, Play, Send } from 'lucide-react';
+import { Loader2, Mic, Minus, MessageSquareText, Pause, Play, Send, Square } from 'lucide-react';
 import { fetchLocalServer, getServerUrl } from '@/lib/serverConfig';
 import {
   TARGET_EVENT, getAssistantState, installLiveAssistant, liveAssistant, setPaused, setShowClicks, subscribeAssistant,
@@ -39,6 +39,8 @@ function clampPos(pos: Pos, width = BUBBLE, height = BUBBLE): Pos {
 }
 const POLL_OPEN_MS = 2000;
 const POLL_CLOSED_MS = 6000;
+/** אחרי כמה זמן בלי תשובה אומרים שכנראה השיחה עם קלוד סגורה. */
+const NO_REPLY_MS = 30000;
 
 async function call(path: string, init?: RequestInit) {
   const response = await fetchLocalServer(`${getServerUrl()}${path}`, {
@@ -55,6 +57,12 @@ export function LiveAssistantPanel() {
   const [draft, setDraft] = useState('');
   const [online, setOnline] = useState(false);
   const [error, setError] = useState('');
+  // דיבור במקום הקלדה: השרת מקליט מהמיקרופון של המחשב ומתמלל (הדפדפן הפנימי חוסם מיקרופון)
+  const [mic, setMic] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+  const [micLevel, setMicLevel] = useState(0);
+  // מתי נשלחה ההודעה שעוד לא נענתה — כדי לומר "כנראה השיחה עם קלוד סגורה" אחרי חצי דקה
+  const [waitingSince, setWaitingSince] = useState<number | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const [seen, setSeen] = useState(0);
   const last = useRef(0);
   const list = useRef<HTMLDivElement>(null);
@@ -127,6 +135,49 @@ export function LiveAssistantPanel() {
     try { localStorage.setItem(OPEN_KEY, value ? '1' : '0'); } catch { /* בלי אחסון */ }
   };
 
+  // ההודעה האחרונה שלו לא נענתה: זוכרים ממתי, ומעדכנים את השעון כל 5 שניות
+  const lastRole = rows.length ? rows[rows.length - 1].role : null;
+  useEffect(() => {
+    if (lastRole !== 'user') { setWaitingSince(null); return; }
+    setWaitingSince((current) => current ?? Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, [lastRole, rows.length]);
+
+  // בזמן הקלטה: עוצמת הקול מהשרת, חמש פעמים בשנייה
+  useEffect(() => {
+    if (mic !== 'recording') { setMicLevel(0); return; }
+    const timer = window.setInterval(async () => {
+      try { setMicLevel((await call('/assistant/record')).level || 0); } catch { /* נמשיך */ }
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, [mic]);
+
+  const toggleMic = async () => {
+    setError('');
+    if (mic === 'idle') {
+      try {
+        await call('/assistant/record', { method: 'POST', body: JSON.stringify({ action: 'start' }) });
+        setMic('recording');
+      } catch (failure) {
+        setError(failure instanceof Error ? failure.message : 'לא ניתן להתחיל הקלטה');
+      }
+      return;
+    }
+    if (mic !== 'recording') return;
+    setMic('transcribing');
+    try {
+      const result = await call('/assistant/record', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
+      const text = String(result.text || '').trim();
+      if (text) setDraft((current) => (current.trim() ? `${current.trim()} ${text}` : text));
+      else setError('לא נשמע דיבור. נסה שוב, קרוב יותר למיקרופון.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'התמלול נכשל');
+    } finally {
+      setMic('idle');
+    }
+  };
+
   const send = async () => {
     const text = draft.trim();
     if (!text) return;
@@ -148,6 +199,7 @@ export function LiveAssistantPanel() {
 
   const unread = rows.slice(seen).filter((row) => row.role === 'assistant').length;
   const waiting = rows.length > 0 && rows[rows.length - 1].role === 'user';
+  const silentTooLong = waiting && waitingSince != null && now - waitingSince > NO_REPLY_MS;
 
   // גרירה חלקה (03.12.2026): בזמן הגרירה מזיזים את הרכיב ישירות, פעם אחת בכל ציור של המסך,
   // בלי לצייר מחדש את כל החלון ובלי הנפשה שרודפת אחרי העכבר. המיקום נשמר רק בשחרור.
@@ -277,7 +329,12 @@ export function LiveAssistantPanel() {
         ) : (
           <div key={row.n} className="text-center text-[11px] text-muted-foreground">— {row.text} —</div>
         ))}
-        {waiting && <div className="text-xs text-muted-foreground animate-pulse">קלוד קורא…</div>}
+        {waiting && !silentTooLong && <div className="text-xs text-muted-foreground animate-pulse">קלוד קורא…</div>}
+        {silentTooLong && (
+          <div className="rounded-md bg-amber-100 px-2 py-1.5 text-xs text-amber-900 dark:bg-amber-900/40 dark:text-amber-100">
+            אין תשובה כבר חצי דקה. כנראה השיחה עם קלוד סגורה במחשב: פתח אותה וכתוב לו "תאזין לעוזר החי".
+          </div>
+        )}
       </div>
       {error && <div className="px-3 text-xs text-destructive">{error}</div>}
       <div className="flex items-end gap-2 border-t p-2">
@@ -285,6 +342,16 @@ export function LiveAssistantPanel() {
           onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); } }}
           placeholder="כתוב לקלוד…" aria-label="הודעה לקלוד"
           className="flex-1 resize-none rounded-md border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary" />
+        <Button size="sm" variant={mic === 'recording' ? 'destructive' : 'outline'} className="relative h-9 w-9 p-0"
+          onClick={() => void toggleMic()} disabled={!online || mic === 'transcribing'}
+          aria-label={mic === 'recording' ? 'עצור הקלטה ותמלל' : 'דבר במקום להקליד'}
+          title={mic === 'recording' ? 'עצור ותמלל' : 'דבר במקום להקליד: המיקרופון של המחשב, תמלול במנוע שלנו (חינם)'}>
+          {mic === 'transcribing' ? <Loader2 className="h-4 w-4 animate-spin" /> : mic === 'recording' ? <Square className="h-3.5 w-3.5" /> : <Mic className="h-4 w-4" />}
+          {mic === 'recording' && (
+            <span className="pointer-events-none absolute inset-0 rounded-md ring-2 ring-red-500"
+              style={{ boxShadow: `0 0 0 ${Math.round(micLevel * 8)}px rgba(239,68,68,.35)` }} />
+          )}
+        </Button>
         <Button size="sm" className="h-9 w-9 p-0" onClick={() => void send()} disabled={!draft.trim() || !online} aria-label="שלח">
           <Send className="h-4 w-4" />
         </Button>
