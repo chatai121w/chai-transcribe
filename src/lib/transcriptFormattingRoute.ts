@@ -67,7 +67,9 @@ export function chooseFormattingRoute(input: {
   const secondText = action === 'fix_torah_lesson' ? (input.secondText || '').trim() : '';
   const selectedModel = action === 'fix_torah_lesson' && input.selectedModel === 'auto' && !input.plainAuto
     ? `cloud:${BEST_TORAH_FIX_MODEL}`
-    : input.selectedModel;
+    : action === 'chapters_headings' && input.selectedModel === 'auto'
+      ? 'cloud:claude-opus-5-5'          // עריכה לספר: מודל חזק וזול יותר מהמתקן; הטקסט עצמו נבדק מילה במילה
+      : input.selectedModel;
   const useCloud = !!secondText || selectedModel.startsWith('cloud:') || (!isConnected && selectedModel === 'auto');
   if (!useCloud && isConnected && models.length) {
     const model = selectedModel.startsWith('ollama:')
@@ -95,7 +97,22 @@ export function chooseFormattingRoute(input: {
  * מילים בכוונה, ולכן נבדק רק שהאורך לא השתנה בהרבה — במדידה, טקסט שהתקצר או
  * התארך בהרבה העיד על תשובה שנקטעה או על ניסוח מחדש.
  */
+/** הטקסט בלי שורות הכותרת (###) שפעולת "פרקים וכותרות" הוסיפה. */
+export function withoutHeadings(text: string): string {
+  return text.split('\n').filter((line) => !line.trim().startsWith('###')).join('\n');
+}
+
 export function checkFormattingResult(action: string, source: string, result: string): void {
+  if (action === 'chapters_headings') {
+    // מותר רק להוסיף כותרות ומעברי שורה: בלי הכותרות, המילים חייבות להיות בדיוק אותן מילים
+    if (!result.includes('###') || !preservesTranscriptWords(source, withoutHeadings(result))) {
+      throw new TranscriptFormattingError(
+        result ? 'words_changed' : 'empty_result',
+        'התוצאה נפסלה כי המנוע שינה מילים בטקסט (מותר לו רק להוסיף כותרות)',
+      );
+    }
+    return;
+  }
   if (requiresExactWordPreservation(action) && !preservesTranscriptWords(source, result)) {
     // תשובה ריקה מקבלת סוג נפרד רק כדי שהעורך יוכל להמשיך להציג "לא התקבלה תשובה".
     // הניסוח של ההודעה זהה, כדי שבשאר המסכים לא ישתנה דבר.

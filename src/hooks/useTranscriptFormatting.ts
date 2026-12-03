@@ -4,7 +4,7 @@ import { useOllama } from '@/hooks/useOllama';
 import { editTranscriptCloud } from '@/utils/editTranscriptApi';
 import { checkFormattingResult, chooseFormattingRoute, claudeUnavailable } from '@/lib/transcriptFormattingRoute';
 
-export type TranscriptFormattingAction = 'fix_errors' | 'split_paragraphs' | 'fix_and_split' | 'fix_torah_lesson';
+export type TranscriptFormattingAction = 'fix_errors' | 'split_paragraphs' | 'fix_and_split' | 'fix_torah_lesson' | 'chapters_headings';
 
 export function useTranscriptFormatting() {
   const ollama = useOllama();

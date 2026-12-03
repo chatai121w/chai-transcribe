@@ -132,3 +132,20 @@ describe('ההודעות שהעורך מציג', () => {
     expect(editorFormattingErrorMessage('משהו')).toBe('שגיאה');
   });
 });
+
+describe('פרקים וכותרות', () => {
+  const source = 'אמר רבי אלעזר הלכה כרבי מאיר. ועוד אמר רבי יוחנן דבר אחר.';
+  it('מותר להוסיף כותרות ומעברי שורה, בלי לשנות מילים', () => {
+    expect(() => checkFormattingResult('chapters_headings', source,
+      '### דברי רבי אלעזר\nאמר רבי אלעזר הלכה כרבי מאיר.\n\n### דברי רבי יוחנן\nועוד אמר רבי יוחנן דבר אחר.')).not.toThrow();
+  });
+  it('שינוי מילה בטקסט נפסל, וגם תשובה בלי כותרות', () => {
+    expect(codeOf(() => checkFormattingResult('chapters_headings', source,
+      '### כותרת\nאמר רבי אליעזר הלכה כרבי מאיר. ועוד אמר רבי יוחנן דבר אחר.'))).toBe('words_changed');
+    expect(codeOf(() => checkFormattingResult('chapters_headings', source, source))).toBe('words_changed');
+  });
+  it('באוטומטי — נשלח לקלוד', () => {
+    expect(chooseFormattingRoute({ ...base, action: 'chapters_headings', selectedModel: 'auto' }))
+      .toEqual({ kind: 'cloud', model: 'claude-opus-5-5' });
+  });
+});

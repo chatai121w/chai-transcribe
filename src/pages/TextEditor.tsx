@@ -13,6 +13,7 @@ import { SourcesDialog } from "@/components/SourcesDialog";
 import { replaceWholeTextOccurrences } from "@/lib/hebrewTextReplacement";
 import { RepeatedWordsDialog } from "@/components/RepeatedWordsDialog";
 import { MaxAccuracyButton } from "@/components/MaxAccuracyButton";
+import { ChaptersButton } from "@/components/ChaptersButton";
 import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
 import { originalNeedsBackup } from "@/lib/originalBackup";
 import { resumedTranscriptId } from "@/lib/editorSessionResume";
@@ -2523,6 +2524,12 @@ const TextEditor = () => {
               text={text}
               disabled={!!aiAction}
               onResult={(next, label) => addVersion(next, 'manual', label)}
+            />
+            {/* פרקים וכותרות: פסקאות לפי נושא עם כותרת, בלי לשנות מילים; נשמר כגרסה (03.12.2026) */}
+            <ChaptersButton
+              text={text}
+              disabled={!!aiAction}
+              onResult={(next, label) => addVersion(next, 'ai-paragraphs', label)}
             />
             {/* חזרות ברצף ("של של"): רק מה שהמשתמש סימן; נשמר כגרסה (03.12.2026) */}
             <RepeatedWordsDialog

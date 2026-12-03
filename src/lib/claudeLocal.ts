@@ -73,7 +73,8 @@ export function claudeSystemPrompt(params: Pick<ClaudeEditParams, 'action' | 'cu
  * כי חיתוך היה מוחק את חלוקת הפסקאות הקיימת או שובר סיכום.
  */
 export function claudeUsesChunks(action: string): boolean {
-  return action === 'fix_torah_lesson';
+  // פרקים וכותרות: שיעור ארוך נחתך לקטעים, כמו בתיקון, כדי שהתשובה לא תיקטע באמצע
+  return action === 'fix_torah_lesson' || action === 'chapters_headings';
 }
 
 /** התמלול השני שיישלח, או מחרוזת ריקה. הוא נתמך רק בתיקון שיעור תורה, כי רק שם הוא נמדד. */
