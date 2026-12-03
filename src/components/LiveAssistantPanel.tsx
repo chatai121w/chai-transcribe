@@ -16,24 +16,25 @@ interface Row { n: number; role: 'user' | 'assistant' | 'control' | 'step'; text
 
 const OPEN_KEY = 'live-assistant-open';
 const POS_KEY = 'live-assistant-pos';
+const PANEL_POS_KEY = 'live-assistant-panel-pos';
 const BUBBLE = 44;          // קוטר העיגול
 /** תזוזה קטנה מזו היא לחיצה; גדולה ממנה — גרירה. */
 const DRAG_PX = 5;
 
 interface Pos { x: number; y: number }
 
-function readPos(): Pos | null {
+function readPos(key = POS_KEY): Pos | null {
   try {
-    const value = JSON.parse(localStorage.getItem(POS_KEY) || 'null');
+    const value = JSON.parse(localStorage.getItem(key) || 'null');
     return value && typeof value.x === 'number' && typeof value.y === 'number' ? value : null;
   } catch { return null; }
 }
 
-/** שומר את העיגול בתוך המסך, גם אחרי שהחלון קטן יותר. */
-function clampPos(pos: Pos): Pos {
+/** שומר עיגול או חלון בתוך המסך, גם אחרי שחלון הדפדפן קטן יותר. */
+function clampPos(pos: Pos, width = BUBBLE, height = BUBBLE): Pos {
   return {
-    x: Math.min(Math.max(4, pos.x), window.innerWidth - BUBBLE - 4),
-    y: Math.min(Math.max(4, pos.y), window.innerHeight - BUBBLE - 4),
+    x: Math.min(Math.max(4, pos.x), Math.max(4, window.innerWidth - width - 4)),
+    y: Math.min(Math.max(4, pos.y), Math.max(4, window.innerHeight - height - 4)),
   };
 }
 const POLL_OPEN_MS = 2000;
@@ -62,7 +63,10 @@ export function LiveAssistantPanel() {
   const [side, setSide] = useState<'left' | 'right'>('left');
   // מיקום העיגול הממוזער: נגרר לכל מקום ונזכר
   const [pos, setPos] = useState<Pos | null>(readPos);
-  const drag = useRef<{ startX: number; startY: number; from: Pos; moved: boolean } | null>(null);
+  const drag = useRef<{ startX: number; startY: number; from: Pos; moved: boolean; at?: Pos } | null>(null);
+  // מיקום החלון הפתוח: נגרר מהפס העליון ונזכר. בלי מיקום שמור — בפינה, לפי הצד.
+  const [panelPos, setPanelPos] = useState<Pos | null>(() => readPos(PANEL_POS_KEY));
+  const panelDrag = useRef<{ startX: number; startY: number; from: Pos; width: number; height: number; at?: Pos } | null>(null);
 
   useEffect(() => { installLiveAssistant(); }, []);
 
@@ -72,7 +76,14 @@ export function LiveAssistantPanel() {
       const mine = box.current?.getBoundingClientRect();
       if (!target || !mine) return;
       const overlaps = target.left < mine.right && target.right > mine.left && target.top < mine.bottom && target.bottom > mine.top;
-      if (overlaps) setSide((current) => (current === 'left' ? 'right' : 'left'));
+      if (!overlaps) return;
+      // החלון מסתיר את מה שמדגימים: עובר לצד השני של המסך (גם אם נגרר למקום משלו)
+      setPanelPos((current) => {
+        if (!current) return current;
+        const targetOnLeft = target.left + target.width / 2 < window.innerWidth / 2;
+        return clampPos({ x: targetOnLeft ? window.innerWidth - mine.width - 16 : 16, y: current.y }, mine.width, mine.height);
+      });
+      setSide((current) => (current === 'left' ? 'right' : 'left'));
     };
     window.addEventListener(TARGET_EVENT, onTarget);
     return () => window.removeEventListener(TARGET_EVENT, onTarget);
@@ -138,6 +149,19 @@ export function LiveAssistantPanel() {
   const unread = rows.slice(seen).filter((row) => row.role === 'assistant').length;
   const waiting = rows.length > 0 && rows[rows.length - 1].role === 'user';
 
+  // גרירה חלקה (03.12.2026): בזמן הגרירה מזיזים את הרכיב ישירות, פעם אחת בכל ציור של המסך,
+  // בלי לצייר מחדש את כל החלון ובלי הנפשה שרודפת אחרי העכבר. המיקום נשמר רק בשחרור.
+  const frame = useRef(0);
+  const moveTo = (element: HTMLElement, at: Pos) => {
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      element.style.left = `${at.x}px`;
+      element.style.top = `${at.y}px`;
+      element.style.right = 'auto';
+      element.style.bottom = 'auto';
+    });
+  };
+
   const onBubbleDown = (event: React.PointerEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     drag.current = { startX: event.clientX, startY: event.clientY, from: { x: rect.left, y: rect.top }, moved: false };
@@ -150,7 +174,8 @@ export function LiveAssistantPanel() {
     const dy = event.clientY - state.startY;
     if (!state.moved && Math.hypot(dx, dy) < DRAG_PX) return;
     state.moved = true;
-    setPos(clampPos({ x: state.from.x + dx, y: state.from.y + dy }));
+    state.at = clampPos({ x: state.from.x + dx, y: state.from.y + dy });
+    moveTo(event.currentTarget, state.at);
   };
   const onBubbleUp = () => {
     const state = drag.current;
@@ -162,10 +187,35 @@ export function LiveAssistantPanel() {
       toggleOpen(true);
       return;
     }
-    setPos((current) => {
-      if (current) { try { localStorage.setItem(POS_KEY, JSON.stringify(current)); } catch { /* בלי אחסון */ } }
-      return current;
-    });
+    if (state.at) {
+      setPos(state.at);
+      try { localStorage.setItem(POS_KEY, JSON.stringify(state.at)); } catch { /* בלי אחסון */ }
+    }
+  };
+
+  // גרירת החלון הפתוח מהפס העליון (לא מכפתור שבתוכו)
+  const onPanelDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest('button, input, label, [role="switch"]')) return;
+    const rect = box.current?.getBoundingClientRect();
+    if (!rect) return;
+    panelDrag.current = { startX: event.clientX, startY: event.clientY, from: { x: rect.left, y: rect.top },
+      width: rect.width, height: rect.height };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  };
+  const onPanelMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    const state = panelDrag.current;
+    if (!state || !box.current) return;
+    state.at = clampPos({ x: state.from.x + event.clientX - state.startX, y: state.from.y + event.clientY - state.startY },
+      state.width, state.height);
+    moveTo(box.current, state.at);
+  };
+  const onPanelUp = () => {
+    const state = panelDrag.current;
+    panelDrag.current = null;
+    if (!state?.at) return;
+    setPanelPos(state.at);
+    try { localStorage.setItem(PANEL_POS_KEY, JSON.stringify(state.at)); } catch { /* בלי אחסון */ }
   };
 
   if (!open) {
@@ -186,8 +236,11 @@ export function LiveAssistantPanel() {
 
   return (
     <div ref={box} data-live-assistant="panel" dir="rtl"
-      className={`fixed ${side === 'left' ? 'left-4' : 'right-4'} bottom-[160px] z-[60] w-[340px] max-w-[calc(100vw-2rem)] h-[440px] max-h-[70vh] rounded-xl border bg-background shadow-2xl flex flex-col transition-[left,right]`}>
-      <div className="flex items-center gap-2 border-b px-3 py-2">
+      style={panelPos ? { left: panelPos.x, top: panelPos.y } : undefined}
+      className={`fixed ${panelPos ? '' : side === 'left' ? 'left-4 bottom-[160px]' : 'right-4 bottom-[160px]'} z-[60] w-[340px] max-w-[calc(100vw-2rem)] h-[440px] max-h-[70vh] rounded-xl border bg-background shadow-2xl flex flex-col`}>
+      <div className="flex items-center gap-2 border-b px-3 py-2 cursor-grab active:cursor-grabbing touch-none select-none"
+        title="גרור מכאן כדי להזיז את החלון"
+        onPointerDown={onPanelDown} onPointerMove={onPanelMove} onPointerUp={onPanelUp} onPointerCancel={onPanelUp}>
         <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-red-500'}`} title={online ? 'מחובר לשרת' : 'שרת התמלול כבוי'} />
         <span className="font-semibold text-sm">עוזר חי</span>
         <Button size="sm" variant={assistant.paused ? 'default' : 'outline'} className="h-7 gap-1 text-xs mr-auto"
