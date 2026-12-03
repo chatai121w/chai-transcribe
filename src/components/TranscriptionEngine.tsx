@@ -59,6 +59,9 @@ const getLocalModelLabel = (): string => {
   return 'whisper-tiny';
 };
 
+/** המנועים שהמנוע המומלץ מחליף. נמדד: בשיעורי גמרא הוא טוב משניהם, ובעברית רגילה אינו נופל מהם. */
+const REPLACED_BY_RECOMMENDED = [DEFAULT_TRANSCRIPTION_MODEL, 'ivrit-ai/whisper-large-v3-ct2'];
+
 const START_CMD_LOCAL = '.\\scripts\\start-whisper-server.ps1';
 const START_CMD_LOVABLE = '.\\scripts\\start-lovable.ps1';
 
@@ -153,14 +156,16 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
     if (!cloudLoaded || !trainedModelsKnown()) return;
     const recommended = recommendedModel(trainedModels);
     let applied: string | undefined;
+    // הסימון כולל את הגרסה: בגרסה 2 (03.12.2026, בהחלטת המשתמש) מוחלף גם המנוע המדויק
     try { applied = JSON.parse(cloudPrefs.tab_settings_json || '{}').recommendedModelApplied; } catch { /* ריק */ }
-    if (recommended && applied !== recommended) {
-      patchTabSettings({ recommendedModelApplied: recommended });
-      if (cudaModel === DEFAULT_TRANSCRIPTION_MODEL) {
+    const mark = recommended ? `${recommended}|2` : undefined;
+    if (recommended && applied !== mark) {
+      patchTabSettings({ recommendedModelApplied: mark });
+      if (REPLACED_BY_RECOMMENDED.includes(cudaModel)) {
         setCudaModel(recommended);
         localStorage.setItem('preferred_local_model', recommended);
         localStorage.setItem('preferred_local_model_runtime', 'server');
-        patchTabSettings({ preferredLocalTranscriptionModel: recommended, recommendedModelApplied: recommended });
+        patchTabSettings({ preferredLocalTranscriptionModel: recommended, recommendedModelApplied: mark });
         toast({ title: 'נבחר המנוע המומלץ', description: 'המנוע שאומן על שיעורי תורה, הכי מדויק שנמדד. אפשר לחזור למנוע אחר בבורר.' });
       }
       return;

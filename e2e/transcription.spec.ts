@@ -267,7 +267,8 @@ test.describe('תמלול עם מנוע CUDA (מוק)', () => {
   ];
   for (const [name, saved, trained, expected] of [
     ['המנוע המהיר מוחלף במנוע שהמחשב ממליץ עליו', 'ivrit-ai/whisper-large-v3-turbo-ct2', TRAINED, 'lora:night-20261201-1215'],
-    ['מנוע שהמשתמש בחר בעצמו נשאר', 'ivrit-ai/whisper-large-v3-ct2', TRAINED, 'ivrit-ai/whisper-large-v3-ct2'],
+    ['גם המנוע המדויק מוחלף', 'ivrit-ai/whisper-large-v3-ct2', TRAINED, 'lora:night-20261201-1215'],
+    ['מנוע אחר שהמשתמש בחר בעצמו נשאר', 'ivrit-ai/yi-whisper-large-v3-ct2', TRAINED, 'ivrit-ai/yi-whisper-large-v3-ct2'],
     ['במחשב שאין בו את המנוע המאומן נבחר המהיר', 'lora:night-20261201-1215', [], 'ivrit-ai/whisper-large-v3-turbo-ct2'],
   ] as const) {
     test(`מנוע ברירת המחדל: ${name}`, async ({ page }) => {
