@@ -6356,6 +6356,15 @@ def main():
         print("  📚 Source finder registered (/sources/find)")
     except Exception as e:
         print(f"  ⚠️ Source finder not loaded: {e}")
+
+    # העוזר החי: חלון באתר שדרכו בעל האתר כותב לקלוד, וקלוד מדגים באתר. רק מהמחשב הזה.
+    try:
+        from live_assistant import register_assistant_routes  # type: ignore
+        from text_correction import comes_from_this_computer  # type: ignore
+        register_assistant_routes(app, allowed=lambda req: comes_from_this_computer(req.remote_addr, req.headers))
+        print("  🧭 Live assistant registered (/assistant/*)")
+    except Exception as e:
+        print(f"  ⚠️ Live assistant not loaded: {e}")
     print()
 
 

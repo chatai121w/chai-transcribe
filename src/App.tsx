@@ -126,6 +126,9 @@ const CloudKeySyncLazy = lazyWithLog('CloudKeySync', () => import("./components/
 const DiarizationFloatingStatusLazy = lazy(() => import("./components/DiarizationFloatingStatus").then(m => ({ default: m.DiarizationFloatingStatus })));
 const LocalServerIndicatorLazy = lazy(() => import("./components/LocalServerIndicator").then(m => ({ default: m.LocalServerIndicator })));
 const JobsCenterLazy = lazy(() => import("./components/jobs/JobsCenter").then(m => ({ default: m.JobsCenter })));
+// העוזר החי: שיחה עם קלוד והדגמות באתר. רק באתר שרץ במחשב הזה — לשם קלוד מחובר.
+const LiveAssistantPanelLazy = lazy(() => import("./components/LiveAssistantPanel").then(m => ({ default: m.LiveAssistantPanel })));
+const IS_LOCAL_SITE = typeof window !== "undefined" && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 const ConversionJobsBridgeLazy = lazy(() => import("./components/jobs/ConversionJobsBridge").then(m => ({ default: m.ConversionJobsBridge })));
 const TranscriptionJobsBridgeLazy = lazy(() => import("./components/jobs/TranscriptionJobsBridge").then(m => ({ default: m.TranscriptionJobsBridge })));
 const RegressionWatcherLazy = lazy(() => import("./components/RegressionWatcher"));
@@ -283,6 +286,7 @@ const App = () => {
           {devFloatingButtons.diarizationStatus && <DeferredMount delay={500}><DiarizationFloatingStatusLazy /></DeferredMount>}
           <DeferredMount delay={1800}><LocalServerIndicatorLazy /></DeferredMount>
           <DeferredMount delay={800}><JobsCenterLazy /></DeferredMount>
+          {IS_LOCAL_SITE && <DeferredMount delay={1000}><LiveAssistantPanelLazy /></DeferredMount>}
           <DeferredMount delay={1200}><ConversionJobsBridgeLazy /></DeferredMount>
           <DeferredMount delay={1400}><TranscriptionJobsBridgeLazy /></DeferredMount>
           <DeferredMount delay={1600}><RegressionWatcherLazy /></DeferredMount>

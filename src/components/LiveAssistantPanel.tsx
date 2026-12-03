@@ -1,0 +1,182 @@
+/**
+ * חלון העוזר החי (03.12.2026): חלון קטן שצף בפינת האתר. בעל האתר כותב לקלוד, וקלוד מדגים
+ * באתר עצמו — עם "עצור" ו"המשך", ועם סימון כל לחיצה לפני שהיא קורית.
+ * מופיע רק באתר שרץ במחשב הזה (קלוד מחובר רק לשם). ראה server/live_assistant.py.
+ */
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Button } from '@/components/ui/button';
+import { Switch } from '@/components/ui/switch';
+import { MessageSquareText, Pause, Play, Send, X } from 'lucide-react';
+import { fetchLocalServer, getServerUrl } from '@/lib/serverConfig';
+import {
+  TARGET_EVENT, getAssistantState, installLiveAssistant, liveAssistant, setPaused, setShowClicks, subscribeAssistant,
+} from '@/lib/liveAssistant';
+
+interface Row { n: number; role: 'user' | 'assistant' | 'control' | 'step'; text: string; at: string }
+
+const OPEN_KEY = 'live-assistant-open';
+const POLL_OPEN_MS = 2000;
+const POLL_CLOSED_MS = 6000;
+
+async function call(path: string, init?: RequestInit) {
+  const response = await fetchLocalServer(`${getServerUrl()}${path}`, {
+    ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+  });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({})))?.error || 'השרת לא ענה');
+  return response.json();
+}
+
+export function LiveAssistantPanel() {
+  const assistant = useSyncExternalStore(subscribeAssistant, getAssistantState);
+  const [open, setOpen] = useState(() => { try { return localStorage.getItem(OPEN_KEY) === '1'; } catch { return false; } });
+  const [rows, setRows] = useState<Row[]>([]);
+  const [draft, setDraft] = useState('');
+  const [online, setOnline] = useState(false);
+  const [error, setError] = useState('');
+  const [seen, setSeen] = useState(0);
+  const last = useRef(0);
+  const list = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  // באיזה צד של המסך החלון: עובר לצד השני כשהוא מסתיר את מה שמדגימים
+  const [side, setSide] = useState<'left' | 'right'>('left');
+
+  useEffect(() => { installLiveAssistant(); }, []);
+
+  useEffect(() => {
+    const onTarget = (event: Event) => {
+      const target = (event as CustomEvent<DOMRect>).detail;
+      const mine = box.current?.getBoundingClientRect();
+      if (!target || !mine) return;
+      const overlaps = target.left < mine.right && target.right > mine.left && target.top < mine.bottom && target.bottom > mine.top;
+      if (overlaps) setSide((current) => (current === 'left' ? 'right' : 'left'));
+    };
+    window.addEventListener(TARGET_EVENT, onTarget);
+    return () => window.removeEventListener(TARGET_EVENT, onTarget);
+  }, []);
+
+  // קריאת היומן: כל שתי שניות כשהחלון פתוח, ולאט יותר כשהוא סגור (בשביל סימן "הודעה חדשה")
+  useEffect(() => {
+    let stop = false;
+    const tick = async () => {
+      try {
+        const data = await call(`/assistant/messages?after=${last.current}`);
+        setOnline(true);
+        if (data.messages?.length) {
+          const incoming = data.messages as Row[];
+          last.current = Math.max(last.current, ...incoming.map((row) => row.n));
+          // כל שורה פעם אחת בלבד, גם כששתי קריאות חופפות החזירו אותה
+          setRows((current) => {
+            const known = new Set(current.map((row) => row.n));
+            return [...current, ...incoming.filter((row) => !known.has(row.n))].sort((x, y) => x.n - y.n).slice(-200);
+          });
+        }
+        if (typeof data.paused === 'boolean' && data.paused !== getAssistantState().paused) setPaused(data.paused);
+      } catch {
+        setOnline(false);
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => { if (!stop) void tick(); }, open ? POLL_OPEN_MS : POLL_CLOSED_MS);
+    return () => { stop = true; window.clearInterval(timer); };
+  }, [open]);
+
+  useEffect(() => {
+    if (open) {
+      setSeen(rows.length);
+      list.current?.scrollTo({ top: list.current.scrollHeight });
+    }
+  }, [open, rows.length]);
+
+  const toggleOpen = (value: boolean) => {
+    setOpen(value);
+    try { localStorage.setItem(OPEN_KEY, value ? '1' : '0'); } catch { /* בלי אחסון */ }
+  };
+
+  const send = async () => {
+    const text = draft.trim();
+    if (!text) return;
+    setError('');
+    try {
+      await call('/assistant/message', { method: 'POST', body: JSON.stringify({ text }) });
+      setDraft('');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'השליחה נכשלה');
+    }
+  };
+
+  const togglePause = async () => {
+    const paused = !assistant.paused;
+    setPaused(paused);                          // מיד בדף: שום לחיצה לא תצא מכאן והלאה
+    if (paused) liveAssistant.clear();
+    try { await call('/assistant/state', { method: 'POST', body: JSON.stringify({ paused }) }); } catch { /* הדף כבר עצר */ }
+  };
+
+  const unread = rows.slice(seen).filter((row) => row.role === 'assistant').length;
+  const waiting = rows.length > 0 && rows[rows.length - 1].role === 'user';
+
+  if (!open) {
+    return (
+      <button type="button" data-live-assistant="button" onClick={() => toggleOpen(true)}
+        className="fixed left-4 bottom-[160px] z-[60] h-11 w-11 rounded-full bg-primary text-primary-foreground shadow-lg flex items-center justify-center"
+        title="עוזר חי: לכתוב לקלוד ולראות אותו מדגים באתר" aria-label="פתח עוזר חי">
+        <MessageSquareText className="h-5 w-5" />
+        {unread > 0 && <span className="absolute -top-1 -right-1 h-5 min-w-5 rounded-full bg-amber-500 text-[11px] text-white px-1">{unread}</span>}
+        {assistant.paused && <span className="absolute -bottom-1 -right-1 rounded-full bg-red-600 p-0.5"><Pause className="h-3 w-3 text-white" /></span>}
+      </button>
+    );
+  }
+
+  return (
+    <div ref={box} data-live-assistant="panel" dir="rtl"
+      className={`fixed ${side === 'left' ? 'left-4' : 'right-4'} bottom-[160px] z-[60] w-[340px] max-w-[calc(100vw-2rem)] h-[440px] max-h-[70vh] rounded-xl border bg-background shadow-2xl flex flex-col transition-[left,right]`}>
+      <div className="flex items-center gap-2 border-b px-3 py-2">
+        <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-red-500'}`} title={online ? 'מחובר לשרת' : 'שרת התמלול כבוי'} />
+        <span className="font-semibold text-sm">עוזר חי</span>
+        <Button size="sm" variant={assistant.paused ? 'default' : 'outline'} className="h-7 gap-1 text-xs mr-auto"
+          onClick={() => void togglePause()} aria-pressed={assistant.paused}>
+          {assistant.paused ? <><Play className="h-3.5 w-3.5" /> המשך</> : <><Pause className="h-3.5 w-3.5" /> עצור</>}
+        </Button>
+        <button type="button" onClick={() => toggleOpen(false)} aria-label="סגור את העוזר" className="p-1 text-muted-foreground hover:text-foreground">
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <label className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-muted-foreground border-b">
+        הראה לחיצות (מסגרת, סמן וכיתוב לפני כל לחיצה)
+        <Switch checked={assistant.showClicks} onCheckedChange={setShowClicks} aria-label="הראה לחיצות" />
+      </label>
+      {assistant.paused && (
+        <div className="px-3 py-1.5 text-xs bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-100">
+          ההדגמה עצורה. אפשר לכתוב הוראה או שאלה, ואז "המשך".
+        </div>
+      )}
+      <div ref={list} className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5 text-sm">
+        {rows.length === 0 && (
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            כתוב לי מה להדגים, למשל: "תדגים לי תמלול בדיוק מרבי" או "תראה לי איך מוסיפים פרקים".
+            <br />אני עונה רק כשהשיחה איתי פתוחה במחשב. פעולה שעולה כסף — אשאל קודם.
+          </p>
+        )}
+        {rows.map((row) => row.role === 'user' ? (
+          <div key={row.n} className="mr-6 rounded-lg bg-primary/10 px-2.5 py-1.5 whitespace-pre-wrap">{row.text}</div>
+        ) : row.role === 'assistant' ? (
+          <div key={row.n} className="ml-6 rounded-lg bg-muted px-2.5 py-1.5 whitespace-pre-wrap">{row.text}</div>
+        ) : row.role === 'step' ? (
+          <div key={row.n} className="text-xs text-muted-foreground">▸ {row.text}</div>
+        ) : (
+          <div key={row.n} className="text-center text-[11px] text-muted-foreground">— {row.text} —</div>
+        ))}
+        {waiting && <div className="text-xs text-muted-foreground animate-pulse">קלוד קורא…</div>}
+      </div>
+      {error && <div className="px-3 text-xs text-destructive">{error}</div>}
+      <div className="flex items-end gap-2 border-t p-2">
+        <textarea value={draft} onChange={(event) => setDraft(event.target.value)} rows={2}
+          onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); void send(); } }}
+          placeholder="כתוב לקלוד…" aria-label="הודעה לקלוד"
+          className="flex-1 resize-none rounded-md border bg-background px-2 py-1.5 text-sm focus:outline-none focus:ring-1 focus:ring-primary" />
+        <Button size="sm" className="h-9 w-9 p-0" onClick={() => void send()} disabled={!draft.trim() || !online} aria-label="שלח">
+          <Send className="h-4 w-4" />
+        </Button>
+      </div>
+    </div>
+  );
+}

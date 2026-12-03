@@ -98,6 +98,7 @@ benchmark_private/
 server/source_cache/
 # תוצאות תיקון בחצי מחיר שרצו ברקע
 server/claude_jobs/
+server/assistant_live/
 scripts/_roundtrip/
 research_notes/
 *.wav
