@@ -12,6 +12,7 @@ import { AbbreviationsDialog } from "@/components/AbbreviationsDialog";
 import { SourcesDialog } from "@/components/SourcesDialog";
 import { replaceWholeTextOccurrences } from "@/lib/hebrewTextReplacement";
 import { RepeatedWordsDialog } from "@/components/RepeatedWordsDialog";
+import { MaxAccuracyButton } from "@/components/MaxAccuracyButton";
 import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
 import { originalNeedsBackup } from "@/lib/originalBackup";
 import { resumedTranscriptId } from "@/lib/editorSessionResume";
@@ -1603,6 +1604,22 @@ const TextEditor = () => {
     toast({ title: "התמלול הנוסף הושלם", description: `${result.engineLabel} נשמר כגרסה חדשה ונפתח להשוואה` });
   }, [saveCloudVersion, transcriptId, transcripts]);
 
+  // "דיוק מרבי": שומר תמלול של מנוע נוסף כגרסה, בלי לעבור ללשונית ההשוואה באמצע (03.12.2026)
+  const saveEngineVersion = useCallback(async (result: RetranscriptionResult) => {
+    const id = transcriptIdRef.current || transcriptId;
+    if (!id) throw new Error("לא נמצא תמלול בסיס לשמירת הגרסה");
+    const current = transcripts.find((item) => item.id === id);
+    const saved = await saveCloudVersion(result.text, "transcription", result.engineLabel, "תמלול נוסף מאותה הקלטה", {
+      transcriptId: id,
+      audioFilePath: current?.audio_file_path || null,
+      folderId: current?.folder_id || null,
+      wordTimings: result.wordTimings,
+      detectedLanguage: result.detectedLanguage || null,
+      transcriptionJobId: null,
+    });
+    if (!saved) throw new Error("לא ניתן לשמור את גרסת התמלול החדשה");
+  }, [saveCloudVersion, transcriptId, transcripts]);
+
   const sendVersionToAiEditor = useCallback((versionId: string) => {
     const target = compareVersions.find(v => v.id === versionId);
     if (!target) {
@@ -2484,6 +2501,16 @@ const TextEditor = () => {
               </Button>
               {renderAiModelSelect('split_paragraphs', 'פסקאות')}
             </div>
+            {/* דיוק מרבי בלחיצה: עוד שני מנועים בכרטיס המסך, ותיקון בקלוד עם שלושת התמלולים (03.12.2026) */}
+            <MaxAccuracyButton
+              text={text}
+              audioBlob={audioBlob}
+              audioFileName={audioFileName || transcripts.find((item) => item.id === (transcriptIdRef.current || transcriptId))?.title || undefined}
+              currentEngine={transcripts.find((item) => item.id === (transcriptIdRef.current || transcriptId))?.engine}
+              disabled={!!aiAction}
+              saveEngineVersion={saveEngineVersion}
+              onResult={(fixed, label) => addVersion(fixed, 'ai-fix', label)}
+            />
             {/* תיקון שיעור תורה, כולל "דיוק מרבי" כשיש תמלול נוסף של אותה הקלטה. התוצאה נשמרת כגרסה. */}
             <TorahLessonFixPanel
               text={text}
