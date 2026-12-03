@@ -62,6 +62,11 @@ test.describe('דמו וידאו — תמלול עברי אמיתי', () => {
     // ── Setup mocks (Supabase only, NOT local server — we use the real one) ──
     await mockSupabase(page);
     await injectAuthSession(page);
+    // עברית והמנוע שכבר במחשב. בלי זה האתר בחר מנוע כללי, והשרת הוריד 1.6 גיגה
+    await page.addInitScript(() => {
+      localStorage.setItem('transcript_sourceLanguage', 'he');
+      localStorage.setItem('preferred_local_model', 'ivrit-ai/whisper-large-v3-turbo-ct2');
+    });
 
     // ── Navigate to transcription page ──
     await page.goto('/transcribe', { waitUntil: 'networkidle' });
@@ -153,6 +158,11 @@ test.describe('דמו וידאו — תמלול עברי אמיתי', () => {
 
     await mockSupabase(page);
     await injectAuthSession(page);
+    // עברית והמנוע שכבר במחשב. בלי זה האתר בחר מנוע כללי, והשרת הוריד 1.6 גיגה
+    await page.addInitScript(() => {
+      localStorage.setItem('transcript_sourceLanguage', 'he');
+      localStorage.setItem('preferred_local_model', 'ivrit-ai/whisper-large-v3-turbo-ct2');
+    });
 
     await page.goto('/transcribe', { waitUntil: 'networkidle' });
     await page.waitForTimeout(1000);

@@ -102,7 +102,8 @@ test.describe('דמו וידאו — זיהוי דוברים', () => {
 
     // ── Upload the 2-speaker audio ──
     // The file input is hidden but Playwright can interact with it
-    const fileInput = page.locator('input[type="file"]');
+    // הקלט הראשון הוא של קובץ בודד; השני של כמה קבצים יחד
+    const fileInput = page.locator('input[type="file"]').first();
     await fileInput.setInputFiles(wavPath);
 
     // ── Wait for completion ──
@@ -120,23 +121,24 @@ test.describe('דמו וידאו — זיהוי דוברים', () => {
     console.log('══════════════════════════════════════\n');
 
     // ── Explore tabs for video ──
+    // לפי לשונית: "תמלול" מופיע גם בתפריט הצד, מחוץ למסך, והלחיצה עליו נתקעה
 
     // Stats tab (default) — show speaker statistics
-    const statsTab = page.getByText('סטטיסטיקות');
+    const statsTab = page.getByRole('tab', { name: 'סטטיסטיקות' });
     if (await statsTab.count() > 0) {
       await statsTab.first().click();
       await page.waitForTimeout(2000);
     }
 
     // Timeline tab — show speaker timeline
-    const timelineTab = page.getByText('ציר זמן');
+    const timelineTab = page.getByRole('tab', { name: 'ציר זמן' });
     if (await timelineTab.count() > 0) {
       await timelineTab.first().click();
       await page.waitForTimeout(2000);
     }
 
     // Transcript tab — show diarized transcript
-    const transcriptTab = page.getByText('תמלול');
+    const transcriptTab = page.getByRole('tab', { name: 'תמלול' });
     if (await transcriptTab.count() > 0) {
       await transcriptTab.first().click();
       await page.waitForTimeout(2000);
