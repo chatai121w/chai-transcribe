@@ -10,6 +10,7 @@ import { RetranscribeDialog } from "@/components/RetranscribeDialog";
 import { TorahLessonFixPanel } from "@/components/TorahLessonFixPanel";
 import { AbbreviationsDialog } from "@/components/AbbreviationsDialog";
 import { SourcesDialog } from "@/components/SourcesDialog";
+import { RepeatedWordsDialog } from "@/components/RepeatedWordsDialog";
 import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
 import { originalNeedsBackup } from "@/lib/originalBackup";
 import { resumedTranscriptId } from "@/lib/editorSessionResume";
@@ -2481,6 +2482,12 @@ const TextEditor = () => {
             />
             {/* ראשי תיבות: כל שכן ← כ״ש וכו'. רק מה שהמשתמש סימן; נשמר כגרסה (03.12.2026) */}
             <AbbreviationsDialog
+              text={text}
+              disabled={!!aiAction}
+              onResult={(next, label) => addVersion(next, 'manual', label)}
+            />
+            {/* חזרות ברצף ("של של"): רק מה שהמשתמש סימן; נשמר כגרסה (03.12.2026) */}
+            <RepeatedWordsDialog
               text={text}
               disabled={!!aiAction}
               onResult={(next, label) => addVersion(next, 'manual', label)}
