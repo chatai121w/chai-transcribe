@@ -2516,6 +2516,7 @@ const TextEditor = () => {
               audioBlob={audioBlob}
               audioFileName={audioFileName || transcripts.find((item) => item.id === (transcriptIdRef.current || transcriptId))?.title || undefined}
               currentEngine={transcripts.find((item) => item.id === (transcriptIdRef.current || transcriptId))?.engine}
+              originalText={transcripts.find((item) => item.id === (transcriptIdRef.current || transcriptId))?.text || originalTextRef.current}
             />
             {/* דיוק מרבי בלחיצה: עוד שני מנועים בכרטיס המסך, ותיקון בקלוד עם שלושת התמלולים (03.12.2026) */}
             <MaxAccuracyButton

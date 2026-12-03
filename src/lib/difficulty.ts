@@ -63,3 +63,27 @@ export function startDisagreement(mainText: string, checkText: string): number |
 export function isHardLesson(disagreement: number): boolean {
   return disagreement >= HARD_THRESHOLD;
 }
+
+/** תחילת הטקסט (300 המילים שהבדיקה משווה), אחרי ניקוי. */
+function startWords(text: string): string[] {
+  return normalizeWords(text).slice(0, FIRST_WORDS);
+}
+
+/**
+ * האם תחילת הטקסט שבעורך היא עדיין הפלט המקורי של המנוע. הבדיקה האוטומטית רצה רק אז:
+ * הסף נמדד מול פלט גולמי, וטקסט שכבר תוקן בקלוד היה נראה "קשה" או "קל" שלא בצדק.
+ * שינויים אחרי 300 המילים הראשונות לא משנים את התוצאה, ולכן לא נחשבים.
+ */
+export function startUnchanged(text: string, original: string | null | undefined): boolean {
+  if (!original?.trim()) return false;
+  const a = startWords(text);
+  const b = startWords(original);
+  return a.length >= 40 && a.length === b.length && a.every((word, index) => word === b[index]);
+}
+
+/** מפתח לזכירת התוצאה: תחילת הטקסט וגודל ההקלטה. אותו תמלול ואותה הקלטה ← אותה תוצאה. */
+export function difficultyKey(text: string, audioSize: number): string {
+  let hash = 5381;
+  for (const char of startWords(text).join(' ')) hash = ((hash * 33) ^ char.charCodeAt(0)) >>> 0;
+  return `difficulty:${audioSize}:${hash.toString(36)}`;
+}
