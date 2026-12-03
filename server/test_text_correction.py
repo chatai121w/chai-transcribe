@@ -445,3 +445,12 @@ def test_batch_where_every_part_failed_is_an_error_not_the_original(monkeypatch)
     failing = lambda client, model, jobs, mt: {key: {"text": c, "truncated": True, "failed": "errored"} for key, _, c in jobs}  # noqa: E731
     with pytest.raises(RuntimeError):
         tc.correct_text_batch(None, "claude-opus-5-5", "תקן", "אמר רבי.", batch=failing)
+
+
+def test_a_job_left_running_by_a_restarted_server_is_reported_as_cut(app, monkeypatch, tmp_path):
+    import json as _json
+    monkeypatch.setattr(tc, "JOBS_DIR", str(tmp_path))
+    job = "c" * 32
+    (tmp_path / f"{job}.json").write_text(_json.dumps({"status": "running", "model": "m"}), encoding="utf-8")
+    state = app.test_client().get(f"/claude-edit/job/{job}", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+    assert state["status"] == "failed" and "הופעל מחדש" in state["error"]

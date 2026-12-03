@@ -367,6 +367,9 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
     from flask import jsonify, request
 
     clients: dict[str, object] = {}
+    # העבודות שרצות בתהליך הזה. עבודה שהקובץ שלה אומר "רצה" אבל אינה כאן — נקטעה בהפעלה מחדש
+    # של השרת, ולא תסתיים לעולם; בלי זה האתר היה מחכה לה שלוש שעות לשווא (נמצא ב-03.12.2026).
+    active_jobs: set[str] = set()
 
     def save_job(job_id: str, state: dict) -> None:
         os.makedirs(JOBS_DIR, exist_ok=True)
@@ -384,6 +387,8 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
                               "dollars": round(result["dollars"], 4)})
         except Exception as error:      # שגיאה מהממשק: מפתח פסול, עומס, יתרה
             save_job(job_id, {"status": "failed", "error": f"הפנייה לקלוד נכשלה: {str(error)[:300]}"})
+        finally:
+            active_jobs.discard(job_id)
 
     @app.route("/claude-edit/job/<job_id>", methods=["GET"])
     def claude_edit_job(job_id):
@@ -396,7 +401,12 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
             return jsonify({"status": "missing",
                             "error": "העבודה לא נמצאה. ייתכן ששרת התמלול הופעל מחדש באמצע — שלח שוב."}), 404
         with io.open(path, encoding="utf-8") as handle:
-            return jsonify(json.load(handle))
+            state = json.load(handle)
+        if state.get("status") == "running" and job_id not in active_jobs:
+            state = {"status": "failed",
+                     "error": "שרת התמלול הופעל מחדש באמצע התיקון, והעבודה נקטעה. שלח את התיקון שוב."}
+            save_job(job_id, state)
+        return jsonify(state)
 
     @app.route("/claude-edit", methods=["POST"])
     def claude_edit():
@@ -438,6 +448,7 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
             clients[key] = client
             job_id = uuid.uuid4().hex
             save_job(job_id, {"status": "running", "model": model})
+            active_jobs.add(job_id)
             threading.Thread(target=run_job, args=(job_id, client, model, system, text, second_text, third_text),
                              daemon=True).start()
             return jsonify({"job": job_id, "status": "running"}), 202

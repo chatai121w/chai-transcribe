@@ -558,13 +558,15 @@ test.describe('עורך — השוואה לגרסה ושמירה', () => {
     await compare.getByTestId('compare-selected-difference').getByRole('button', { name: 'קח את הנוסח מהגרסה' }).click();
     await expect(compare.getByTestId('compare-difference-count')).toHaveText('הבדל 1 מתוך 2');
     const unsaved = EDITED_TEXT.replace('שני', 'שלישי');
-    const before = savedVersions.filter((body) => body.text === unsaved).length;
 
     await page.getByRole('tab', { name: 'היסטוריה', exact: true }).click();
     await page.getByRole('button', { name: 'שחזר' }).first().click();
     await expect(page.getByText('גרסה שוחזרה ✅', { exact: true })).toBeVisible();
 
-    expect(savedVersions.filter((body) => body.text === unsaved).length).toBe(before + 1);
+    // הנוסח שלא נשמר אינו הולך לאיבוד. מתי בדיוק נשמר — לפני השחזור או בשמירה האוטומטית של
+    // העורך שקדמה לו — תלוי בעומס, ולכן לא סופרים שמירות (03.12.2026: הספירה נכשלה תחת עומס;
+    // האתר נמנע בצדק משמירה כפולה של אותו נוסח).
+    expect(savedVersions.some((body) => body.text === unsaved)).toBe(true);
     // הנוסח הקודם נשמר לפני שהגרסה החדשה נרשמה, ובמספר נפרד
     const numbers = savedVersions.map((body) => body.version_number);
     expect(new Set(numbers).size).toBe(numbers.length);
