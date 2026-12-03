@@ -44,6 +44,7 @@ import {
 import { usePlayerShortcuts } from "@/hooks/usePlayerShortcuts";
 import { findActiveWordIndex } from "@/lib/whisperAlignment";
 import { cn } from "@/lib/utils";
+import { parseTimeInput } from "@/lib/audioCutEngine";
 
 export interface WordTiming {
   word: string;
@@ -530,6 +531,17 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
   const [isMuted, setIsMuted] = useState(false);
   const [speed, setSpeed] = useState(() => (_p.speed as number) ?? 1);
   const [showSpeedControl, setShowSpeedControl] = useState(false);
+  // קפיצה לזמן מדויק (שעה:דקה:שנייה), 03.12.2026
+  const [jumpInput, setJumpInput] = useState('');
+  const jumpToTypedTime = useCallback(() => {
+    const seconds = parseTimeInput(jumpInput);
+    if (seconds == null || !audioRef.current) return;
+    const target = Math.max(0, Math.min(seconds, audioRef.current.duration || seconds));
+    audioRef.current.currentTime = target;
+    setCurrentTime(target);
+    onTimeUpdate?.(target);
+    setJumpInput('');
+  }, [jumpInput, onTimeUpdate]);
   const [isExpanded, setIsExpanded] = useState(false);
   const [showAdvancedDialog, setShowAdvancedDialog] = useState(false);
   const [isNoisePanelCollapsed, setIsNoisePanelCollapsed] = useState(() => (_p.isNoisePanelCollapsed as boolean) ?? false);
@@ -3619,6 +3631,16 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
                   {speed.toFixed(2).replace(/\.00$/, '')}x
                 </Button>
               </TooltipTrigger><TooltipContent>מהירות ניגון (לחץ לפתיחת סליידר)</TooltipContent></Tooltip>
+              <input
+                value={jumpInput}
+                onChange={(e) => setJumpInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); jumpToTypedTime(); } }}
+                placeholder="קפיצה 12:30"
+                aria-label="קפיצה לזמן מדויק"
+                title="הקלד זמן (למשל 12:30 או 1:05:00) והקש אנטר"
+                dir="ltr"
+                className="h-7 w-[86px] rounded-md border bg-background px-1.5 text-center text-xs font-mono"
+              />
               </div>
 
               <div className="flex items-center gap-1 rounded-md bg-muted/40 px-1.5 py-0.5 min-w-0">

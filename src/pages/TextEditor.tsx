@@ -10,6 +10,7 @@ import { RetranscribeDialog } from "@/components/RetranscribeDialog";
 import { TorahLessonFixPanel } from "@/components/TorahLessonFixPanel";
 import { AbbreviationsDialog } from "@/components/AbbreviationsDialog";
 import { SourcesDialog } from "@/components/SourcesDialog";
+import { replaceWholeTextOccurrences } from "@/lib/hebrewTextReplacement";
 import { RepeatedWordsDialog } from "@/components/RepeatedWordsDialog";
 import { replaceWordKeepingLayout } from "@/lib/wordReplaceText";
 import { originalNeedsBackup } from "@/lib/originalBackup";
@@ -49,7 +50,7 @@ const FloatingPlayerPortal = lazy(() => import("@/components/FloatingPlayerPorta
 const KeyboardShortcutsDialog = lazy(() => import("@/components/KeyboardShortcutsDialog").then(m => ({ default: m.KeyboardShortcutsDialog })));
 const LoshonKodeshRules = lazy(() => import("@/pages/LoshonKodeshRules"));
 const AIVersionsGrid = lazy(() => import("@/components/AIVersionsGrid").then(m => ({ default: m.AIVersionsGrid })));
-import { Home, Wand2, SplitSquareVertical, SpellCheck, Loader2, Rows3, Save, Copy, LayoutPanelLeft, Square, PictureInPicture2, SlidersHorizontal, Search, ChevronUp, ChevronDown, X, Keyboard, Cloud, Type, ShoppingBasket, ScrollText, ArrowLeftCircle, AudioWaveform, Captions, RotateCcw } from "lucide-react";
+import { Home, Wand2, SplitSquareVertical, SpellCheck, Loader2, Rows3, Save, Copy, LayoutPanelLeft, Square, PictureInPicture2, SlidersHorizontal, Search, ChevronUp, ChevronDown, X, Keyboard, Cloud, Type, ShoppingBasket, ScrollText, ArrowLeftCircle, AudioWaveform, Captions, RotateCcw, Undo2, Redo2, Replace } from "lucide-react";
 import type { RetranscriptionResult } from "@/lib/retranscriptionRunner";
 import { uploadToDrive } from "@/components/GoogleDriveBrowser";
 import { DriveFolderPicker } from "@/components/DriveFolderPicker";
@@ -557,6 +558,8 @@ const TextEditor = () => {
   const [transcriptSearchOpen, setTranscriptSearchOpen] = useState(false);
   const [transcriptSearchQuery, setTranscriptSearchQuery] = useState("");
   const [transcriptSearchIdx, setTranscriptSearchIdx] = useState(0);
+  // "החלף ב..." בתיבת החיפוש (03.12.2026): מילים שלמות, כולל אותיות שימוש לפני המילה
+  const [transcriptReplaceWith, setTranscriptReplaceWith] = useState("");
   const [transcriptMatchCount, setTranscriptMatchCount] = useState(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const playerRef = useRef<SyncAudioPlayerRef>(null);
@@ -2437,6 +2440,14 @@ const TextEditor = () => {
                 });
               }}
             />
+            <Button variant="outline" size="icon" className="h-7 w-7" onClick={() => undoText()} disabled={!canUndo}
+              title="ביטול (Ctrl+Z)" aria-label="ביטול">
+              <Undo2 className="h-3.5 w-3.5" />
+            </Button>
+            <Button variant="outline" size="icon" className="h-7 w-7" onClick={() => redoText()} disabled={!canRedo}
+              title="חזרה (Ctrl+Shift+Z)" aria-label="חזרה">
+              <Redo2 className="h-3.5 w-3.5" />
+            </Button>
             <Button
               variant="outline"
               size="icon"
@@ -2953,6 +2964,32 @@ const TextEditor = () => {
                 </span>
                 <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setTranscriptSearchIdx(i => (i - 1 + Math.max(1, transcriptMatchCount)) % Math.max(1, transcriptMatchCount))} title="הקודם (Shift+Enter)"><ChevronUp className="w-3.5 h-3.5" /></Button>
                 <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => setTranscriptSearchIdx(i => (i + 1) % Math.max(1, transcriptMatchCount))} title="הבא (Enter)"><ChevronDown className="w-3.5 h-3.5" /></Button>
+                <Replace className="w-4 h-4 text-muted-foreground shrink-0" />
+                <input
+                  className="w-32 bg-transparent border-b border-primary/30 outline-none text-sm placeholder:text-muted-foreground"
+                  placeholder="החלף ב..."
+                  aria-label="החלף ב"
+                  value={transcriptReplaceWith}
+                  onChange={(e) => setTranscriptReplaceWith(e.target.value)}
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-2 text-xs"
+                  disabled={!transcriptSearchQuery.trim() || transcriptSearchQuery.trim() === transcriptReplaceWith.trim()}
+                  onClick={() => {
+                    const result = replaceWholeTextOccurrences(text, transcriptSearchQuery, transcriptReplaceWith);
+                    if (!result.count) {
+                      toast({ title: 'לא נמצאו מילים שלמות להחלפה', description: `"${transcriptSearchQuery}" מופיע רק כחלק ממילה אחרת, או לא מופיע.` });
+                      return;
+                    }
+                    setText(result.text);
+                    toast({ title: `הוחלפו ${result.count} מופעים`, description: 'אפשר לבטל עם כפתור הביטול או Ctrl+Z' });
+                  }}
+                  title="מחליף את כל המופעים כמילה שלמה (כולל ו, ה, ב, כ, ל, מ, ש לפניה). אפשר לבטל."
+                >
+                  החלף הכול
+                </Button>
                 <Button variant="ghost" size="icon" className="h-6 w-6" onClick={() => { setTranscriptSearchOpen(false); setTranscriptSearchQuery(""); setTranscriptSearchIdx(0); }} title="סגור (Escape)"><X className="w-3.5 h-3.5" /></Button>
               </div>
             )}
