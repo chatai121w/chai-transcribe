@@ -68,7 +68,7 @@ def _expand_abbreviations(text: str) -> str:
     return " ".join(out)
 
 
-def normalize(text: str) -> str:
+def normalize(text: str, keep_matres: bool = False) -> str:
     """ניקוד, ראשי תיבות, פיסוק, אותיות סופיות, "קא" מחובר, ו' וי' — באותו סדר שנבדק."""
     text = re.sub(r"\s+", " ", text or "")
     text = NIKUD.sub("", text.replace("־", " "))
@@ -78,6 +78,8 @@ def normalize(text: str) -> str:
     text = re.sub(r"[^א-ת\s]", " ", text)
     text = text.translate(FINALS)
     text = re.sub(r"(?<!\S)קא (?=\S)", "ק", re.sub(r"\s+", " ", text).strip())
+    if keep_matres:
+        return text
     return re.sub(r"\s+", " ", text.replace("ו", "").replace("י", "")).strip()
 
 
@@ -237,6 +239,66 @@ def verify(quote: str, ref: str, fetch=fetch_text) -> dict:
         if status == EXACT:
             break
     return best
+
+
+# ── תיקון ציטוט לפי המקור ────────────────────────────────────────────────────────
+# נמדד ב-03.12.2026 ונפסל: 94.01% ← 93.94% על 11 שיעורי המבחן (scripts/source_fix_benchmark.py).
+# המגיד והטקסט הנכון כותבים כמו שנאמר ("לוגים", "להשם"), לא כמו בדפוס. האתר אינו משתמש בזה;
+# נשאר כאן רק כדי שאפשר יהיה לשחזר את המדידה. לא לחבר לאתר בלי מדידה חדשה שמראה שיפור.
+
+# זוגות שבהם ו' או י' הם ההבדל כולו, ובכל זאת אלה שני אנשים שונים (בכתיב אחרי ניקוי, בלי סופיות)
+MEANINGFUL_MATRES = [{"אליעזר", "אלעזר"}]
+
+
+def word_fixes(quote: str, snippet: str) -> list[tuple[str, str]]:
+    """זוגות (מילה בתמלול ← מילה במקור) לתיקון: רק החלפה של מילה במילה, ורק כשההבדל אינו כתיב.
+
+    מה לא נוגעים בו: מילה ששונה רק בכתיב ("שישים" מול "ששים" — זהות אחרי ניקוי); מילים שהמגיד
+    הוסיף או דילג עליהן (תוספת או השמטה — מותר למגיד לקצר ציטוט); החלפה של כמה מילים בכמה אחרות
+    במספר שונה.
+    """
+    import difflib
+    said, written = quote.split(), snippet.split()
+    # היישור נעשה בלי ו' וי', כדי שהבדל כתיב לא יפריע להתאמת המילים
+    said_keys = [normalize(word) for word in said]
+    written_keys = [normalize(word) for word in written]
+    fixes = []
+    matcher = difflib.SequenceMatcher(None, said_keys, written_keys, autojunk=False)
+    for op, a1, a2, b1, b2 in matcher.get_opcodes():
+        if op == "equal":
+            # זהות בלי ו' וי' — הבדל כתיב בלבד, חוץ מזוגות שבהם ו' או י' משנים את המשמעות
+            for i, j in zip(range(a1, a2), range(b1, b2)):
+                full_said, full_written = normalize(said[i], True), normalize(written[j], True)
+                if full_said != full_written and {full_said, full_written} in MEANINGFUL_MATRES:
+                    fixes.append((said[i], written[j]))
+            continue
+        if op != "replace" or (a2 - a1) != (b2 - b1):
+            continue
+        for i, j in zip(range(a1, a2), range(b1, b2)):
+            if said_keys[i] and written_keys[j] and said_keys[i] != written_keys[j]:
+                fixes.append((said[i], written[j]))
+    return fixes
+
+
+def apply_source_fixes(text: str, sources: list[dict], min_score: float = VERIFIED_AT) -> tuple[str, int]:
+    """מתקן בתמלול מילים שנשמעו לא נכון בתוך ציטוטים מאומתים. מחזיר טקסט ומספר מילים שתוקנו."""
+    out, count = text, 0
+    for source in sources:
+        if source.get("status") not in (VERIFIED, EXACT) or source.get("score", 0) < min_score:
+            continue
+        fixes = word_fixes(source["quote"], source.get("snippet", ""))
+        if not fixes:
+            continue
+        start = out.find(source["quote"])
+        if start < 0:
+            continue
+        fixed_quote = source["quote"]
+        for said, written in fixes:
+            fixed_quote = re.sub(rf"(?<!\S){re.escape(said)}(?!\S)", written, fixed_quote, count=1)
+        if fixed_quote != source["quote"]:
+            out = out[:start] + fixed_quote + out[start + len(source["quote"]):]
+            count += len(fixes)
+    return out, count
 
 
 # ── זיהוי בקלוד ──────────────────────────────────────────────────────────────────
