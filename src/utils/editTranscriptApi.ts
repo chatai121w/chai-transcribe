@@ -22,6 +22,8 @@ interface EditTranscriptParams {
   targetLanguage?: string;
   /** תמלול שני של אותה הקלטה ("דיוק מרבי"). נתמך רק במודלי קלוד, דרך השרת המקומי. */
   secondText?: string;
+  /** תמלול שלישי, יחד עם secondText. */
+  thirdText?: string;
   signal?: AbortSignal;
   personalGeminiTimeoutMs?: number;
 }

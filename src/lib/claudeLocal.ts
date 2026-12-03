@@ -22,6 +22,8 @@ export interface ClaudeEditParams {
   targetLanguage?: string;
   /** תמלול שני של אותה הקלטה, ממנוע אחר. רק בתיקון שיעור תורה ("דיוק מרבי"). */
   secondText?: string;
+  /** תמלול שלישי של אותה הקלטה, ממנוע נוסף. רק יחד עם secondText. */
+  thirdText?: string;
   signal?: AbortSignal;
 }
 
@@ -45,10 +47,11 @@ export function claudeModelId(model: string): string {
  * ההנחיה שתישלח. לתיקון שיעור תורה נשלח הנוסח שנמדד, בדיוק כפי שהוא — בלי
  * תוספות לפניו או אחריו, כי כל תוספת היא שינוי שלא נמדד.
  */
-export function claudeSystemPrompt(params: Pick<ClaudeEditParams, 'action' | 'customPrompt' | 'toneStyle' | 'targetLanguage' | 'secondText'>): string {
+export function claudeSystemPrompt(params: Pick<ClaudeEditParams, 'action' | 'customPrompt' | 'toneStyle' | 'targetLanguage' | 'secondText' | 'thirdText'>): string {
   const { action, customPrompt, toneStyle, targetLanguage } = params;
   if (action === 'fix_torah_lesson') {
     // עם תמלול שני נשלח הנוסח שמסביר למתקן מה לעשות בשני התמלולים. בלעדיו — הנוסח הרגיל.
+    if (claudeThirdText(params)) return ACTION_PROMPTS.fix_torah_lesson_witness3;
     return claudeSecondText(params) ? ACTION_PROMPTS.fix_torah_lesson_witness : ACTION_PROMPTS.fix_torah_lesson;
   }
 
@@ -76,6 +79,11 @@ export function claudeSecondText(params: Pick<ClaudeEditParams, 'action' | 'seco
   return params.action === 'fix_torah_lesson' ? (params.secondText || '').trim() : '';
 }
 
+/** התמלול השלישי שיישלח: רק בתיקון שיעור תורה, ורק כשיש גם תמלול שני. */
+export function claudeThirdText(params: Pick<ClaudeEditParams, 'action' | 'secondText' | 'thirdText'>): string {
+  return claudeSecondText(params) ? (params.thirdText || '').trim() : '';
+}
+
 export async function editWithLocalClaude(params: ClaudeEditParams): Promise<ClaudeEditResult> {
   const serverKey = getApiKey('whisper_api_key');
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -93,6 +101,7 @@ export async function editWithLocalClaude(params: ClaudeEditParams): Promise<Cla
         model: claudeModelId(params.model),
         chunked: claudeUsesChunks(params.action),
         ...(claudeSecondText(params) ? { second_text: claudeSecondText(params) } : {}),
+        ...(claudeThirdText(params) ? { third_text: claudeThirdText(params) } : {}),
       }),
     });
   } catch (error) {

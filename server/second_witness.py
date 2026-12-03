@@ -23,6 +23,7 @@ LETTERS_ONLY = re.compile(r"[^\w]", re.UNICODE)
 
 MAIN_OPEN, MAIN_CLOSE = "<main_transcript>", "</main_transcript>"
 SECOND_OPEN, SECOND_CLOSE = "<second_transcript>", "</second_transcript>"
+THIRD_OPEN, THIRD_CLOSE = "<third_transcript>", "</third_transcript>"
 
 
 def bare(word: str) -> str:
@@ -73,11 +74,21 @@ def with_witness(chunk: str, witness: str) -> str:
     return f"{MAIN_OPEN}\n{chunk}\n{MAIN_CLOSE}\n\n{SECOND_OPEN}\n{witness}\n{SECOND_CLOSE}"
 
 
+def with_witnesses(chunk: str, second: str, third: str = "") -> str:
+    """כמו with_witness, עם עד שלישי (מנוע שלישי) כשיש. בלי עד שלישי — זהה ל-with_witness."""
+    message = with_witness(chunk, second)
+    if not third.strip():
+        return message
+    if message == chunk:                     # אין עד שני: העד היחיד הוא השני
+        return with_witness(chunk, third)
+    return f"{message}\n\n{THIRD_OPEN}\n{third}\n{THIRD_CLOSE}"
+
+
 def clean_answer(answer: str, chunk: str) -> str:
-    """התשובה של המתקן בלי סימוני הקטעים, אם החזיר אותם. תשובה שכוללת את התמלול השני
-    (המתקן החזיר את שני הקטעים) נפסלת, והקטע הראשי חוזר כמו שהיה."""
+    """התשובה של המתקן בלי סימוני הקטעים, אם החזיר אותם. תשובה שכוללת תמלול של עד
+    (המתקן החזיר יותר מקטע אחד) נפסלת, והקטע הראשי חוזר כמו שהיה."""
     text = (answer or "").strip()
-    if SECOND_OPEN in text or SECOND_CLOSE in text:
+    if any(tag in text for tag in (SECOND_OPEN, SECOND_CLOSE, THIRD_OPEN, THIRD_CLOSE)):
         return chunk
     text = text.replace(MAIN_OPEN, "").replace(MAIN_CLOSE, "").strip()
     return text or chunk

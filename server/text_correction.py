@@ -27,7 +27,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from second_witness import clean_answer, parallel_parts, with_witness  # noqa: E402
+from second_witness import clean_answer, parallel_parts, with_witness, with_witnesses  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEY_FILE = os.path.join(ROOT, ".env.anthropic.local")
@@ -152,22 +152,31 @@ def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int) 
     return "".join(pieces).strip(), usage.input_tokens, usage.output_tokens, False
 
 
-def witness_messages(chunks: list[str], second_text: str) -> list[str]:
-    """ההודעות למתקן: כל קטע, ולצידו הקטע המקביל מתמלול של מנוע שני. בלי תמלול שני — הקטעים עצמם."""
+def witness_messages(chunks: list[str], second_text: str, third_text: str = "") -> list[str]:
+    """ההודעות למתקן: כל קטע, ולצידו הקטעים המקבילים מתמלולים של מנועים אחרים. בלי עדים — הקטעים עצמם.
+
+    עד שלישי נוסף ב-03.12.2026: עם שלושה תמלולים התיקון עלה ל-93.87% (מ-93.62% עם שניים),
+    ועל שיעורים שהמתקן לא ראה עלה ב-17 שיעורים וירד ב-6.
+    """
     if not (second_text or "").strip():
         return list(chunks)
-    return [with_witness(chunk, part) for chunk, part in zip(chunks, parallel_parts(chunks, second_text))]
+    seconds = parallel_parts(chunks, second_text)
+    if not (third_text or "").strip():
+        return [with_witness(chunk, part) for chunk, part in zip(chunks, seconds)]
+    thirds = parallel_parts(chunks, third_text)
+    return [with_witnesses(chunk, s, t) for chunk, s, t in zip(chunks, seconds, thirds)]
 
 
 def correct_text(client, model: str, system: str, text: str, target_words: int = CHUNK_WORDS,
-                 workers: int = 4, max_tokens: int = CHUNK_MAX_TOKENS, second_text: str = "") -> dict:
+                 workers: int = 4, max_tokens: int = CHUNK_MAX_TOKENS, second_text: str = "",
+                 third_text: str = "") -> dict:
     """מתקן תמלול שלם, קטע אחר קטע. מחזיר את הטקסט, הצריכה, ומספר הקטעים שנקטעו.
 
     second_text: תמלול של אותה הקלטה ממנוע אחר. כשהוא ניתן, כל קטע נשלח יחד עם הקטע
     המקביל לו, והמתקן נעזר בו כעד נוסף. התוצאה היא תמיד התמלול הראשי המתוקן בלבד.
     """
     chunks = split_into_chunks(text, target_words)
-    messages = witness_messages(chunks, second_text)
+    messages = witness_messages(chunks, second_text, third_text)
     with_second = bool((second_text or "").strip())
     results: list[str] = [""] * len(chunks)
     went_in = came_out = truncated = 0
@@ -329,13 +338,16 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
         model = str(data.get("model") or "").strip().replace("anthropic/", "")
         chunked = bool(data.get("chunked"))
         second_text = str(data.get("second_text") or "").strip()
+        third_text = str(data.get("third_text") or "").strip()
 
         if not text:
             return jsonify({"error": "לא התקבל טקסט"}), 400
         if second_text and not chunked:
             return jsonify({"error": "תמלול שני נתמך רק בתיקון שנחתך לקטעים"}), 400
-        if len(second_text) > MAX_TEXT_CHARS:
-            return jsonify({"error": "התמלול השני ארוך מדי לבקשה אחת"}), 413
+        if len(second_text) > MAX_TEXT_CHARS or len(third_text) > MAX_TEXT_CHARS:
+            return jsonify({"error": "התמלול הנוסף ארוך מדי לבקשה אחת"}), 413
+        if third_text and not second_text:
+            return jsonify({"error": "תמלול שלישי נשלח בלי תמלול שני"}), 400
         if not system:
             return jsonify({"error": "לא התקבלה הנחיה"}), 400
         if len(text) > MAX_TEXT_CHARS:
@@ -353,7 +365,7 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
             clients[key] = client
             if chunked and second_text:
                 result = correct_text(client, model, system, text, max_tokens=WITNESS_MAX_TOKENS,
-                                      second_text=second_text)
+                                      second_text=second_text, third_text=third_text)
             elif chunked:
                 result = correct_text(client, model, system, text)
             else:

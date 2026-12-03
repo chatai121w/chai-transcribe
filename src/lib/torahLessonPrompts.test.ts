@@ -17,6 +17,10 @@ describe('הנוסחים שבאתר זהים לנוסחים שנמדדו', () =>
     expect(ACTION_PROMPTS.fix_torah_lesson.trim()).toBe(measured('_נוסח_לאתר.txt'));
   });
 
+  it('תיקון שיעור תורה עם שני תמלולים נוספים', () => {
+    expect(ACTION_PROMPTS.fix_torah_lesson_witness3.trim()).toBe(measured('_נוסח_לאתר_שלושה_עדים.txt'));
+  });
+
   it('תיקון שיעור תורה עם תמלול שני', () => {
     expect(ACTION_PROMPTS.fix_torah_lesson_witness.trim()).toBe(measured('_נוסח_לאתר_שני_עדים.txt'));
   });

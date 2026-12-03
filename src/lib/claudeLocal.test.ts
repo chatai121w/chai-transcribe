@@ -170,6 +170,30 @@ describe('תמלול שני כעד נוסף (דיוק מרבי)', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  it('עם שני תמלולים נוספים נשלחים שניהם והנוסח לשלושה תמלולים', async () => {
+    fetchLocalServer.mockResolvedValue(ok({ text: 'אמר רבי אליעזר', truncated: 0, dollars: 0.01 }));
+
+    await editTranscriptCloud({ text: 'אמר רבי אלעזר', action: 'fix_torah_lesson', model: 'claude-fable-5-2', secondText: 'אמר רבי אליעזר', thirdText: ' אמר ר אליעזר ' });
+
+    expect(sentBody()).toEqual({
+      text: 'אמר רבי אלעזר',
+      system: ACTION_PROMPTS.fix_torah_lesson_witness3,
+      model: 'claude-fable-5-2',
+      chunked: true,
+      second_text: 'אמר רבי אליעזר',
+      third_text: 'אמר ר אליעזר',
+    });
+    expect(ACTION_PROMPTS.fix_torah_lesson_witness3).toContain('<third_transcript>');
+  });
+
+  it('תמלול שלישי בלי שני אינו נשלח, והבקשה נשארת זו שנמדדה', async () => {
+    fetchLocalServer.mockResolvedValue(ok({ text: 'טקסט', truncated: 0, dollars: 0.01 }));
+
+    await editTranscriptCloud({ text: 'טקסט', action: 'fix_torah_lesson', model: 'claude-fable-5-2', thirdText: 'טקסט אחר' });
+
+    expect(sentBody()).toEqual({ text: 'טקסט', system: ACTION_PROMPTS.fix_torah_lesson, model: 'claude-fable-5-2', chunked: true });
+  });
+
   it('הנוסח לשני תמלולים מסביר את שני הסימונים שהשרת שולח', () => {
     expect(ACTION_PROMPTS.fix_torah_lesson_witness).toContain('<main_transcript>');
     expect(ACTION_PROMPTS.fix_torah_lesson_witness).toContain('<second_transcript>');

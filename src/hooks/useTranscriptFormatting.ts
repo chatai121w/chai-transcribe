@@ -24,18 +24,19 @@ export function useTranscriptFormatting() {
   // המקור היחיד לשליחת פעולות התיקון והפסקאות ולבדיקת התשובה: משמש את הכפתורים
   // המהירים בעורך, את ייצוא הוורד עם הפיסוק, את תיקון שיעור תורה ואת לוח הפעולות.
   // הבחירה לאן לשלוח והבדיקה עצמן נמצאות בחישוב נפרד (transcriptFormattingRoute).
-  const run = useCallback(async (text: string, action: TranscriptFormattingAction, extra?: { secondText?: string }): Promise<string> => {
+  const run = useCallback(async (text: string, action: TranscriptFormattingAction, extra?: { secondText?: string; thirdText?: string }): Promise<string> => {
     // תמלול שני עובר רק דרך מסלול הענן (שמנתב מודלי קלוד לשרת המקומי). מנוע מקומי אחר אינו מכיר אותו.
     const route = chooseFormattingRoute({
       action,
       selectedModel: selected(action),
       secondText: extra?.secondText,
+      thirdText: extra?.thirdText,
       isConnected: ollama.isConnected,
       models: ollama.models,
     });
     const result = route.kind === 'local'
       ? await ollama.editText({ text, action, model: route.model })
-      : await editTranscriptCloud({ text, action, model: route.model, ...(route.secondText ? { secondText: route.secondText } : {}) });
+      : await editTranscriptCloud({ text, action, model: route.model, ...(route.secondText ? { secondText: route.secondText } : {}), ...(route.thirdText ? { thirdText: route.thirdText } : {}) });
     checkFormattingResult(action, text, result);
     return result;
   }, [ollama, selected]);

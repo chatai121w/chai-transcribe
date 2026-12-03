@@ -47,6 +47,7 @@ from text_correction import (  # noqa: E402,F401
     correct_in_batch, cost_in_dollars, make_client, split_into_chunks,
     clean_answer, witness_messages,
 )
+from second_witness import parallel_parts, with_witnesses  # noqa: E402
 
 PROMPT_PATH = os.path.join(HERE, "scripts", "prompts", "תיקון_שיעור_גמרא.md")
 
@@ -113,6 +114,8 @@ def main() -> int:
     parser.add_argument("--local-model",
                         help="מודל שפה מקומי ממחסן המודלים של המחשב, במקום מודל בענן (חינם, קטע אחרי קטע)")
     parser.add_argument("--local-device", choices=("cuda", "cpu"), help="איפה להריץ את המודל המקומי")
+    parser.add_argument("--third-from", dest="third",
+                        help="שם ריצה שמורה של מנוע שלישי: עד נוסף לצד השני (רק עם --second-from)")
     parser.add_argument("--second-from", dest="second",
                         help="שם ריצה שמורה של מנוע אחר: התמלול שלה ניתן למתקן כעד נוסף (רק עם --batch)")
     parser.add_argument("--batch", action="store_true",
@@ -161,6 +164,11 @@ def main() -> int:
             print(f"אין ריצה שמורה בשם '{args.second}'")
             return 2
         fields["עד שני"] = args.second
+        if args.third:
+            if not os.path.isdir(os.path.join(folder, "runs", args.third)):
+                print(f"אין ריצה שמורה בשם '{args.third}'")
+                return 2
+            fields["עד שלישי"] = args.third
     out_dir = os.path.join(folder, "runs", args.save)
 
     if args.dry_run:
@@ -231,6 +239,11 @@ def main() -> int:
                 other = os.path.join(folder, "runs", args.second, lesson + ".json")
                 if os.path.exists(other):
                     messages = witness_messages(chunks, json.load(io.open(other, encoding="utf-8")).get("text", ""))
+                    third = os.path.join(folder, "runs", args.third, lesson + ".json") if args.third else ""
+                    if third and os.path.exists(third):
+                        seconds = parallel_parts(chunks, json.load(io.open(other, encoding="utf-8")).get("text", ""))
+                        thirds = parallel_parts(chunks, json.load(io.open(third, encoding="utf-8")).get("text", ""))
+                        messages = [with_witnesses(c, s, t) for c, s, t in zip(chunks, seconds, thirds)]
                 else:
                     print(f"  אין תמלול שני ל-{lesson}; השיעור הזה יתוקן בלי עד נוסף")
             for number, (chunk, message) in enumerate(zip(chunks, messages)):

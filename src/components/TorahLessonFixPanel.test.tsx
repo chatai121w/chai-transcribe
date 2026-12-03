@@ -84,6 +84,26 @@ describe('תיקון שיעור תורה בעורך', () => {
     expect(onResult).toHaveBeenCalledWith('טקסט מתוקן', 'תיקון שיעור תורה, דיוק מרבי (עד שני: מהיר + לשון הקודש)');
   });
 
+  it('עם שני תמלולים נוספים אפשר לשלוח את שניהם, החדש ביותר כעד שני', async () => {
+    run.mockResolvedValue('טקסט מתוקן');
+    const onResult = vi.fn();
+    const THIRD = 'אמר ר אליעזר הלכה כדברי חכמים בכל מקום ואין חולקים על זה';
+    const versions = [...VERSIONS, { id: 'v2', text: THIRD, engineLabel: 'מדויק', timestamp: new Date(2026, 10, 30) }];
+    render(<TorahLessonFixPanel text={MAIN} versions={versions} onResult={onResult} />);
+
+    const selects = screen.getAllByTestId('select');
+    await userEvent.selectOptions(selects[selects.length - 1], 'both');
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+
+    await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson', { secondText: OTHER, thirdText: THIRD }));
+    expect(onResult).toHaveBeenCalledWith('טקסט מתוקן', 'תיקון שיעור תורה, דיוק מרבי (עדים: מהיר + לשון הקודש, מדויק)');
+  });
+
+  it('עם תמלול נוסף אחד בלבד אין אפשרות של שניים', () => {
+    render(<TorahLessonFixPanel text={MAIN} versions={VERSIONS} onResult={vi.fn()} />);
+    expect(screen.queryByText(/עם שניהם/)).toBeNull();
+  });
+
   it('תוצאה שנפסלה אינה חוזרת לעורך, והמשתמש מקבל הודעה', async () => {
     run.mockRejectedValue(new Error('התוצאה נפסלה כי אורך הטקסט השתנה בהרבה'));
     const onResult = vi.fn();

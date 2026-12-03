@@ -30,7 +30,7 @@ export class TranscriptFormattingError extends Error {
 
 export type TranscriptFormattingRoute =
   | { kind: 'local'; model: string }
-  | { kind: 'cloud'; model?: string; secondText?: string };
+  | { kind: 'cloud'; model?: string; secondText?: string; thirdText?: string };
 
 /**
  * מחליט אם לשלוח למנוע המקומי או לענן, ובאיזה מנוע.
@@ -43,6 +43,7 @@ export function chooseFormattingRoute(input: {
   action: string;
   selectedModel: string;
   secondText?: string;
+  thirdText?: string;
   isConnected: boolean;
   models: Array<{ name: string }>;
 }): TranscriptFormattingRoute {
@@ -64,6 +65,8 @@ export function chooseFormattingRoute(input: {
   const model = selectedModel === 'auto' || selectedModel === 'cloud:auto'
     ? undefined
     : selectedModel.replace(/^cloud:/, '');
+  const thirdText = secondText ? (input.thirdText || '').trim() : '';
+  if (thirdText) return { kind: 'cloud', model, secondText, thirdText };
   return secondText ? { kind: 'cloud', model, secondText } : { kind: 'cloud', model };
 }
 
