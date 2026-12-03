@@ -20,10 +20,11 @@ import { witnessCandidates, type WitnessSource } from '@/lib/secondWitness';
 import { readPendingJob, waitForClaudeJob } from '@/lib/claudeLocal';
 import { checkFormattingResult } from '@/lib/transcriptFormattingRoute';
 
-/** חצי מחיר (עיבוד לא דחוף): הבחירה נשמרת בדפדפן. */
+/** חצי מחיר (עיבוד לא דחוף): הבחירה נשמרת בדפדפן. מ-03.12.2026 מסומן מראש — אותה איכות,
+ *  חצי מחיר, והמתנה של דקות עד שעה. מי שמוריד את הסימון — הבחירה שלו נשמרת. */
 const HALF_PRICE_KEY = 'torah-fix-half-price';
 function readHalfPrice(): boolean {
-  try { return localStorage.getItem(HALF_PRICE_KEY) === '1'; } catch { return false; }
+  try { return localStorage.getItem(HALF_PRICE_KEY) !== '0'; } catch { return true; }
 }
 
 const NO_WITNESS = 'none';

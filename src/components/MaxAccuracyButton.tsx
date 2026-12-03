@@ -63,7 +63,7 @@ export function MaxAccuracyButton({ text, audioBlob, audioFileName, currentEngin
       setStatus('מתקן בקלוד עם שלושה תמלולים');
       // אותה בחירת "חצי מחיר" של כפתור תיקון שיעור תורה (עיבוד לא דחוף, דקות עד שעה)
       let halfPrice = false;
-      try { halfPrice = localStorage.getItem('torah-fix-half-price') === '1'; } catch { /* בלי אחסון: מחיר רגיל */ }
+      try { halfPrice = localStorage.getItem('torah-fix-half-price') !== '0'; } catch { halfPrice = true; }
       if (halfPrice) setStatus('מתקן בקלוד בחצי מחיר (דקות עד שעה)');
       const fixed = await formatter.run(text, 'fix_torah_lesson', { secondText: witnesses[0], thirdText: witnesses[1], ...(halfPrice ? { batch: true } : {}) });
       const fallback = formatter.takeFallbackNote();

@@ -46,6 +46,8 @@ beforeEach(() => {
   run.mockReset();
   toastCalls.length = 0;
   fallbackNote = '';
+  // הבדיקות הוותיקות בודקות שליחה מיידית; חצי מחיר (ברירת המחדל מ-03.12.2026) נבדק בנפרד
+  localStorage.setItem('torah-fix-half-price', '0');
 });
 
 describe('תיקון שיעור תורה בעורך', () => {
@@ -138,15 +140,24 @@ describe('תיקון שיעור תורה בעורך', () => {
 });
 
 describe('חצי מחיר בכפתור התיקון', () => {
-  it('כשמסומן — נשלח batch, והגרסה נקראת בהתאם; הבחירה נזכרת', async () => {
+  it('בלי בחירה קודמת — חצי מחיר מסומן מראש, ונשלח batch', async () => {
     localStorage.clear();
     run.mockResolvedValue('טקסט מתוקן');
     const onResult = vi.fn();
     render(<TorahLessonFixPanel text={MAIN} onResult={onResult} />);
-    await userEvent.click(screen.getByLabelText('חצי מחיר (לא דחוף)'));
+    expect((screen.getByLabelText('חצי מחיר (לא דחוף)') as HTMLInputElement).checked).toBe(true);
     await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
     await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson', { batch: true }));
     expect(onResult).toHaveBeenCalledWith('טקסט מתוקן', 'תיקון שיעור תורה, חצי מחיר');
-    expect(localStorage.getItem('torah-fix-half-price')).toBe('1');
+  });
+
+  it('מי שמוריד את הסימון — נשלח מיידי, והבחירה נזכרת', async () => {
+    localStorage.clear();
+    run.mockResolvedValue('טקסט מתוקן');
+    render(<TorahLessonFixPanel text={MAIN} onResult={vi.fn()} />);
+    await userEvent.click(screen.getByLabelText('חצי מחיר (לא דחוף)'));
+    await userEvent.click(screen.getByRole('button', { name: /תיקון שיעור תורה/ }));
+    await waitFor(() => expect(run).toHaveBeenCalledWith(MAIN, 'fix_torah_lesson'));
+    expect(localStorage.getItem('torah-fix-half-price')).toBe('0');
   });
 });
