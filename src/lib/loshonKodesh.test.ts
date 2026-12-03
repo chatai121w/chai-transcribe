@@ -95,6 +95,14 @@ describe('Loshon Kodesh contextual corrections', () => {
     expect(applyLoshonKodeshReplacements('ופדיון הקדיש')).toBe('ופדיון הקדש');
   });
 
+  it('מילה שלמה: לא נתפסת בתוך מילה ארוכה יותר, אבל כן עם סיומת נטייה', () => {
+    setLoshonKodeshReplacements([{ from: 'ראש', to: 'רויש', category: 'terms' }]);
+    expect(applyLoshonKodeshReplacements('הראשונה והראשון')).toBe('הראשונה והראשון');
+    expect(applyLoshonKodeshReplacements('ראש הישיבה')).toBe('רויש הישיבה');
+    expect(applyLoshonKodeshReplacements('והראשים שלהם')).toBe('והרוישים שלהם');
+    expect(applyLoshonKodeshReplacements('ראשו, ראשיהם.')).toBe('רוישו, רוישיהם.');
+  });
+
   it('respects category toggles', () => {
     setCategoryEnabled({ ...getCategoryEnabled(), terms: false });
     expect(applyLoshonKodeshReplacements('פדיון הקדיש')).toBe('פדיון הקדיש');

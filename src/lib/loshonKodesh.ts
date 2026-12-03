@@ -446,6 +446,18 @@ export function buildLoshonKodeshHotwords(userHotwords?: string): string {
 // POST-PROCESSING (Layer 1)
 // ─────────────────────────────────────────────────────────────────────
 
+/**
+ * סיומות נטייה שמותרות אחרי מילה בכלל "מילה שלמה": רבים, שייכות, נקבה, סמיכות.
+ * הארוכות קודם, כדי שההתאמה תתפוס את הסיומת המלאה. רשימה סגורה ולא "כל אות":
+ * צירוף כמו "ונה" (ראשונה) אינו סיומת, ולכן "ראש" לא ייתפס בתוך "הראשונה".
+ */
+export const HEBREW_INFLECTION_SUFFIXES = [
+  'ותיהם', 'ותיהן', 'ותיו', 'ותיה', 'ותינו', 'ותיך', 'ותם', 'ותן', 'ותי', 'ותך', 'ותו', 'ותה', 'ותנו',
+  'יהם', 'יהן', 'יכם', 'יכן', 'ינו', 'יות', 'ים', 'ות', 'יו', 'יה', 'יך', 'ית',
+  'הם', 'הן', 'כם', 'כן', 'נו', 'תי', 'תם', 'תן',
+  'ה', 'ו', 'י', 'ך', 'ם', 'ן', 'ת',
+].join('|');
+
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -494,18 +506,19 @@ export function applyLoshonKodeshReplacementsDetailed(text: string): ApplyLoshon
     const beforeText = out;
     const occurrences: TextReplacementOccurrence[] = [];
     if (whole) {
-      // Allow optional Hebrew one-letter prefix (ו ה ב ל מ ש כ) — repeated up to 2 (e.g. וה, ול, וב, וכ, ומ, שה)
-      // and optional Hebrew suffix letters (ה י ו ת ם ן ך) up to 3 (covers feminine ה, plural ים/ות, possessive י/ך/ו, etc.)
-      // Boundary outside still blocks mid-word false matches against unrelated Latin/digits.
+      // אותיות שימוש לפני המילה (ו ה ב ל מ ש כ), עד שתיים (וה, ול, שה...), וסיומת נטייה אמיתית אחריה.
+      // תוקן 03.12.2026: קודם הותרו אחרי המילה עד 3 אותיות כלשהן מתוך ה,י,ו,ת,ם,ן,ך,נ, ובלי גבול
+      // מילה בעברית אחרי הסיומת. לכן כלל על "ראש" נתפס גם בתוך "הראשונה" ו"ראשון". עכשיו מותרות
+      // רק סיומות נטייה (ים, ות, יו, נו, הם...), והמילה חייבת להסתיים מיד אחריהן.
       const prefix = '([והבלמשכ]{0,2})';
-      const suffix = '([היותםןךנ]{0,3})';
+      const suffix = `(${HEBREW_INFLECTION_SUFFIXES})?`;
       const pattern = new RegExp(
-        `(?<![A-Za-z0-9\\u05D0-\\u05EA])${prefix}${escapeRegex(r.from)}${suffix}(?![A-Za-z0-9])`,
+        `(?<![A-Za-z0-9\\u05D0-\\u05EA])${prefix}${escapeRegex(r.from)}${suffix}(?![A-Za-z0-9\\u05D0-\\u05EA])`,
         'g'
       );
       let count = 0;
       let outputDelta = 0;
-      out = out.replace(pattern, (_m, pre: string, suf: string, matchOffset: number) => {
+      out = out.replace(pattern, (_m, pre: string, suf: string | undefined, matchOffset: number) => {
         const inputStart = matchOffset + (pre || '').length;
         const outputStart = inputStart + outputDelta;
         occurrences.push({
