@@ -66,6 +66,9 @@ function getDefaultUrl(): string {
   if (typeof window !== 'undefined') {
     const host = window.location.hostname;
     const isLocalPage = host === 'localhost' || host === '127.0.0.1';
+    // האתר נפתח מהרשת הפרטית (טייל-סקייל, למשל בטלפון): שרת האתר במחשב מעביר /whisper לשרת התמלול
+    // שבאותו מחשב — כך הטלפון משתמש במנוע ובכרטיס המסך של המחשב (04.12.2026)
+    if (host.endsWith('.ts.net')) return DEFAULT_SERVER_URL;
     if (!isLocalPage) return getDiscoveredServerUrl() || DEFAULT_REMOTE_SERVER_URL;
   }
   return DEFAULT_SERVER_URL;

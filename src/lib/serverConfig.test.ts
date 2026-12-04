@@ -40,3 +40,22 @@ describe('local server network configuration', () => {
     expect(shouldAutoCheckLocalServer('/whisper', 'localhost', false)).toBe(true);
   });
 });
+
+describe('האתר נפתח מהרשת הפרטית (טייל-סקייל)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('בכתובת ts.net — שרת התמלול דרך שרת האתר שבמחשב (/whisper)', async () => {
+    vi.stubGlobal('location', { ...window.location, hostname: 'yt.taild6ea03.ts.net' });
+    const { getServerUrl } = await import('./serverConfig');
+    expect(getServerUrl()).toBe('/whisper');
+  });
+
+  it('באתר הציבורי — כמו קודם (המחשב של המשתמש עצמו)', async () => {
+    vi.stubGlobal('location', { ...window.location, hostname: 'chai-transcribe.lovable.app' });
+    const { getServerUrl } = await import('./serverConfig');
+    expect(getServerUrl()).toBe('http://localhost:3000');
+  });
+});
