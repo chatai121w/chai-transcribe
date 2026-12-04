@@ -187,3 +187,10 @@ def test_recording_works_even_if_the_live_engine_is_missing():
     rec.start()
     captured["callback"](0.3 * np.sin(np.linspace(0, 200, la.SAMPLE_RATE)))
     assert rec.stop()["text"] == "טקסט"
+
+
+def test_a_request_the_site_marked_as_coming_from_another_device_is_refused():
+    """שרת האתר מעביר פניות מהרשת עם הכתובת של המכשיר; נתיבי "המחשב הזה בלבד" דוחים אותן (04.12.2026)."""
+    from text_correction import comes_from_this_computer
+    assert comes_from_this_computer("127.0.0.1", {"Host": "127.0.0.1:3000"}) is True
+    assert comes_from_this_computer("127.0.0.1", {"Host": "127.0.0.1:3000", "X-Chai-Remote-Addr": "10.10.0.183"}) is False

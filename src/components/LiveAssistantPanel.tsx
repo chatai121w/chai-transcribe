@@ -195,7 +195,9 @@ export function LiveAssistantPanel() {
     if (phoneOpen && !renew) { setPhoneOpen(false); return; }
     setPhoneOpen(true);
     try {
-      setPhoneLink(await call('/assistant/phone/link', renew ? { method: 'POST' } : undefined));
+      // חומת האש במחשב חוסמת את שרת התמלול מהרשת, ולכן הטלפון נכנס דרך שרת האתר (שמעביר אליו)
+      const viaSite = window.location.port ? `?port=${window.location.port}&prefix=/whisper` : '';
+      setPhoneLink(await call(`/assistant/phone/link${viaSite}`, renew ? { method: 'POST' } : undefined));
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'לא ניתן ליצור קישור לטלפון');
     }

@@ -19,17 +19,42 @@ def setup(tmp_path):
 def test_the_phone_page_opens_only_with_the_secret_code(setup):
     c, token, _ = setup
     assert c.get(f"/assistant/phone?t={token}", environ_base=PHONE).status_code == 200
-    assert "הכתבה לעוזר החי" in c.get(f"/assistant/phone?t={token}", environ_base=PHONE).get_data(as_text=True)
+    page = c.get(f"/assistant/phone?t={token}", environ_base=PHONE).get_data(as_text=True)
+    assert "הכתבה לעוזר החי" in page and "const B=location.pathname.split" in page   # הדף עובד גם דרך /whisper
     assert c.get("/assistant/phone", environ_base=PHONE).status_code == 403
     assert c.get("/assistant/phone?t=wrong-code-wrong-code", environ_base=PHONE).status_code == 403
 
 
 def test_not_from_the_internet_and_not_through_a_tunnel(setup):
     c, token, _ = setup
-    assert c.get(f"/assistant/phone?t={token}", environ_base={"REMOTE_ADDR": "8.8.8.8"}).status_code == 403
-    tunnel = c.get(f"/assistant/phone?t={token}", environ_base=PHONE, headers={"X-Forwarded-For": "1.2.3.4"})
-    assert tunnel.status_code == 403
-    assert c.get(f"/assistant/phone?t={token}", environ_base={"REMOTE_ADDR": "100.101.1.2"}).status_code == 200   # רשת פרטית
+    url = f"/assistant/phone?t={token}"
+    local = {"REMOTE_ADDR": "127.0.0.1"}
+    assert c.get(url, environ_base={"REMOTE_ADDR": "8.8.8.8"}).status_code == 403
+    # מנהרה לאינטרנט רצה במחשב: הפנייה "מקומית", אבל הכתובת שהיא מעבירה ציבורית — נדחה
+    assert c.get(url, environ_base=local, headers={"X-Forwarded-For": "1.2.3.4"}).status_code == 403
+    assert c.get(url, environ_base=local, headers={"CF-Connecting-IP": "10.0.0.5"}).status_code == 403
+    assert c.get(url, environ_base=local, headers={"Host": "my-tunnel.example.com"}).status_code == 403
+    assert c.get(url, environ_base={"REMOTE_ADDR": "100.101.1.2"}).status_code == 200   # רשת פרטית
+
+
+def test_through_the_site_server_the_phone_address_is_checked(setup):
+    """חומת האש חוסמת את שרת התמלול מהרשת, ולכן הטלפון נכנס דרך שרת האתר במחשב (שער 8080)."""
+    c, token, _ = setup
+    url = f"/assistant/phone?t={token}"
+    via_site = {"REMOTE_ADDR": "127.0.0.1"}
+    mark = "X-Chai-Remote-Addr"
+    assert c.get(url, environ_base=via_site, headers={mark: "10.10.0.183"}).status_code == 200
+    assert c.get(url, environ_base=via_site, headers={mark: "8.8.8.8"}).status_code == 403
+    # סימון ממכשיר ברשת (לא משרת האתר שבמחשב) לא נחשב — קובעת הכתובת שלו עצמו
+    assert c.get(url, environ_base=PHONE, headers={mark: "8.8.8.8"}).status_code == 200
+
+
+def test_the_link_goes_through_the_site_when_asked(setup):
+    c, token, _ = setup
+    link = c.get("/assistant/phone/link?port=8080&prefix=/whisper", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+    assert link["url"].endswith(f":8080/whisper/assistant/phone?t={token}")
+    odd = c.get("/assistant/phone/link?port=abc&prefix=/evil", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+    assert odd["url"].endswith(f":3000/assistant/phone?t={token}")
 
 
 def test_dictation_reaches_the_computer_live_and_send_goes_to_the_log(setup):

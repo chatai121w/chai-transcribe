@@ -129,13 +129,29 @@ function proxyWhisperRequest(req: any, res: any): void {
   void ensureWhisperPort().then(() => forwardWhisperRequest(req, res));
 }
 
+/** האם הפנייה הגיעה מהמחשב הזה עצמו (ולא ממכשיר אחר ברשת). */
+function fromThisComputer(address: string | undefined): boolean {
+  return !address || address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
+}
+
 function forwardWhisperRequest(req: any, res: any): void {
+  /*
+    אבטחה (04.12.2026): שרת האתר פתוח לרשת, וההעברה הזו גרמה לכל פנייה ממכשיר אחר להיראות
+    כאילו באה מהמחשב עצמו — כך שגם נתיבים שמוציאים כסף (תיקון בקלוד) היו פתוחים לכל הרשת.
+    עכשיו פנייה ממכשיר אחר מסומנת בכתובת שלו, והשרת דוחה אותה בנתיבים של "המחשב הזה בלבד".
+    הכותרת בשם משלנו: שרת ההגשה של שרת התמלול מוחק כותרות העברה רגילות (X-Forwarded-For)
+    לפני שהקוד רואה אותן — כך שסימון בשם הרגיל לא היה מגיע (נמצא בבדיקה מהטלפון).
+  */
+  const remote = req.socket?.remoteAddress as string | undefined;
+  const headers: Record<string, unknown> = { ...req.headers, host: `127.0.0.1:${whisperResolver.port}` };
+  delete headers['x-chai-remote-addr'];        // לא סומכים על כותרת כזו שהגיעה מבחוץ
+  if (!fromThisComputer(remote)) headers['x-chai-remote-addr'] = String(remote).replace(/^::ffff:/, '');
   const upstream = http.request({
     host: '127.0.0.1',
     port: whisperResolver.port,
     path: req.url.replace(/^\/whisper/, '') || '/',
     method: req.method,
-    headers: { ...req.headers, host: `127.0.0.1:${whisperResolver.port}` },
+    headers: headers as http.OutgoingHttpHeaders,
   }, (upstreamResponse) => {
     res.writeHead(upstreamResponse.statusCode || 502, upstreamResponse.headers);
     upstreamResponse.pipe(res);

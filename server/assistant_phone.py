@@ -21,7 +21,8 @@ import time
 
 PORT = 3000
 DRAFT_FRESH_SECONDS = 15
-FORWARD_HEADERS = ("X-Forwarded-For", "Forwarded", "X-Real-IP", "CF-Connecting-IP", "X-Forwarded-Host")
+# כותרות של מנהרות ושרתי ביניים זרים. X-Forwarded-For לבד מותרת — רק מהעברה של שרת האתר במחשב הזה.
+TUNNEL_HEADERS = ("Forwarded", "X-Real-IP", "CF-Connecting-IP", "X-Forwarded-Host", "Cf-Ray", "Ngrok-Trace-Id")
 # Tailscale ורשתות פרטיות אחרות בטווח הזה (רשת משותפת של ספקים) — נחשבות פרטיות כאן
 SHARED_RANGE = ipaddress.ip_network("100.64.0.0/10")
 
@@ -58,13 +59,42 @@ def is_private_address(addr: str | None) -> bool:
     return ip.is_private or ip.is_loopback or (ip.version == 4 and ip in SHARED_RANGE)
 
 
+SITE_MARK = "X-Chai-Remote-Addr"
+
+
+def client_address(remote_addr: str | None, headers) -> str | None:
+    """הכתובת של המכשיר עצמו. חומת האש במחשב חוסמת את שרת התמלול מהרשת, ולכן הטלפון מגיע דרך
+    שרת האתר (שער 8080), שמעביר מכאן ומסמן את כתובת הטלפון בכותרת X-Chai-Remote-Addr (שם משלנו:
+    שרת ההגשה מוחק כותרות העברה רגילות). סומכים על הסימון רק כשהפנייה באה מהמחשב עצמו."""
+    marked = (headers.get(SITE_MARK) or "").strip()
+    if marked and is_private_address(remote_addr) and ipaddress.ip_address(_plain(remote_addr)).is_loopback:
+        return marked.split(",")[-1].strip()
+    return remote_addr
+
+
+def _host_is_local(headers) -> bool:
+    """הפנייה נשלחה לשם של המחשב (localhost) או לכתובת ברשת פרטית — לא לשם ציבורי של מנהרה."""
+    host = (headers.get("Host") or "").strip()
+    name = host.rsplit(":", 1)[0].strip("[]") if host.count(":") <= 1 or host.startswith("[") else host
+    return name == "localhost" or is_private_address(name)
+
+
+def _plain(addr: str | None) -> str:
+    ip = ipaddress.ip_address((addr or "").split("%")[0])
+    return str(ip.ipv4_mapped) if ip.version == 6 and ip.ipv4_mapped else str(ip)
+
+
 def phone_allowed(remote_addr: str | None, headers, token: str, expected: str) -> bool:
-    """קוד נכון + כתובת של רשת פרטית + בלי סימני מנהרה."""
+    """קוד נכון + המכשיר ברשת פרטית + בלי סימני מנהרה."""
     if not token or not hmac.compare_digest(str(token), expected):
         return False
-    if not is_private_address(remote_addr):
+    if any(headers.get(name) for name in TUNNEL_HEADERS):
         return False
-    return not any(headers.get(name) for name in FORWARD_HEADERS)
+    if headers.get("X-Forwarded-For"):            # שרת האתר לא שולח אותה; מי ששלח — אינו שרת האתר
+        return False
+    if not _host_is_local(headers):
+        return False
+    return is_private_address(client_address(remote_addr, headers))
 
 
 def lan_address() -> str:
@@ -79,8 +109,8 @@ def lan_address() -> str:
         probe.close()
 
 
-def phone_url(store: str, address: str | None = None) -> str:
-    return f"http://{address or lan_address()}:{PORT}/assistant/phone?t={get_token(store)}"
+def phone_url(store: str, address: str | None = None, port: int = PORT, prefix: str = "") -> str:
+    return f"http://{address or lan_address()}:{port}{prefix}/assistant/phone?t={get_token(store)}"
 
 
 def qr_svg(text: str) -> str:
@@ -134,8 +164,9 @@ button.ghost{flex:0 0 auto;background:transparent;color:var(--muted);border:1px 
 <div id="log"></div>
 <script>
 const T=new URLSearchParams(location.search).get('t')||'';const box=document.getElementById('t');const st=document.getElementById('status');
+const B=location.pathname.split('/assistant/phone')[0];
 let last=-1,sent='',after=0,timer=0;
-async function post(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,t:T})});
+async function post(path,body){const r=await fetch(B+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,t:T})});
  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'שגיאה');return r.json();}
 function syncDraft(){clearTimeout(timer);timer=setTimeout(async()=>{if(box.value===sent)return;sent=box.value;
  try{await post('/assistant/phone/draft',{text:box.value});st.textContent='';}catch(e){st.textContent='אין חיבור למחשב: '+e.message;}},300);}
@@ -143,7 +174,7 @@ box.addEventListener('input',syncDraft);
 document.getElementById('clear').onclick=()=>{box.value='';syncDraft();box.focus();};
 document.getElementById('send').onclick=async()=>{const text=box.value.trim();if(!text)return;
  try{await post('/assistant/phone/send',{text});box.value='';sent='';st.textContent='נשלח ✓';poll();}catch(e){st.textContent='השליחה נכשלה: '+e.message;}};
-async function poll(){try{const r=await fetch('/assistant/phone/messages?t='+encodeURIComponent(T)+'&after='+after);if(!r.ok)return;
+async function poll(){try{const r=await fetch(B+'/assistant/phone/messages?t='+encodeURIComponent(T)+'&after='+after);if(!r.ok)return;
  const d=await r.json();const log=document.getElementById('log');for(const m of d.messages){after=Math.max(after,m.n);
  if(m.role==='control')continue;const el=document.createElement('div');el.className='m '+(m.role==='user'?'u':m.role==='step'?'s':'');
  el.textContent=(m.role==='step'?'▸ ':'')+m.text;log.prepend(el);}while(log.children.length>12)log.lastChild.remove();}catch(e){}}
@@ -213,7 +244,14 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
             return jsonify({"error": "רק מהמחשב הזה"}), 403
         if request.method == "POST":
             new_token(store)
-        url = phone_url(store)
+        # דרך שרת האתר (prefix=/whisper, שער 8080): חומת האש במחשב חוסמת את שרת התמלול מהרשת
+        prefix = request.args.get("prefix", "")
+        prefix = prefix if prefix in ("", "/whisper") else ""
+        try:
+            port = int(request.args.get("port") or PORT)
+        except ValueError:
+            port = PORT
+        url = phone_url(store, port=port if 1 <= port <= 65535 else PORT, prefix=prefix)
         try:
             svg = qr_svg(url)
         except Exception:

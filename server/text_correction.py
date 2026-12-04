@@ -359,7 +359,8 @@ def cost_in_dollars(model: str, went_in: int, came_out: int) -> float:
 
 LOOPBACK = ("127.0.0.1", "::1")
 LOCAL_NAMES = ("localhost", "127.0.0.1", "::1")
-FORWARDED_HEADERS = ("X-Forwarded-For", "Cf-Connecting-Ip", "Cf-Ray", "X-Real-Ip", "Forwarded")
+# X-Chai-Remote-Addr: שרת האתר (שער 8080) מסמן כך פנייה שהגיעה ממכשיר אחר ברשת (04.12.2026)
+FORWARDED_HEADERS = ("X-Forwarded-For", "Cf-Connecting-Ip", "Cf-Ray", "X-Real-Ip", "Forwarded", "X-Chai-Remote-Addr")
 
 
 def _host_name(value: str) -> str:
