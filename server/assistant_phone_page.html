@@ -1,0 +1,184 @@
+<!doctype html>
+<!--
+  דף הטלפון של העוזר החי (04.12.2026). שני מסכים:
+  * שיחה — רק ההתכתבות עם קלוד, ולמטה תיבה, מיקרופון ושליחה (כמו צ'אט).
+  * לוח — מסך מלא: תמונה של המסך במחשב, סרגל כלים (צבעים, עט/טקסט, עובי, בטל/חזור/נקה),
+    ו"שלח לצ'אט" שמחזיר לשיחה.
+  השרת: server/assistant_phone.py (קוד סודי בכתובת, t=...), server/assistant_tablet.py (צילום וציור).
+-->
+<html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<title>שיחה עם קלוד</title>
+<style>
+:root{--bg:#f6f4ef;--fg:#1f2937;--muted:#6b7280;--card:#fff;--line:#e5e1d8;--accent:#1e3a5f;--me:#e3ecf8;--him:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e5e7eb;--muted:#9ca3af;--card:#1a1f26;--line:#2a313b;--accent:#8fb3e8;--me:#1d2a3d;--him:#1a1f26}}
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Arial,sans-serif;display:flex;flex-direction:column}
+button{font:inherit;cursor:pointer}
+.screen{display:none;flex:1;min-height:0;flex-direction:column}.screen.on{display:flex}
+/* ── שיחה ── */
+.top{display:flex;align-items:center;gap:8px;padding:max(8px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) 8px max(12px,env(safe-area-inset-left));border-bottom:1px solid var(--line);background:var(--bg)}
+.top h1{font-size:18px;margin:0;flex:1}
+.icon{width:44px;height:44px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);font-size:21px;padding:0;display:flex;align-items:center;justify-content:center}
+#log{flex:1;min-height:0;overflow-y:auto;padding:10px max(12px,env(safe-area-inset-right)) 10px max(12px,env(safe-area-inset-left));display:flex;flex-direction:column;gap:8px}
+.m{max-width:86%;padding:8px 11px;border-radius:14px;white-space:pre-wrap;word-wrap:break-word;border:1px solid var(--line)}
+.m.u{align-self:flex-start;background:var(--me);border-bottom-right-radius:4px}
+.m.a{align-self:flex-end;background:var(--him);border-bottom-left-radius:4px}
+.m.s{align-self:center;border:0;background:transparent;color:var(--muted);font-size:13px;padding:0 4px}
+.m .meta{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+#empty{color:var(--muted);text-align:center;margin:auto 10px;font-size:15px}
+.composer{border-top:1px solid var(--line);background:var(--bg);padding:8px max(10px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
+#interim{color:var(--muted);font-style:italic;font-size:15px;min-height:0;margin:0 4px 4px}
+#status{font-size:13px;color:var(--muted);margin:0 4px 4px;min-height:0}
+.row{display:flex;gap:8px;align-items:flex-end}
+#t{flex:1;min-height:46px;max-height:30vh;resize:none;font:inherit;font-size:18px;padding:9px 11px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg)}
+.round{flex:none;width:48px;height:48px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:21px;padding:0}
+#mic.on{background:#dc2626;animation:p 1.2s infinite}@keyframes p{50%{box-shadow:0 0 0 10px rgba(220,38,38,.2)}}
+/* ── לוח (מסך מלא) ── */
+#board{background:#0f172a}
+.bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;padding:max(6px,env(safe-area-inset-top)) 8px 6px;background:#111827;color:#fff}
+.sw{flex:none;width:32px;height:32px;padding:0;border-radius:50%;border:3px solid transparent}
+.sw.on{border-color:#fff;transform:scale(1.12)}
+.tb{flex:none;padding:7px 10px;font-size:15px;border-radius:10px;border:1px solid #374151;background:#1f2937;color:#fff}
+.tb.on{background:#2563eb;border-color:#2563eb}.tb:disabled{opacity:.35}
+#stageWrap{flex:1;min-height:0;overflow:auto;display:flex;align-items:flex-start;justify-content:center;padding:6px}
+#stage{position:relative;max-width:100%}#stage img{display:block;max-width:100%;height:auto;user-select:none;-webkit-user-drag:none}
+#pad{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+#boardMsg{color:#cbd5e1;text-align:center;margin:auto;padding:20px}
+.bottom{display:flex;gap:8px;align-items:center;padding:8px 8px max(8px,env(safe-area-inset-bottom));background:#111827}
+#note{flex:1;min-width:0;font:inherit;font-size:16px;padding:9px 11px;border-radius:12px;border:1px solid #374151;background:#1f2937;color:#fff}
+#sendDraw{flex:none;padding:10px 14px;border-radius:12px;border:0;background:#16a34a;color:#fff;font-weight:700}
+</style></head><body>
+
+<section id="chat" class="screen on">
+  <div class="top"><h1>שיחה עם קלוד</h1>
+    <button id="toBoard" class="icon" aria-label="לוח ציור במסך מלא" title="לוח ציור במסך מלא">⛶</button></div>
+  <div id="log"><p id="empty">כאן תופיע השיחה. דבר במיקרופון או כתוב למטה.<br>⛶ למעלה — לוח ציור על המסך שבמחשב.</p></div>
+  <div class="composer">
+    <div id="interim"></div><div id="status"></div>
+    <div class="row">
+      <button id="mic" class="round" aria-label="דבר">🎤</button>
+      <textarea id="t" rows="1" placeholder="כתוב לקלוד…" aria-label="הודעה לקלוד"></textarea>
+      <button id="send" class="round" aria-label="שלח">➤</button>
+    </div>
+  </div>
+</section>
+
+<section id="board" class="screen">
+  <div class="bar">
+    <button class="sw on" data-c="#e11d48" style="background:#e11d48" aria-label="אדום"></button><button class="sw" data-c="#7c3aed" style="background:#7c3aed" aria-label="סגול"></button><button class="sw" data-c="#2563eb" style="background:#2563eb" aria-label="כחול"></button><button class="sw" data-c="#16a34a" style="background:#16a34a" aria-label="ירוק"></button><button class="sw" data-c="#f59e0b" style="background:#f59e0b" aria-label="כתום"></button><button class="sw" data-c="#111827" style="background:#111827;border-color:#6b7280" aria-label="שחור"></button>
+  </div>
+  <div class="bar">
+    <button id="tPen" class="tb on">✏️ עט</button><button id="tText" class="tb">✍️ טקסט</button><button id="tSize" class="tb">עובי: בינוני</button>
+    <button id="undo" class="tb" aria-label="בטל">↶</button><button id="redo" class="tb" aria-label="חזור">↷</button><button id="clearAll" class="tb" aria-label="נקה הכול">🗑</button>
+    <button id="shot" class="tb" aria-label="צלם מחדש">📷</button><button id="toChat" class="tb" aria-label="חזרה לשיחה">✕</button>
+  </div>
+  <div id="stageWrap"><p id="boardMsg">מצלם את המסך במחשב…</p><div id="stage" hidden><img id="screen" alt="המסך במחשב"><canvas id="pad"></canvas></div></div>
+  <div class="bottom">
+    <input id="note" placeholder="הערה (לא חובה)" aria-label="הערה לציור">
+    <button id="sendDraw">שלח לצ'אט</button>
+  </div>
+</section>
+
+<script>
+const T=new URLSearchParams(location.search).get('t')||'';
+const B=location.pathname.split('/assistant/phone')[0];
+const $=(id)=>document.getElementById(id);
+const box=$('t'),st=$('status'),interimEl=$('interim'),logEl=$('log');
+let sent='',after=0,timer=0,interim='';
+async function post(path,body){const r=await fetch(B+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,t:T})});
+ if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'שגיאה');return r.json();}
+
+// ── שיחה ──
+function current(){return (box.value+(interim?(box.value&&!box.value.endsWith(' ')?' ':'')+interim:'')).trim();}
+function syncDraft(){clearTimeout(timer);timer=setTimeout(async()=>{const v=current();if(v===sent)return;sent=v;
+ try{await post('/assistant/phone/draft',{text:v});st.textContent='';}catch(e){st.textContent='אין חיבור למחשב: '+e.message;}},250);}
+function grow(){box.style.height='auto';box.style.height=Math.min(box.scrollHeight,window.innerHeight*0.3)+'px';}
+box.addEventListener('input',()=>{grow();syncDraft();});
+$('send').onclick=async()=>{stopMic();const text=current();if(!text)return;
+ try{await post('/assistant/phone/send',{text});box.value='';interim='';interimEl.textContent='';sent='';grow();st.textContent='';poll();}
+ catch(e){st.textContent='השליחה נכשלה: '+e.message;}};
+async function poll(){try{const r=await fetch(B+'/assistant/phone/messages?t='+encodeURIComponent(T)+'&after='+after);if(!r.ok)return;
+ const d=await r.json();const nearBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<80;
+ for(const m of d.messages){after=Math.max(after,m.n);if(m.role==='control')continue;$('empty')?.remove();
+  const el=document.createElement('div');el.className='m '+(m.role==='user'?'u':m.role==='step'?'s':'a');
+  el.textContent=(m.role==='step'?'▸ ':'')+m.text;const meta=document.createElement('span');meta.className='meta';
+  meta.textContent=m.at+(m.via==='phone'?' · מהטלפון':'');el.appendChild(meta);logEl.appendChild(el);}
+ if(d.messages.length&&(nearBottom||after<=d.messages.length))logEl.scrollTop=logEl.scrollHeight;}catch(e){}}
+poll();setInterval(poll,2500);
+
+// מיקרופון בלחיצה: זיהוי הדיבור של הדפדפן (בכרום בטלפון — המנוע של גוגל). מותר רק בכתובת מאובטחת
+// (כמו localhost); בכתובת רגילה ברשת — הכפתור פותח את המקלדת, ושם מדברים במיקרופון שלה.
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const canMic=!!SR&&window.isSecureContext;
+let rec=null,listening=false;const micBtn=$('mic');
+post('/assistant/phone/draft',{text:'',caps:{secure:window.isSecureContext,speech:!!SR,agent:navigator.userAgent.slice(0,120)}}).catch(()=>{});
+function stopMic(){listening=false;if(rec){try{rec.stop();}catch(e){}}micBtn.classList.remove('on');}
+function startMic(){rec=new SR();rec.lang='he-IL';rec.continuous=true;rec.interimResults=true;
+ rec.onresult=(ev)=>{interim='';for(let i=ev.resultIndex;i<ev.results.length;i++){const r=ev.results[i];
+  if(r.isFinal){const add=r[0].transcript.trim();if(add)box.value=(box.value.trim()?box.value.trim()+' ':'')+add;}else interim+=r[0].transcript;}
+  interimEl.textContent=interim;grow();syncDraft();};
+ rec.onerror=(ev)=>{if(ev.error==='not-allowed'||ev.error==='service-not-allowed'){listening=false;micBtn.classList.remove('on');
+  st.textContent='הדפדפן לא מרשה מיקרופון. אשר גישה למיקרופון, או דבר דרך המקלדת.';}};
+ rec.onend=()=>{interim='';interimEl.textContent='';syncDraft();if(listening){try{rec.start();}catch(e){}}};  // כרום עוצר אחרי שתיקה — ממשיכים
+ listening=true;micBtn.classList.add('on');st.textContent='מקשיב… לחץ שוב כדי לעצור';try{rec.start();}catch(e){}}
+micBtn.onclick=()=>{if(!canMic){box.focus();st.textContent='לחץ על המיקרופון במקלדת ודבר.';return;}
+ if(listening){stopMic();st.textContent='';}else startMic();};
+
+// ── מעבר בין המסכים ──
+function show(name){$('chat').classList.toggle('on',name==='chat');$('board').classList.toggle('on',name==='board');
+ if(name==='board'){const el=document.documentElement;if(el.requestFullscreen&&!document.fullscreenElement)el.requestFullscreen().catch(()=>{});}
+ else if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
+ if(name==='chat')setTimeout(()=>{logEl.scrollTop=logEl.scrollHeight;},50);}
+$('toBoard').onclick=()=>{show('board');takeShot();};
+$('toChat').onclick=()=>show('chat');
+
+// ── לוח ציור: תמונה של המסך במחשב; הנקודות בפיקסלים של המסך במחשב (התמונה בקנה מידה 1),
+// כך שהציור מופיע במחשב בדיוק באותו מקום. בטל/חזור — היסטוריה מלאה, גם של "נקה".
+const img=$('screen'),pad=$('pad'),stage=$('stage'),boardMsg=$('boardMsg');
+let items=[],past=[],future=[],cur=null,screenVersion=0,shooting=false;
+let color='#e11d48',tool='pen',sizeIx=1;const SIZES=[[3,'דק'],[6,'בינוני'],[11,'עבה']];
+function change(next){past.push(items);future=[];items=next;refresh();}
+function refresh(){$('undo').disabled=!past.length;$('redo').disabled=!future.length;$('clearAll').disabled=!items.length;drawAll();}
+function fitPad(){pad.width=img.clientWidth;pad.height=img.clientHeight;drawAll();}
+function drawAll(){const c=pad.getContext('2d');c.clearRect(0,0,pad.width,pad.height);const k=pad.width/(img.naturalWidth||1);
+ c.lineCap='round';c.lineJoin='round';
+ for(const it of items.concat(cur?[cur]:[])){
+  if(it.type==='stroke'){c.strokeStyle=it.color;c.lineWidth=it.width*k;c.beginPath();it.points.forEach(([x,y],i)=>i?c.lineTo(x*k,y*k):c.moveTo(x*k,y*k));c.stroke();}
+  else{c.font='bold '+Math.round(22*k)+'px system-ui,sans-serif';c.textAlign='right';c.lineWidth=4*k;c.strokeStyle='#fff';
+   c.strokeText(it.text,it.x*k,it.y*k);c.fillStyle=it.color;c.fillText(it.text,it.x*k,it.y*k);}}}
+function at(ev){const r=pad.getBoundingClientRect();const k=(img.naturalWidth||1)/r.width;return [Math.round((ev.clientX-r.left)*k),Math.round((ev.clientY-r.top)*k)];}
+pad.addEventListener('pointerdown',ev=>{
+ if(tool==='text'){const [x,y]=at(ev);const text=(prompt('מה לכתוב כאן?')||'').trim();if(text)change(items.concat([{type:'text',x,y,text,color}]));return;}
+ try{pad.setPointerCapture(ev.pointerId);}catch(e){}cur={type:'stroke',color,width:SIZES[sizeIx][0],points:[at(ev)]};drawAll();});
+pad.addEventListener('pointermove',ev=>{if(!cur)return;cur.points.push(at(ev));drawAll();});
+const endStroke=()=>{if(cur&&cur.points.length>1)change(items.concat([cur]));cur=null;drawAll();};
+pad.addEventListener('pointerup',endStroke);pad.addEventListener('pointercancel',endStroke);
+for(const sw of document.querySelectorAll('.sw'))sw.onclick=()=>{color=sw.dataset.c;document.querySelectorAll('.sw').forEach(b=>b.classList.toggle('on',b===sw));};
+function setTool(t){tool=t;$('tPen').classList.toggle('on',t==='pen');$('tText').classList.toggle('on',t==='text');}
+$('tPen').onclick=()=>setTool('pen');$('tText').onclick=()=>setTool('text');
+$('tSize').onclick=()=>{sizeIx=(sizeIx+1)%SIZES.length;$('tSize').textContent='עובי: '+SIZES[sizeIx][1];};
+$('undo').onclick=()=>{if(!past.length)return;future.push(items);items=past.pop();refresh();};
+$('redo').onclick=()=>{if(!future.length)return;past.push(items);items=future.pop();refresh();};
+$('clearAll').onclick=()=>{if(items.length)change([]);};
+img.addEventListener('load',()=>{stage.hidden=false;boardMsg.hidden=true;fitPad();refresh();});
+window.addEventListener('resize',fitPad);
+async function meta(){const r=await fetch(B+'/assistant/phone/screen/meta?t='+encodeURIComponent(T));return r.ok?r.json():{};}
+async function takeShot(){if(shooting)return;shooting=true;$('shot').disabled=true;
+ if(stage.hidden){boardMsg.hidden=false;boardMsg.textContent='מצלם את המסך במחשב…';}
+ try{const before=(await meta()).version||0;await post('/assistant/phone/screen/request',{});let m={};
+  for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,600));m=await meta();if((m.version||0)>before)break;}
+  if((m.version||0)<=before)throw new Error('המחשב לא צילם — האם האתר פתוח שם?');
+  screenVersion=m.version;items=[];past=[];future=[];img.src=B+'/assistant/phone/screen?t='+encodeURIComponent(T)+'&v='+m.version;}
+ catch(e){boardMsg.hidden=false;stage.hidden=true;boardMsg.textContent='הצילום נכשל: '+e.message;}
+ finally{shooting=false;$('shot').disabled=false;}}
+$('shot').onclick=takeShot;
+$('sendDraw').onclick=async()=>{const note=$('note').value.trim();
+ const strokes=items.filter(i=>i.type==='stroke').map(s=>({color:s.color,width:s.width,points:s.points.filter((_,i)=>i%2===0||i===s.points.length-1)}));
+ const texts=items.filter(i=>i.type==='text').map(({x,y,text,color})=>({x,y,text,color}));
+ if(!strokes.length&&!texts.length&&!note){alert('צייר או כתוב משהו על התמונה, או כתוב הערה.');return;}
+ const btn=$('sendDraw');btn.disabled=true;btn.textContent='שולח…';
+ try{await post('/assistant/phone/annotate',{strokes,texts,note,version:screenVersion});
+  items=[];past=[];future=[];refresh();$('note').value='';show('chat');st.textContent='הציור נשלח ✓ — מופיע עכשיו על המסך במחשב';
+  setTimeout(poll,1500);}
+ catch(e){alert('השליחה נכשלה: '+e.message);}finally{btn.disabled=false;btn.textContent="שלח לצ'אט";}};
+</script></body></html>

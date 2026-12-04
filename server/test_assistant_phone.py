@@ -20,7 +20,8 @@ def test_the_phone_page_opens_only_with_the_secret_code(setup):
     c, token, _ = setup
     assert c.get(f"/assistant/phone?t={token}", environ_base=PHONE).status_code == 200
     page = c.get(f"/assistant/phone?t={token}", environ_base=PHONE).get_data(as_text=True)
-    assert "הכתבה לעוזר החי" in page and "const B=location.pathname.split" in page   # הדף עובד גם דרך /whisper
+    assert "שיחה עם קלוד" in page and "const B=location.pathname.split" in page   # הדף עובד גם דרך /whisper
+    assert 'id="board"' in page and "שלח לצ'אט" in page                           # לוח ציור במסך מלא
     assert c.get("/assistant/phone", environ_base=PHONE).status_code == 403
     assert c.get("/assistant/phone?t=wrong-code-wrong-code", environ_base=PHONE).status_code == 403
 
