@@ -133,6 +133,7 @@ class PhoneDraft:
         self._at = self._clock()
 
     caps: dict = {}
+    tablet = None          # הטלפון כלוח ציור (server/assistant_tablet.py)
 
     def clear(self) -> None:
         self._text, self._at = "", 0.0
@@ -154,7 +155,7 @@ h1{font-size:19px;margin:0 0 4px}.hint{color:var(--muted);font-size:14px;margin:
 textarea{width:100%;min-height:34vh;font:inherit;font-size:20px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg)}
 .row{display:flex;gap:8px;margin:10px 0}button{flex:1;font:inherit;font-weight:600;padding:12px;border-radius:12px;border:0;background:var(--accent);color:#fff}
 button.ghost{flex:0 0 auto;background:transparent;color:var(--muted);border:1px solid var(--line)}
-#status{font-size:13px;color:var(--muted);min-height:18px}.mic{display:block;margin:6px auto 8px;width:92px;height:92px;border-radius:50%;font-size:40px;padding:0;flex:none;background:var(--accent);box-shadow:0 4px 14px rgba(0,0,0,.18)}.mic.on{background:#dc2626;animation:p 1.2s infinite}@keyframes p{50%{box-shadow:0 0 0 14px rgba(220,38,38,.18)}}#interim{color:var(--muted);font-style:italic;min-height:1.4em;margin:0 2px 6px}#log{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+#status{font-size:13px;color:var(--muted);min-height:18px}.mic{display:block;margin:6px auto 8px;width:92px;height:92px;border-radius:50%;font-size:40px;padding:0;flex:none;background:var(--accent);box-shadow:0 4px 14px rgba(0,0,0,.18)}.mic.on{background:#dc2626;animation:p 1.2s infinite}@keyframes p{50%{box-shadow:0 0 0 14px rgba(220,38,38,.18)}}#interim{color:var(--muted);font-style:italic;min-height:1.4em;margin:0 2px 6px}#board{margin-top:14px;border-top:1px solid var(--line);padding-top:8px}#board h2{font-size:17px;margin:0 0 2px}#stage{position:relative;display:none;margin-top:6px;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}#stage img{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none}#pad{position:absolute;inset:0;width:100%;height:100%;touch-action:none}#padTools{display:none}#log{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .m{padding:8px 10px;border-radius:10px;background:var(--card);border:1px solid var(--line);white-space:pre-wrap}.m.u{background:var(--me)}
 .m.s{background:transparent;border:0;color:var(--muted);font-size:13px;padding:0 4px}
 </style></head><body>
@@ -165,6 +166,12 @@ button.ghost{flex:0 0 auto;background:transparent;color:var(--muted);border:1px 
 <textarea id="t" placeholder="דבר או כתוב כאן…"></textarea>
 <div class="row"><button id="send">שלח לקלוד</button><button id="clear" class="ghost">נקה</button></div>
 <div id="status"></div>
+<section id="board"><h2>לוח ציור</h2>
+<p class="hint">רואים כאן את המסך שבמחשב, ומציירים עליו באצבע. ההערה — מהתיבה שלמעלה (בקול או בכתב).</p>
+<div class="row"><button id="shot">צלם את המסך במחשב</button></div>
+<div id="stage"><img id="screen" alt="המסך במחשב"><canvas id="pad"></canvas></div>
+<div class="row" id="padTools"><button id="sendDraw">שלח ציור לקלוד</button><button id="undoDraw" class="ghost">בטל</button><button id="clearDraw" class="ghost">נקה</button></div>
+</section>
 <div id="log"></div>
 <script>
 const T=new URLSearchParams(location.search).get('t')||'';const box=document.getElementById('t');const st=document.getElementById('status');
@@ -203,6 +210,35 @@ function startMic(){rec=new SR();rec.lang='he-IL';rec.continuous=true;rec.interi
   st.textContent='הדפדפן לא מרשה מיקרופון. אשר גישה למיקרופון, או דבר דרך המקלדת.';}};
  rec.onend=()=>{interim='';interimEl.textContent='';syncDraft();if(listening){try{rec.start();}catch(e){}}};  // כרום עוצר אחרי שתיקה — ממשיכים
  listening=true;micBtn.classList.add('on');st.textContent='מקשיב… לחץ שוב כדי לעצור';try{rec.start();}catch(e){}}
+// לוח ציור: מבקשים מהמחשב צילום של מה שפתוח, ומציירים עליו באצבע. הנקודות נשמרות בפיקסלים של המסך
+// במחשב (התמונה בקנה מידה 1), כך שהציור מופיע במחשב בדיוק באותו מקום.
+const img=document.getElementById('screen'),pad=document.getElementById('pad'),stage=document.getElementById('stage');
+const shotBtn=document.getElementById('shot');let strokes=[],cur=null,screenVersion=0;
+function fitPad(){pad.width=img.clientWidth;pad.height=img.clientHeight;drawAll();}
+function drawAll(){const c=pad.getContext('2d');c.clearRect(0,0,pad.width,pad.height);const k=pad.width/(img.naturalWidth||1);
+ c.lineWidth=4;c.lineCap='round';c.lineJoin='round';c.strokeStyle='#7c3aed';
+ for(const s of strokes.concat(cur?[cur]:[])){c.beginPath();s.forEach(([x,y],i)=>i?c.lineTo(x*k,y*k):c.moveTo(x*k,y*k));c.stroke();}}
+function at(ev){const r=pad.getBoundingClientRect();const k=(img.naturalWidth||1)/r.width;return [Math.round((ev.clientX-r.left)*k),Math.round((ev.clientY-r.top)*k)];}
+pad.addEventListener('pointerdown',ev=>{pad.setPointerCapture(ev.pointerId);cur=[at(ev)];drawAll();});
+pad.addEventListener('pointermove',ev=>{if(!cur)return;cur.push(at(ev));drawAll();});
+const endStroke=()=>{if(cur&&cur.length>1)strokes.push(cur);cur=null;drawAll();};
+pad.addEventListener('pointerup',endStroke);pad.addEventListener('pointercancel',endStroke);
+img.addEventListener('load',()=>{stage.style.display='block';document.getElementById('padTools').style.display='flex';fitPad();});
+window.addEventListener('resize',fitPad);
+async function meta(){const r=await fetch(B+'/assistant/phone/screen/meta?t='+encodeURIComponent(T));return r.ok?r.json():{};}
+shotBtn.onclick=async()=>{shotBtn.disabled=true;shotBtn.textContent='מצלם במחשב…';
+ try{const before=(await meta()).version||0;await post('/assistant/phone/screen/request',{});let m={};
+  for(let i=0;i<30;i++){await new Promise(r=>setTimeout(r,600));m=await meta();if((m.version||0)>before)break;}
+  if((m.version||0)<=before)throw new Error('המחשב לא צילם — האם האתר פתוח שם?');
+  screenVersion=m.version;strokes=[];img.src=B+'/assistant/phone/screen?t='+encodeURIComponent(T)+'&v='+m.version;st.textContent='';}
+ catch(e){st.textContent='הצילום נכשל: '+e.message;}finally{shotBtn.disabled=false;shotBtn.textContent='צלם שוב את המסך במחשב';}};
+document.getElementById('undoDraw').onclick=()=>{strokes.pop();drawAll();};
+document.getElementById('clearDraw').onclick=()=>{strokes=[];drawAll();};
+document.getElementById('sendDraw').onclick=async()=>{stopMic();const note=current();
+ if(!strokes.length&&!note){st.textContent='צייר משהו על התמונה, או כתוב הערה.';return;}
+ try{await post('/assistant/phone/annotate',{strokes:strokes.map(s=>s.filter((_,i)=>i%2===0||i===s.length-1)),note,version:screenVersion});
+  strokes=[];drawAll();box.value='';interim='';interimEl.textContent='';syncDraft();st.textContent='הציור נשלח ✓ — מופיע עכשיו על המסך במחשב';poll();}
+ catch(e){st.textContent='השליחה נכשלה: '+e.message;}};
 micBtn.onclick=()=>{if(!canMic){box.focus();return;}if(listening){stopMic();st.textContent='';}else startMic();};
 </script></body></html>"""
 
@@ -284,6 +320,10 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
         except Exception:
             svg = ""
         return jsonify({"url": url, "qr": svg})
+
+    # הטלפון כלוח ציור: תמונת המסך מהמחשב, וציור באצבע שחוזר למחשב
+    from assistant_tablet import register_tablet_routes  # type: ignore
+    phone_draft.tablet = register_tablet_routes(app, local_allowed, from_phone, store)
 
     @app.route("/assistant/phone/open", methods=["POST"])
     def assistant_phone_open():

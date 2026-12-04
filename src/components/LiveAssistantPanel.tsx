@@ -8,6 +8,9 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Loader2, Mic, Minus, MessageSquareText, Pause, PenLine, Play, Send, Smartphone, Square } from 'lucide-react';
 import { AnnotationLayer } from '@/components/AnnotationLayer';
+import { PhoneDrawingOverlay, type PhoneDrawing } from '@/components/PhoneDrawingOverlay';
+import { captureViewport } from '@/lib/screenCapture';
+import { describe, elementAt, summarize } from '@/lib/annotation';
 import { assistantCall } from '@/lib/assistantApi';
 import { useServerDictation } from '@/hooks/useServerDictation';
 import {
@@ -40,7 +43,7 @@ function clampPos(pos: Pos, width = BUBBLE, height = BUBBLE): Pos {
   };
 }
 const POLL_OPEN_MS = 2000;
-const POLL_CLOSED_MS = 6000;
+const POLL_CLOSED_MS = 3000;     // גם ממוזער: הטלפון מבקש צילום ושולח ציורים דרך כאן
 /** אחרי כמה זמן בלי תשובה אומרים שכנראה השיחה עם קלוד סגורה. */
 const NO_REPLY_MS = 30000;
 
@@ -61,6 +64,11 @@ export function LiveAssistantPanel() {
   const [phoneOpen, setPhoneOpen] = useState(false);
   // מצב סימון לקלוד: שכבת ציור וסימון מעל האתר (AnnotationLayer)
   const [annotating, setAnnotating] = useState(false);
+  // הטלפון כלוח ציור: בקשות צילום מהטלפון, וציור שחוזר משם ומוצג כאן מעל האתר
+  const [phoneDrawing, setPhoneDrawing] = useState<PhoneDrawing | null>(null);
+  const screenRequestSeen = useRef<number | null>(null);
+  const capturing = useRef(false);
+  const drawingHandled = useRef<number | null>(null);
   // מתי נשלחה ההודעה שעוד לא נענתה — כדי לומר "כנראה השיחה עם קלוד סגורה" אחרי חצי דקה
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -98,6 +106,45 @@ export function LiveAssistantPanel() {
     return () => window.removeEventListener(TARGET_EVENT, onTarget);
   }, []);
 
+  // לוח הציור בטלפון: (1) הטלפון ביקש צילום — מצלמים את מה שרואים ושולחים לשרת;
+  // (2) הגיע ציור מהטלפון — לוקחים אותו (פעם אחת), מציגים כאן, מזהים ליד מה צויר, ושולחים לקלוד.
+  async function handleTablet(screenRequest: unknown, waiting: unknown) {
+    if (typeof screenRequest === 'number') {
+      if (screenRequestSeen.current == null) screenRequestSeen.current = screenRequest;   // לא מצלמים בטעינה
+      else if (screenRequest > screenRequestSeen.current && !capturing.current) {
+        screenRequestSeen.current = screenRequest;
+        capturing.current = true;
+        try {
+          const shot = await captureViewport();
+          await call('/assistant/screen', { method: 'POST', body: JSON.stringify(shot) });
+        } catch { /* הטלפון יבקש שוב */ } finally { capturing.current = false; }
+      }
+    }
+    if (typeof waiting === 'number' && waiting !== drawingHandled.current) {
+      drawingHandled.current = waiting;
+      try {
+        const taken = await call('/assistant/tablet/claim', { method: 'POST', body: JSON.stringify({ id: waiting }) });
+        const shotScroll = taken.screen?.scroll || { x: 0, y: 0 };
+        const strokes: Array<Array<[number, number]>> = (taken.strokes || []).map((stroke: number[][]) =>
+          stroke.map(([x, y]) => [Math.round(x + shotScroll.x), Math.round(y + shotScroll.y)] as [number, number]));
+        const near = strokes.map((points) => {
+          const xs = points.map(([x]) => x - window.scrollX);
+          const ys = points.map(([, y]) => y - window.scrollY);
+          const element = elementAt((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
+          return element ? describe(element).label.slice(0, 40) : '';
+        });
+        const page = taken.screen?.page || window.location.pathname;
+        setPhoneDrawing({ id: waiting, strokes, note: taken.note || '' });
+        const text = summarize(page, [], strokes.map((points, i) => ({ points, near: near[i] })), taken.note || '')
+          .replace('סימון מהמסך', 'ציור מהטלפון');
+        await call('/assistant/message', { method: 'POST', body: JSON.stringify({ text, annotation: {
+          source: 'phone', page, screen: taken.screen, note: taken.note || '',
+          strokes: strokes.map((points, i) => ({ near: near[i], points })),
+        } }) });
+      } catch { /* כבר נלקח בחלון אחר */ }
+    }
+  }
+
   // קריאת היומן: כל שתי שניות כשהחלון פתוח, ולאט יותר כשהוא סגור (בשביל סימן "הודעה חדשה")
   useEffect(() => {
     let stop = false;
@@ -116,6 +163,7 @@ export function LiveAssistantPanel() {
         }
         if (typeof data.paused === 'boolean' && data.paused !== getAssistantState().paused) setPaused(data.paused);
         setPhoneDraft(typeof data.phoneDraft === 'string' ? data.phoneDraft : '');
+        void handleTablet(data.screenRequest, data.phoneAnnotation);
       } catch {
         setOnline(false);
       }
@@ -278,6 +326,7 @@ export function LiveAssistantPanel() {
     return (
       <>
       {annotating && <AnnotationLayer onClose={() => setAnnotating(false)} />}
+      {phoneDrawing && <PhoneDrawingOverlay drawing={phoneDrawing} onClose={() => setPhoneDrawing(null)} />}
       <button type="button" data-live-assistant="button"
         onPointerDown={onBubbleDown} onPointerMove={onBubbleMove} onPointerUp={onBubbleUp}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleOpen(true); } }}
@@ -295,6 +344,7 @@ export function LiveAssistantPanel() {
   return (
     <>
     {annotating && <AnnotationLayer onClose={() => setAnnotating(false)} />}
+    {phoneDrawing && <PhoneDrawingOverlay drawing={phoneDrawing} onClose={() => setPhoneDrawing(null)} />}
     <div ref={box} data-live-assistant="panel" dir="rtl"
       style={panelPos ? { left: panelPos.x, top: panelPos.y } : undefined}
       className={`fixed ${panelPos ? '' : side === 'left' ? 'left-4 bottom-[160px]' : 'right-4 bottom-[160px]'} z-[60] w-[340px] max-w-[calc(100vw-2rem)] h-[440px] max-h-[70vh] rounded-xl border bg-background shadow-2xl flex flex-col`}>

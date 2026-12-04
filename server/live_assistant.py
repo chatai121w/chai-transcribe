@@ -307,7 +307,9 @@ def register_assistant_routes(app, allowed, store: str = STORE, recorder: Record
             after = int(request.args.get("after", "0"))
         except ValueError:
             after = 0
-        return jsonify({"messages": read_log(store, after), **read_state(store), "phoneDraft": phone_draft.current(), "phoneCaps": phone_draft.caps})
+        return jsonify({"messages": read_log(store, after), **read_state(store), "phoneDraft": phone_draft.current(), "phoneCaps": phone_draft.caps,
+                        "screenRequest": phone_draft.tablet.capture_requests if phone_draft.tablet else 0,
+                        "phoneAnnotation": phone_draft.tablet.waiting_id() if phone_draft.tablet else None})
 
     @app.route("/assistant/message", methods=["POST"])
     def assistant_message():
