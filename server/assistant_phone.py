@@ -85,7 +85,9 @@ def phone_url(store: str, address: str | None = None) -> str:
 
 def qr_svg(text: str) -> str:
     import segno
-    return segno.make(text, error="m").svg_inline(scale=5, border=2, dark="#111827", light="#ffffff")
+    # צפיפות נמוכה ושוליים לבנים רחבים (4 משבצות, כפי שהתקן דורש): מצלמת טלפון קוראת בקלות גם מהמסך.
+    # (04.12.2026: בגודל קטן ובשוליים של 2 הטלפון לא זיהה את הקוד.)
+    return segno.make(text, error="l").svg_inline(scale=8, border=4, dark="#000000", light="#ffffff")
 
 
 class PhoneDraft:

@@ -365,16 +365,22 @@ export function LiveAssistantPanel() {
         )}
       </div>
       {phoneOpen && (
-        <div className="border-t px-3 py-2 text-xs space-y-1.5 shrink-0 max-h-[230px] overflow-y-auto" data-testid="phone-link">
-          <p className="font-medium">הכתבה מהטלפון</p>
-          <p className="text-muted-foreground">סרוק במצלמה של הטלפון (באותה רשת ביתית), ודבר עם המיקרופון של המקלדת של גוגל.</p>
-          {phoneLink?.qr
-            ? <div className="mx-auto w-fit rounded bg-white p-1 [&_svg]:h-32 [&_svg]:w-32" dangerouslySetInnerHTML={{ __html: phoneLink.qr }} />
-            : <p className="text-muted-foreground">טוען קוד…</p>}
-          {phoneLink && <p className="break-all select-all text-[11px] text-muted-foreground" dir="ltr">{phoneLink.url}</p>}
-          <button type="button" className="underline text-muted-foreground" onClick={() => void togglePhone(true)}>
-            קוד חדש (הקישור הישן יפסיק לעבוד)
-          </button>
+        // הקוד המהיר בחלון גדול במרכז המסך — בתוך החלון הקטן הוא היה קטן מדי ונחתך, והטלפון לא זיהה אותו
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/50 p-4" data-testid="phone-link"
+          onClick={(event) => { if (event.target === event.currentTarget) setPhoneOpen(false); }}>
+          <div className="w-[360px] max-w-full rounded-2xl bg-white p-5 text-center text-slate-900 shadow-2xl space-y-3" dir="rtl">
+            <p className="text-lg font-semibold">הכתבה מהטלפון</p>
+            <p className="text-sm text-slate-600">סרוק במצלמה של הטלפון (באותה רשת ביתית), ואז דבר עם המיקרופון של המקלדת של גוגל.</p>
+            {phoneLink?.qr
+              ? <div className="mx-auto w-fit [&_svg]:h-[300px] [&_svg]:w-[300px] [&_svg]:max-w-full" dangerouslySetInnerHTML={{ __html: phoneLink.qr }} />
+              : <p className="text-sm text-slate-500">טוען קוד…</p>}
+            {phoneLink && <p className="break-all select-all text-[11px] text-slate-500" dir="ltr">{phoneLink.url}</p>}
+            <div className="flex justify-center gap-2">
+              <Button size="sm" onClick={() => setPhoneOpen(false)}>סגור</Button>
+              <Button size="sm" variant="outline" onClick={() => void togglePhone(true)}>קוד חדש</Button>
+            </div>
+            <p className="text-[11px] text-slate-500">"קוד חדש" מבטל את הקישור הקודם.</p>
+          </div>
         </div>
       )}
       {phoneDraft && mic === 'idle' && (
