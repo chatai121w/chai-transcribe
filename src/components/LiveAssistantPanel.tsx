@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Loader2, Mic, Minus, MessageSquareText, Pause, Play, Send, Square } from 'lucide-react';
+import { Loader2, Mic, Minus, MessageSquareText, Pause, Play, Send, Smartphone, Square } from 'lucide-react';
 import { fetchLocalServer, getServerUrl } from '@/lib/serverConfig';
 import {
   TARGET_EVENT, getAssistantState, installLiveAssistant, liveAssistant, setPaused, setShowClicks, subscribeAssistant,
@@ -62,6 +62,10 @@ export function LiveAssistantPanel() {
   const [micLevel, setMicLevel] = useState(0);
   // המילים החיות בזמן הדיבור (טיוטה באפור); בסיום הן מוחלפות בנוסח הסופי של המנוע המדויק
   const [livePartial, setLivePartial] = useState('');
+  // הכתבה מהטלפון (המקלדת של גוגל): מה שמוכתב שם מופיע כאן בזמן אמת
+  const [phoneDraft, setPhoneDraft] = useState('');
+  const [phoneLink, setPhoneLink] = useState<{ url: string; qr: string } | null>(null);
+  const [phoneOpen, setPhoneOpen] = useState(false);
   // מתי נשלחה ההודעה שעוד לא נענתה — כדי לומר "כנראה השיחה עם קלוד סגורה" אחרי חצי דקה
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -116,6 +120,7 @@ export function LiveAssistantPanel() {
           });
         }
         if (typeof data.paused === 'boolean' && data.paused !== getAssistantState().paused) setPaused(data.paused);
+        setPhoneDraft(typeof data.phoneDraft === 'string' ? data.phoneDraft : '');
       } catch {
         setOnline(false);
       }
@@ -182,6 +187,17 @@ export function LiveAssistantPanel() {
       setError(failure instanceof Error ? failure.message : 'התמלול נכשל');
     } finally {
       setMic('idle');
+    }
+  };
+
+  // הקישור לטלפון (וקוד מהיר) — רק מהמחשב הזה. renew: קוד סודי חדש, הישן מפסיק לעבוד.
+  const togglePhone = async (renew = false) => {
+    if (phoneOpen && !renew) { setPhoneOpen(false); return; }
+    setPhoneOpen(true);
+    try {
+      setPhoneLink(await call('/assistant/phone/link', renew ? { method: 'POST' } : undefined));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'לא ניתן ליצור קישור לטלפון');
     }
   };
 
@@ -302,6 +318,11 @@ export function LiveAssistantPanel() {
         onPointerDown={onPanelDown} onPointerMove={onPanelMove} onPointerUp={onPanelUp} onPointerCancel={onPanelUp}>
         <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-red-500'}`} title={online ? 'מחובר לשרת' : 'שרת התמלול כבוי'} />
         <span className="font-semibold text-sm">עוזר חי</span>
+        <button type="button" onClick={() => void togglePhone()} aria-pressed={phoneOpen} aria-label="הכתבה מהטלפון"
+          title="הכתבה מהטלפון: סורקים קוד, ומכתיבים עם המקלדת של גוגל"
+          className={`p-1 rounded hover:bg-muted ${phoneOpen ? 'text-primary' : 'text-muted-foreground'}`}>
+          <Smartphone className="h-4 w-4" />
+        </button>
         <Button size="sm" variant={assistant.paused ? 'default' : 'outline'} className="h-7 gap-1 text-xs mr-auto"
           onClick={() => void togglePause()} aria-pressed={assistant.paused}>
           {assistant.paused ? <><Play className="h-3.5 w-3.5" /> המשך</> : <><Pause className="h-3.5 w-3.5" /> עצור</>}
@@ -320,7 +341,7 @@ export function LiveAssistantPanel() {
           ההדגמה עצורה. אפשר לכתוב הוראה או שאלה, ואז "המשך".
         </div>
       )}
-      <div ref={list} className="flex-1 overflow-y-auto px-3 py-2 space-y-1.5 text-sm">
+      <div ref={list} className="flex-1 min-h-0 overflow-y-auto px-3 py-2 space-y-1.5 text-sm">
         {rows.length === 0 && (
           <p className="text-xs text-muted-foreground leading-relaxed">
             כתוב לי מה להדגים, למשל: "תדגים לי תמלול בדיוק מרבי" או "תראה לי איך מוסיפים פרקים".
@@ -343,6 +364,24 @@ export function LiveAssistantPanel() {
           </div>
         )}
       </div>
+      {phoneOpen && (
+        <div className="border-t px-3 py-2 text-xs space-y-1.5 shrink-0 max-h-[230px] overflow-y-auto" data-testid="phone-link">
+          <p className="font-medium">הכתבה מהטלפון</p>
+          <p className="text-muted-foreground">סרוק במצלמה של הטלפון (באותה רשת ביתית), ודבר עם המיקרופון של המקלדת של גוגל.</p>
+          {phoneLink?.qr
+            ? <div className="mx-auto w-fit rounded bg-white p-1 [&_svg]:h-32 [&_svg]:w-32" dangerouslySetInnerHTML={{ __html: phoneLink.qr }} />
+            : <p className="text-muted-foreground">טוען קוד…</p>}
+          {phoneLink && <p className="break-all select-all text-[11px] text-muted-foreground" dir="ltr">{phoneLink.url}</p>}
+          <button type="button" className="underline text-muted-foreground" onClick={() => void togglePhone(true)}>
+            קוד חדש (הקישור הישן יפסיק לעבוד)
+          </button>
+        </div>
+      )}
+      {phoneDraft && mic === 'idle' && (
+        <div className="border-t px-3 py-1.5 text-sm text-muted-foreground italic" aria-live="polite" data-testid="phone-draft">
+          <span className="not-italic text-xs">מהטלפון: </span>{phoneDraft}
+        </div>
+      )}
       {mic !== 'idle' && (
         <div className="border-t px-3 py-1.5 text-sm text-muted-foreground italic min-h-[2rem]" aria-live="polite" data-testid="live-words">
           {mic === 'transcribing'

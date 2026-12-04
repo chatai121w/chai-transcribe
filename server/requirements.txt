@@ -10,6 +10,8 @@ numpy>=1.24.0
 sounddevice>=0.5
 # העוזר החי: מילים חיות בזמן הדיבור (מנוע זרימה עברי קטן, על המעבד)
 sherpa-onnx>=2.0
+# העוזר החי: קוד מהיר לפתיחת דף ההכתבה בטלפון
+segno>=1.6
 # AI audio enhancement (optional — server works without these)
 speechbrain>=1.0.0
 noisereduce>=3.0.0
