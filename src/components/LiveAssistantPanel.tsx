@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import { Loader2, Mic, Minus, MessageSquareText, Pause, PenLine, Play, Send, Smartphone, Square } from 'lucide-react';
 import { AnnotationLayer } from '@/components/AnnotationLayer';
-import { PhoneDrawingOverlay, type PhoneDrawing } from '@/components/PhoneDrawingOverlay';
+import { PhoneDrawingOverlay, type PhoneDrawing, type PhoneStroke, type PhoneText } from '@/components/PhoneDrawingOverlay';
 import { captureViewport } from '@/lib/screenCapture';
 import { describe, elementAt, summarize } from '@/lib/annotation';
 import { assistantCall } from '@/lib/assistantApi';
@@ -110,8 +110,9 @@ export function LiveAssistantPanel() {
   // (2) הגיע ציור מהטלפון — לוקחים אותו (פעם אחת), מציגים כאן, מזהים ליד מה צויר, ושולחים לקלוד.
   async function handleTablet(screenRequest: unknown, waiting: unknown) {
     if (typeof screenRequest === 'number') {
-      if (screenRequestSeen.current == null) screenRequestSeen.current = screenRequest;   // לא מצלמים בטעינה
-      else if (screenRequest > screenRequestSeen.current && !capturing.current) {
+      // לא מצלמים בטעינה; ואחרי הפעלה מחדש של השרת המונה מתחיל מאפס — כל שינוי (לא רק עלייה) הוא בקשה
+      if (screenRequestSeen.current == null || screenRequest === 0) screenRequestSeen.current = screenRequest;
+      else if (screenRequest !== screenRequestSeen.current && !capturing.current) {
         screenRequestSeen.current = screenRequest;
         capturing.current = true;
         try {
@@ -124,26 +125,45 @@ export function LiveAssistantPanel() {
       drawingHandled.current = waiting;
       try {
         const taken = await call('/assistant/tablet/claim', { method: 'POST', body: JSON.stringify({ id: waiting }) });
-        const shotScroll = taken.screen?.scroll || { x: 0, y: 0 };
-        const strokes: Array<Array<[number, number]>> = (taken.strokes || []).map((stroke: number[][]) =>
-          stroke.map(([x, y]) => [Math.round(x + shotScroll.x), Math.round(y + shotScroll.y)] as [number, number]));
-        const near = strokes.map((points) => {
-          const xs = points.map(([x]) => x - window.scrollX);
-          const ys = points.map(([, y]) => y - window.scrollY);
-          const element = elementAt((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
+        const shot = taken.screen?.scroll || { x: 0, y: 0 };
+        const toPage = ([x, y]: number[]): [number, number] => [Math.round(x + shot.x), Math.round(y + shot.y)];
+        // ליד איזה רכיב: נקודה בדף ← נקודה במסך עכשיו ← הרכיב שם
+        const nearAt = (x: number, y: number) => {
+          const element = elementAt(x - window.scrollX, y - window.scrollY);
           return element ? describe(element).label.slice(0, 40) : '';
+        };
+        const strokes: PhoneStroke[] = (taken.strokes || []).map((stroke: { points: number[][]; color: string; width: number }) => ({
+          points: stroke.points.map(toPage), color: stroke.color, width: stroke.width,
+        }));
+        const texts: PhoneText[] = (taken.texts || []).map((word: PhoneText) => {
+          const [x, y] = toPage([word.x, word.y]);
+          return { ...word, x, y };
         });
+        const strokeNear = strokes.map(({ points }) => {
+          const xs = points.map(([x]) => x);
+          const ys = points.map(([, y]) => y);
+          return nearAt((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2);
+        });
+        const textNear = texts.map((word) => nearAt(word.x, word.y));
         const page = taken.screen?.page || window.location.pathname;
-        setPhoneDrawing({ id: waiting, strokes, note: taken.note || '' });
-        const text = summarize(page, [], strokes.map((points, i) => ({ points, near: near[i] })), taken.note || '')
-          .replace('סימון מהמסך', 'ציור מהטלפון');
-        await call('/assistant/message', { method: 'POST', body: JSON.stringify({ text, annotation: {
+        setPhoneDrawing({ id: waiting, strokes, texts, note: taken.note || '' });
+        toggleOpen(false);          // החלון מתכווץ לעיגול, כדי שהציור כולו ייראה על המסך
+        const lines = [summarize(page, [], strokes.map((s, i) => ({ points: s.points, near: strokeNear[i] })), '')
+          .replace('סימון מהמסך', 'ציור מהטלפון')];
+        texts.forEach((word, i) => lines.push(`כתב על המסך: "${word.text}"${textNear[i] ? ` — ליד "${textNear[i]}"` : ''}`));
+        if ((taken.note || '').trim()) lines.push(`הערה: ${taken.note.trim()}`);
+        await call('/assistant/message', { method: 'POST', body: JSON.stringify({ text: lines.join('\n'), annotation: {
           source: 'phone', page, screen: taken.screen, note: taken.note || '',
-          strokes: strokes.map((points, i) => ({ near: near[i], points })),
+          strokes: strokes.map((s, i) => ({ ...s, near: strokeNear[i] })),
+          texts: texts.map((word, i) => ({ ...word, near: textNear[i] })),
         } }) });
       } catch { /* כבר נלקח בחלון אחר */ }
     }
   }
+
+  // הקריאה מהשרת רצה בלולאה קבועה — דרך ההפניה הזו היא תמיד קוראת לגרסה העדכנית של הטיפול
+  const tabletRef = useRef(handleTablet);
+  tabletRef.current = handleTablet;
 
   // קריאת היומן: כל שתי שניות כשהחלון פתוח, ולאט יותר כשהוא סגור (בשביל סימן "הודעה חדשה")
   useEffect(() => {
@@ -163,7 +183,7 @@ export function LiveAssistantPanel() {
         }
         if (typeof data.paused === 'boolean' && data.paused !== getAssistantState().paused) setPaused(data.paused);
         setPhoneDraft(typeof data.phoneDraft === 'string' ? data.phoneDraft : '');
-        void handleTablet(data.screenRequest, data.phoneAnnotation);
+        void tabletRef.current(data.screenRequest, data.phoneAnnotation);
       } catch {
         setOnline(false);
       }

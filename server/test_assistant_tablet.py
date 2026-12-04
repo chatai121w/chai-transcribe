@@ -64,3 +64,22 @@ def test_an_empty_or_huge_drawing_is_refused(setup):
     huge = [[[i, i] for i in range(5000)]]
     assert c.post("/assistant/phone/annotate", json={"t": token, "strokes": huge}, environ_base=PHONE).status_code == 400
     assert c.post("/assistant/phone/annotate", json={"strokes": [[[1, 1]]]}, environ_base=PHONE).status_code == 403
+
+
+def test_colored_lines_and_written_text_arrive_and_bad_colors_are_ignored(setup):
+    c, token = setup
+    c.post("/assistant/phone/annotate", json={"t": token, "version": 1,
+        "strokes": [{"points": [[1, 1], [9, 9]], "color": "#E11D48", "width": 6}, {"points": [[2, 2], [3, 3]], "color": "red;x"}],
+        "texts": [{"x": 40, "y": 50, "text": " להזיז לכאן ", "color": "#2563eb"}, {"x": 1, "y": 1, "text": "  "}]}, environ_base=PHONE)
+    waiting = c.get("/assistant/messages", environ_base=LOCAL).get_json()["phoneAnnotation"]
+    taken = c.post("/assistant/tablet/claim", json={"id": waiting}, environ_base=LOCAL).get_json()
+    assert taken["strokes"][0] == {"points": [[1.0, 1.0], [9.0, 9.0]], "color": "#e11d48", "width": 6}
+    assert taken["strokes"][1]["color"] == "#7c3aed"                     # צבע לא תקין — ברירת המחדל
+    assert taken["texts"] == [{"x": 40.0, "y": 50.0, "text": "להזיז לכאן", "color": "#2563eb"}]
+
+
+def test_text_alone_is_enough_to_send(setup):
+    c, token = setup
+    sent = c.post("/assistant/phone/annotate", json={"t": token, "strokes": [], "texts": [{"x": 1, "y": 2, "text": "כאן"}]},
+                  environ_base=PHONE)
+    assert sent.status_code == 200

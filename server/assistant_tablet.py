@@ -21,6 +21,16 @@ import time
 
 MAX_IMAGE_BYTES = 6_000_000
 MAX_STROKES = 200
+MAX_TEXTS = 50
+DEFAULT_COLOR = "#7c3aed"
+
+
+def _color(value) -> str:
+    """צבע בצורה #rrggbb בלבד (מגיע מהטלפון — לא סומכים על שום דבר אחר)."""
+    text = str(value or "").strip().lower()
+    if len(text) == 7 and text[0] == "#" and all(c in "0123456789abcdef" for c in text[1:]):
+        return text
+    return DEFAULT_COLOR
 MAX_POINTS = 4000
 _lock = threading.Lock()
 
@@ -70,25 +80,35 @@ class TabletState:
             return {}
 
     # ── ציור מהטלפון ──
-    def submit(self, strokes, note: str, version: int) -> dict:
+    def submit(self, strokes, note: str, version: int, texts=None) -> dict:
+        """strokes: קווים — רשימת נקודות, או {points, color, width}. texts: {x, y, text, color} — כתוב על המסך."""
         if not isinstance(strokes, list) or len(strokes) > MAX_STROKES:
             raise ValueError("ציור לא תקין")
         clean = []
         total = 0
         for stroke in strokes:
+            color, width = DEFAULT_COLOR, 4
+            if isinstance(stroke, dict):
+                color, width = _color(stroke.get("color")), stroke.get("width") or 4
+                stroke = stroke.get("points")
             if not isinstance(stroke, list):
                 raise ValueError("ציור לא תקין")
             points = [[float(p[0]), float(p[1])] for p in stroke if isinstance(p, (list, tuple)) and len(p) >= 2]
             total += len(points)
             if points:
-                clean.append(points)
+                clean.append({"points": points, "color": color, "width": max(1, min(20, int(width)))})
         if total > MAX_POINTS:
             raise ValueError("הציור מפורט מדי. נקה חלק ושלח שוב.")
+        words = []
+        for item in (texts or [])[:MAX_TEXTS]:
+            if isinstance(item, dict) and str(item.get("text", "")).strip():
+                words.append({"x": float(item.get("x") or 0), "y": float(item.get("y") or 0),
+                              "text": str(item["text"]).strip()[:200], "color": _color(item.get("color"))})
         note = (note or "").strip()[:2000]
-        if not clean and not note:
+        if not clean and not words and not note:
             raise ValueError("צייר או כתוב משהו לפני השליחה")
         with _lock:
-            self.pending = {"id": self._next_id, "strokes": clean, "note": note, "version": int(version or 0),
+            self.pending = {"id": self._next_id, "strokes": clean, "texts": words, "note": note, "version": int(version or 0),
                             "screen": self.meta(), "claimed": False}
             self._next_id += 1
             return {"id": self.pending["id"]}
@@ -160,7 +180,8 @@ def register_tablet_routes(app, local_allowed, phone_ok, store: str) -> TabletSt
         if blocked:
             return blocked
         try:
-            return jsonify(tablet.submit(data.get("strokes"), str(data.get("note", "")), data.get("version") or 0))
+            return jsonify(tablet.submit(data.get("strokes"), str(data.get("note", "")), data.get("version") or 0,
+                                         data.get("texts")))
         except (ValueError, TypeError) as error:
             return jsonify({"error": str(error)}), 400
 
