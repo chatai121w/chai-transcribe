@@ -22,6 +22,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 STORE = os.path.join(HERE, "assistant_live")
 MAX_TEXT = 4000
+MAX_ANNOTATION = 200_000      # פרטי הסימון (רכיבים, קווים) — מספיק למאות קווים
 _lock = threading.Lock()
 
 
@@ -313,8 +314,16 @@ def register_assistant_routes(app, allowed, store: str = STORE, recorder: Record
         blocked = guard()
         if blocked:
             return blocked
+        data = body()
+        extra = {}
+        # מצב הסימון: פרטי הרכיבים שסומנו, הציור והעמוד — לצד הטקסט (04.12.2026)
+        annotation = data.get("annotation")
+        if isinstance(annotation, dict):
+            if len(json.dumps(annotation, ensure_ascii=False)) > MAX_ANNOTATION:
+                return jsonify({"error": "הסימון גדול מדי (יותר מדי קווים). נקה חלק ושלח שוב."}), 400
+            extra["annotation"] = annotation
         try:
-            return jsonify(append("user", str(body().get("text", "")), store))
+            return jsonify(append("user", str(data.get("text", "")), store, **extra))
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
 

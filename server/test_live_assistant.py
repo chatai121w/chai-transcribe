@@ -194,3 +194,12 @@ def test_a_request_the_site_marked_as_coming_from_another_device_is_refused():
     from text_correction import comes_from_this_computer
     assert comes_from_this_computer("127.0.0.1", {"Host": "127.0.0.1:3000"}) is True
     assert comes_from_this_computer("127.0.0.1", {"Host": "127.0.0.1:3000", "X-Chai-Remote-Addr": "10.10.0.183"}) is False
+
+
+def test_a_message_can_carry_the_marks_from_the_screen(client):
+    c, _ = client
+    marks = {"page": "/text-editor", "marks": [{"n": 1, "label": "דיוק מרבי", "note": "להזיז ימינה"}], "strokes": []}
+    row = c.post("/assistant/message", json={"text": "סימון מהמסך", "annotation": marks}, environ_base=LOCAL).get_json()
+    assert row["annotation"]["marks"][0]["label"] == "דיוק מרבי"
+    huge = {"strokes": [[[1, 2]] * 50000]}
+    assert c.post("/assistant/message", json={"text": "x", "annotation": huge}, environ_base=LOCAL).status_code == 400

@@ -6,8 +6,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
-import { Loader2, Mic, Minus, MessageSquareText, Pause, Play, Send, Smartphone, Square } from 'lucide-react';
-import { fetchLocalServer, getServerUrl } from '@/lib/serverConfig';
+import { Loader2, Mic, Minus, MessageSquareText, Pause, PenLine, Play, Send, Smartphone, Square } from 'lucide-react';
+import { AnnotationLayer } from '@/components/AnnotationLayer';
+import { assistantCall } from '@/lib/assistantApi';
+import { useServerDictation } from '@/hooks/useServerDictation';
 import {
   TARGET_EVENT, getAssistantState, installLiveAssistant, liveAssistant, setPaused, setShowClicks, subscribeAssistant,
 } from '@/lib/liveAssistant';
@@ -42,13 +44,7 @@ const POLL_CLOSED_MS = 6000;
 /** אחרי כמה זמן בלי תשובה אומרים שכנראה השיחה עם קלוד סגורה. */
 const NO_REPLY_MS = 30000;
 
-async function call(path: string, init?: RequestInit) {
-  const response = await fetchLocalServer(`${getServerUrl()}${path}`, {
-    ...init, headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-  });
-  if (!response.ok) throw new Error((await response.json().catch(() => ({})))?.error || 'השרת לא ענה');
-  return response.json();
-}
+const call = assistantCall;
 
 export function LiveAssistantPanel() {
   const assistant = useSyncExternalStore(subscribeAssistant, getAssistantState);
@@ -58,14 +54,13 @@ export function LiveAssistantPanel() {
   const [online, setOnline] = useState(false);
   const [error, setError] = useState('');
   // דיבור במקום הקלדה: השרת מקליט מהמיקרופון של המחשב ומתמלל (הדפדפן הפנימי חוסם מיקרופון)
-  const [mic, setMic] = useState<'idle' | 'recording' | 'transcribing'>('idle');
-  const [micLevel, setMicLevel] = useState(0);
-  // המילים החיות בזמן הדיבור (טיוטה באפור); בסיום הן מוחלפות בנוסח הסופי של המנוע המדויק
-  const [livePartial, setLivePartial] = useState('');
+
   // הכתבה מהטלפון (המקלדת של גוגל): מה שמוכתב שם מופיע כאן בזמן אמת
   const [phoneDraft, setPhoneDraft] = useState('');
   const [phoneLink, setPhoneLink] = useState<{ url: string; qr: string } | null>(null);
   const [phoneOpen, setPhoneOpen] = useState(false);
+  // מצב סימון לקלוד: שכבת ציור וסימון מעל האתר (AnnotationLayer)
+  const [annotating, setAnnotating] = useState(false);
   // מתי נשלחה ההודעה שעוד לא נענתה — כדי לומר "כנראה השיחה עם קלוד סגורה" אחרי חצי דקה
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -151,44 +146,15 @@ export function LiveAssistantPanel() {
     return () => window.clearInterval(timer);
   }, [lastRole, rows.length]);
 
-  // בזמן הקלטה: עוצמת הקול מהשרת, חמש פעמים בשנייה
-  useEffect(() => {
-    if (mic !== 'recording') { setMicLevel(0); if (mic === 'idle') setLivePartial(''); return; }
-    const timer = window.setInterval(async () => {
-      try {
-        const status = await call('/assistant/record');
-        setMicLevel(status.level || 0);
-        if (typeof status.partial === 'string') setLivePartial(status.partial);
-      } catch { /* נמשיך */ }
-    }, 200);
-    return () => window.clearInterval(timer);
-  }, [mic]);
-
-  const toggleMic = async () => {
-    setError('');
-    if (mic === 'idle') {
-      try {
-        await call('/assistant/record', { method: 'POST', body: JSON.stringify({ action: 'start' }) });
-        setMic('recording');
-      } catch (failure) {
-        setError(failure instanceof Error ? failure.message : 'לא ניתן להתחיל הקלטה');
-      }
-      return;
-    }
-    if (mic !== 'recording') return;
-    setMic('transcribing');
-    try {
-      const result = await call('/assistant/record', { method: 'POST', body: JSON.stringify({ action: 'stop' }) });
-      const text = String(result.text || '').trim();
-      if (text) setDraft((current) => (current.trim() ? `${current.trim()} ${text}` : text));
-      else setError('לא נשמע דיבור. נסה שוב, קרוב יותר למיקרופון.');
-      if (result.draft) setError('התמלול המדויק לא הצליח, ונכנסה הטיוטה החיה. כדאי לעבור עליה לפני שליחה.');
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'התמלול נכשל');
-    } finally {
-      setMic('idle');
-    }
-  };
+  // דיבור במקום הקלדה (משותף עם מצב הסימון): השרת מקליט, מילים חיות, ובסיום הנוסח המדויק
+  const dictation = useServerDictation({
+    onText: (text) => setDraft((current) => (current.trim() ? `${current.trim()} ${text}` : text)),
+    onMessage: setError,
+  });
+  const mic = dictation.state;
+  const micLevel = dictation.level;
+  const livePartial = dictation.partial;
+  const toggleMic = dictation.toggle;
 
   // הקישור לטלפון (וקוד מהיר) — רק מהמחשב הזה. renew: קוד סודי חדש, הישן מפסיק לעבוד.
   const [phoneOpenNote, setPhoneOpenNote] = useState('');
@@ -310,6 +276,8 @@ export function LiveAssistantPanel() {
   if (!open) {
     const placed = pos ? clampPos(pos) : null;
     return (
+      <>
+      {annotating && <AnnotationLayer onClose={() => setAnnotating(false)} />}
       <button type="button" data-live-assistant="button"
         onPointerDown={onBubbleDown} onPointerMove={onBubbleMove} onPointerUp={onBubbleUp}
         onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggleOpen(true); } }}
@@ -320,10 +288,13 @@ export function LiveAssistantPanel() {
         {unread > 0 && <span className="absolute -top-1 -right-1 h-5 min-w-5 rounded-full bg-amber-500 text-[11px] text-white px-1">{unread}</span>}
         {assistant.paused && <span className="absolute -bottom-1 -right-1 rounded-full bg-red-600 p-0.5"><Pause className="h-3 w-3 text-white" /></span>}
       </button>
+      </>
     );
   }
 
   return (
+    <>
+    {annotating && <AnnotationLayer onClose={() => setAnnotating(false)} />}
     <div ref={box} data-live-assistant="panel" dir="rtl"
       style={panelPos ? { left: panelPos.x, top: panelPos.y } : undefined}
       className={`fixed ${panelPos ? '' : side === 'left' ? 'left-4 bottom-[160px]' : 'right-4 bottom-[160px]'} z-[60] w-[340px] max-w-[calc(100vw-2rem)] h-[440px] max-h-[70vh] rounded-xl border bg-background shadow-2xl flex flex-col`}>
@@ -332,6 +303,11 @@ export function LiveAssistantPanel() {
         onPointerDown={onPanelDown} onPointerMove={onPanelMove} onPointerUp={onPanelUp} onPointerCancel={onPanelUp}>
         <span className={`h-2 w-2 rounded-full ${online ? 'bg-emerald-500' : 'bg-red-500'}`} title={online ? 'מחובר לשרת' : 'שרת התמלול כבוי'} />
         <span className="font-semibold text-sm">עוזר חי</span>
+        <button type="button" onClick={() => { setAnnotating(true); toggleOpen(false); }} aria-pressed={annotating} aria-label="סמן לקלוד"
+          title="סמן לקלוד: מסמנים רכיבים ומציירים על האתר, מוסיפים הערה בכתב או בקול, ושולחים"
+          className={`p-1 rounded hover:bg-muted ${annotating ? 'text-primary' : 'text-muted-foreground'}`}>
+          <PenLine className="h-4 w-4" />
+        </button>
         <button type="button" onClick={() => void togglePhone()} aria-pressed={phoneOpen} aria-label="הכתבה מהטלפון"
           title="הכתבה מהטלפון: סורקים קוד, ומכתיבים עם המקלדת של גוגל"
           className={`p-1 rounded hover:bg-muted ${phoneOpen ? 'text-primary' : 'text-muted-foreground'}`}>
@@ -437,5 +413,6 @@ export function LiveAssistantPanel() {
         </Button>
       </div>
     </div>
+    </>
   );
 }
