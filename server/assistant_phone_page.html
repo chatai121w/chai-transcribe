@@ -35,7 +35,8 @@ button{font:inherit;cursor:pointer}
 .row{display:flex;gap:8px;align-items:flex-end}
 #t{flex:1;min-height:46px;max-height:30vh;resize:none;font:inherit;font-size:18px;padding:9px 11px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--fg)}
 .round{flex:none;width:48px;height:48px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:21px;padding:0}
-#mic.on{background:#dc2626;animation:p 1.2s infinite}@keyframes p{50%{box-shadow:0 0 0 10px rgba(220,38,38,.2)}}
+#mic.on,#rec.on{background:#dc2626;animation:p 1.2s infinite}.round.alt{background:#64748b;font-size:19px}
+.m audio{display:block;width:100%;margin-top:6px;height:36px}#recTime{font-variant-numeric:tabular-nums}@keyframes p{50%{box-shadow:0 0 0 10px rgba(220,38,38,.2)}}
 /* ── לוח (מסך מלא) ── */
 #board{background:#0f172a}
 .bar{display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:center;padding:max(6px,env(safe-area-inset-top)) 8px 6px;background:#111827;color:#fff}
@@ -60,6 +61,7 @@ button{font:inherit;cursor:pointer}
   <div class="composer">
     <div id="interim"></div><div id="status"></div>
     <div class="row">
+      <button id="rec" class="round alt" aria-label="הודעה קולית" title="הודעה קולית: לחיצה מתחילה, לחיצה נוספת שולחת">⏺</button>
       <button id="mic" class="round" aria-label="דבר">🎤</button>
       <textarea id="t" rows="1" placeholder="כתוב לקלוד…" aria-label="הודעה לקלוד"></textarea>
       <button id="send" class="round" aria-label="שלח">➤</button>
@@ -113,7 +115,10 @@ async function poll(){try{const r=await fetch(B+'/assistant/phone/messages?t='+e
  const d=await r.json();const nearBottom=logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<80;
  for(const m of d.messages){after=Math.max(after,m.n);if(m.role==='control')continue;$('empty')?.remove();
   const el=document.createElement('div');el.className='m '+(m.role==='user'?'u':m.role==='step'?'s':'a');
-  el.textContent=(m.role==='step'?'▸ ':'')+m.text;const meta=document.createElement('span');meta.className='meta';
+  el.textContent=(m.role==='step'?'▸ ':'')+m.text;
+  if(m.audio){const a=document.createElement('audio');a.controls=true;a.preload='none';
+   a.src=B+'/assistant/phone/voice/'+encodeURIComponent(m.audio)+'?t='+encodeURIComponent(T);el.appendChild(a);}
+  const meta=document.createElement('span');meta.className='meta';
   meta.textContent=m.at+(m.via==='phone'?' · מהטלפון':m.via==='shemesh'?' · משמש':'');el.appendChild(meta);logEl.appendChild(el);}
  if(d.messages.length&&(nearBottom||after<=d.messages.length))logEl.scrollTop=logEl.scrollHeight;}catch(e){}}
 poll();setInterval(poll,2500);
@@ -134,6 +139,26 @@ function startMic(){rec=new SR();rec.lang='he-IL';rec.continuous=true;rec.interi
  listening=true;micBtn.classList.add('on');st.textContent='מקשיב… לחץ שוב כדי לעצור';try{rec.start();}catch(e){}}
 micBtn.onclick=()=>{if(!canMic){box.focus();st.textContent='לחץ על המיקרופון במקלדת ודבר.';return;}
  if(listening){stopMic();st.textContent='';}else startMic();};
+
+// ── הודעה קולית: ההקלטה עצמה נשלחת למחשב, נשמרת ומתומללת שם במנוע שלנו; בשיחה אפשר לשמוע אותה שוב.
+// (שונה מ-🎤, שהופך דיבור לטקסט בטלפון.) הדפדפן מרשה מיקרופון רק בכתובת מאובטחת.
+let recorder=null,recChunks=[],recStart=0,recTimer=0;const recBtn=$('rec');
+async function startRec(){
+ if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){st.textContent='הקלטה זמינה רק בכתובת המאובטחת (מהאפליקציה "תמלול").';return;}
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true});}catch(e){st.textContent='אין גישה למיקרופון: אשר גישה בהגדרות הדפדפן.';return;}
+ const type=MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':(MediaRecorder.isTypeSupported('audio/mp4')?'audio/mp4':'');
+ recorder=new MediaRecorder(stream,type?{mimeType:type}:{});recChunks=[];
+ recorder.ondataavailable=(e)=>{if(e.data.size)recChunks.push(e.data);};
+ recorder.onstop=async()=>{stream.getTracks().forEach(tr=>tr.stop());clearInterval(recTimer);recBtn.classList.remove('on');recBtn.textContent='⏺';
+  const seconds=Math.round((Date.now()-recStart)/1000);const blob=new Blob(recChunks,{type:recorder.mimeType||'audio/webm'});recorder=null;
+  if(seconds<1||!blob.size){st.textContent='ההקלטה קצרה מדי.';return;}
+  st.textContent='שולח הודעה קולית ומתמלל במחשב…';
+  try{const r=await fetch(B+'/assistant/phone/voice?t='+encodeURIComponent(T)+'&seconds='+seconds,{method:'POST',headers:{'Content-Type':blob.type},body:blob});
+   if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'שגיאה');st.textContent='ההודעה הקולית נשלחה ✓';poll();}
+  catch(e){st.textContent='השליחה נכשלה: '+e.message;}};
+ recorder.start(1000);recStart=Date.now();recBtn.classList.add('on');
+ recTimer=setInterval(()=>{const s=Math.round((Date.now()-recStart)/1000);recBtn.textContent=s+'″';st.textContent='מקליט… לחץ שוב כדי לשלוח';},500);}
+recBtn.onclick=()=>{if(recorder&&recorder.state==='recording'){recorder.stop();}else{stopMic();startRec();}};
 
 // ── מעבר בין המסכים ──
 function show(name){$('chat').classList.toggle('on',name==='chat');$('board').classList.toggle('on',name==='board');

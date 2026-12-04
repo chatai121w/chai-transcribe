@@ -203,3 +203,21 @@ def test_a_message_can_carry_the_marks_from_the_screen(client):
     assert row["annotation"]["marks"][0]["label"] == "דיוק מרבי"
     huge = {"strokes": [[[1, 2]] * 50000]}
     assert c.post("/assistant/message", json={"text": "x", "annotation": huge}, environ_base=LOCAL).status_code == 400
+
+
+def test_a_sentence_the_engine_got_stuck_on_is_kept_once():
+    once = "שהוא יביא את המכרח הגדולה, וכך הוא יצא לידי חובתו."
+    stuck = " ".join([once.rstrip(".") + ","] * 3 + [once])
+    fixed = la.collapse_repeats(stuck)
+    assert fixed.count("הגדולה") == 1 and fixed.startswith("שהוא יביא")
+    assert la.collapse_repeats("כן כן, אני מסכים") == "כן כן, אני מסכים"           # חזרה קצרה וטבעית — נשארת
+    assert la.collapse_repeats("אמר רבי יוחנן אמר רבי יוחנן הלכה") == "אמר רבי יוחנן הלכה"
+    assert la.collapse_repeats("") == ""
+
+
+def test_a_cut_off_last_copy_is_dropped_too():
+    unit = "שהוא יביא את המכרח הגדולה שאפשר להכניס לכלי אחד וכך הוא יצא לידי חובתו"
+    stuck = " ".join([unit] * 3 + ["שהוא יביא את המכרח הגדולה שאפשר"])
+    assert la.collapse_repeats(stuck) == unit
+    assert la.collapse_repeats(" ".join([unit] * 2 + ["שהוא יביא את המכ"])) == unit          # נקטע באמצע מילה
+    assert la.collapse_repeats(unit + " ואז הלך הביתה") == unit + " ואז הלך הביתה"   # המשך רגיל — נשאר

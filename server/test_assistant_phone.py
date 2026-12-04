@@ -180,3 +180,40 @@ def test_a_message_from_the_voice_assistant_is_labeled_and_unknown_labels_are_ig
     assert row["via"] == "shemesh"
     row = c.post("/assistant/phone/send", json={"t": token, "text": "x", "via": "<script>"}, environ_base=PHONE).get_json()
     assert row["via"] == "phone"
+
+
+def _voice_app(tmp_path, transcribe):
+    app = Flask(__name__)
+    la.register_assistant_routes(app, allowed=lambda req: req.remote_addr == "127.0.0.1", store=str(tmp_path),
+                                 recorder=la.Recorder(live=False))
+    # מחליפים את התמלול בתמלול מדומה — מחדש את נתיבי הטלפון באפליקציה נפרדת
+    app2 = Flask(__name__)
+    ap.register_phone_routes(app2, lambda req: req.remote_addr == "127.0.0.1", str(tmp_path), la.append, la.read_log,
+                             transcribe=transcribe)
+    return app2.test_client(), ap.get_token(str(tmp_path))
+
+
+def test_a_voice_message_is_saved_transcribed_and_can_be_played_again(tmp_path):
+    sent = []
+    c, token = _voice_app(tmp_path, lambda data, name, mime: sent.append((len(data), mime)) or "תבדוק את העורך")
+    row = c.post(f"/assistant/phone/voice?t={token}&seconds=7", data=b"fake-webm-audio", content_type="audio/webm;codecs=opus",
+                 environ_base=PHONE).get_json()
+    assert row["text"] == "🎙️ הודעה קולית (7 שניות): תבדוק את העורך" and row["via"] == "phone"
+    assert sent == [(15, "audio/webm")] and row["audio"].endswith(".webm")
+    played = c.get(f"/assistant/phone/voice/{row['audio']}?t={token}", environ_base=PHONE)
+    assert played.status_code == 200 and played.data == b"fake-webm-audio"
+
+
+def test_a_failed_transcription_still_keeps_the_recording(tmp_path):
+    def broken(data, name, mime):
+        raise RuntimeError("השרת עסוק")
+    c, token = _voice_app(tmp_path, broken)
+    row = c.post(f"/assistant/phone/voice?t={token}", data=b"x", content_type="audio/webm", environ_base=PHONE).get_json()
+    assert "התמלול לא הצליח" in row["text"] and row["audio"]
+
+
+def test_voice_needs_the_code_and_file_names_are_checked(tmp_path):
+    c, token = _voice_app(tmp_path, lambda *a: "")
+    assert c.post("/assistant/phone/voice", data=b"x", content_type="audio/webm", environ_base=PHONE).status_code == 403
+    assert c.get(f"/assistant/phone/voice/..%2Fphone_token.txt?t={token}", environ_base=PHONE).status_code == 404
+    assert c.get(f"/assistant/phone/voice/notes.txt?t={token}", environ_base=PHONE).status_code == 404

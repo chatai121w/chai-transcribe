@@ -279,12 +279,47 @@ def _open_microphone(callback):
 
 def _transcribe_wav(wav: bytes) -> str:
     """אותה פנייה כמו voice_hotkey.py: התמלול הרגיל של השרת, במנוע שכבר טעון."""
+    return transcribe_audio(wav, "voice.wav", "audio/wav")
+
+
+def collapse_repeats(text: str, min_words: int = 3) -> str:
+    """משפט שהמנוע "נתקע" עליו וחזר עליו כמה פעמים ברצף — נשאר פעם אחת (נמצא ב-04.12.2026: הודעה
+    קולית של 6.5 שניות יצאה ארבע פעמים). משווים בלי פיסוק; חזרה של פחות מ-3 מילים לא נוגעים בה."""
+    words = (text or "").split()
+    plain = [w.strip(".,;:!?\"'״׳()-") for w in words]
+    out_words, out_plain, i = [], [], 0
+    while i < len(words):
+        out_words.append(words[i])
+        out_plain.append(plain[i])
+        i += 1
+        # האם הרצף שנכתב עכשיו בסוף מופיע שוב מיד? מדלגים על כל העותקים שבאים ברצף
+        skipped = True
+        while skipped:
+            skipped = False
+            for size in range(min(60, len(out_plain)), min_words - 1, -1):
+                if out_plain[-size:] == plain[i:i + size]:
+                    i += size
+                    skipped = True
+                    break
+                # עותק אחרון שנקטע באמצע (המנוע נעצר): מה שנשאר עד הסוף הוא תחילת אותו משפט
+                rest = len(words) - i
+                # (המילה האחרונה יכולה להיקטע באמצע: "ר" במקום "רבי")
+                unit = out_plain[-size:]
+                if (min_words <= rest < size and size >= 2 * min_words and unit[:rest - 1] == plain[i:-1]
+                        and unit[rest - 1].startswith(plain[-1])):
+                    i = len(words)
+                    break
+    return " ".join(out_words)
+
+
+def transcribe_audio(data: bytes, name: str, mime: str, timeout: int = 120) -> str:
+    """כל קובץ שמע (גם הודעה קולית מהטלפון) — בתמלול הרגיל של השרת, במנוע שכבר טעון."""
     import requests
     response = requests.post("http://127.0.0.1:3000/transcribe",
-                             files={"file": ("voice.wav", wav, "audio/wav")},
-                             data={"language": "he", "normalize": "1"}, timeout=120)
+                             files={"file": (name, data, mime)},
+                             data={"language": "he", "normalize": "1"}, timeout=timeout)
     response.raise_for_status()
-    return (response.json().get("text") or "").strip()
+    return collapse_repeats((response.json().get("text") or "").strip())
 
 
 def register_assistant_routes(app, allowed, store: str = STORE, recorder: Recorder | None = None) -> None:
@@ -344,7 +379,7 @@ def register_assistant_routes(app, allowed, store: str = STORE, recorder: Record
     mic = recorder or Recorder()
     # הטלפון כמיקרופון: הכתבה במקלדת של גוגל בטלפון, ברשת הביתית (server/assistant_phone.py)
     from assistant_phone import register_phone_routes  # type: ignore
-    phone_draft = register_phone_routes(app, allowed, store, append, read_log)
+    phone_draft = register_phone_routes(app, allowed, store, append, read_log, transcribe=transcribe_audio)
     if recorder is None:
         # טוען מראש את מנוע המילים החיות (כ-5 שניות, על המעבד), כדי שכבר בהקלטה הראשונה המילים
         # יופיעו מהשנייה הראשונה. אם המנוע לא מותקן — ההקלטה עובדת בלעדיו.

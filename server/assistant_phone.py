@@ -211,7 +211,16 @@ def phone_page() -> str:
         return handle.read()
 
 
-def register_phone_routes(app, local_allowed, store: str, append, read_log, draft: PhoneDraft | None = None) -> PhoneDraft:
+MAX_VOICE_BYTES = 15_000_000      # הודעה קולית: עד כ-15 מגה (כמה דקות)
+VOICE_NAME = __import__("re").compile(r"^[0-9]{8}-[0-9]{6}-[a-z0-9]{6}\.(webm|ogg|m4a|mp4|wav)$")
+
+
+def voice_dir(store: str) -> str:
+    return os.path.join(store, "voice")
+
+
+def register_phone_routes(app, local_allowed, store: str, append, read_log, draft: PhoneDraft | None = None,
+                          transcribe=None) -> PhoneDraft:
     """local_allowed: האם הבקשה מהמחשב הזה (לקבלת הקישור). append/read_log: יומן השיחה של העוזר."""
     from flask import Response, jsonify, request
 
@@ -275,6 +284,49 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
             return jsonify({"error": str(error)}), 400
         phone_draft.clear()
         return jsonify(row)
+
+    @app.route("/assistant/phone/voice", methods=["POST"])
+    def assistant_phone_voice():
+        """הודעה קולית מהטלפון: ההקלטה נשמרת, מתומללת במנוע שבמחשב, ונכנסת לשיחה עם הטקסט ועם
+        הקישור להקלטה (כך גם אפשר לשמוע אותה שוב). אם התמלול נכשל — ההודעה נכנסת בלי טקסט, וההקלטה שמורה."""
+        _, blocked = from_phone()
+        if blocked:
+            return blocked
+        audio = request.get_data(cache=False)
+        if not audio:
+            return jsonify({"error": "לא התקבלה הקלטה"}), 400
+        if len(audio) > MAX_VOICE_BYTES:
+            return jsonify({"error": "ההקלטה ארוכה מדי"}), 400
+        mime = (request.content_type or "audio/webm").split(";")[0].strip()
+        ext = {"audio/webm": "webm", "audio/ogg": "ogg", "audio/mp4": "m4a", "audio/x-m4a": "m4a", "audio/wav": "wav"}.get(mime, "webm")
+        name = f"{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(3)}.{ext}"
+        os.makedirs(voice_dir(store), exist_ok=True)
+        with open(os.path.join(voice_dir(store), name), "wb") as handle:
+            handle.write(audio)
+        try:
+            seconds = max(0, min(3600, int(float(request.args.get("seconds") or 0))))
+        except ValueError:
+            seconds = 0
+        text = ""
+        try:
+            text = (transcribe(audio, name, mime) if transcribe else "").strip()
+        except Exception:
+            text = ""
+        length = f" ({seconds} שניות)" if seconds else ""
+        body = f"🎙️ הודעה קולית{length}: {text}" if text else f"🎙️ הודעה קולית{length} — התמלול לא הצליח, ההקלטה שמורה"
+        row = append("user", body, store, via="phone", audio=name)
+        return jsonify(row)
+
+    @app.route("/assistant/phone/voice/<name>", methods=["GET"])
+    def assistant_phone_voice_file(name):
+        _, blocked = from_phone()
+        if blocked:
+            return blocked
+        path = os.path.join(voice_dir(store), name)
+        if not VOICE_NAME.match(name) or not os.path.exists(path):
+            return jsonify({"error": "אין הקלטה כזו"}), 404
+        from flask import send_file
+        return send_file(path, max_age=0)
 
     @app.route("/assistant/phone/messages", methods=["GET"])
     def assistant_phone_messages():
