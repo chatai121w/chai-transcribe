@@ -8,6 +8,8 @@ psutil>=5.9.0
 numpy>=1.24.0
 # העוזר החי: הקלטה מהמיקרופון של המחשב (הדפדפן הפנימי של קלוד חוסם מיקרופון)
 sounddevice>=0.5
+# העוזר החי: מילים חיות בזמן הדיבור (מנוע זרימה עברי קטן, על המעבד)
+sherpa-onnx>=2.0
 # AI audio enhancement (optional — server works without these)
 speechbrain>=1.0.0
 noisereduce>=3.0.0

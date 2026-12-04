@@ -74,7 +74,7 @@ def _recorder(transcribe=lambda wav: "תדגים לי תמלול"):
         sent.append(wav)
         return transcribe(wav)
 
-    return la.Recorder(open_stream=open_stream, transcribe=fake_transcribe), captured, sent, np
+    return la.Recorder(open_stream=open_stream, transcribe=fake_transcribe, live=False), captured, sent, np
 
 
 def test_recording_is_transcribed_and_the_microphone_is_released():
@@ -117,6 +117,73 @@ def test_no_microphone_gives_a_clear_error(tmp_path):
     def no_mic(callback):
         raise OSError("אין התקן קלט")
     app = Flask(__name__)
-    la.register_assistant_routes(app, allowed=lambda req: True, store=str(tmp_path), recorder=la.Recorder(open_stream=no_mic))
+    la.register_assistant_routes(app, allowed=lambda req: True, store=str(tmp_path), recorder=la.Recorder(open_stream=no_mic, live=False))
     response = app.test_client().post("/assistant/record", json={"action": "start"})
     assert response.status_code == 500 and "ההקלטה נכשלה" in response.get_json()["error"]
+
+
+class _FakeLive:
+    """מנוע זרימה מדומה: כל גוש קול מוסיף מילה."""
+    def __init__(self):
+        self.words = []
+
+    def feed(self, samples):
+        self.words.append(f"מילה{len(self.words) + 1}")
+
+    def text(self):
+        return " ".join(self.words)
+
+
+def _wait_for(check, seconds=2.0):
+    import time as _t
+    end = _t.time() + seconds
+    while _t.time() < end:
+        if check():
+            return True
+        _t.sleep(0.02)
+    return False
+
+
+def test_live_words_appear_while_recording_and_final_text_replaces_them():
+    import numpy as np
+    captured = {}
+    def open_stream(callback):
+        captured["callback"] = callback
+        return _FakeStream()
+    rec = la.Recorder(open_stream=open_stream, transcribe=lambda wav: "הנוסח הסופי", live=_FakeLive)
+    rec.start()
+    tone = 0.3 * np.sin(np.linspace(0, 200, la.SAMPLE_RATE // 2))
+    captured["callback"](tone)
+    captured["callback"](tone)
+    assert _wait_for(lambda: rec.status()["partial"] == "מילה1 מילה2")
+    assert rec.stop() == {"text": "הנוסח הסופי", "seconds": 1.0}
+    assert rec.status()["partial"] == ""
+
+
+def test_if_the_final_transcription_fails_the_live_words_are_kept_as_a_draft():
+    import numpy as np
+    captured = {}
+    def open_stream(callback):
+        captured["callback"] = callback
+        return _FakeStream()
+    def broken(wav):
+        raise RuntimeError("השרת עסוק")
+    rec = la.Recorder(open_stream=open_stream, transcribe=broken, live=_FakeLive)
+    rec.start()
+    captured["callback"](0.3 * np.sin(np.linspace(0, 200, la.SAMPLE_RATE)))
+    assert _wait_for(lambda: rec.status()["partial"] == "מילה1")
+    assert rec.stop() == {"text": "מילה1", "seconds": 1.0, "draft": True}
+
+
+def test_recording_works_even_if_the_live_engine_is_missing():
+    import numpy as np
+    captured = {}
+    def open_stream(callback):
+        captured["callback"] = callback
+        return _FakeStream()
+    def missing():
+        raise ImportError("אין מנוע זרימה")
+    rec = la.Recorder(open_stream=open_stream, transcribe=lambda wav: "טקסט", live=missing)
+    rec.start()
+    captured["callback"](0.3 * np.sin(np.linspace(0, 200, la.SAMPLE_RATE)))
+    assert rec.stop()["text"] == "טקסט"

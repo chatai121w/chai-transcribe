@@ -60,6 +60,8 @@ export function LiveAssistantPanel() {
   // דיבור במקום הקלדה: השרת מקליט מהמיקרופון של המחשב ומתמלל (הדפדפן הפנימי חוסם מיקרופון)
   const [mic, setMic] = useState<'idle' | 'recording' | 'transcribing'>('idle');
   const [micLevel, setMicLevel] = useState(0);
+  // המילים החיות בזמן הדיבור (טיוטה באפור); בסיום הן מוחלפות בנוסח הסופי של המנוע המדויק
+  const [livePartial, setLivePartial] = useState('');
   // מתי נשלחה ההודעה שעוד לא נענתה — כדי לומר "כנראה השיחה עם קלוד סגורה" אחרי חצי דקה
   const [waitingSince, setWaitingSince] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -146,9 +148,13 @@ export function LiveAssistantPanel() {
 
   // בזמן הקלטה: עוצמת הקול מהשרת, חמש פעמים בשנייה
   useEffect(() => {
-    if (mic !== 'recording') { setMicLevel(0); return; }
+    if (mic !== 'recording') { setMicLevel(0); if (mic === 'idle') setLivePartial(''); return; }
     const timer = window.setInterval(async () => {
-      try { setMicLevel((await call('/assistant/record')).level || 0); } catch { /* נמשיך */ }
+      try {
+        const status = await call('/assistant/record');
+        setMicLevel(status.level || 0);
+        if (typeof status.partial === 'string') setLivePartial(status.partial);
+      } catch { /* נמשיך */ }
     }, 200);
     return () => window.clearInterval(timer);
   }, [mic]);
@@ -171,6 +177,7 @@ export function LiveAssistantPanel() {
       const text = String(result.text || '').trim();
       if (text) setDraft((current) => (current.trim() ? `${current.trim()} ${text}` : text));
       else setError('לא נשמע דיבור. נסה שוב, קרוב יותר למיקרופון.');
+      if (result.draft) setError('התמלול המדויק לא הצליח, ונכנסה הטיוטה החיה. כדאי לעבור עליה לפני שליחה.');
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'התמלול נכשל');
     } finally {
@@ -336,6 +343,13 @@ export function LiveAssistantPanel() {
           </div>
         )}
       </div>
+      {mic !== 'idle' && (
+        <div className="border-t px-3 py-1.5 text-sm text-muted-foreground italic min-h-[2rem]" aria-live="polite" data-testid="live-words">
+          {mic === 'transcribing'
+            ? <span className="not-italic">{livePartial || '…'} <span className="text-xs">(מתמלל בדיוק…)</span></span>
+            : (livePartial || <span className="text-xs not-italic">מקשיב… המילים יופיעו כאן תוך כדי דיבור</span>)}
+        </div>
+      )}
       {error && <div className="px-3 text-xs text-destructive">{error}</div>}
       <div className="flex items-end gap-2 border-t p-2">
         <textarea value={draft} onChange={(event) => setDraft(event.target.value)} rows={2}

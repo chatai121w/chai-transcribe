@@ -90,12 +90,55 @@ SAMPLE_RATE = 16000
 MAX_RECORD_SECONDS = 120
 
 
-class Recorder:
-    """הקלטה אחת בכל פעם. open_stream ו-transcribe ניתנים להחלפה בבדיקות."""
+# ── מילים חיות בזמן הדיבור (04.12.2026) ──
+# מנוע זרימה עברי קטן של "עברית בינה" (66 מיליון פרמטרים, על המעבד בלבד — בלי כרטיס המסך).
+# נמדד: 6 שניות דיבור עובדו ב-0.29 שניות; מילים ראשונות אחרי כ-2 שניות. שגיאה ~5% בשיחה
+# (לוח התוצאות של עברית בינה). המילים החיות הן טיוטה; הנוסח הסופי — מהמנוע הטעון, בסיום.
+LIVE_MODEL = "ivrit-ai/zipformer2-66m-streaming-he"
 
-    def __init__(self, open_stream=None, transcribe=None, clock=time.monotonic):
+
+class LiveWords:
+    """עוטף את מנוע הזרימה: feed(דגימות) מוסיף, text() מחזיר את מה שזוהה עד עכשיו."""
+
+    _recognizer = None
+    _load_lock = threading.Lock()
+
+    @classmethod
+    def _load(cls):
+        with cls._load_lock:
+            if cls._recognizer is None:
+                import sherpa_onnx
+                from huggingface_hub import snapshot_download
+                folder = os.path.join(snapshot_download(LIVE_MODEL, allow_patterns=["sherpa-onnx/*"]), "sherpa-onnx")
+                cls._recognizer = sherpa_onnx.OnlineRecognizer.from_transducer(
+                    tokens=os.path.join(folder, "tokens.txt"), encoder=os.path.join(folder, "encoder.int8.onnx"),
+                    decoder=os.path.join(folder, "decoder.int8.onnx"), joiner=os.path.join(folder, "joiner.int8.onnx"),
+                    model_type="zipformer2", num_threads=2)
+            return cls._recognizer
+
+    def __init__(self):
+        self._rec = self._load()
+        self._stream = self._rec.create_stream()
+
+    def feed(self, samples) -> None:
+        self._stream.accept_waveform(SAMPLE_RATE, samples)
+        while self._rec.is_ready(self._stream):
+            self._rec.decode_stream(self._stream)
+
+    def text(self) -> str:
+        return str(self._rec.get_result(self._stream)).strip()
+
+
+class Recorder:
+    """הקלטה אחת בכל פעם. open_stream, transcribe ו-live ניתנים להחלפה בבדיקות."""
+
+    def __init__(self, open_stream=None, transcribe=None, clock=time.monotonic, live=None):
         self._open_stream = open_stream or _open_microphone
         self._transcribe = transcribe or _transcribe_wav
+        self._live_factory = live if live is not None else LiveWords
+        self._live = None
+        self._live_queue = None
+        self._partial = ""
         self._clock = clock
         self._lock = threading.Lock()
         self._stream = None
@@ -110,21 +153,65 @@ class Recorder:
             self._chunks.append(samples.copy())
             self._level = float(min(1.0, np.sqrt(np.mean(samples ** 2)) * 8)) if samples.size else 0.0
             too_long = self._clock() - self._started > MAX_RECORD_SECONDS
+            live_queue = self._live_queue
+        if live_queue is not None:
+            live_queue.put(samples.copy())    # הפענוח החי בחוט נפרד, לא בחוט של המיקרופון
         if too_long:                       # שכחו לעצור: לא מקליטים לנצח
             threading.Thread(target=self._close_stream, daemon=True).start()
 
     def status(self) -> dict:
         with self._lock:
             recording = self._stream is not None
-            return {"recording": recording, "level": round(self._level, 3),
+            return {"recording": recording, "level": round(self._level, 3), "partial": self._partial,
                     "seconds": round(self._clock() - self._started, 1) if recording else 0}
+
+    def _start_live(self) -> None:
+        """מפעיל את המילים החיות. אם המנוע לא זמין — ההקלטה ממשיכה בלעדיהן."""
+        import queue as queue_module
+        q = queue_module.Queue()
+        with self._lock:
+            self._live_queue, self._partial = q, ""
+
+        def work():
+            try:
+                live = self._live_factory()
+            except Exception:
+                with self._lock:
+                    self._live_queue = None
+                return
+            while True:
+                block = q.get()
+                if block is None:
+                    break
+                try:
+                    live.feed(block)
+                    text = live.text()
+                except Exception:
+                    continue
+                with self._lock:
+                    if self._live_queue is q:
+                        self._partial = text
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _stop_live(self) -> None:
+        with self._lock:
+            q, self._live_queue = self._live_queue, None
+        if q is not None:
+            q.put(None)
 
     def start(self) -> dict:
         with self._lock:
             if self._stream is not None:
                 return {"recording": True}
             self._chunks, self._level, self._started = [], 0.0, self._clock()
-        stream = self._open_stream(self._on_audio)        # עלול לזרוק: אין מיקרופון
+        if self._live_factory:
+            self._start_live()
+        try:
+            stream = self._open_stream(self._on_audio)    # עלול לזרוק: אין מיקרופון
+        except Exception:
+            self._stop_live()
+            raise
         with self._lock:
             self._stream = stream
         return {"recording": True}
@@ -140,18 +227,33 @@ class Recorder:
                 pass
 
     def stop(self) -> dict:
-        """עוצר, מתמלל ומחזיר את הטקסט. הקלטה ריקה או שקטה מדי — טקסט ריק."""
+        """עוצר, מתמלל ומחזיר את הטקסט. הקלטה ריקה או שקטה מדי — טקסט ריק.
+        אם התמלול הסופי נכשל (שרת עסוק, תקלה) — מוחזרות המילים החיות, עם סימון."""
         self._close_stream()
+        self._stop_live()
         import numpy as np
         with self._lock:
             chunks, self._chunks = self._chunks, []
+            partial, self._partial = self._partial, ""
         if not chunks:
             return {"text": "", "seconds": 0}
         audio = np.concatenate(chunks)
         seconds = round(audio.size / SAMPLE_RATE, 1)
         if seconds < 0.4 or float(np.max(np.abs(audio))) < 0.01:
             return {"text": "", "seconds": seconds}
-        return {"text": self._transcribe(_to_wav(audio)), "seconds": seconds}
+        try:
+            return {"text": self._transcribe(_to_wav(audio)), "seconds": seconds}
+        except Exception:
+            if partial:
+                return {"text": partial, "seconds": seconds, "draft": True}
+            raise
+
+
+def _safe(action) -> None:
+    try:
+        action()
+    except Exception:
+        pass
 
 
 def _to_wav(audio) -> bytes:
@@ -229,6 +331,10 @@ def register_assistant_routes(app, allowed, store: str = STORE, recorder: Record
             return jsonify({"error": str(error)}), 400
 
     mic = recorder or Recorder()
+    if recorder is None:
+        # טוען מראש את מנוע המילים החיות (כ-5 שניות, על המעבד), כדי שכבר בהקלטה הראשונה המילים
+        # יופיעו מהשנייה הראשונה. אם המנוע לא מותקן — ההקלטה עובדת בלעדיו.
+        threading.Thread(target=lambda: _safe(LiveWords._load), daemon=True).start()
 
     @app.route("/assistant/record", methods=["GET", "POST"])
     def assistant_record():
