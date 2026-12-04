@@ -21,6 +21,7 @@ import time
 
 PORT = 3000
 DRAFT_FRESH_SECONDS = 15
+KNOWN_SOURCES = ("phone", "shemesh")   # מאיפה הגיעה הודעה: דף הטלפון, או העוזר הקולי "שמש"
 # כותרות של מנהרות ושרתי ביניים זרים. X-Forwarded-For לבד מותרת — רק מהעברה של שרת האתר במחשב הזה.
 TUNNEL_HEADERS = ("Forwarded", "X-Real-IP", "CF-Connecting-IP", "X-Forwarded-Host", "Cf-Ray", "Ngrok-Trace-Id")
 # Tailscale ורשתות פרטיות אחרות בטווח הזה (רשת משותפת של ספקים) — נחשבות פרטיות כאן
@@ -267,7 +268,9 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
         if blocked:
             return blocked
         try:
-            row = append("user", str(data.get("text", "")), store, via="phone")
+            # מקור ההודעה: דף הטלפון, או העוזר הקולי "שמש" (docs/live-assistant-connect.md). רק ערכים מוכרים.
+            via = data.get("via") if data.get("via") in KNOWN_SOURCES else "phone"
+            row = append("user", str(data.get("text", "")), store, via=via)
         except ValueError as error:
             return jsonify({"error": str(error)}), 400
         phone_draft.clear()

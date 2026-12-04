@@ -172,3 +172,11 @@ def test_the_secure_address_is_used_only_when_it_really_leads_to_the_site(monkey
     assert ap.secure_base(run=run_with('{"TCP": {"443": {}}, "Web": {"x": "http://127.0.0.1:8080"}}'), clock=lambda: 0) == "https://pc.tail1.ts.net"
     monkeypatch.setattr(ap, "_secure_cache", {"at": -1e9, "value": None})
     assert ap.secure_base(run=run_with(""), clock=lambda: 0) is None              # הכתובת לא מעבירה לשרת האתר
+
+
+def test_a_message_from_the_voice_assistant_is_labeled_and_unknown_labels_are_ignored(setup):
+    c, token, _ = setup
+    row = c.post("/assistant/phone/send", json={"t": token, "text": "שמש: תבדוק", "via": "shemesh"}, environ_base=PHONE).get_json()
+    assert row["via"] == "shemesh"
+    row = c.post("/assistant/phone/send", json={"t": token, "text": "x", "via": "<script>"}, environ_base=PHONE).get_json()
+    assert row["via"] == "phone"

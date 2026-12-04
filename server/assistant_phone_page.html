@@ -114,7 +114,7 @@ async function poll(){try{const r=await fetch(B+'/assistant/phone/messages?t='+e
  for(const m of d.messages){after=Math.max(after,m.n);if(m.role==='control')continue;$('empty')?.remove();
   const el=document.createElement('div');el.className='m '+(m.role==='user'?'u':m.role==='step'?'s':'a');
   el.textContent=(m.role==='step'?'▸ ':'')+m.text;const meta=document.createElement('span');meta.className='meta';
-  meta.textContent=m.at+(m.via==='phone'?' · מהטלפון':'');el.appendChild(meta);logEl.appendChild(el);}
+  meta.textContent=m.at+(m.via==='phone'?' · מהטלפון':m.via==='shemesh'?' · משמש':'');el.appendChild(meta);logEl.appendChild(el);}
  if(d.messages.length&&(nearBottom||after<=d.messages.length))logEl.scrollTop=logEl.scrollHeight;}catch(e){}}
 poll();setInterval(poll,2500);
 
