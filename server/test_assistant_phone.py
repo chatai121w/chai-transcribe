@@ -99,3 +99,46 @@ def test_private_addresses():
     assert ap.is_private_address("192.168.1.5") and ap.is_private_address("10.0.0.1") and ap.is_private_address("127.0.0.1")
     assert ap.is_private_address("100.64.0.1") and ap.is_private_address("::ffff:192.168.1.5")
     assert not ap.is_private_address("8.8.8.8") and not ap.is_private_address("") and not ap.is_private_address("abc")
+
+
+class _Run:
+    """מדמה את כלי החיבור לטלפון."""
+    def __init__(self, devices="List of devices attached\n10.10.0.183:5555\tdevice\n", reverse_ok=True):
+        self.calls, self.devices, self.reverse_ok = [], devices, reverse_ok
+
+    def __call__(self, args):
+        from types import SimpleNamespace
+        self.calls.append(args[1:])
+        if args[1:] == ["devices"]:
+            return SimpleNamespace(stdout=self.devices, stderr="", returncode=0)
+        if "reverse" in args:
+            return SimpleNamespace(stdout="", stderr="נכשל", returncode=0 if self.reverse_ok else 1)
+        return SimpleNamespace(stdout="", stderr="", returncode=0)
+
+
+def test_open_on_phone_connects_localhost_and_opens_the_page(monkeypatch):
+    monkeypatch.setattr(ap, "adb_path", lambda: "adb")
+    run = _Run()
+    assert ap.open_on_phone("http://localhost:8080/whisper/assistant/phone?t=x", 8080, run=run) == "10.10.0.183:5555"
+    assert ["-s", "10.10.0.183:5555", "reverse", "tcp:8080", "tcp:8080"] in run.calls
+    assert run.calls[-1][-1] == "http://localhost:8080/whisper/assistant/phone?t=x" and "com.android.chrome" in run.calls[-1]
+
+
+def test_open_on_phone_explains_when_there_is_no_phone(monkeypatch):
+    monkeypatch.setattr(ap, "adb_path", lambda: "adb")
+    with pytest.raises(RuntimeError, match="אין טלפון מחובר"):
+        ap.open_on_phone("u", 8080, run=_Run(devices="List of devices attached\n"))
+    monkeypatch.setattr(ap, "adb_path", lambda: None)
+    with pytest.raises(RuntimeError, match="לא נמצא"):
+        ap.open_on_phone("u", 8080, run=_Run())
+
+
+def test_open_route_is_only_from_this_computer(setup):
+    c, _, _ = setup
+    assert c.post("/assistant/phone/open", environ_base=PHONE).status_code == 403
+
+
+def test_the_phone_reports_what_its_browser_can_do(setup):
+    c, token, _ = setup
+    c.post("/assistant/phone/draft", json={"t": token, "text": "", "caps": {"secure": True, "speech": True}}, environ_base=PHONE)
+    assert c.get("/assistant/messages", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()["phoneCaps"] == {"secure": "True", "speech": "True"}

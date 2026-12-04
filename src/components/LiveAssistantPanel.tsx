@@ -191,6 +191,18 @@ export function LiveAssistantPanel() {
   };
 
   // הקישור לטלפון (וקוד מהיר) — רק מהמחשב הזה. renew: קוד סודי חדש, הישן מפסיק לעבוד.
+  const [phoneOpenNote, setPhoneOpenNote] = useState('');
+  // פותח את דף ההכתבה ישירות בטלפון המחובר, בכתובת שהדפדפן מחשיב מאובטחת — כך המיקרופון מותר בלחיצה
+  const openOnPhone = async () => {
+    setPhoneOpenNote('פותח בטלפון…');
+    try {
+      await call(`/assistant/phone/open?port=${window.location.port}`, { method: 'POST' });
+      setPhoneOpenNote('נפתח בטלפון. לחץ שם על המיקרופון ודבר (בפעם הראשונה הדפדפן ישאל אם לאשר מיקרופון).');
+    } catch (failure) {
+      setPhoneOpenNote(failure instanceof Error ? failure.message : 'לא הצלחתי לפתוח בטלפון');
+    }
+  };
+
   const togglePhone = async (renew = false) => {
     if (phoneOpen && !renew) { setPhoneOpen(false); return; }
     setPhoneOpen(true);
@@ -381,6 +393,13 @@ export function LiveAssistantPanel() {
               <Button size="sm" onClick={() => setPhoneOpen(false)}>סגור</Button>
               <Button size="sm" variant="outline" onClick={() => void togglePhone(true)}>קוד חדש</Button>
             </div>
+            {window.location.port && (
+              <div className="space-y-1 border-t pt-3">
+                <Button size="sm" variant="secondary" onClick={() => void openOnPhone()}>פתח בטלפון — מיקרופון בלחיצה אחת</Button>
+                <p className="text-[11px] text-slate-500">לטלפון שמחובר למחשב בחיבור הפיתוח. שם כפתור המיקרופון עובד בלי מקלדת.</p>
+                {phoneOpenNote && <p className="text-xs text-slate-700">{phoneOpenNote}</p>}
+              </div>
+            )}
             <p className="text-[11px] text-slate-500">"קוד חדש" מבטל את הקישור הקודם.</p>
           </div>
         </div>

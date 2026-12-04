@@ -306,7 +306,7 @@ def register_assistant_routes(app, allowed, store: str = STORE, recorder: Record
             after = int(request.args.get("after", "0"))
         except ValueError:
             after = 0
-        return jsonify({"messages": read_log(store, after), **read_state(store), "phoneDraft": phone_draft.current()})
+        return jsonify({"messages": read_log(store, after), **read_state(store), "phoneDraft": phone_draft.current(), "phoneCaps": phone_draft.caps})
 
     @app.route("/assistant/message", methods=["POST"])
     def assistant_message():

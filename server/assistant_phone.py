@@ -132,6 +132,8 @@ class PhoneDraft:
         self._text = (text or "")[:4000]
         self._at = self._clock()
 
+    caps: dict = {}
+
     def clear(self) -> None:
         self._text, self._at = "", 0.0
 
@@ -148,37 +150,60 @@ PHONE_PAGE = """<!doctype html>
 @media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e5e7eb;--muted:#9ca3af;--card:#1a1f26;--line:#2a313b;--accent:#8fb3e8;--me:#1d2a3d}}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Arial,sans-serif;
 padding:max(12px,env(safe-area-inset-top)) max(14px,env(safe-area-inset-right)) 12px max(14px,env(safe-area-inset-left))}
-h1{font-size:19px;margin:0 0 4px}.hint{color:var(--muted);font-size:14px;margin:0 0 10px}
+h1{font-size:19px;margin:0 0 4px}.hint{color:var(--muted);font-size:14px;margin:0 0 6px;text-align:center}
 textarea{width:100%;min-height:34vh;font:inherit;font-size:20px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--fg)}
 .row{display:flex;gap:8px;margin:10px 0}button{flex:1;font:inherit;font-weight:600;padding:12px;border-radius:12px;border:0;background:var(--accent);color:#fff}
 button.ghost{flex:0 0 auto;background:transparent;color:var(--muted);border:1px solid var(--line)}
-#status{font-size:13px;color:var(--muted);min-height:18px}#log{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+#status{font-size:13px;color:var(--muted);min-height:18px}.mic{display:block;margin:6px auto 8px;width:92px;height:92px;border-radius:50%;font-size:40px;padding:0;flex:none;background:var(--accent);box-shadow:0 4px 14px rgba(0,0,0,.18)}.mic.on{background:#dc2626;animation:p 1.2s infinite}@keyframes p{50%{box-shadow:0 0 0 14px rgba(220,38,38,.18)}}#interim{color:var(--muted);font-style:italic;min-height:1.4em;margin:0 2px 6px}#log{display:flex;flex-direction:column;gap:6px;margin-top:8px}
 .m{padding:8px 10px;border-radius:10px;background:var(--card);border:1px solid var(--line);white-space:pre-wrap}.m.u{background:var(--me)}
 .m.s{background:transparent;border:0;color:var(--muted);font-size:13px;padding:0 4px}
 </style></head><body>
 <h1>הכתבה לעוזר החי</h1>
-<p class="hint">לחץ על המיקרופון במקלדת של גוגל ודבר. מה שמופיע כאן מופיע מיד גם במחשב.</p>
-<textarea id="t" placeholder="דבר או כתוב כאן…" autofocus></textarea>
+<button id="mic" class="mic" aria-label="דבר">🎤</button>
+<p class="hint" id="hint">לחץ על המיקרופון ודבר. המילים מופיעות כאן ובמחשב תוך כדי.</p>
+<div id="interim"></div>
+<textarea id="t" placeholder="דבר או כתוב כאן…"></textarea>
 <div class="row"><button id="send">שלח לקלוד</button><button id="clear" class="ghost">נקה</button></div>
 <div id="status"></div>
 <div id="log"></div>
 <script>
 const T=new URLSearchParams(location.search).get('t')||'';const box=document.getElementById('t');const st=document.getElementById('status');
 const B=location.pathname.split('/assistant/phone')[0];
-let last=-1,sent='',after=0,timer=0;
+const micBtn=document.getElementById('mic');const hint=document.getElementById('hint');const interimEl=document.getElementById('interim');
+let sent='',after=0,timer=0,interim='';
 async function post(path,body){const r=await fetch(B+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,t:T})});
  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'שגיאה');return r.json();}
-function syncDraft(){clearTimeout(timer);timer=setTimeout(async()=>{if(box.value===sent)return;sent=box.value;
- try{await post('/assistant/phone/draft',{text:box.value});st.textContent='';}catch(e){st.textContent='אין חיבור למחשב: '+e.message;}},300);}
+// מה שהמחשב רואה: הטקסט שבתיבה ועוד המילים שעוד לא סופיות
+function current(){return (box.value+(interim?(box.value&&!box.value.endsWith(' ')?' ':'')+interim:'')).trim();}
+function syncDraft(){clearTimeout(timer);timer=setTimeout(async()=>{const v=current();if(v===sent)return;sent=v;
+ try{await post('/assistant/phone/draft',{text:v});st.textContent='';}catch(e){st.textContent='אין חיבור למחשב: '+e.message;}},250);}
 box.addEventListener('input',syncDraft);
-document.getElementById('clear').onclick=()=>{box.value='';syncDraft();box.focus();};
-document.getElementById('send').onclick=async()=>{const text=box.value.trim();if(!text)return;
- try{await post('/assistant/phone/send',{text});box.value='';sent='';st.textContent='נשלח ✓';poll();}catch(e){st.textContent='השליחה נכשלה: '+e.message;}};
+document.getElementById('clear').onclick=()=>{box.value='';interim='';interimEl.textContent='';syncDraft();};
+document.getElementById('send').onclick=async()=>{stopMic();const text=current();if(!text)return;
+ try{await post('/assistant/phone/send',{text});box.value='';interim='';interimEl.textContent='';sent='';st.textContent='נשלח ✓';poll();}catch(e){st.textContent='השליחה נכשלה: '+e.message;}};
 async function poll(){try{const r=await fetch(B+'/assistant/phone/messages?t='+encodeURIComponent(T)+'&after='+after);if(!r.ok)return;
  const d=await r.json();const log=document.getElementById('log');for(const m of d.messages){after=Math.max(after,m.n);
  if(m.role==='control')continue;const el=document.createElement('div');el.className='m '+(m.role==='user'?'u':m.role==='step'?'s':'');
  el.textContent=(m.role==='step'?'▸ ':'')+m.text;log.prepend(el);}while(log.children.length>12)log.lastChild.remove();}catch(e){}}
 poll();setInterval(poll,2500);
+
+// מיקרופון בלחיצה: זיהוי הדיבור של הדפדפן (בכרום בטלפון — המנוע של גוגל). הדפדפן מרשה רק בכתובת מאובטחת
+// (כמו localhost); בכתובת רגילה ברשת — הכפתור פותח את המקלדת, ושם מדברים במיקרופון שלה.
+const SR=window.SpeechRecognition||window.webkitSpeechRecognition;const canMic=!!SR&&window.isSecureContext;
+let rec=null,listening=false;
+post('/assistant/phone/draft',{text:'',caps:{secure:window.isSecureContext,speech:!!SR,agent:navigator.userAgent.slice(0,120)}}).catch(()=>{});
+if(!canMic){hint.textContent=window.isSecureContext?'בדפדפן הזה אין זיהוי דיבור. לחץ על התיבה ודבר במיקרופון של המקלדת.'
+ :'כדי לדבר בלחיצה אחת, פתח את הדף מהכפתור "פתח בטלפון" שבמחשב. בינתיים: לחץ על המיקרופון במקלדת.';}
+function stopMic(){listening=false;if(rec){try{rec.stop();}catch(e){}}micBtn.classList.remove('on');}
+function startMic(){rec=new SR();rec.lang='he-IL';rec.continuous=true;rec.interimResults=true;
+ rec.onresult=(ev)=>{interim='';for(let i=ev.resultIndex;i<ev.results.length;i++){const r=ev.results[i];
+  if(r.isFinal){const add=r[0].transcript.trim();if(add)box.value=(box.value.trim()?box.value.trim()+' ':'')+add;}else interim+=r[0].transcript;}
+  interimEl.textContent=interim;syncDraft();};
+ rec.onerror=(ev)=>{if(ev.error==='not-allowed'||ev.error==='service-not-allowed'){listening=false;micBtn.classList.remove('on');
+  st.textContent='הדפדפן לא מרשה מיקרופון. אשר גישה למיקרופון, או דבר דרך המקלדת.';}};
+ rec.onend=()=>{interim='';interimEl.textContent='';syncDraft();if(listening){try{rec.start();}catch(e){}}};  // כרום עוצר אחרי שתיקה — ממשיכים
+ listening=true;micBtn.classList.add('on');st.textContent='מקשיב… לחץ שוב כדי לעצור';try{rec.start();}catch(e){}}
+micBtn.onclick=()=>{if(!canMic){box.focus();return;}if(listening){stopMic();st.textContent='';}else startMic();};
 </script></body></html>"""
 
 
@@ -212,6 +237,8 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
         if blocked:
             return blocked
         phone_draft.set(str(data.get("text", "")))
+        if isinstance(data.get("caps"), dict):          # מה הדפדפן בטלפון מסוגל (מאובטח? זיהוי דיבור?) — לאבחון
+            phone_draft.caps = {k: str(v)[:160] for k, v in list(data["caps"].items())[:5]}
         return jsonify({"ok": True})
 
     @app.route("/assistant/phone/send", methods=["POST"])
@@ -258,4 +285,52 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
             svg = ""
         return jsonify({"url": url, "qr": svg})
 
+    @app.route("/assistant/phone/open", methods=["POST"])
+    def assistant_phone_open():
+        """לחלון במחשב בלבד: פותח את דף ההכתבה ישירות בטלפון המחובר בחיבור הפיתוח (adb), בכתובת
+        localhost שהדפדפן מחשיב מאובטחת — כך מותר מיקרופון בלחיצה אחת, בלי מקלדת."""
+        if not local_allowed(request):
+            return jsonify({"error": "רק מהמחשב הזה"}), 403
+        try:
+            port = int(request.args.get("port") or 8080)
+        except ValueError:
+            port = 8080
+        try:
+            device = open_on_phone(f"http://localhost:{port}/whisper/assistant/phone?t={get_token(store)}", port)
+        except RuntimeError as error:
+            return jsonify({"error": str(error)}), 409
+        return jsonify({"ok": True, "device": device})
+
     return phone_draft
+
+
+def adb_path() -> str | None:
+    import shutil
+    found = shutil.which("adb")
+    if found:
+        return found
+    guess = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Android", "Sdk", "platform-tools", "adb.exe")
+    return guess if os.path.exists(guess) else None
+
+
+def open_on_phone(url: str, port: int, run=None) -> str:
+    """מחבר את localhost:<port> בטלפון לשרת האתר במחשב (adb reverse) ופותח שם את הדף."""
+    import subprocess
+    run = run or (lambda args: subprocess.run(args, capture_output=True, text=True, timeout=15))
+    adb = adb_path()
+    if not adb:
+        raise RuntimeError("כלי החיבור לטלפון (adb) לא נמצא במחשב.")
+    listing = run([adb, "devices"]).stdout or ""
+    devices = [line.split()[0] for line in listing.splitlines()[1:] if line.strip().endswith("device")]
+    if not devices:
+        raise RuntimeError("אין טלפון מחובר. הפעל בטלפון 'ניפוי באגים אלחוטי' וחבר אותו, או סרוק את הקוד.")
+    device = devices[0]
+    reverse = run([adb, "-s", device, "reverse", f"tcp:{port}", f"tcp:{port}"])
+    if reverse.returncode != 0:
+        raise RuntimeError("לא הצלחתי לחבר את הטלפון למחשב: " + (reverse.stderr or "")[:200])
+    # ישר לכרום (בו זיהוי הדיבור הוא של גוגל); בלי זה הטלפון שאל "פתיחה באמצעות" (נמצא 04.12.2026)
+    opened = run([adb, "-s", device, "shell", "am", "start", "-a", "android.intent.action.VIEW",
+                  "-p", "com.android.chrome", "-d", url])
+    if opened.returncode != 0 or "Error" in (opened.stdout or "") + (opened.stderr or ""):
+        run([adb, "-s", device, "shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", url])
+    return device
