@@ -50,10 +50,14 @@ def test_through_the_site_server_the_phone_address_is_checked(setup):
     assert c.get(url, environ_base=PHONE, headers={mark: "8.8.8.8"}).status_code == 200
 
 
-def test_the_link_goes_through_the_site_when_asked(setup):
+def test_the_link_goes_through_the_site_when_asked(setup, monkeypatch):
     c, token, _ = setup
+    monkeypatch.setattr(ap, "secure_base", lambda: None)                 # בלי רשת פרטית — דרך שרת האתר ברשת הביתית
     link = c.get("/assistant/phone/link?port=8080&prefix=/whisper", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
     assert link["url"].endswith(f":8080/whisper/assistant/phone?t={token}")
+    monkeypatch.setattr(ap, "secure_base", lambda: "https://pc.tail1.ts.net")   # עם רשת פרטית — הכתובת המאובטחת
+    link = c.get("/assistant/phone/link?port=8080&prefix=/whisper", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+    assert link["url"] == f"https://pc.tail1.ts.net/whisper/assistant/phone?t={token}"
     odd = c.get("/assistant/phone/link?port=abc&prefix=/evil", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
     assert odd["url"].endswith(f":3000/assistant/phone?t={token}")
 
@@ -143,3 +147,28 @@ def test_the_phone_reports_what_its_browser_can_do(setup):
     c, token, _ = setup
     c.post("/assistant/phone/draft", json={"t": token, "text": "", "caps": {"secure": True, "speech": True}}, environ_base=PHONE)
     assert c.get("/assistant/messages", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()["phoneCaps"] == {"secure": "True", "speech": "True"}
+
+
+def test_the_phone_can_install_it_as_an_app(setup):
+    c, token, _ = setup
+    manifest = c.get(f"/assistant/phone/manifest.json?t={token}", environ_base=PHONE)
+    assert manifest.status_code == 200
+    data = manifest.get_json()
+    assert data["short_name"] == "תמלול" and data["display"] == "standalone"
+    assert data["start_url"] == f"../phone?t={token}"
+    assert c.get("/assistant/phone/manifest.json", environ_base=PHONE).status_code == 403     # בלי קוד — לא
+    icon = c.get("/assistant/phone/icon-192.png", environ_base=PHONE)
+    assert icon.status_code == 200 and icon.data[1:4] == b"PNG"
+    assert c.get("/assistant/phone/icon-77.png", environ_base=PHONE).status_code == 404
+
+
+def test_the_secure_address_is_used_only_when_it_really_leads_to_the_site(monkeypatch):
+    import json
+    from types import SimpleNamespace
+    monkeypatch.setattr(ap, "_secure_cache", {"at": -1e9, "value": None})
+    status = json.dumps({"CertDomains": ["pc.tail1.ts.net"]})
+    def run_with(served):
+        return lambda args: SimpleNamespace(stdout=status if "status" in args and "serve" not in args else served)
+    assert ap.secure_base(run=run_with('{"TCP": {"443": {}}, "Web": {"x": "http://127.0.0.1:8080"}}'), clock=lambda: 0) == "https://pc.tail1.ts.net"
+    monkeypatch.setattr(ap, "_secure_cache", {"at": -1e9, "value": None})
+    assert ap.secure_base(run=run_with(""), clock=lambda: 0) is None              # הכתובת לא מעבירה לשרת האתר

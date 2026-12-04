@@ -9,6 +9,7 @@
 <html lang="he" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>שיחה עם קלוד</title>
+<meta name="theme-color" content="#1e3a5f">
 <style>
 :root{--bg:#f6f4ef;--fg:#1f2937;--muted:#6b7280;--card:#fff;--line:#e5e1d8;--accent:#1e3a5f;--me:#e3ecf8;--him:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#111418;--fg:#e5e7eb;--muted:#9ca3af;--card:#1a1f26;--line:#2a313b;--accent:#8fb3e8;--me:#1d2a3d;--him:#1a1f26}}
@@ -52,6 +53,7 @@ button{font:inherit;cursor:pointer}
 
 <section id="chat" class="screen on">
   <div class="top"><h1>שיחה עם קלוד</h1>
+    <button id="install" class="icon" hidden aria-label="התקן כאפליקציה" title="התקן כאפליקציה במסך הבית">📲</button>
     <button id="toBoard" class="icon" aria-label="לוח ציור במסך מלא" title="לוח ציור במסך מלא">⛶</button></div>
   <div id="log"><p id="empty">כאן תופיע השיחה. דבר במיקרופון או כתוב למטה.<br>⛶ למעלה — לוח ציור על המסך שבמחשב.</p></div>
   <div class="composer">
@@ -85,6 +87,14 @@ const T=new URLSearchParams(location.search).get('t')||'';
 const B=location.pathname.split('/assistant/phone')[0];
 const $=(id)=>document.getElementById(id);
 const box=$('t'),st=$('status'),interimEl=$('interim'),logEl=$('log');
+// "התקן כאפליקציה": תיאור האפליקציה (שם, סמל, מסך מלא) — והדפדפן מציע להוסיף אותה למסך הבית
+const manifest=document.createElement('link');manifest.rel='manifest';manifest.href=B+'/assistant/phone/manifest.json?t='+encodeURIComponent(T);
+document.head.appendChild(manifest);
+let installEvent=null;
+window.addEventListener('beforeinstallprompt',(ev)=>{ev.preventDefault();installEvent=ev;$('install').hidden=false;});
+$('install').onclick=async()=>{if(!installEvent){st.textContent='בתפריט של כרום (שלוש הנקודות): "הוספה למסך הבית".';return;}
+ installEvent.prompt();await installEvent.userChoice.catch(()=>{});installEvent=null;$('install').hidden=true;};
+window.addEventListener('appinstalled',()=>{$('install').hidden=true;st.textContent='הותקן ✓ — הסמל "תמלול" במסך הבית';});
 let sent='',after=0,timer=0,interim='';
 async function post(path,body){const r=await fetch(B+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,t:T})});
  if(!r.ok)throw new Error((await r.json().catch(()=>({}))).error||'שגיאה');return r.json();}

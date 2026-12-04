@@ -145,7 +145,13 @@ function forwardWhisperRequest(req: any, res: any): void {
   const remote = req.socket?.remoteAddress as string | undefined;
   const headers: Record<string, unknown> = { ...req.headers, host: `127.0.0.1:${whisperResolver.port}` };
   delete headers['x-chai-remote-addr'];        // לא סומכים על כותרת כזו שהגיעה מבחוץ
+  // הרשת הפרטית (טייל-סקייל) מעבירה פניות מהמכשירים דרך תוכנה שרצה כאן — הן נראות מקומיות, אבל
+  // נשלחו לשם של המחשב ברשת (*.ts.net) ולא ל-localhost. גם אותן מסמנים כבאות ממכשיר אחר.
+  const hostName = String(req.headers.host || '').replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  const localName = ['localhost', '127.0.0.1', '::1'].includes(hostName);
+  const relayed = String(req.headers['x-forwarded-for'] || '').split(',').pop()?.trim();
   if (!fromThisComputer(remote)) headers['x-chai-remote-addr'] = String(remote).replace(/^::ffff:/, '');
+  else if (!localName) headers['x-chai-remote-addr'] = relayed || '100.64.0.1';
   const upstream = http.request({
     host: '127.0.0.1',
     port: whisperResolver.port,
@@ -365,7 +371,8 @@ export default defineConfig(({ mode }) => {
       ].map((dir) => `${__dirname.replace(/\\/g, '/')}/${dir}/**`),
     },
     // Allow Cloudflare Tunnel and external preview origins
-    allowedHosts: ['localhost', '.trycloudflare.com', '.lovable.app', '.lovableproject.com'],
+    // .ts.net: הרשת הפרטית (טייל-סקייל) מגישה את האתר בכתובת מאובטחת — בשביל דף ההכתבה בטלפון (04.12.2026)
+    allowedHosts: ['localhost', '.trycloudflare.com', '.lovable.app', '.lovableproject.com', '.ts.net'],
   },
   plugins: [
     react(),

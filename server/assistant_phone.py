@@ -97,6 +97,32 @@ def phone_allowed(remote_addr: str | None, headers, token: str, expected: str) -
     return is_private_address(client_address(remote_addr, headers))
 
 
+_secure_cache: dict = {"at": 0.0, "value": None}
+
+
+def secure_base(run=None, clock=time.monotonic) -> str | None:
+    """הכתובת המאובטחת של המחשב ברשת הפרטית (טייל-סקייל), אם יש — https://<שם>.ts.net.
+    דרכה הטלפון מגיע מכל מקום, והדפדפן מרשה מיקרופון בלחיצה (כתובת מאובטחת). נבדק פעם בדקה."""
+    if clock() - _secure_cache["at"] < 60:
+        return _secure_cache["value"]
+    import json as _json
+    import shutil
+    import subprocess
+    value = None
+    exe = shutil.which("tailscale") or "C:/Program Files/Tailscale/tailscale.exe"
+    try:
+        run = run or (lambda args: subprocess.run(args, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=8))
+        status = _json.loads(run([exe, "status", "--json"]).stdout or "{}")
+        served = run([exe, "serve", "status", "--json"]).stdout or ""
+        names = status.get("CertDomains") or []
+        if names and "8080" in served:          # רק כשהכתובת המאובטחת באמת מעבירה לשרת האתר
+            value = f"https://{names[0]}"
+    except Exception:
+        value = None
+    _secure_cache.update(at=clock(), value=value)
+    return value
+
+
 def lan_address() -> str:
     """הכתובת של המחשב ברשת הביתית (בלי לשלוח שום דבר החוצה)."""
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -147,6 +173,38 @@ class PhoneDraft:
 PHONE_PAGE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assistant_phone_page.html")
 
 
+_icons: dict = {}
+
+
+def app_icon(size: int) -> bytes:
+    """סמל האפליקציה בטלפון: ריבוע כחול-כהה ובו האות ת. נוצר פעם אחת ונשמר בזיכרון."""
+    if size not in _icons:
+        from PIL import Image, ImageDraw, ImageFont
+        image = Image.new("RGB", (size, size), "#1e3a5f")
+        draw = ImageDraw.Draw(image)
+        try:
+            font = ImageFont.truetype("arialbd.ttf", int(size * 0.55))
+        except OSError:
+            font = ImageFont.load_default()
+        draw.text((size / 2, size / 2), "ת", fill="#ffffff", font=font, anchor="mm")
+        buffer = io.BytesIO()
+        image.save(buffer, "PNG")
+        _icons[size] = buffer.getvalue()
+    return _icons[size]
+
+
+def app_manifest(token: str) -> dict:
+    """תיאור האפליקציה לטלפון ("התקן כאפליקציה"): שם, סמל, ופתיחה במסך מלא ישר לשיחה."""
+    return {
+        "name": "תמלול — שיחה עם קלוד", "short_name": "תמלול", "lang": "he", "dir": "rtl",
+        "start_url": f"../phone?t={token}", "scope": "../", "display": "standalone",
+        "background_color": "#f6f4ef", "theme_color": "#1e3a5f",
+        "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                  {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+                  {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}],
+    }
+
+
 def phone_page() -> str:
     with io.open(PHONE_PAGE_FILE, encoding="utf-8") as handle:
         return handle.read()
@@ -175,6 +233,23 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         return response
+
+    @app.route("/assistant/phone/manifest.json", methods=["GET"])
+    def assistant_phone_manifest():
+        _, blocked = from_phone()
+        if blocked:
+            return blocked
+        response = jsonify(app_manifest(get_token(store)))
+        response.headers["Content-Type"] = "application/manifest+json"
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.route("/assistant/phone/icon-<int:size>.png", methods=["GET"])
+    def assistant_phone_icon(size):
+        # סמל בלבד, בלי שום מידע — פתוח (הדפדפן מבקש אותו בלי הקוד)
+        if size not in (192, 512):
+            return jsonify({"error": "גודל לא קיים"}), 404
+        return Response(app_icon(size), mimetype="image/png", headers={"Cache-Control": "max-age=86400"})
 
     @app.route("/assistant/phone/draft", methods=["POST"])
     def assistant_phone_draft():
@@ -224,6 +299,10 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
         except ValueError:
             port = PORT
         url = phone_url(store, port=port if 1 <= port <= 65535 else PORT, prefix=prefix)
+        # עדיפות לכתובת המאובטחת ברשת הפרטית: עובדת מכל מקום, ומיקרופון בלחיצה (04.12.2026)
+        secure = secure_base() if prefix == "/whisper" else None
+        if secure:
+            url = f"{secure}/whisper/assistant/phone?t={get_token(store)}"
         try:
             svg = qr_svg(url)
         except Exception:
@@ -245,7 +324,11 @@ def register_phone_routes(app, local_allowed, store: str, append, read_log, draf
         except ValueError:
             port = 8080
         try:
-            device = open_on_phone(f"http://localhost:{port}/whisper/assistant/phone?t={get_token(store)}", port)
+            # עם הרשת הפרטית — הכתובת המאובטחת (עובדת גם בלי חיבור הפיתוח); אחרת localhost דרך חיבור הפיתוח
+            secure = secure_base()
+            url = (f"{secure}/whisper/assistant/phone?t={get_token(store)}" if secure
+                   else f"http://localhost:{port}/whisper/assistant/phone?t={get_token(store)}")
+            device = open_on_phone(url, port)
         except RuntimeError as error:
             return jsonify({"error": str(error)}), 409
         return jsonify({"ok": True, "device": device})
