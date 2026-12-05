@@ -140,7 +140,7 @@ def build(folder: str, main_name: str, audio: str, until: float) -> str:
                      "before": " ".join(main[max(0, a - CONTEXT):a]), "after": " ".join(main[b:b + CONTEXT]),
                      "variants": list(variants.values()), "ctx": ctx})
 
-    data = {"names": names, "main": main_name, "audio": audio, "total_words": len(main), "main_words": main,
+    data = {"names": names, "main": main_name, "audio": audio, "folder": os.path.basename(os.path.abspath(folder)), "total_words": len(main), "main_words": main,
             "main_times": [[round(x, 2), round(y, 2)] for x, y in main_times],
             "words_in_spots": sum(b - a for a, b in spots), "spots": rows,
             "pairwise": pairwise(words, names)}

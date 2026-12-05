@@ -6365,6 +6365,15 @@ def main():
         print("  🧭 Live assistant registered (/assistant/*)")
     except Exception as e:
         print(f"  ⚠️ Live assistant not loaded: {e}")
+
+    # דפי ההשוואה בשמיעה, עם שמירה אוטומטית של ההחלטות במחשב (05.12.2026). רק מהמחשב הזה.
+    try:
+        from listen_compare_routes import register_listen_compare_routes  # type: ignore
+        from text_correction import comes_from_this_computer  # type: ignore
+        register_listen_compare_routes(app, allowed=lambda req: comes_from_this_computer(req.remote_addr, req.headers))
+        print("  🎧 Listen-compare pages registered (/listen/*)")
+    except Exception as e:
+        print(f"  ⚠️ Listen-compare pages not loaded: {e}")
     print()
 
 

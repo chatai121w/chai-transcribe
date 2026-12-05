@@ -178,6 +178,11 @@ body.marking::before{content:"✍️ מצב סימון מילים — לחץ ע�
 .cbar>i{display:block;height:100%;background:var(--ok)}
 .cgoal{font-size:13px;color:var(--muted)}
 .spot.gone,tr.gone{transition:opacity .5s,transform .5s;opacity:0;transform:translateX(-30px)}
+.savechip{border-radius:999px;font-size:14px;white-space:nowrap}
+.savechip.ok{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
+.savechip.bad{background:#ffe3e0;border-color:#c0392b;color:#8a1c12}
+.filebanner[hidden]{display:none}
+.filebanner{margin-top:6px;padding:8px 12px;border-radius:12px;background:#fff4d6;border:2px solid #d99a00;font-weight:600;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -188,6 +193,8 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
 </style></head><body>
 <header><h1>השוואה בשמיעה — רק המקומות שבהם הנוסחים חלוקים</h1>
 <audio id="player" src="__AUDIO__" preload="auto" controls style="width:100%"></audio>
+<div id="filebanner" class="filebanner" hidden>⚠ הדף פתוח מקובץ, ולכן ההחלטות שמורות רק בתוך הדפדפן.
+ <button id="gosafe" class="confirm">עבור לשמירה אוטומטית במחשב</button></div>
 <div id="audioerr" class="audioerr" hidden>⚠ קובץ ההקלטה לא נטען. ודא שהקובץ __AUDIO__ נמצא באותה תיקייה כמו הדף, ורענן (F5).</div>
 <div class="speedbar"><span class="splabel">🐢 מהירות ההשמעה</span>
  <button data-sp="-" title="לאט יותר">−</button><input type="range" id="sprange" min="0.4" max="1.6" step="0.05"><button data-sp="+" title="מהר יותר">+</button>
@@ -195,6 +202,7 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
  <span class="spchips"></span></div>
 <div class="bar">
  <span id="progress" class="counter" title="כמה מקומות הכרעת"></span>
+ <button id="savechip" class="savechip" title="ההחלטות נשמרות לבד במחשב בכל שינוי. לחיצה — שמירה עכשיו">💾 …</button>
  <span class="seg" id="views">
   <button data-v="focus">מיקוד ✨</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
  </span>
@@ -481,6 +489,59 @@ document.addEventListener("keydown", e => {
   if ((e.key === "m" || e.key === "M" || e.key === "צ") && !e.target.closest("input,textarea,select")) setMarking(!marking);
   if (e.key === "Escape") closePop();
 });
+
+/* ---------- שמירה אוטומטית במחשב (05.12.2026) ----------
+   כשהדף מוגש מהשרת (http://127.0.0.1:3000/listen/<תיקייה>/), כל שינוי נשלח לקובץ בתיקיית השיעור
+   תוך כשתי שניות, עם עותקים קודמים. כשהדף פתוח מקובץ — מוצג פס שמעביר אליו בלחיצה. */
+const SERVER_MODE = location.protocol.startsWith("http");
+const chip = document.getElementById("savechip");
+function snapshot() { return { audio: DATA.audio, names: DATA.names, decisions: saved, refs, word_marks: Object.values(wmarks) }; }
+let lastSent = null, saving = false;
+function setChip(cls, text) { chip.className = "savechip " + cls; chip.textContent = text; }
+async function saveNow(force) {
+  if (!SERVER_MODE || saving) return;
+  const body = JSON.stringify(snapshot());
+  if (!force && body === lastSent) return;
+  saving = true; setChip("", "💾 שומר…");
+  try {
+    const r = await fetch("state", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || r.status);
+    lastSent = body; setChip("ok", `💾 נשמר במחשב ✓ ${j.saved_at.slice(11, 16)}`);
+  } catch (e) { setChip("bad", "⚠ לא נשמר במחשב — נסה שוב"); }
+  saving = false;
+}
+async function loadFromComputer() {
+  try {
+    const r = await fetch("state?audio=" + encodeURIComponent(DATA.audio)); const st = await r.json();
+    let added = 0;
+    Object.entries(st.decisions || {}).forEach(([k, v]) => { if (saved[k] == null && v != null) { saved[k] = v; added++; } });
+    Object.entries(st.refs || {}).forEach(([k, v]) => { if (!refs[k]) refs[k] = v; });
+    (st.word_marks || []).forEach(m => { const k = `${m.spot}|${m.where}|${m.i}`; if (!wmarks[k]) wmarks[k] = m; });
+    try {
+      localStorage.setItem(KEY, JSON.stringify(saved)); localStorage.setItem(KEY + ":ref", JSON.stringify(refs));
+      localStorage.setItem(KEY + ":wmarks", JSON.stringify(wmarks));
+    } catch (e) {}
+    if (added) { draw(); progress(); }
+    await saveNow(true);
+    if (st.imported_from) setChip("ok", `💾 הועברו ${added} החלטות ונשמרו במחשב ✓`);
+  } catch (e) { setChip("bad", "⚠ אין חיבור לשרת — ההחלטות שמורות רק בדפדפן"); }
+}
+chip.onclick = () => SERVER_MODE ? saveNow(true) : document.getElementById("gosafe").click();
+if (SERVER_MODE) {
+  loadFromComputer();
+  setInterval(() => saveNow(false), 2000);
+  window.addEventListener("pagehide", () => { const b = JSON.stringify(snapshot()); if (b !== lastSent) navigator.sendBeacon("state", new Blob([b], { type: "application/json" })); });
+} else {
+  setChip("bad", "⚠ שמור רק בדפדפן");
+  document.getElementById("filebanner").hidden = false;
+  document.getElementById("gosafe").onclick = () => {
+    // שומר קובץ להורדות (השרת מייבא אותו בפתיחה הראשונה), ואז עובר לכתובת שבשרת
+    const blob = new Blob([JSON.stringify(snapshot(), null, 1)], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
+    setTimeout(() => { location.href = `http://127.0.0.1:3000/listen/${encodeURIComponent(DATA.folder)}/`; }, 1200);
+  };
+}
 
 /* ---------- כרטיסים ---------- */
 function cardHtml(spot) {
