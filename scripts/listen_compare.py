@@ -268,15 +268,26 @@ def score(folder: str, decisions_path: str) -> None:
     agreed = data["total_words"] - data["words_in_spots"]
     # הערכה לשיעור כולו: המילים המוסכמות + המקומות שהוכרעו, מוכפלים לפי החלק שנבדק
     est_ref = agreed + ref_words / share
+    # טעויות משותפות שהמשתמש מצא בהקשר: אותה מילה שגויה אצל כל הנוסחים. הן אינן משנות את הדירוג,
+    # אבל מורידות את הדיוק המוחלט של כולם במידה שווה. נספרות פעם אחת כל אחת (אותו תיקון יכול
+    # להופיע בשני מקומות שכנים), ואינן מוכפלות לפי המדגם — כי נמצאו אגב, לא נבדקו בשיטתיות.
+    unique_fixes = sorted({fix.split(": ", 1)[1] for fix in context_fixes})
+    shared = 0
+    for fix in unique_fixes:
+        left, _, right = fix.partition(" ← ")
+        side = lambda t: [] if t == "∅" else [norm(w) for w in t.split()]
+        shared += edit_distance(side(left), side(right))
     print(f"הוכרעו {len(decided)} מתוך {len(data['spots'])} מקומות ({share:.0%}). מילים מוסכמות: {agreed:,}")
-    print(f"{'נוסח':<14} {'צדק במקומות':>12} {'שגיאות':>8} {'דיוק משוער לכל הקטע':>20}")
+    print(f"{'נוסח':<14} {'צדק במקומות':>12} {'שגיאות':>8} {'דיוק משוער':>12} {'כולל טעויות משותפות':>20}")
     for name in sorted(data["names"], key=lambda n: errors[n]):
         est_errors = errors[name] / share
-        print(f"{name:<14} {wins[name]:>12} {errors[name]:>8} {100 * (1 - est_errors / est_ref):>19.2f}%")
-    if context_fixes:
+        print(f"{name:<14} {wins[name]:>12} {errors[name]:>8} {100 * (1 - est_errors / est_ref):>11.2f}% "
+              f"{100 * (1 - (est_errors + shared) / est_ref):>19.2f}%")
+    if unique_fixes:
         print()
-        print(f"תיקונים בהקשר ({len(context_fixes)}) — טעויות שכל הנוסחים חולקים, ולכן אינן נספרות לאף אחד:")
-        for fix in context_fixes:
+        print(f"טעויות משותפות שנמצאו בהקשר ({len(unique_fixes)}, {shared} מילים) — כל הנוסחים כתבו אותה מילה שגויה.")
+        print("הן נספרות לכולם במידה שווה בעמודה האחרונה, ולכן אינן משנות את הדירוג. לפחות — נמצאו אגב:")
+        for fix in unique_fixes:
             print("  " + fix)
 
 
