@@ -28,9 +28,14 @@ param(
 $ErrorActionPreference = "Continue"
 $root = Split-Path -Parent $PSScriptRoot
 $log = Join-Path $root "logs\battery-guard.log"
+$beat = Join-Path $root "logs\battery-guard.beat.txt"
 function Note([string]$text) {
     $line = "{0}  {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $text
-    Add-Content -Path $log -Value $line -Encoding utf8; Write-Host $line
+    # תוכנית מעקב שקוראת את היומן (tail -F) נועלת אותו לרגעים — כך אבדו שורות ב-06.12. מנסים שוב.
+    for ($i = 0; $i -lt 10; $i++) {
+        try { Add-Content -Path $log -Value $line -Encoding utf8 -ErrorAction Stop; break } catch { Start-Sleep -Milliseconds 300 }
+    }
+    Write-Host $line
 }
 
 Add-Type -Namespace Guard -Name Native -MemberDefinition @"
@@ -134,6 +139,8 @@ try {
             Note "המשך: $state — הופעלו מחדש $($ids.Count) תהליכים"
         }
 
+        # דופק: מתעדכן בכל בדיקה — כך רואים שהשומר באמת עובד ולא רק "חי"
+        try { Set-Content -Path $beat -Value ("{0}  {1}{2}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $state, $(if ($paused) { ' · מושהה' })) -Encoding utf8 } catch {}
         if (((Get-Date) - $lastReport).TotalMinutes -ge 10) { Note "מצב: $state$(if ($paused) { ' · מושהה' })"; $lastReport = Get-Date }
         if ($Once) { break }
         Start-Sleep -Seconds $IntervalSeconds
