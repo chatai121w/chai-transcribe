@@ -149,6 +149,7 @@ input.on{border:2px solid var(--ok)!important;background:var(--okbg)!important;f
 .savedmark{color:var(--ok);font-weight:700;white-space:nowrap}
 .extra.flash,.fextra.flash{animation:flash .9s ease-out}
 @keyframes flash{0%{box-shadow:0 0 0 0 rgba(31,122,58,.6)}100%{box-shadow:0 0 0 14px rgba(31,122,58,0)}}
+.mplay.playing{background:var(--accent);border-color:var(--accent);color:#fff}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -278,8 +279,33 @@ function wireExtra(root, spot) {
   }
   const un = root.querySelector("[data-unclear]"); if (un) un.onclick = () => choose(spot, "unclear");
   const cl = root.querySelector("[data-clear]"); if (cl) cl.onclick = () => choose(spot, null);
-  const pl = root.querySelector("[data-play]"); if (pl) pl.onclick = () => play(spot);
+  const pl = root.querySelector("[data-play]"); if (pl) pl.onclick = () => togglePlay(spot);
 }
+
+/* ---------- הפעלה ועצירה באותו כפתור ---------- */
+function togglePlay(spot) {
+  const same = lastPlayed && lastPlayed.id === spot.id && playWin;
+  if (same && !player.paused) { player.pause(); return; }
+  if (same && player.currentTime >= playWin[0] && player.currentTime < playWin[1] - 0.15) {
+    stopAt = playWin[1]; player.play().catch(() => {}); return;
+  }
+  play(spot);
+}
+function playLabels() {
+  const playing = !player.paused && lastPlayed;
+  document.querySelectorAll(".mplay").forEach(b => {
+    const on = playing && b.closest("[data-mini]") && +b.closest("[data-mini]").dataset.mini === lastPlayed.id;
+    b.textContent = on ? "⏸ עצור" : "▶ השמע"; b.classList.toggle("playing", !!on);
+  });
+  document.querySelectorAll("tr[data-id] [data-play]").forEach(b => {
+    b.textContent = playing && +b.closest("tr").dataset.id === lastPlayed.id ? "⏸" : "▶";
+  });
+  const big = document.getElementById("fplay");
+  if (big) big.textContent = playing && fSpot && lastPlayed.id === fSpot.id ? "⏸" : "▶";
+}
+player.addEventListener("play", playLabels);
+player.addEventListener("pause", playLabels);
+player.addEventListener("ended", playLabels);
 
 /* ---------- נגן קטן לכל מקום: השמעה, פס הקטע, מהירות — בשורה אחת ---------- */
 const MINI_SPEEDS = [0.7, 0.85, 1, 1.25];
@@ -416,7 +442,7 @@ function focusHtml(spot) {
     <div class="big">${rand ? `מדגם הוגן: ${done} מתוך ${goal}` : `הוכרעו ${done} מתוך ${total}`}</div>
     <div class="small">מקום ${spot.id + 1} · דקה ${mmss(spot.start)} · נשארו בערך ${minutes} דקות עבודה</div></div>
     <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "מסתיר שמות"}</button></div>
-    <div class="fplay"><button class="playbig" id="fplay" title="השמע שוב (רווח)">▶</button>
+    <div class="fplay"><button class="playbig" id="fplay" title="השמע / עצור (רווח)">▶</button>
     <div class="clipbar"><i id="fbar"></i></div><span id="fhint" class="small" hidden>לחץ ▶ או רווח כדי לשמוע</span>
 
 </div>
@@ -445,7 +471,7 @@ function showFocus(spot, push = true) {
   box.innerHTML = `<div class="focus">${focusHtml(spot)}</div>`;
   const card = document.getElementById("fcard");
   card.querySelectorAll(".fopt").forEach(b => b.onclick = () => focusChoose(spot.variants[+b.dataset.i].text, b));
-  document.getElementById("fplay").onclick = () => play(spot);
+  document.getElementById("fplay").onclick = () => togglePlay(spot);
   card.querySelectorAll("[data-ctx]").forEach(b => b.onclick = () => {
     const k = b.dataset.ctx, step = 1;
     setCtx(ctxB + (k === "b+" ? step : k === "b-" ? -step : 0), ctxA + (k === "a+" ? step : k === "a-" ? -step : 0));
@@ -504,7 +530,7 @@ document.addEventListener("click", e => {
 document.addEventListener("keydown", e => {
   if (view !== "focus" || !fSpot) return;
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.ctrlKey || e.altKey || e.metaKey) return;
-  if (e.key === " ") { e.preventDefault(); play(fSpot); return; }
+  if (e.key === " ") { e.preventDefault(); togglePlay(fSpot); return; }
   if (e.key === "ArrowLeft") { e.preventDefault(); showFocus(nextFocus()); return; }
   if (e.key === "ArrowRight" || e.key === "Backspace") { e.preventDefault(); focusBack(); return; }
   if (e.key === "0") { focusChoose("unclear"); return; }
