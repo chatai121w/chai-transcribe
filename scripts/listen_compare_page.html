@@ -108,6 +108,12 @@ body.focusmode header{padding:6px 16px}
 .fopt .c{color:var(--muted)} .fopt b{background:var(--mark);border-radius:6px;padding:0 4px;font-weight:700}
 .fopt .w{display:block;font:13px "Assistant",sans-serif;color:var(--muted);margin-top:2px}
 .ctxctl{display:inline-flex;align-items:center;gap:4px;font-size:14px;white-space:nowrap}.ctxctl .chip{padding:1px 9px;font-size:16px;line-height:1.3}
+.ctxrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0 4px;padding:10px 12px;border-radius:14px;background:var(--bg);border:1px dashed var(--line)}
+.ctxlabel{font-weight:700;font-size:15px}
+.ctxbox{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 8px;font-size:15px}
+.ctxbox button{width:34px;height:34px;border-radius:10px;font-size:20px;font-weight:700;padding:0;background:var(--accent);border-color:var(--accent);color:#fff;line-height:1}
+.ctxbox button:hover{background:var(--accent2)}
+.ctxnum{min-width:26px;text-align:center;font-size:19px}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -122,7 +128,7 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
  <span class="seg" id="views">
   <button data-v="focus">מיקוד ✨</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
  </span>
- <label>הקשר: <select id="ctxn"><option>0</option><option>3</option><option>5</option><option>8</option><option>12</option><option>20</option></select> מילים</label>
+ <span class="ctxbox" id="topctx" title="הקשר בטקסט ובהשמעה, בכל התצוגות"></span>
  <select id="order"><option value="rand">מדגם אקראי (מספיק כ-100)</option><option value="seq">לפי הסדר</option></select>
  <label class="onlylist"><input type="checkbox" id="hideDone"> להסתיר מה שהוכרע</label>
  <button id="next" class="onlylist">▶ למקום הבא שלא הוכרע</button>
@@ -150,6 +156,7 @@ const CTX_MAX = 20;
 function setCtx(b, a) {
   ctxB = Math.max(0, Math.min(CTX_MAX, b)); ctxA = Math.max(0, Math.min(CTX_MAX, a));
   try { localStorage.setItem(PREF + ":ctxB", ctxB); localStorage.setItem(PREF + ":ctxA", ctxA); } catch (e) {}
+  if (document.getElementById("topctx")) topCtx();
 }
 /* חלון ההשמעה: מתחילת המילה שנמצאת ctxB מילים לפני המקום, ועד סוף המילה שנמצאת ctxA מילים אחריו */
 function windowOf(spot) {
@@ -162,8 +169,9 @@ const byId = {}; DATA.spots.forEach(s => byId[s.id] = s);
 const player = document.getElementById("player");
 let stopAt = null;
 player.addEventListener("timeupdate", () => { if (stopAt !== null && player.currentTime >= stopAt) { player.pause(); stopAt = null; } });
-let playWin = null;
+let playWin = null, lastPlayed = null;
 function play(spot) {
+  lastPlayed = spot;
   const [from, to] = windowOf(spot); playWin = [from, to];
   player.currentTime = from; stopAt = to;
   const p = player.play();
@@ -312,9 +320,11 @@ function focusHtml(spot) {
     <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "מסתיר שמות"}</button></div>
     <div class="fplay"><button class="playbig" id="fplay" title="השמע שוב (רווח)">▶</button>
     <div class="clipbar"><i id="fbar"></i></div><span id="fhint" class="small" hidden>לחץ ▶ או רווח כדי לשמוע</span>
-    <span class="ctxctl" title="כמה מילים לפני — בטקסט ובהשמעה"><button class="chip" data-ctx="b-">−</button><span>לפני <b>${ctxB}</b></span><button class="chip" data-ctx="b+">+</button></span>
-    <span class="ctxctl" title="כמה מילים אחרי — בטקסט ובהשמעה"><button class="chip" data-ctx="a-">−</button><span>אחרי <b>${ctxA}</b></span><button class="chip" data-ctx="a+">+</button></span>
+
     <select id="frate" title="מהירות">${[0.75, 1, 1.25].map(r => `<option ${r === fRate ? "selected" : ""} value="${r}">×${r}</option>`).join("")}</select></div>
+    <div class="ctxrow"><span class="ctxlabel">🔎 הקשר — בטקסט ובהשמעה:</span>
+      <span class="ctxbox"><span>מילים <b>לפני</b></span><button data-ctx="b-">−</button><b class="ctxnum">${ctxB}</b><button data-ctx="b+">+</button></span>
+      <span class="ctxbox"><span>מילים <b>אחרי</b></span><button data-ctx="a-">−</button><b class="ctxnum">${ctxA}</b><button data-ctx="a+">+</button></span></div>
     <div class="fopts">`;
   shuffledVariants(spot).forEach(({ v, i }, n) => {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
@@ -339,7 +349,7 @@ function showFocus(spot, push = true) {
   card.querySelectorAll(".fopt").forEach(b => b.onclick = () => focusChoose(spot.variants[+b.dataset.i].text, b));
   document.getElementById("fplay").onclick = () => play(spot);
   card.querySelectorAll("[data-ctx]").forEach(b => b.onclick = () => {
-    const k = b.dataset.ctx, step = 2;
+    const k = b.dataset.ctx, step = 1;
     setCtx(ctxB + (k === "b+" ? step : k === "b-" ? -step : 0), ctxA + (k === "a+" ? step : k === "a-" ? -step : 0));
     showFocus(spot, false);
   });
@@ -559,8 +569,16 @@ document.getElementById("theme").onclick = () => {
   applyLook(); if (!document.getElementById("look").hidden) openLook();
 };
 applyLook();
-const ctxSel = document.getElementById("ctxn"); ctxSel.value = String(ctxB === ctxA ? ctxB : "");
-ctxSel.onchange = () => { setCtx(+ctxSel.value, +ctxSel.value); draw(); };
+function topCtx() {
+  const box = document.getElementById("topctx");
+  box.innerHTML = `<span>הקשר: <b>לפני</b></span><button data-t="b-">−</button><b class="ctxnum">${ctxB}</b><button data-t="b+">+</button>
+    <span><b>אחרי</b></span><button data-t="a-">−</button><b class="ctxnum">${ctxA}</b><button data-t="a+">+</button>`;
+  box.querySelectorAll("[data-t]").forEach(b => b.onclick = () => {
+    const k = b.dataset.t;
+    setCtx(ctxB + (k === "b+" ? 1 : k === "b-" ? -1 : 0), ctxA + (k === "a+" ? 1 : k === "a-" ? -1 : 0));
+    draw(); if (view !== "focus" && lastPlayed) play(lastPlayed);
+  });
+}
 document.getElementById("order").onchange = draw;
 document.getElementById("hideDone").onchange = draw;
 document.getElementById("next").onclick = () => {
@@ -571,5 +589,5 @@ document.getElementById("save").onclick = () => {
   const blob = new Blob([JSON.stringify({ audio: DATA.audio, names: DATA.names, decisions: saved }, null, 1)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
 };
-pairsTable(); draw(); progress();
+pairsTable(); topCtx(); draw(); progress();
 </script></body></html>
