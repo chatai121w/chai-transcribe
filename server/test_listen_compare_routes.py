@@ -86,3 +86,31 @@ def test_newer_download_is_merged_after_state_exists(lesson, tmp_path, monkeypat
     # אותה הורדה לא מתמזגת שוב אחרי שנשמרה
     c.post("/listen/שיעור/state", json={"audio": "קטע.mp3", "decisions": {"1": "א"}})
     assert c.get("/listen/שיעור/state?audio=קטע.mp3").get_json()["decisions"] == {"1": "א"}
+
+
+def test_create_review_from_editor(tmp_path, monkeypatch):
+    monkeypatch.setattr(L, "ROOT", str(tmp_path))
+    timed = lambda text: [{"word": w, "start": i * 0.5, "end": i * 0.5 + 0.4} for i, w in enumerate(text.split())]
+    timings = timed("אמר רבא הכי נמי מסתברא")
+    versions = [
+        {"name": "מנוע ראשי", "text": "אמר רבא הכי נמי מסתברא", "word_timings": timings},
+        {"name": "מנוע שני", "text": "אמר אביי הכי נמי מסתברא", "word_timings": timed("אמר אביי הכי נמי מסתברא")},
+        {"name": "דיוק מרבי", "text": "אמר רבא הכי נמי מסתברא.", "word_timings": None},
+    ]
+    c = client()
+    form = {"versions": json.dumps(versions, ensure_ascii=False), "main": "מנוע ראשי", "base": "דיוק מרבי",
+            "transcript_id": "abc-123", "title": "שיעור", "audio": (io.BytesIO(b"\xff\xfb" + b"0" * 500), "a.mp3")}
+    r = c.post("/listen/create", data=form, content_type="multipart/form-data")
+    assert r.status_code == 200, r.get_json()
+    url = r.get_json()["url"]
+    assert url == "/listen/r-abc-123/"
+    assert c.get(url).status_code == 200
+    data = json.loads((tmp_path / "reviews" / "r-abc-123" / "השוואה.json").read_text(encoding="utf-8"))
+    assert data["base"] == "דיוק-מרבי" and data["editor"]["transcriptId"] == "abc-123" and len(data["spots"]) == 1
+    # בדיקה שיש בה הכרעות — לא נבנית מחדש
+    c.post("/listen/r-abc-123/state", json={"decisions": {"0": "רבא"}})
+    again = c.post("/listen/create", data={**form, "audio": (io.BytesIO(b"\xff\xfb0"), "a.mp3")}, content_type="multipart/form-data")
+    assert again.get_json()["existing"] is True
+    # נוסח ראשי בלי זמנים — נדחה
+    bad = {**form, "main": "דיוק מרבי", "transcript_id": "z", "audio": (io.BytesIO(b"\xff\xfb0"), "a.mp3")}
+    assert c.post("/listen/create", data=bad, content_type="multipart/form-data").status_code == 400

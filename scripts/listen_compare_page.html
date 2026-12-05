@@ -235,7 +235,7 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
  <span class="seg onlylist" id="showfilter" title="אילו מקומות להציג"><button data-f="all">הכול</button><button data-f="open">רק מה שלא נענה</button><button data-f="done">רק מה שנענה</button></span>
  <button id="next" class="onlylist">▶ למקום הבא שלא הוכרע</button>
  
- <button id="undobtn" disabled title="אין מה לבטל">↶ בטל פעולה אחרונה</button> <button id="markbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)">✍️ סימון מילים</button> <button id="lookbtn" title="מראה: גופן, גודל, צבעים">🎨 מראה</button> <button id="theme" title="מצב לילה / יום">🌙</button>
+ <button id="sumbtn" title="כמה כל נוסח צדק, לפי ההכרעות שלך">📊 סיכום</button> <button id="applybtn" class="confirm" title="בונה את הטקסט הסופי מהנוסח המתוקן עם ההכרעות שלך">📝 החל על הטקסט</button> <button id="undobtn" disabled title="אין מה לבטל">↶ בטל פעולה אחרונה</button> <button id="markbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)">✍️ סימון מילים</button> <button id="lookbtn" title="מראה: גופן, גודל, צבעים">🎨 מראה</button> <button id="theme" title="מצב לילה / יום">🌙</button>
  <button class="primary" id="save">שמור החלטות לקובץ</button>
 </div></header>
 <main>
@@ -301,7 +301,7 @@ function progress() {
 let refs = {}; try { refs = JSON.parse(localStorage.getItem(KEY + ":ref") || "{}"); } catch (e) {}
 /* ההקשר שמוצג: מהנוסח המתוקן בקלוד אם יש, כי במנוע לבדו יש טעויות שחוזרות בכל מקום ("גדירה",
    "יד צודדת") שהתיקון כבר מתקן. הזמנים להשמעה נשארים מהנוסח הראשי. */
-const SHOW = DATA.names.find(n => n.includes("פייבל") && !n.includes("פעמיים")) || DATA.main;
+const SHOW = DATA.base || DATA.names.find(n => n.includes("פייבל") && !n.includes("פעמיים")) || DATA.main;
 function mainWindow(spot) {
   const mc = spot.ctx[SHOW] || spot.ctx[DATA.main] || [spot.before, spot.after], mv = variantOf(spot, SHOW);
   return { before: tail(mc[0], ctxB), mid: mv ? mv.text : "", after: head(mc[1], ctxA) };
@@ -600,6 +600,108 @@ document.getElementById("undobtn").onclick = undo;
 document.addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z" || e.key === "ז") && !e.target.closest("input,textarea")) { e.preventDefault(); undo(); }
 });
+
+/* ---------- הטקסט הסופי, סיכום הדיוק, והחזרה לעורך (05.12.2026) ---------- */
+const normW = w => keyOf(w);
+const isVariantText = (spot, v) => spot.variants.some(x => x.text === v);
+/* מה שהוכרע למקום עצמו (בלי ההקשר): נוסח שנבחר כמו שהוא; תיקון שנכתב עם הקשר — מורידים את
+   מילות ההקשר שבהתחלה ובסוף, אם הן זהות למה שהוצג. אם המשתמש שינה גם את ההקשר — מחזירים null ואת הטווח המלא. */
+function decidedMid(spot) {
+  const v = saved[spot.id];
+  if (v == null || v === "unclear") return null;
+  if (isVariantText(spot, v)) return { mid: v, full: null };
+  const ref = refs[spot.id];
+  if (!ref) return { mid: v, full: null };
+  const typed = v.replace(/([?.!,:;])(?=[א-ת])/g, "$1 ").split(/\s+/).filter(Boolean);
+  const before = (ref.before || "").split(/\s+/).filter(Boolean), after = (ref.after || "").split(/\s+/).filter(Boolean);
+  const startOk = before.every((w, i) => normW(typed[i]) === normW(w));
+  const endOk = after.every((w, i) => normW(typed[typed.length - after.length + i]) === normW(w));
+  if (startOk && endOk && typed.length >= before.length + after.length)
+    return { mid: typed.slice(before.length, typed.length - after.length).join(" "), full: null };
+  return { mid: null, full: { text: typed.join(" "), nb: before.length, na: after.length, ref } };
+}
+function buildFinal() {
+  const words = DATA.base_words.slice(), repl = [];
+  let skipped = 0;
+  DATA.spots.forEach(spot => {
+    const d = decidedMid(spot); if (!d) return;
+    const [b0, b1] = spot.base;
+    if (d.mid !== null) { repl.push([b0, b1, d.mid]); return; }
+    // תיקון שכלל גם את ההקשר: מחליפים את כל הטווח, אבל רק אם ההקשר שהוצג הוא באמת המילים שבבסיס
+    const before = (d.full.ref.before || "").split(/\s+/).filter(Boolean), after = (d.full.ref.after || "").split(/\s+/).filter(Boolean);
+    const s0 = b0 - before.length, e0 = b1 + after.length;
+    const same = s0 >= 0 && before.every((w, i) => normW(words[s0 + i]) === normW(w)) && after.every((w, i) => normW(words[b1 + i]) === normW(w));
+    if (same) repl.push([s0, e0, d.full.text]); else skipped++;
+  });
+  repl.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+  const out = []; let at = 0, overlapped = 0;
+  repl.forEach(([s0, e0, text]) => {
+    if (s0 < at) { overlapped++; return; }
+    out.push(...words.slice(at, s0)); if (text) out.push(text); at = e0;
+  });
+  out.push(...words.slice(at));
+  return { text: out.join(" ").replace(/\s+/g, " ").trim(), changed: repl.length - overlapped, skipped: skipped + overlapped };
+}
+function summary() {
+  const rows = DATA.names.map(n => ({ name: n, right: 0 })); let n = 0;
+  DATA.spots.forEach(spot => {
+    if (meta.bulk[spot.id]) return;
+    const d = decidedMid(spot); if (!d || d.mid === null) return;
+    n++; const truth = normW(d.mid);
+    rows.forEach(r => { const v = variantOf(spot, r.name); if (v && normW(v.text) === truth) r.right++; });
+  });
+  rows.sort((x, y) => y.right - x.right);
+  return { n, rows };
+}
+document.getElementById("sumbtn").onclick = () => {
+  const { n, rows } = summary(), bulkN = Object.keys(meta.bulk).length;
+  const box = document.getElementById("sheetBody");
+  box.innerHTML = `<h3 style="margin:0 0 6px">📊 כמה כל נוסח צדק — לפי ${n} הכרעות ששמעת${bulkN ? ` (בלי ${bulkN} מרוכזות)` : ""}</h3>
+    <table class="pairs"><tr><th>נוסח</th><th>צדק</th><th>אחוז</th></tr>${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${r.right} מתוך ${n}</td><td><b>${n ? Math.round(100 * r.right / n) : 0}%</b></td></tr>`).join("")}</table>
+    <p class="num">זה אחוז המקומות החלוקים שבהם הנוסח צדק — לא אחוז הדיוק בכל הטקסט (במילים שכולם הסכימו, כולם צודקים). הדיוק המלא: בכלי הספירה במחשב.</p>
+    <div class="extra"><button data-close>סגור</button></div>`;
+  box.querySelector("[data-close]").onclick = () => { document.getElementById("sheet").hidden = true; };
+  document.getElementById("sheet").hidden = false;
+};
+function learningAndGold() {
+  const corrections = [];
+  Object.values(wmarks).forEach(m => { if (m.fix && m.word && m.fix !== m.word) corrections.push({ original: m.word, corrected: m.fix }); });
+  DATA.spots.forEach(spot => {
+    if (!isCustom(spot)) return;
+    const d = decidedMid(spot), bv = variantOf(spot, SHOW);
+    if (!d || d.mid === null || !bv) return;
+    const a = bv.text.split(/\s+/).filter(Boolean), b = d.mid.split(/\s+/).filter(Boolean);
+    if (a.length && b.length && a.length <= 3 && b.length <= 3 && normW(bv.text) !== normW(d.mid)) corrections.push({ original: bv.text, corrected: d.mid });
+  });
+  const gold = [];
+  DATA.spots.forEach(spot => {
+    if (!meta.gold[spot.id]) return;
+    const d = decidedMid(spot); if (!d || d.mid === null || !d.mid.trim()) return;
+    const [s0, s1] = spotTimes(spot);
+    if (s1 - s0 >= 0.25 && s1 - s0 <= 35) gold.push({ start: +s0.toFixed(2), end: +s1.toFixed(2), text: d.mid, spot: spot.id + 1, errtype: meta.errtype[spot.id] || "" });
+  });
+  return { corrections, gold };
+}
+document.getElementById("applybtn").onclick = () => {
+  const final = buildFinal(), extra = learningAndGold(), sum = summary();
+  const inEditor = window.parent !== window && DATA.editor;
+  const box = document.getElementById("sheetBody");
+  box.innerHTML = `<h3 style="margin:0 0 6px">📝 הטקסט הסופי</h3>
+    <p>נבנה מ<b>${esc(SHOW)}</b>, עם ${final.changed} הכרעות שלך.${final.skipped ? ` ${final.skipped} תיקונים לא הוחלו (ההקשר שנכתב לא תאם את הטקסט) — אפשר לתקן אותם ידנית בעורך.` : ""}</p>
+    <p>${extra.corrections.length} תיקונים יילמדו (תיקון שחוזר כמה פעמים יוחל אוטומטית בעתיד) · ${extra.gold.length} קטעים אושרו לאימון.</p>
+    <textarea readonly style="width:100%;height:140px;font:15px/1.6 var(--optfont),serif">${esc(final.text.slice(0, 4000))}${final.text.length > 4000 ? "…" : ""}</textarea>
+    <div class="extra">${inEditor ? '<button class="confirm" data-send>✓ שלח לעורך כגרסה חדשה</button>' : '<button class="confirm" data-dl>⬇ הורד את הטקסט</button>'}<button data-close>סגור</button></div>`;
+  box.querySelector("[data-close]").onclick = () => { document.getElementById("sheet").hidden = true; };
+  const send = box.querySelector("[data-send]");
+  if (send) send.onclick = () => {
+    window.parent.postMessage({ type: "listen-review-apply", review: DATA.folder, text: final.text, corrections: extra.corrections,
+      gold: extra.gold, summary: sum, transcriptId: DATA.editor.transcriptId }, DATA.editor.origin || "*");
+    send.textContent = "✓ נשלח לעורך"; send.disabled = true;
+  };
+  const dl = box.querySelector("[data-dl]");
+  if (dl) dl.onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([final.text], { type: "text/plain;charset=utf-8" })); a.download = "טקסט-סופי.txt"; a.click(); };
+  document.getElementById("sheet").hidden = false;
+};
 
 /* ---------- שמירה אוטומטית במחשב (05.12.2026) ----------
    כשהדף מוגש מהשרת (http://127.0.0.1:3000/listen/<תיקייה>/), כל שינוי נשלח לקובץ בתיקיית השיעור

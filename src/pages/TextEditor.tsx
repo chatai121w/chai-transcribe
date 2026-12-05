@@ -43,6 +43,7 @@ const PromptLibrary = lazy(() => import("@/components/PromptLibrary").then(m => 
 const EditPipeline = lazy(() => import("@/components/EditPipeline").then(m => ({ default: m.EditPipeline })));
 const OllamaManager = lazy(() => import("@/components/OllamaManager").then(m => ({ default: m.OllamaManager })));
 const VerifiedTranscriptLabTransfer = lazy(() => import("@/components/VerifiedTranscriptLabTransfer").then(m => ({ default: m.VerifiedTranscriptLabTransfer })));
+import { ListenReviewButton, type ListenReviewVersion } from "@/components/ListenReviewButton";
 const AudioLearningQueue = lazy(() => import("@/components/AudioLearningQueue").then(m => ({ default: m.AudioLearningQueue })));
 const DictionaryValidator = lazy(() => import("@/components/DictionaryValidator").then(m => ({ default: m.DictionaryValidator })));
 const AutoSummaryCard = lazy(() => import("@/components/AutoSummaryCard").then(m => ({ default: m.AutoSummaryCard })));
@@ -1549,6 +1550,20 @@ const TextEditor = () => {
     });
   }, [versions, cloudVersions, transcripts, transcriptId, text, comparisonLibraryVersions]);
 
+  // "בדיקה בשמיעה": אותן גרסאות, כל אחת עם זמני המילים שלה — מהתמלול המקורי, מגרסאות הענן, או
+  // מתמלול נוסף של אותה הקלטה. גרסה בלי זמנים (תיקון בקלוד, טקסט חיצוני) נכנסת כטקסט בלבד (05.12.2026).
+  const listenVersions = useMemo<ListenReviewVersion[]>(() => {
+    const currentId = transcriptIdRef.current || transcriptId;
+    const current = currentId ? transcripts.find((t) => t.id === currentId) : undefined;
+    return compareVersions.map((version) => {
+      let timings: WordTiming[] | null | undefined = null;
+      if (version.id === 'current-original') timings = (current?.word_timings as WordTiming[] | null) || (wordTimings.length ? wordTimings : null);
+      else if (version.id.startsWith('transcript-')) timings = transcripts.find((t) => `transcript-${t.id}` === version.id)?.word_timings as WordTiming[] | null;
+      else timings = cloudVersions.find((cv) => cv.id === version.id)?.word_timings as WordTiming[] | null;
+      return { ...version, wordTimings: timings || null };
+    });
+  }, [compareVersions, transcripts, transcriptId, cloudVersions, wordTimings]);
+
   const selectLibraryTranscriptForCompare = useCallback((side: 'base' | 'new', item: (typeof transcripts)[number]) => {
     const libraryVersion: TextVersion = {
       id: `library-${item.id}`,
@@ -2527,6 +2542,16 @@ const TextEditor = () => {
               disabled={!!aiAction}
               saveEngineVersion={saveEngineVersion}
               onResult={(fixed, label) => addVersion(fixed, 'ai-fix', label)}
+            />
+            {/* בדיקה בשמיעה: רק המקומות שבהם הנוסחים חלוקים, עם השמעה; ההכרעות נשמרות במחשב (05.12.2026) */}
+            <ListenReviewButton
+              transcriptId={transcriptIdRef.current || transcriptId}
+              title={transcripts.find((item) => item.id === (transcriptIdRef.current || transcriptId))?.title || audioFileName || ''}
+              versions={listenVersions}
+              audioBlob={audioBlob}
+              audioFileName={audioFileName || undefined}
+              recordingFingerprint={sourceRecordingId}
+              onApply={(reviewed, label) => addVersion(reviewed, 'manual', label)}
             />
             {/* תיקון שיעור תורה, כולל "דיוק מרבי" כשיש תמלול נוסף של אותה הקלטה. התוצאה נשמרת כגרסה. */}
             <TorahLessonFixPanel

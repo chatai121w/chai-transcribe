@@ -88,7 +88,9 @@ def merge(ranges: list[tuple[int, int]]) -> list[list[int]]:
     return spots
 
 
-def build(folder: str, main_name: str, audio: str, until: float) -> str:
+def build(folder: str, main_name: str, audio: str, until: float, base: str | None = None, editor: dict | None = None) -> str:
+    """base: הנוסח שעליו מחילים את ההכרעות (בדרך כלל המתוקן בקלוד). editor: פרטי התמלול כשהבדיקה נפתחה
+    מהעורך — אז בדף מופיע "החל על הטקסט", שמחזיר לעורך את הטקסט הסופי."""
     words, times = load_versions(folder, until)
     if main_name not in times:
         raise SystemExit(f"אין זמנים לנוסח הראשי {main_name}")
@@ -116,6 +118,9 @@ def build(folder: str, main_name: str, audio: str, until: float) -> str:
         spots = merge([tuple(s) for s in spots])
 
     names = [main_name] + [n for n in words if n != main_name]
+    if base not in words:
+        corrected = [n for n in names if n not in times]                 # המתוקנים והחיצוניים
+        base = next((n for n in corrected if "פייבל" in n and "פעמיים" not in n), corrected[0] if corrected else main_name)
     rows = []
     main_times = times[main_name]
     for index, (a, b) in enumerate(spots):
@@ -136,13 +141,15 @@ def build(folder: str, main_name: str, audio: str, until: float) -> str:
             own = main if name == main_name else words[name]
             s, e = (a, b) if name == main_name else (maps[name][a], maps[name][b])
             ctx[name] = [" ".join(own[max(0, s - MAX_CONTEXT):s]), " ".join(own[e:e + MAX_CONTEXT])]
-        rows.append({"id": index, "a": a, "b": b, "start": round(start, 2), "end": round(end, 2),
+        bounds = [a, b] if base == main_name else [maps[base][a], maps[base][b]]
+        rows.append({"id": index, "a": a, "b": b, "start": round(start, 2), "end": round(end, 2), "base": bounds,
                      "before": " ".join(main[max(0, a - CONTEXT):a]), "after": " ".join(main[b:b + CONTEXT]),
                      "variants": list(variants.values()), "ctx": ctx})
 
     data = {"names": names, "main": main_name, "audio": audio, "folder": os.path.basename(os.path.abspath(folder)), "total_words": len(main), "main_words": main, "timed_names": sorted(times),
             "main_times": [[round(x, 2), round(y, 2)] for x, y in main_times],
             "words_in_spots": sum(b - a for a, b in spots), "spots": rows,
+            "base": base, "base_words": words[base], "editor": editor or None,
             "pairwise": pairwise(words, names)}
     with io.open(os.path.join(folder, "השוואה.json"), "w", encoding="utf-8") as handle:
         json.dump(data, handle, ensure_ascii=False)

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import glob
 import io
+import re
 import json
 import os
 import time
@@ -31,11 +32,15 @@ MAX_STATE_BYTES = 5_000_000
 AUDIO_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".opus": "audio/ogg"}
 
 
+REVIEWS = "reviews"          # בדיקות שנפתחו מהעורך: benchmark_private/reviews/r-<מזהה התמלול>
+
+
 def lesson_dir(name: str) -> str | None:
-    """תיקיית שיעור מוכרת בלבד: שם פשוט (בלי נתיב), בתוך benchmark_private, ויש בה דף השוואה."""
+    """תיקיית שיעור מוכרת בלבד: שם פשוט (בלי נתיב), בתוך benchmark_private, ויש בה דף השוואה.
+    שמות שמתחילים ב-r- הם בדיקות מהעורך, בתוך תת־התיקייה reviews."""
     if not name or name != os.path.basename(name) or name.startswith("."):
         return None
-    path = os.path.join(ROOT, name)
+    path = os.path.join(ROOT, REVIEWS, name) if name.startswith("r-") else os.path.join(ROOT, name)
     return path if os.path.isfile(os.path.join(path, PAGE)) else None
 
 
@@ -98,8 +103,80 @@ def import_from_downloads(audio: str, newer_than: float = 0) -> dict:
     return {}
 
 
+SAFE = re.compile(r"[^0-9A-Za-z֐-׿\-]+")
+
+
+def safe_name(text: str, fallback: str) -> str:
+    """שם קובץ בטוח מתוך שם נוסח: אותיות, ספרות ומקפים בלבד."""
+    name = SAFE.sub("-", (text or "").strip()).strip("-")[:60]
+    return name or fallback
+
+
+def create_review(review_id: str, title: str, main: str, base: str, versions: list[dict], audio_name: str,
+                  audio_bytes: bytes, origin: str) -> dict:
+    """בונה דף בדיקה לתמלול מהעורך. אם כבר יש בדיקה עם הכרעות — לא בונים מחדש (המקומות היו זזים
+    וההכרעות היו מתבלבלות); מחזירים את הקיימת."""
+    rid = "r-" + safe_name(review_id, "x")[:40]
+    folder = os.path.join(ROOT, REVIEWS, rid)
+    if os.path.isfile(os.path.join(folder, PAGE)) and read_state(folder).get("decisions"):
+        return {"url": f"/listen/{rid}/", "existing": True}
+    os.makedirs(folder, exist_ok=True)
+    for old in glob.glob(os.path.join(folder, "*.json")) + glob.glob(os.path.join(folder, "*.txt")):
+        if os.path.basename(old) != STATE:
+            os.remove(old)
+    names, used = {}, set()
+    for index, version in enumerate(versions):
+        name = safe_name(version.get("name", ""), f"נוסח-{index + 1}")
+        while name in used:
+            name += "-2"
+        used.add(name)
+        names[version.get("name", "")] = name
+        timings = version.get("word_timings") or []
+        if timings:
+            with io.open(os.path.join(folder, name + ".json"), "w", encoding="utf-8") as handle:
+                json.dump({"text": version.get("text", ""), "wordTimings": timings}, handle, ensure_ascii=False)
+        else:
+            with io.open(os.path.join(folder, name + ".txt"), "w", encoding="utf-8") as handle:
+                handle.write(version.get("text", ""))
+    ext = os.path.splitext(audio_name or "")[1].lower()
+    ext = ext if ext in AUDIO_TYPES else ".mp3"
+    audio_file = "הקלטה" + ext
+    with open(os.path.join(folder, audio_file), "wb") as handle:
+        handle.write(audio_bytes)
+    import sys
+    scripts = os.path.join(os.path.dirname(HERE), "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import listen_compare  # noqa: E402 — הכלי שבונה את הדף
+    listen_compare.build(folder, names.get(main, main), audio_file, 1e9, base=names.get(base, base) if base else None,
+                         editor={"transcriptId": review_id, "title": title, "origin": origin})
+    with io.open(os.path.join(folder, "פרטים.json"), "w", encoding="utf-8") as handle:
+        json.dump({"transcript_id": review_id, "title": title, "created": time.strftime("%Y-%m-%d %H:%M:%S"),
+                   "versions": list(names.values())}, handle, ensure_ascii=False)
+    return {"url": f"/listen/{rid}/", "existing": False}
+
+
 def register_listen_compare_routes(app, allowed) -> None:
     from flask import jsonify, request, send_file
+
+    @app.route("/listen/create", methods=["POST"])
+    def listen_create():
+        if not allowed(request):
+            return jsonify({"error": "בדיקה בשמיעה זמינה רק מהמחשב הזה עצמו."}), 403
+        try:
+            versions = json.loads(request.form.get("versions") or "[]")
+            main, base = request.form.get("main", ""), request.form.get("base", "")
+            audio = request.files.get("audio")
+            if not audio or len(versions) < 2:
+                return jsonify({"error": "צריך הקלטה ולפחות שני נוסחים"}), 400
+            if not any(v.get("name") == main and v.get("word_timings") for v in versions):
+                return jsonify({"error": "לנוסח הראשי חסרים זמני מילים"}), 400
+            result = create_review(request.form.get("transcript_id", "") or str(int(time.time())),
+                                   request.form.get("title", ""), main, base, versions, audio.filename or "", audio.read(),
+                                   request.headers.get("Origin", ""))
+            return jsonify(result)
+        except (ValueError, KeyError, SystemExit) as error:
+            return jsonify({"error": f"בניית הבדיקה נכשלה: {error}"}), 400
 
     def guard():
         if not allowed(request):
