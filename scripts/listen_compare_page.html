@@ -144,6 +144,11 @@ body.focusmode header{padding:6px 16px}
 .confirm{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:700;padding:6px 14px}
 .confirm:hover{filter:brightness(1.1)}
 .ctxline{display:flex;align-items:center;gap:8px}.ctxline .ctx{flex:1;min-width:0}
+input.on{border:2px solid var(--ok)!important;background:var(--okbg)!important;font-weight:600}
+.extra.saved{background:var(--okbg);border-radius:12px;padding:6px;box-shadow:inset 0 0 0 2px var(--ok)}
+.savedmark{color:var(--ok);font-weight:700;white-space:nowrap}
+.extra.flash,.fextra.flash{animation:flash .9s ease-out}
+@keyframes flash{0%{box-shadow:0 0 0 0 rgba(31,122,58,.6)}100%{box-shadow:0 0 0 14px rgba(31,122,58,0)}}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -237,7 +242,11 @@ function setRef(spot, value, input) {
   else refs[spot.id] = mainWindow(spot);
   try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (e) {}
 }
-function choose(spot, value, input) { setRef(spot, value, input); saved[spot.id] = value; persist(); refresh(spot); }
+function choose(spot, value, input) {
+  setRef(spot, value, input); saved[spot.id] = value; persist(); refresh(spot);
+  const box = document.querySelector(`#s${spot.id} .extra, tr[data-id="${spot.id}"] .extra`);
+  if (box && isCustom(spot)) { box.classList.add("flash"); setTimeout(() => box.classList.remove("flash"), 900); }
+}
 function variantOf(spot, name) { return spot.variants.find(v => v.who.includes(name)); }
 function isCustom(spot) { const v = saved[spot.id]; return v != null && v !== "unclear" && !spot.variants.some(x => x.text === v); }
 function order() {
@@ -255,8 +264,8 @@ function acts(text, before = "", after = "") {
 }
 function extraControls(spot) {
   const custom = isCustom(spot) ? saved[spot.id] : "";
-  return `<div class="extra"><input type="text" data-custom value="${esc(custom)}" placeholder="אחר — מה נאמר באמת (אפשר עם המילים שלפני ואחרי)">
-    <button class="confirm" data-confirm>✓ אשר</button>
+  return `<div class="extra ${custom ? "saved" : ""}"><input type="text" data-custom class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אחר — מה נאמר באמת (אפשר עם המילים שלפני ואחרי)">
+    ${custom ? '<span class="savedmark">✓ נשמר</span>' : ""}<button class="confirm" data-confirm>${custom ? "✓ עדכן" : "✓ אשר"}</button>
     <button data-unclear>${saved[spot.id] === "unclear" ? "✓ " : ""}לא שומעים ברור — לדלג</button>
     ${isDone(spot.id) ? '<button data-clear>בטל החלטה</button>' : ""}</div>`;
 }
@@ -422,7 +431,7 @@ function focusHtml(spot) {
       ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span>${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
-  h += `</div><div class="fextra"><input type="text" id="fcustom" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ ✓ או Enter"><button class="confirm" id="fconfirm">✓ אשר</button>
+  h += `</div><div class="fextra"><input type="text" id="fcustom" class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ ✓ או Enter"><button class="confirm" id="fconfirm">✓ אשר</button>
     <button class="chip ${saved[spot.id] === "unclear" ? "on" : ""}" id="funclear">0 · לא שומעים ברור</button>
     <button class="chip" id="fback">→ הקודם</button><button class="chip" id="fskip">דלג ←</button></div></div>
     <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>+</kbd> / <kbd>−</kbd> יותר או פחות הקשר · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
@@ -454,6 +463,7 @@ function showFocus(spot, push = true) {
 }
 function focusChoose(value, button, input) {
   const spot = fSpot; setRef(spot, value, input); saved[spot.id] = value; persist(); fSession++;
+  if (input) { input.classList.add("on"); input.parentElement.classList.add("flash"); }
   if (button) { document.querySelectorAll(".fopt").forEach(b => b.classList.remove("on")); button.classList.add("on"); }
   const card = document.getElementById("fcard");
   setTimeout(() => {
