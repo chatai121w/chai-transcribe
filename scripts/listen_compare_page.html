@@ -3,14 +3,18 @@
 <title>השוואה בשמיעה</title>
 <!-- תבנית הדף של scripts/listen_compare.py (05.12.2026). ארבע תצוגות על אותן החלטות:
      כרטיסים, עמודות (נוסח לכל עמודה, עם הקשר מהטקסט שלו), טבלה מרוכזת, טקסט רציף. -->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700&family=Frank+Ruhl+Libre:wght@500;700&display=swap">
 <style>
-:root{--bg:#f7f5f0;--card:#fff;--fg:#222;--muted:#6b6b6b;--accent:#8a5a00;--ok:#1f7a3a;--okbg:#eef8f0;--line:#e2ddd2;--mark:#fff1c2;--markdone:#d9f0de}
+:root{--bg:#f6f3ec;--card:#fffdf8;--fg:#24211c;--muted:#7a7266;--accent:#9a6400;--accent2:#c98a16;--ok:#1f7a3a;--okbg:#eaf6ec;--line:#e6dfd1;--mark:#ffefb8;--markdone:#d9f0de;--shadow:0 10px 30px rgba(60,40,0,.08);--opt:#fff;--opthover:#fff7e3}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#17150f;--card:#211e17;--fg:#ece6d8;--muted:#a39a88;--accent:#e0a63a;--accent2:#f0bd5a;--ok:#5cc27a;--okbg:#1d3324;--line:#3a352a;--mark:#4a3d15;--markdone:#1f3a26;--shadow:0 10px 30px rgba(0,0,0,.4);--opt:#26221a;--opthover:#2f2a1f;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#17150f;--card:#211e17;--fg:#ece6d8;--muted:#a39a88;--accent:#e0a63a;--accent2:#f0bd5a;--ok:#5cc27a;--okbg:#1d3324;--line:#3a352a;--mark:#4a3d15;--markdone:#1f3a26;--shadow:0 10px 30px rgba(0,0,0,.4);--opt:#26221a;--opthover:#2f2a1f;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,"Segoe UI",Arial,sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 "Assistant","Segoe UI",system-ui,Arial,sans-serif}
+button,select,input{color:inherit}
 header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:8px 16px}
 header h1{margin:0 0 4px;font-size:18px}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}
-button,select{font:inherit;font-size:15px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
+button,select{font:inherit;font-size:15px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
 button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{border:0;border-radius:0;border-inline-start:1px solid var(--line)}
@@ -50,18 +54,59 @@ table.grid tr.done td:first-child{box-shadow:inset -3px 0 0 var(--ok)}
 #sheet .inner{max-width:1200px;margin:0 auto}
 table.pairs{border-collapse:collapse;font-size:14px;margin:6px 0} table.pairs td,table.pairs th{border:1px solid var(--line);padding:3px 8px}
 details{margin:6px 0}
+
+/* ---- תצוגת מיקוד (05.12.2026): החלטה אחת בכל פעם, מקלדת, השמעה אוטומטית ---- */
+body.focusmode header h1,body.focusmode header audio,body.focusmode .onlylist{display:none}
+body.focusmode header{padding:6px 16px}
+.focus{max-width:860px;margin:10px auto 0;display:flex;flex-direction:column;gap:16px}
+.fcard{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:20px 24px;transition:transform .25s,opacity .25s}
+.fcard.leaving{transform:translateX(-28px);opacity:0}
+.fcard.entering{animation:enter .28s ease-out}
+@keyframes enter{from{transform:translateX(28px);opacity:0}to{transform:none;opacity:1}}
+.fhead{display:flex;align-items:center;gap:16px}
+.ring{width:64px;height:64px;flex:none}
+.ring circle{fill:none;stroke-width:7}
+.ring .bg{stroke:var(--line)} .ring .fg{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .5s}
+.ring text{font:700 15px "Assistant",sans-serif;fill:var(--fg)}
+.fmeta{flex:1;min-width:0}
+.fmeta .big{font-size:19px;font-weight:700}
+.fmeta .small{color:var(--muted);font-size:14px}
+.chip{border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:14px;background:var(--card);cursor:pointer}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.fplay{display:flex;align-items:center;gap:12px;margin:14px 0 4px}
+.playbig{width:58px;height:58px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:22px;box-shadow:0 6px 16px rgba(154,100,0,.3);flex:none}
+.playbig:hover{background:var(--accent2)}
+.clipbar{flex:1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.clipbar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .1s linear}
+.fopts{display:flex;flex-direction:column;gap:7px;margin-top:10px}
+.fopt{display:flex;align-items:flex-start;gap:12px;text-align:start;width:100%;padding:8px 14px;border:2px solid var(--line);border-radius:14px;background:var(--opt);font:500 20px/1.6 "Frank Ruhl Libre","Assistant",serif;cursor:pointer;transition:background .15s,border-color .15s,transform .1s}
+.fopt:hover{background:var(--opthover);border-color:var(--accent2)}
+.fopt:active{transform:scale(.99)}
+.fopt.on{border-color:var(--ok);background:var(--okbg)}
+.fopt .k{flex:none;width:30px;height:30px;border-radius:9px;background:var(--line);display:grid;place-items:center;font:700 15px "Assistant",sans-serif;margin-top:2px}
+.fopt.on .k{background:var(--ok);color:#fff}
+.fopt .c{color:var(--muted)} .fopt b{background:var(--mark);border-radius:6px;padding:0 4px;font-weight:700}
+.fopt .w{display:block;font:13px "Assistant",sans-serif;color:var(--muted);margin-top:2px}
+.fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
+.fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
+.keys{color:var(--muted);font-size:13px;text-align:center}
+kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;font:600 12px "Assistant",sans-serif;background:var(--card);color:var(--fg)}
+.rest{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:34px;text-align:center}
+.rest h2{margin:0 0 6px;font-size:26px}
+.donecard{text-align:center;padding:40px}
 </style></head><body>
 <header><h1>השוואה בשמיעה — רק המקומות שבהם הנוסחים חלוקים</h1>
 <audio id="player" src="__AUDIO__" preload="auto" controls style="width:100%"></audio>
 <div class="bar">
  <span class="seg" id="views">
-  <button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
+  <button data-v="focus">מיקוד ✨</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
  </span>
  <label>הקשר: <select id="ctxn"><option>3</option><option>5</option><option>8</option></select> מילים</label>
- <select id="order"><option value="seq">לפי הסדר</option><option value="rand">מדגם אקראי (מספיק כ-100)</option></select>
- <label><input type="checkbox" id="hideDone"> להסתיר מה שהוכרע</label>
- <button id="next">▶ למקום הבא שלא הוכרע</button>
+ <select id="order"><option value="rand">מדגם אקראי (מספיק כ-100)</option><option value="seq">לפי הסדר</option></select>
+ <label class="onlylist"><input type="checkbox" id="hideDone"> להסתיר מה שהוכרע</label>
+ <button id="next" class="onlylist">▶ למקום הבא שלא הוכרע</button>
  <span id="progress" class="num"></span>
+ <button id="theme" title="מצב לילה / יום">🌙</button>
  <button class="primary" id="save">שמור החלטות לקובץ</button>
 </div></header>
 <main>
@@ -74,13 +119,18 @@ const DATA = __DATA__;
 const KEY = "listen-compare:" + DATA.audio;
 const PREF = "listen-compare-view";
 let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
-let view = "cards"; try { view = localStorage.getItem(PREF) || "cards"; } catch (e) {}
+let view = "focus"; try { view = localStorage.getItem(PREF + ":v2") || "focus"; } catch (e) {}
 let ctxN = 3; try { ctxN = +(localStorage.getItem(PREF + ":ctx") || 3); } catch (e) {}
 const byId = {}; DATA.spots.forEach(s => byId[s.id] = s);
 const player = document.getElementById("player");
 let stopAt = null;
 player.addEventListener("timeupdate", () => { if (stopAt !== null && player.currentTime >= stopAt) { player.pause(); stopAt = null; } });
-function play(spot) { player.currentTime = spot.start; stopAt = spot.end; player.play(); }
+function play(spot) {
+  player.currentTime = spot.start; stopAt = spot.end;
+  const p = player.play();
+  if (p) p.then(() => { const h = document.getElementById("fhint"); if (h) h.hidden = true; })
+         .catch(() => { const h = document.getElementById("fhint"); if (h) h.hidden = false; });
+}
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function tail(text, n) { const w = text.split(" ").filter(Boolean); return w.slice(Math.max(0, w.length - n)).join(" "); }
 function head(text, n) { return text.split(" ").filter(Boolean).slice(0, n).join(" "); }
@@ -195,6 +245,107 @@ function openSheet(spot) {
   document.getElementById("sheet").hidden = false;
 }
 
+/* ---------- מיקוד: החלטה אחת בכל פעם ---------- */
+let fSpot = null, fHistory = [], fBlind = true, fRate = 1, fSession = 0, fStarted = Date.now(), fRestShown = 0;
+try { fBlind = localStorage.getItem(PREF + ":blind") !== "0"; } catch (e) {}
+function shuffledVariants(spot) {
+  const list = spot.variants.map((v, i) => ({ v, i }));
+  if (!fBlind) return list;
+  let seed = spot.id * 7919 + 13; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  return list;
+}
+function nextFocus() { return order().find(s => !isDone(s.id) && (!fSpot || s.id !== fSpot.id)) || null; }
+function ring(done, total) {
+  const r = 26, c = 2 * Math.PI * r, off = c * (1 - (total ? done / total : 0));
+  return `<svg class="ring" viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="${r}"/><circle class="fg" cx="32" cy="32" r="${r}" transform="rotate(-90 32 32)" stroke-dasharray="${c}" stroke-dashoffset="${off}"/><text x="32" y="37" text-anchor="middle">${done}</text></svg>`;
+}
+function focusHtml(spot) {
+  const done = DATA.spots.filter(s => isDone(s.id)).length, total = DATA.spots.length;
+  const rand = document.getElementById("order").value === "rand";
+  const goal = rand ? Math.min(100, total) : total;
+  const perDecision = fSession >= 5 ? (Date.now() - fStarted) / fSession / 1000 : 12;
+  const left = Math.max(0, goal - done), minutes = Math.max(1, Math.round(left * perDecision / 60));
+  let h = `<div class="fcard entering" id="fcard"><div class="fhead">${ring(done, goal)}<div class="fmeta">
+    <div class="big">${rand ? `מדגם הוגן: ${done} מתוך ${goal}` : `הוכרעו ${done} מתוך ${total}`}</div>
+    <div class="small">מקום ${spot.id + 1} · דקה ${mmss(spot.start)} · נשארו בערך ${minutes} דקות עבודה</div></div>
+    <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "מסתיר שמות"}</button></div>
+    <div class="fplay"><button class="playbig" id="fplay" title="השמע שוב (רווח)">▶</button>
+    <div class="clipbar"><i id="fbar"></i></div><span id="fhint" class="small" hidden>לחץ ▶ או רווח כדי לשמוע</span>
+    <button class="chip" id="fmore" title="השמעה עם 3 שניות לפני">+ הקשר</button>
+    <select id="frate" title="מהירות">${[0.75, 1, 1.25].map(r => `<option ${r === fRate ? "selected" : ""} value="${r}">×${r}</option>`).join("")}</select></div>
+    <div class="fopts">`;
+  shuffledVariants(spot).forEach(({ v, i }, n) => {
+    const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
+    h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
+      <span class="c">${esc(tail(c[0], ctxN))}</span> <b>${esc(v.text) || "∅ (לא נאמר)"}</b> <span class="c">${esc(head(c[1], ctxN))}</span>
+      ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span></button>`;
+  });
+  const custom = isCustom(spot) ? saved[spot.id] : "";
+  h += `</div><div class="fextra"><input type="text" id="fcustom" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר ולחץ Enter">
+    <button class="chip ${saved[spot.id] === "unclear" ? "on" : ""}" id="funclear">0 · לא שומעים ברור</button>
+    <button class="chip" id="fback">→ הקודם</button><button class="chip" id="fskip">דלג ←</button></div></div>
+    <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
+  return h;
+}
+function showFocus(spot, push = true) {
+  const box = document.getElementById("list");
+  if (!spot) { box.innerHTML = `<div class="focus"><div class="fcard donecard"><h2>🎉 סיימת!</h2><p>כל המקומות הוכרעו. לחץ "שמור החלטות לקובץ" למעלה.</p></div></div>`; return; }
+  if (push && fSpot && fSpot.id !== spot.id) fHistory.push(fSpot.id);
+  fSpot = spot;
+  box.innerHTML = `<div class="focus">${focusHtml(spot)}</div>`;
+  const card = document.getElementById("fcard");
+  card.querySelectorAll(".fopt").forEach(b => b.onclick = () => focusChoose(spot.variants[+b.dataset.i].text, b));
+  document.getElementById("fplay").onclick = () => play(spot);
+  document.getElementById("fmore").onclick = () => { player.currentTime = Math.max(0, spot.start - 3); stopAt = spot.end; player.play().catch(() => {}); };
+  document.getElementById("frate").onchange = e => { fRate = +e.target.value; player.playbackRate = fRate; };
+  document.getElementById("fnames").onclick = () => { fBlind = !fBlind; try { localStorage.setItem(PREF + ":blind", fBlind ? "1" : "0"); } catch (e) {} showFocus(spot, false); };
+  document.getElementById("funclear").onclick = () => focusChoose("unclear");
+  document.getElementById("fskip").onclick = () => showFocus(nextFocus());
+  document.getElementById("fback").onclick = focusBack;
+  const input = document.getElementById("fcustom");
+  input.onkeydown = e => { if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); focusChoose(input.value.trim()); } };
+  player.playbackRate = fRate;
+  play(spot);
+}
+function focusChoose(value, button) {
+  const spot = fSpot; saved[spot.id] = value; persist(); fSession++;
+  if (button) { document.querySelectorAll(".fopt").forEach(b => b.classList.remove("on")); button.classList.add("on"); }
+  const card = document.getElementById("fcard");
+  setTimeout(() => {
+    if (card) card.classList.add("leaving");
+    setTimeout(() => {
+      if (fSession && fSession % 25 === 0 && fRestShown !== fSession) { fRestShown = fSession; restCard(); return; }
+      showFocus(nextFocus());
+    }, 220);
+  }, 260);
+}
+function focusBack() { const id = fHistory.pop(); if (id != null) showFocus(byId[id], false); }
+function restCard() {
+  player.pause();
+  document.getElementById("list").innerHTML = `<div class="focus"><div class="rest"><h2>כל הכבוד — ${fSession} הכרעות ברצף 👏</h2>
+    <p>העיניים והאוזניים עובדות קשה. דקה של מנוחה שומרת על דיוק השיפוט.</p><button class="primary" id="fgo">להמשיך</button></div></div>`;
+  document.getElementById("fgo").onclick = () => showFocus(nextFocus());
+}
+document.addEventListener("keydown", e => {
+  if (view !== "focus" || !fSpot) return;
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.key === " ") { e.preventDefault(); play(fSpot); return; }
+  if (e.key === "ArrowLeft") { e.preventDefault(); showFocus(nextFocus()); return; }
+  if (e.key === "ArrowRight" || e.key === "Backspace") { e.preventDefault(); focusBack(); return; }
+  if (e.key === "0") { focusChoose("unclear"); return; }
+  const n = parseInt(e.key, 10);
+  if (n >= 1 && n <= 9) {
+    const opts = document.querySelectorAll(".fopt");
+    if (opts[n - 1]) focusChoose(fSpot.variants[+opts[n - 1].dataset.i].text, opts[n - 1]);
+  }
+});
+player.addEventListener("timeupdate", () => {
+  const bar = document.getElementById("fbar"); if (!bar || !fSpot) return;
+  const f = (player.currentTime - fSpot.start) / Math.max(0.1, fSpot.end - fSpot.start);
+  bar.style.width = Math.max(0, Math.min(1, f)) * 100 + "%";
+});
+
 /* ---------- ציור ---------- */
 function scrollTo(spot) {
   const el = document.querySelector(`[data-id="${spot.id}"], #s${spot.id}`); if (el) el.scrollIntoView({ block: "center" });
@@ -218,7 +369,11 @@ function draw() {
   document.querySelectorAll("#views button").forEach(b => b.classList.toggle("on", b.dataset.v === view));
   document.getElementById("sheet").hidden = true;
   const box = document.getElementById("list"); box.innerHTML = "";
-  if (view === "table") {
+  document.querySelector("main details").hidden = view === "focus";
+  document.body.classList.toggle("focusmode", view === "focus");
+  if (view === "focus") {
+    showFocus(fSpot && !isDone(fSpot.id) ? fSpot : nextFocus(), false);
+  } else if (view === "table") {
     box.innerHTML = tableHtml(order()); box.querySelectorAll("tr[data-id]").forEach(wireTableRow);
   } else if (view === "flow") {
     box.innerHTML = flowHtml();
@@ -239,7 +394,15 @@ function pairsTable() {
     h += "</tr>"; }
   document.getElementById("pairs").innerHTML = h + "</table>";
 }
-document.querySelectorAll("#views button").forEach(b => b.onclick = () => { view = b.dataset.v; try { localStorage.setItem(PREF, view); } catch (e) {} draw(); });
+document.querySelectorAll("#views button").forEach(b => b.onclick = () => { view = b.dataset.v; try { localStorage.setItem(PREF + ":v2", view); } catch (e) {} draw(); });
+let theme = null; try { theme = localStorage.getItem(PREF + ":theme"); } catch (e) {}
+if (theme) document.documentElement.dataset.theme = theme;
+document.getElementById("theme").onclick = () => {
+  const dark = document.documentElement.dataset.theme === "dark" ||
+    (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  try { localStorage.setItem(PREF + ":theme", document.documentElement.dataset.theme); } catch (e) {}
+};
 const ctxSel = document.getElementById("ctxn"); ctxSel.value = String(ctxN);
 ctxSel.onchange = () => { ctxN = +ctxSel.value; try { localStorage.setItem(PREF + ":ctx", ctxN); } catch (e) {} draw(); };
 document.getElementById("order").onchange = draw;
