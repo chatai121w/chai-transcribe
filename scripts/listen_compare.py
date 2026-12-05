@@ -140,7 +140,7 @@ def build(folder: str, main_name: str, audio: str, until: float) -> str:
                      "before": " ".join(main[max(0, a - CONTEXT):a]), "after": " ".join(main[b:b + CONTEXT]),
                      "variants": list(variants.values()), "ctx": ctx})
 
-    data = {"names": names, "main": main_name, "audio": audio, "folder": os.path.basename(os.path.abspath(folder)), "total_words": len(main), "main_words": main,
+    data = {"names": names, "main": main_name, "audio": audio, "folder": os.path.basename(os.path.abspath(folder)), "total_words": len(main), "main_words": main, "timed_names": sorted(times),
             "main_times": [[round(x, 2), round(y, 2)] for x, y in main_times],
             "words_in_spots": sum(b - a for a, b in spots), "spots": rows,
             "pairwise": pairwise(words, names)}
@@ -255,8 +255,10 @@ def score(folder: str, decisions_path: str) -> None:
     spots = {str(s["id"]): s for s in data["spots"]}
     refs = decisions.get("refs", {}) if isinstance(decisions, dict) else {}
     decided, context_fixes = [], []
+    meta = decisions.get("meta", {}) if isinstance(decisions, dict) else {}
+    bulk = set((meta.get("bulk") or {}).keys())
     for k, v in chosen.items():
-        if k not in spots or v is None or v == "unclear":
+        if k not in spots or v is None or v == "unclear" or k in bulk:   # מרוכז = לא נשמע, לא נספר
             continue
         if k in refs and not any(var["text"] == v for var in spots[k]["variants"]):
             v, fixes = split_custom(v, refs[k])
@@ -298,6 +300,16 @@ def score(folder: str, decisions_path: str) -> None:
         print(f"{name:<14} {wins[name]:>12} {errors[name]:>8} {100 * (1 - est_errors / est_ref):>11.2f}% "
               f"{100 * (1 - (est_errors + shared) / est_ref):>19.2f}%")
     print_marks(decisions, norm)
+    if bulk:
+        print()
+        print(f"הכרעות מרוכזות שלא נספרו (לא נשמעו): {len(bulk)}")
+    kinds = meta.get("errtype") or {}
+    if kinds:
+        from collections import Counter
+        labels = {"asr-word": "שגיאת זיהוי", "torah-term": "מונח תורני", "aramaic": "ארמית", "name": "שם תנא/אמורא",
+                  "punctuation": "פיסוק", "segmentation": "חלוקה", "editorial": "עריכת ניסוח", "other": "אחר"}
+        print()
+        print("סוגי השגיאות שסימנת:", ", ".join(f"{labels.get(k, k)} {n}" for k, n in Counter(kinds.values()).most_common()))
     if unique_fixes:
         print()
         print(f"טעויות משותפות שנמצאו בהקשר ({len(unique_fixes)}, {shared} מילים) — כל הנוסחים כתבו אותה מילה שגויה.")

@@ -185,6 +185,28 @@ body.marking::before{content:"✍️ מצב סימון מילים — לחץ ע�
 .savechip.bad{background:#ffe3e0;border-color:#c0392b;color:#8a1c12}
 .filebanner[hidden]{display:none}
 .filebanner{margin-top:6px;padding:8px 12px;border-radius:12px;background:#fff4d6;border:2px solid #d99a00;font-weight:600;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+/* ---- ערכת "כמו באתר" — צבעי האתר (כחול כהה וזהב) וצורת השורות של מסך המעבדה ---- */
+:root[data-palette="site"]{--bg:#f3efe7;--card:#faf7f1;--fg:#111c33;--muted:#5d6475;--accent:#0f1d3f;--accent2:#1d3a7a;--ok:#1f7a3a;--okbg:#e7f4ea;--line:#d9c9a3;--mark:#f6e3a8;--markdone:#dff0e2;--opt:#fffdf8;--opthover:#f7efdc;--shadow:0 1px 2px rgba(15,29,63,.08)}
+:root[data-palette="sitenight"]{--bg:#080d18;--card:#0d1526;--fg:#f3efe6;--muted:#9aa3b5;--accent:#2a5bc0;--accent2:#3a6fd8;--ok:#4cc27a;--okbg:#12301f;--line:#22304a;--mark:#3a3216;--markdone:#16301f;--opt:#101a2e;--opthover:#16213a;--shadow:none;color-scheme:dark}
+:root[data-skin="lab"] .spot,:root[data-skin="lab"] .fcard{border-radius:12px;box-shadow:none}
+:root[data-skin="lab"] label.opt,:root[data-skin="lab"] .fopt{border-width:1px;border-radius:8px;box-shadow:none}
+:root[data-skin="lab"] .opts{gap:0}
+:root[data-skin="lab"] .opts label.opt{border-radius:0;border-top-width:0}
+:root[data-skin="lab"] .opts label.opt:first-child{border-top-width:1px;border-radius:8px 8px 0 0}
+:root[data-skin="lab"] .opts label.opt:last-child{border-radius:0 0 8px 8px}
+:root[data-skin="lab"] .who{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:0 8px;font-size:12px}
+:root[data-skin="lab"] header{box-shadow:0 1px 0 var(--line)}
+/* ---- נתוני לוואי ובחירה מרוכזת ---- */
+.metarow{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px;font-size:13px}
+.mlabel{color:var(--muted)}
+.mchip2{padding:1px 8px;font-size:12.5px;border-radius:999px}
+.mchip2.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.mchip2.gold.on{background:var(--ok);border-color:var(--ok)}
+.noteedit{display:inline-flex;gap:4px}.noteedit input{min-width:180px;font-size:13px;padding:2px 6px}
+.badge{display:inline-block;border-radius:999px;padding:0 8px;font-size:12px;border:1px solid var(--line)}
+.badge.warn{background:#fff1cc;border-color:#d99a00;color:#7a5200}
+.bulkbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;margin:8px 0;border:1px dashed var(--accent);border-radius:12px;background:var(--card)}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:50;background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;box-shadow:var(--shadow);max-width:90vw}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -305,8 +327,11 @@ function rememberDecision(spot) {
   remember({ kind: "decision", id: spot.id, value: saved[spot.id], ref: refs[spot.id], time: times[spot.id] });
 }
 function rememberMarks(spot) { remember({ kind: "marks", id: spot.id, marks: JSON.stringify(wmarks) }); }
-function setDecision(spot, value, input) {
+function setDecision(spot, value, input, bulk) {
   rememberDecision(spot); setRef(spot, value, input); saved[spot.id] = value;
+  if (bulk && value != null) meta.bulk[spot.id] = true; else delete meta.bulk[spot.id];
+  if (value == null) { delete meta.errtype[spot.id]; delete meta.gold[spot.id]; }
+  saveMeta();
   if (value == null) delete times[spot.id]; else times[spot.id] = Date.now();
   saveTimes(); persist();
 }
@@ -360,12 +385,47 @@ function acts(text, before = "", after = "") {
   const t = esc(text), full = esc([before, text, after].filter(Boolean).join(" "));
   return `<span class="acts"><span class="ic" role="button" data-copytext="${full}" title="העתק את השורה">📋</span><span class="ic" role="button" data-edittext="${t}" data-before="${esc(before)}" data-after="${esc(after)}" title="העבר את השורה לשדה 'אחר' ותקן רק מה שצריך">✏️</span></span>`;
 }
+/* ---------- מהמעבדה (05.12.2026): סוג שגיאה, הערת בודק, אישור לאימון, הכרעה מרוכזת ---------- */
+const ERROR_TYPES = [["asr-word", "שגיאת זיהוי"], ["torah-term", "מונח תורני"], ["aramaic", "ארמית"], ["name", "שם תנא/אמורא"],
+  ["punctuation", "פיסוק"], ["segmentation", "חלוקה"], ["editorial", "עריכת ניסוח"], ["other", "אחר"]];
+let meta = { errtype: {}, notes: {}, gold: {}, bulk: {} };
+try { meta = { ...meta, ...JSON.parse(localStorage.getItem(KEY + ":meta") || "{}") }; } catch (e) {}
+function saveMeta() { try { localStorage.setItem(KEY + ":meta", JSON.stringify(meta)); } catch (e) {} }
+function metaRow(spot) {
+  if (!isDone(spot.id) || saved[spot.id] === "unclear") return "";
+  const t = meta.errtype[spot.id], note = meta.notes[spot.id] || "", gold = !!meta.gold[spot.id], bulk = !!meta.bulk[spot.id];
+  return `<div class="metarow" data-meta="${spot.id}">
+    ${bulk ? '<span class="badge warn" title="הוכרע במרוכז, בלי שמיעה — לא נספר בדיוק">⚡ מרוכז</span>' : ""}
+    <span class="mlabel">סוג:</span>${ERROR_TYPES.map(([k, n]) => `<button class="mchip2 ${t === k ? "on" : ""}" data-et="${k}">${n}</button>`).join("")}
+    <button class="mchip2 ${note ? "on" : ""}" data-note>📝 ${note ? esc(note.slice(0, 24)) + (note.length > 24 ? "…" : "") : "הערה"}</button>
+    <button class="mchip2 gold ${gold ? "on" : ""}" data-gold title="הקטע יעבור לחומר האימון">${gold ? "✓ מאושר לאימון" : "אשר לאימון"}</button>
+  </div>`;
+}
+document.addEventListener("click", e => {
+  const row = e.target.closest("[data-meta]"); if (!row) return;
+  const id = +row.dataset.meta, spot = byId[id];
+  const et = e.target.closest("[data-et]"), nt = e.target.closest("[data-note]"), gd = e.target.closest("[data-gold]");
+  if (!et && !nt && !gd) return;
+  e.stopPropagation(); e.preventDefault();
+  if (et) { if (meta.errtype[id] === et.dataset.et) delete meta.errtype[id]; else meta.errtype[id] = et.dataset.et; }
+  if (gd) { if (meta.gold[id]) delete meta.gold[id]; else meta.gold[id] = true; }
+  if (nt) {
+    const box = document.createElement("span"); box.className = "noteedit";
+    box.innerHTML = `<input type="text" value="${esc(meta.notes[id] || "")}" placeholder="הערת בודק"><button class="confirm">✓</button>`;
+    nt.replaceWith(box); const inp = box.querySelector("input"); inp.focus();
+    const done = () => { const v = inp.value.trim(); if (v) meta.notes[id] = v; else delete meta.notes[id]; saveMeta(); redrawSpot(spot); };
+    box.querySelector("button").onclick = done; inp.onkeydown = ev => { if (ev.key === "Enter") done(); if (ev.key === "Escape") redrawSpot(spot); };
+    return;
+  }
+  saveMeta(); redrawSpot(spot);
+}, true);
+
 function extraControls(spot) {
   const custom = isCustom(spot) ? saved[spot.id] : "";
   return `<div class="extra ${custom ? "saved" : ""}"><input type="text" data-custom class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אחר — מה נאמר באמת (אפשר עם המילים שלפני ואחרי)">
     ${custom ? '<span class="savedmark">✓ נשמר</span>' : ""}<button class="confirm" data-confirm>${custom ? "✓ עדכן" : "✓ אשר"}</button>
     <button data-unclear>${saved[spot.id] === "unclear" ? "✓ " : ""}לא שומעים ברור — לדלג</button>
-    ${isDone(spot.id) ? '<button data-clear>בטל החלטה</button>' : ""}</div>`;
+    ${isDone(spot.id) ? '<button data-clear>בטל החלטה</button>' : ""}</div>${metaRow(spot)}`;
 }
 function wireExtra(root, spot) {
   const text = root.querySelector("[data-custom]");
@@ -546,7 +606,7 @@ document.addEventListener("keydown", e => {
    תוך כשתי שניות, עם עותקים קודמים. כשהדף פתוח מקובץ — מוצג פס שמעביר אליו בלחיצה. */
 const SERVER_MODE = location.protocol.startsWith("http");
 const chip = document.getElementById("savechip");
-function snapshot() { return { audio: DATA.audio, names: DATA.names, decisions: saved, refs, times, word_marks: Object.values(wmarks) }; }
+function snapshot() { return { audio: DATA.audio, names: DATA.names, decisions: saved, refs, times, meta, word_marks: Object.values(wmarks) }; }
 let lastSent = null, saving = false;
 function setChip(cls, text) { chip.className = "savechip " + cls; chip.textContent = text; }
 async function saveNow(force) {
@@ -569,6 +629,7 @@ async function loadFromComputer() {
     Object.entries(st.decisions || {}).forEach(([k, v]) => { if (saved[k] == null && v != null) { saved[k] = v; added++; } });
     Object.entries(st.refs || {}).forEach(([k, v]) => { if (!refs[k]) refs[k] = v; });
     Object.entries(st.times || {}).forEach(([k, v]) => { if (!times[k]) times[k] = v; }); saveTimes();
+    ["errtype", "notes", "gold", "bulk"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
     (st.word_marks || []).forEach(m => { const k = `${m.spot}|${m.where}|${m.i}`; if (!wmarks[k]) wmarks[k] = m; });
     try {
       localStorage.setItem(KEY, JSON.stringify(saved)); localStorage.setItem(KEY + ":ref", JSON.stringify(refs));
@@ -631,10 +692,44 @@ function wireCols(div, spot) {
 }
 
 /* ---------- טבלה מרוכזת ---------- */
+let picked = new Set();
+const AGREE = DATA.names.filter(n => !(DATA.timed_names || []).includes(n));      // הנוסחים המתוקנים והחיצוניים
+const keyOf = t => (t || "").replace(/[\u0591-\u05C7"'״׳.,:;?!()\[\]\-–—]/g, "").replace(/\s+/g, " ").trim();
+function bulkBar() {
+  return `<div class="bulkbar"><b>בחירה מרוכזת:</b> <span class="num">${picked.size} מקומות נבחרו</span>
+    <button data-bk="all">בחר את כל המוצגים</button>
+    <button data-bk="agree" title="מקומות שעוד לא הוכרעו, שבהם ${AGREE.join(", ")} כתבו בדיוק אותו דבר">בחר מקומות ש${AGREE.join(" + ")} מסכימים</button>
+    <button data-bk="none">נקה בחירה</button>
+    <span>קבע לכולם את הנוסח של</span><select id="bkname">${DATA.names.map(n => `<option>${esc(n)}</option>`).join("")}</select>
+    <button class="confirm" data-bk="apply">✓ קבע ל-${picked.size} המסומנים</button>
+    <span class="num">הכרעה מרוכזת מסומנת ⚡ ואינה נספרת בדיוק, כי לא נשמעה.</span></div>`;
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-bk]"); if (!b) return;
+  const shown = order();
+  if (b.dataset.bk === "all") shown.forEach(s => picked.add(s.id));
+  if (b.dataset.bk === "none") picked.clear();
+  if (b.dataset.bk === "agree") shown.forEach(s => {
+    if (isDone(s.id)) return;
+    const texts = AGREE.map(n => { const v = variantOf(s, n); return v ? keyOf(v.text) : null; });
+    if (texts.length >= 2 && texts.every(t => t !== null && t === texts[0])) picked.add(s.id);
+  });
+  if (b.dataset.bk === "apply") {
+    const name = document.getElementById("bkname").value; let n = 0;
+    picked.forEach(id => { const v = variantOf(byId[id], name); if (v) { setDecision(byId[id], v.text, null, true); n++; } });
+    picked.clear(); progress();
+    setTimeout(() => alertBox(`נקבע הנוסח של ${name} ל-${n} מקומות (מסומנים ⚡). אפשר לבטל ב"בטל פעולה אחרונה", מקום אחר מקום.`), 50);
+  }
+  draw();
+});
+function alertBox(text) {
+  const d = document.createElement("div"); d.className = "toast"; d.textContent = text; document.body.appendChild(d);
+  setTimeout(() => d.remove(), 4500);
+}
 function tableHtml(list) {
-  let h = `<div class="tablewrap"><table class="grid"><tr><th></th><th>זמן</th>${DATA.names.map(n => `<th>${esc(n)}</th>`).join("")}<th>אחר / דילוג</th></tr>`;
+  let h = bulkBar() + `<div class="tablewrap"><table class="grid"><tr><th></th><th></th><th>זמן</th>${DATA.names.map(n => `<th>${esc(n)}</th>`).join("")}<th>אחר / דילוג</th></tr>`;
   for (const spot of list) {
-    h += `<tr data-id="${spot.id}" class="${isDone(spot.id) ? "done" : ""}"><td><button data-play>▶</button></td><td class="num">${mmss(spot.start)}</td>`;
+    h += `<tr data-id="${spot.id}" class="${isDone(spot.id) ? "done" : ""}"><td><input type="checkbox" data-pick ${picked.has(spot.id) ? "checked" : ""}></td><td><button data-play>▶</button>${meta.bulk[spot.id] ? '<div class="badge warn">⚡</div>' : ""}</td><td class="num">${mmss(spot.start)}</td>`;
     for (const name of DATA.names) {
       const v = variantOf(spot, name);
       h += `<td class="cell ${v && saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${v ? (esc(v.text) || "∅") : ""}</td>`;
@@ -645,6 +740,9 @@ function tableHtml(list) {
 }
 function wireTableRow(tr) {
   const spot = byId[tr.dataset.id];
+  const pk = tr.querySelector("[data-pick]");
+  if (pk) pk.onchange = () => { if (pk.checked) picked.add(spot.id); else picked.delete(spot.id);
+    const bar = document.querySelector(".bulkbar"); if (bar) { bar.outerHTML = bulkBar(); } };
   tr.querySelectorAll("td.cell").forEach(td => td.onclick = () => choose(spot, variantOf(spot, td.dataset.name).text));
   wireExtra(tr, spot);
 }
@@ -716,7 +814,7 @@ function focusHtml(spot) {
       ${fBlind ? "" : `<span class="fwho">${v.who.join(" · ")}</span>`}</span>${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
-  h += `</div><div class="fextra"><input type="text" id="fcustom" class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ ✓ או Enter"><button class="confirm" id="fconfirm">✓ אשר</button>
+  h += `</div>${metaRow(spot)}<div class="fextra"><input type="text" id="fcustom" class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ ✓ או Enter"><button class="confirm" id="fconfirm">✓ אשר</button>
     <button class="chip ${saved[spot.id] === "unclear" ? "on" : ""}" id="funclear">0 · לא שומעים ברור</button>
     <button class="chip" id="fback">→ הקודם</button><button class="chip" id="fskip">דלג ←</button></div></div>
     <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>+</kbd> / <kbd>−</kbd> יותר או פחות הקשר · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
@@ -921,16 +1019,19 @@ const PALETTES = [
   ["green", "ירוק רך", ["#eef3ec", "#4b7a32", "#f2ecb0"]],
   ["night", "לילה", ["#17150f", "#e0a63a", "#4a3d15"]],
   ["contrast", "ניגודיות גבוהה", ["#ffffff", "#0040c0", "#ffe100"]],
+  ["site", "כמו באתר / במעבדה", ["#f3efe7", "#0f1d3f", "#d9a21f"]],
+  ["sitenight", "כמו באתר — לילה", ["#080d18", "#1d3f8a", "#2a5bc0"]],
 ];
 const HLS = [["yellow", "צהוב"], ["green", "ירוק"], ["blue", "כחול"], ["pink", "ורוד"], ["underline", "קו תחתון"]];
-const LOOK_DEFAULT = { text: "Frank Ruhl Libre", ui: "Assistant", size: 20, lh: 1.6, palette: "", hl: "yellow", width: 860 };
+const LOOK_DEFAULT = { text: "Frank Ruhl Libre", ui: "Assistant", size: 20, lh: 1.6, palette: "", hl: "yellow", width: 860, skin: "ours" };
 let look = { ...LOOK_DEFAULT }; try { look = { ...LOOK_DEFAULT, ...JSON.parse(localStorage.getItem(PREF + ":look") || "{}") }; } catch (e) {}
 function applyLook() {
   const r = document.documentElement, st = r.style;
   st.setProperty("--optfont", `"${look.text}"`); st.setProperty("--uifont", `"${look.ui}"`);
   st.setProperty("--optsize", look.size + "px"); st.setProperty("--lh", look.lh); st.setProperty("--cardw", look.width + "px");
   const pal = look.palette || (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "paper");
-  r.dataset.theme = pal === "night" ? "dark" : "light";
+  r.dataset.theme = pal === "night" || pal === "sitenight" ? "dark" : "light";
+  r.dataset.skin = look.skin === "lab" ? "lab" : "ours";
   if (pal === "night" || pal === "paper") delete r.dataset.palette; else r.dataset.palette = pal;
   if (look.hl === "yellow") delete r.dataset.hl; else r.dataset.hl = look.hl;
   try { localStorage.setItem(PREF + ":look", JSON.stringify(look)); } catch (e) {}
@@ -948,6 +1049,8 @@ function lookPanel() {
   <h3>צבעים</h3><div class="lgrid">${PALETTES.map(([k, n, c]) =>
     `<button class="lbtn ${pal === k ? "on" : ""}" data-k="palette" data-v="${k}"><span class="swatch">${c.map(x => `<i style="background:${x}"></i>`).join("")}</span>${n}</button>`).join("")}</div>
   <h3>סימון המילים להכרעה</h3><div class="lgrid">${btns(HLS, "hl", ([k, n], on) => `<button class="lbtn ${on ? "on" : ""}" data-k="hl" data-v="${k}">${n}</button>`)}</div>
+  <h3>צורת התצוגה</h3><div class="lgrid">${[["ours", "שלנו — כרטיסים רכים"], ["lab", "כמו במעבדה — שורות צמודות"]].map(([v, n]) =>
+    `<button class="lbtn ${(look.skin || "ours") === v ? "on" : ""}" data-k="skin" data-v="${v}">${n}</button>`).join("")}</div>
   <h3>רוחב הכרטיס</h3><div class="lgrid">${[[700, "צר"], [860, "רגיל"], [1040, "רחב"], [1240, "רחב מאוד"]].map(([v, n]) =>
     `<button class="lbtn ${look.width === v ? "on" : ""}" data-k="width" data-v="${v}">${n}</button>`).join("")}</div>
   <h3>גופן הכפתורים והתפריטים</h3><div class="lgrid">${btns(FONTS_UI, "ui", ([f, n], on) =>
@@ -958,7 +1061,9 @@ function openLook() {
   const box = document.getElementById("look"); box.innerHTML = lookPanel(); box.hidden = false;
   box.querySelectorAll(".lbtn").forEach(b => b.onclick = () => {
     const k = b.dataset.k, v = b.dataset.v;
-    look[k] = ["lh", "width"].includes(k) ? +v : v; applyLook(); openLook();
+    look[k] = ["lh", "width"].includes(k) ? +v : v;
+    if (k === "palette" && (v === "site" || v === "sitenight")) look.skin = "lab";
+    applyLook(); openLook();
   });
   const range = box.querySelector("input[type=range]");
   range.oninput = () => { look.size = +range.value; document.getElementById("lsizev").textContent = look.size; applyLook(); };
