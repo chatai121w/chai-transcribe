@@ -106,8 +106,9 @@ body.focusmode header{padding:6px 16px}
 .fopt.on{border-color:var(--ok);background:var(--okbg)}
 .fopt .k{flex:none;width:30px;height:30px;border-radius:9px;background:var(--line);display:grid;place-items:center;font:700 15px "Assistant",sans-serif;margin-top:2px}
 .fopt.on .k{background:var(--ok);color:#fff}
+.fopt>span:nth-child(2){flex:1;min-width:0}
 .fopt .c{color:var(--muted)} .fopt b{background:var(--mark);border-radius:6px;padding:0 4px;font-weight:700}
-.fopt .w{display:block;font:13px "Assistant",sans-serif;color:var(--muted);margin-top:2px}
+.fopt .fwho{display:block;font:13px "Assistant",sans-serif;color:var(--muted);margin-top:2px}
 .ctxctl{display:inline-flex;align-items:center;gap:4px;font-size:14px;white-space:nowrap}.ctxctl .chip{padding:1px 9px;font-size:16px;line-height:1.3}
 .ctxrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0 4px;padding:10px 12px;border-radius:14px;background:var(--bg);border:1px dashed var(--line)}
 .ctxlabel{font-weight:700;font-size:15px}
@@ -712,7 +713,7 @@ function focusHtml(spot) {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
     h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
       <span class="c">${wh(tail(c[0], ctxB), spot, "לפני: " + v.who[0])}</span> <b>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "∅ (לא נאמר)"}</b> <span class="c">${wh(head(c[1], ctxA), spot, "אחרי: " + v.who[0])}</span>
-      ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span>${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
+      ${fBlind ? "" : `<span class="fwho">${v.who.join(" · ")}</span>`}</span>${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
   h += `</div><div class="fextra"><input type="text" id="fcustom" class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ ✓ או Enter"><button class="confirm" id="fconfirm">✓ אשר</button>
