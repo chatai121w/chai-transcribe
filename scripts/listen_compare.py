@@ -23,6 +23,7 @@ import io
 import json
 import os
 import random
+import re
 import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -180,12 +181,74 @@ def edit_distance(x: list[str], y: list[str]) -> int:
     return row[-1]
 
 
+def split_custom(truth: str, ref: dict) -> tuple[str, list[str]]:
+    """תיקון חופשי שנכתב עם ההקשר: מוציא את החלק שמול המקום עצמו, ומחזיר גם את התיקונים בהקשר.
+
+    ref = המילים שהיו מוצגות: לפני, המקום, אחרי. המשתמש יכול לכתוב את כל השורה, חלק ממנה, או רק את
+    המקום. מיישרים מול השורה; מה שנופל בין גבולות המקום הוא "האמת" של המקום, וכל שינוי מחוץ להם הוא
+    תיקון בהקשר (שכל הנוסחים חולקים — ולכן אינו נספר לאף אחד מהם). הקשר שהמשתמש פשוט לא כתב
+    (קיצר מההתחלה או מהסוף) אינו נחשב תיקון."""
+    before, mid, after = (ref.get(k, "").split() for k in ("before", "mid", "after"))
+    truth = re.sub(r"([?.!,:;])(?=[א-ת])", r"\1 ", truth)   # "שבזה?מה?" → שתי מילים
+    truth_words = truth.split()
+    tn = [norm(w) for w in truth_words]
+
+    def matched_context(b_words, a_words):
+        ref_n = [norm(w) for w in b_words + mid + a_words]
+        blocks = difflib.SequenceMatcher(None, ref_n, tn, autojunk=False).get_matching_blocks()
+        lo, hi = len(b_words), len(b_words) + len(mid)
+        hits = [i for blk in blocks for i in range(blk.a, blk.a + blk.size) if i < lo or i >= hi]
+        return hits
+
+    hits = matched_context(before, after)
+    if len(hits) < 2:                      # כתב רק את המקום עצמו, בלי ההקשר
+        return " ".join(truth_words), []
+    # מקצרים את ההקשר למה שהמשתמש באמת כתב (מהמילה המוקדמת שזוהתה ועד המאוחרת)
+    first, last = min(hits), max(hits)
+    if first < len(before):
+        before = before[first:]
+    else:
+        before = []
+    after_start = len(ref.get("before", "").split()) + len(mid)     # איפה מתחילות המילים שאחרי, בשורה המקורית
+    after = after[:last - after_start + 1] if last >= after_start else []
+    ref_words = before + mid + after
+    matcher = difflib.SequenceMatcher(None, [norm(w) for w in ref_words], tn, autojunk=False)
+    b0, b1 = len(before), len(before) + len(mid)
+    start = end = None
+    fixes = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            if start is None and i1 <= b0 <= i2:
+                start = j1 + (b0 - i1)
+            if end is None and i1 <= b1 <= i2 and (i1 < b1 or start is not None):
+                end = j1 + (b1 - i1)
+        else:
+            if start is None and i1 <= b0 <= i2:
+                start = j1
+            if i1 <= b1 <= i2:
+                end = j2
+            at_edge = i1 == i2 and i1 in (b0, b1)       # תוספת בדיוק בקצה המקום — שייכת למקום
+            if (i2 <= b0 or i1 >= b1) and not at_edge:
+                fixes.append(f"{' '.join(ref_words[i1:i2]) or '∅'} ← {' '.join(truth_words[j1:j2]) or '∅'}")
+    start = 0 if start is None else start
+    end = len(truth_words) if end is None else max(end, start)
+    return " ".join(truth_words[start:end]), fixes
+
+
 def score(folder: str, decisions_path: str) -> None:
     data = json.load(io.open(os.path.join(folder, "השוואה.json"), encoding="utf-8"))
     decisions = json.load(io.open(decisions_path, encoding="utf-8"))
     chosen = decisions.get("decisions", decisions)
     spots = {str(s["id"]): s for s in data["spots"]}
-    decided = [(spots[k], v) for k, v in chosen.items() if k in spots and v is not None and v != "unclear"]
+    refs = decisions.get("refs", {}) if isinstance(decisions, dict) else {}
+    decided, context_fixes = [], []
+    for k, v in chosen.items():
+        if k not in spots or v is None or v == "unclear":
+            continue
+        if k in refs and not any(var["text"] == v for var in spots[k]["variants"]):
+            v, fixes = split_custom(v, refs[k])
+            context_fixes += [f"מקום {int(k) + 1}: {f}" for f in fixes]
+        decided.append((spots[k], v))
     if not decided:
         print("אין החלטות")
         return
@@ -210,6 +273,11 @@ def score(folder: str, decisions_path: str) -> None:
     for name in sorted(data["names"], key=lambda n: errors[n]):
         est_errors = errors[name] / share
         print(f"{name:<14} {wins[name]:>12} {errors[name]:>8} {100 * (1 - est_errors / est_ref):>19.2f}%")
+    if context_fixes:
+        print()
+        print(f"תיקונים בהקשר ({len(context_fixes)}) — טעויות שכל הנוסחים חולקים, ולכן אינן נספרות לאף אחד:")
+        for fix in context_fixes:
+            print("  " + fix)
 
 
 PAGE_FILE = os.path.join(HERE, "scripts", "listen_compare_page.html")  # תבנית הדף, עם ארבע התצוגות

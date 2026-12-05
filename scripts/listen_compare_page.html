@@ -141,6 +141,9 @@ body.focusmode header{padding:6px 16px}
 .mspd .mchip{padding:1px 7px;font-size:12px;border-radius:999px;white-space:nowrap;width:auto;height:auto;background:var(--card);color:var(--fg)}
 .mspd .mchip.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .top .num{white-space:nowrap}
+.confirm{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:700;padding:6px 14px}
+.confirm:hover{filter:brightness(1.1)}
+.ctxline{display:flex;align-items:center;gap:8px}.ctxline .ctx{flex:1;min-width:0}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -220,7 +223,21 @@ function progress() {
   const done = DATA.spots.filter(s => isDone(s.id)).length;
   document.getElementById("progress").textContent = `הוכרעו ${done} מתוך ${DATA.spots.length}`;
 }
-function choose(spot, value) { saved[spot.id] = value; persist(); refresh(spot); }
+/* החלון שתיקון חופשי מתייחס אליו: המילים שלפני, המקום עצמו והמילים שאחרי. הספירה מוציאה
+   מהטקסט שהמשתמש כתב רק את החלק שמול המקום, ותיקונים בהקשר נרשמים בנפרד (05.12.2026). */
+let refs = {}; try { refs = JSON.parse(localStorage.getItem(KEY + ":ref") || "{}"); } catch (e) {}
+function mainWindow(spot) {
+  const mc = spot.ctx[DATA.main] || [spot.before, spot.after], mv = variantOf(spot, DATA.main);
+  return { before: tail(mc[0], ctxB), mid: mv ? mv.text : "", after: head(mc[1], ctxA) };
+}
+function setRef(spot, value, input) {
+  const isVariant = value == null || value === "unclear" || spot.variants.some(v => v.text === value);
+  if (isVariant) { delete refs[spot.id]; }
+  else if (input && input.dataset.refMid !== undefined) refs[spot.id] = { before: input.dataset.refBefore, mid: input.dataset.refMid, after: input.dataset.refAfter };
+  else refs[spot.id] = mainWindow(spot);
+  try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (e) {}
+}
+function choose(spot, value, input) { setRef(spot, value, input); saved[spot.id] = value; persist(); refresh(spot); }
 function variantOf(spot, name) { return spot.variants.find(v => v.who.includes(name)); }
 function isCustom(spot) { const v = saved[spot.id]; return v != null && v !== "unclear" && !spot.variants.some(x => x.text === v); }
 function order() {
@@ -232,21 +249,23 @@ function order() {
   if (document.getElementById("hideDone").checked) list = list.filter(s => !isDone(s.id));
   return list;
 }
-function acts(text) {
-  const t = esc(text);
-  return `<span class="acts"><span class="ic" role="button" data-copytext="${t}" title="העתק את הנוסח">📋</span><span class="ic" role="button" data-edittext="${t}" title="העבר לשדה 'אחר' ותקן רק מה שצריך">✏️</span></span>`;
+function acts(text, before = "", after = "") {
+  const t = esc(text), full = esc([before, text, after].filter(Boolean).join(" "));
+  return `<span class="acts"><span class="ic" role="button" data-copytext="${full}" title="העתק את השורה">📋</span><span class="ic" role="button" data-edittext="${t}" data-before="${esc(before)}" data-after="${esc(after)}" title="העבר את השורה לשדה 'אחר' ותקן רק מה שצריך">✏️</span></span>`;
 }
 function extraControls(spot) {
   const custom = isCustom(spot) ? saved[spot.id] : "";
-  return `<div class="extra"><input type="text" data-custom value="${esc(custom)}" placeholder="אחר — מה נאמר באמת">
+  return `<div class="extra"><input type="text" data-custom value="${esc(custom)}" placeholder="אחר — מה נאמר באמת (אפשר עם המילים שלפני ואחרי)">
+    <button class="confirm" data-confirm>✓ אשר</button>
     <button data-unclear>${saved[spot.id] === "unclear" ? "✓ " : ""}לא שומעים ברור — לדלג</button>
     ${isDone(spot.id) ? '<button data-clear>בטל החלטה</button>' : ""}</div>`;
 }
 function wireExtra(root, spot) {
   const text = root.querySelector("[data-custom]");
   if (text) {
-    text.onchange = () => choose(spot, text.value.trim() || null);
-    text.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); choose(spot, text.value.trim() || null); } };
+    text.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); if (text.value.trim()) choose(spot, text.value.trim(), text); } };
+    const ok = root.querySelector("[data-confirm]");
+    if (ok) ok.onclick = () => { if (text.value.trim()) choose(spot, text.value.trim(), text); else text.focus(); };
   }
   const un = root.querySelector("[data-unclear]"); if (un) un.onclick = () => choose(spot, "unclear");
   const cl = root.querySelector("[data-clear]"); if (cl) cl.onclick = () => choose(spot, null);
@@ -286,9 +305,10 @@ player.addEventListener("timeupdate", () => {
 function cardHtml(spot) {
   let h = `<div class="top">${miniPlayer(spot)}<span class="num">מקום ${spot.id + 1}</span></div>`;
   const mc = spot.ctx[DATA.main] || [spot.before, spot.after];
-  h += `<div class="ctx">${esc(tail(mc[0], ctxB))} <b class="hl">…</b> ${esc(head(mc[1], ctxA))}</div><div class="opts">`;
+  const mv = variantOf(spot, DATA.main);
+  h += `<div class="ctxline"><div class="ctx">${esc(tail(mc[0], ctxB))} <b class="hl">…</b> ${esc(head(mc[1], ctxA))}</div>${acts(mv ? mv.text : "", tail(mc[0], ctxB), head(mc[1], ctxA))}</div><div class="opts">`;
   spot.variants.forEach((v, i) => {
-    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${esc(v.text) || "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span>${acts(v.text)}</label>`;
+    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${esc(v.text) || "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span>${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA))}</label>`;
   });
   return h + "</div>" + extraControls(spot);
 }
@@ -305,7 +325,7 @@ function colsHtml(spot) {
     const v = variantOf(spot, name); if (!v) return;
     const c = spot.ctx[name] || ["", ""];
     const twin = seen[v.text]; seen[v.text] = seen[v.text] || name;
-    h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${acts(v.text)}<h4>${esc(name)}</h4>
+    h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}<h4>${esc(name)}</h4>
       <span class="ctx">${esc(tail(c[0], ctxB))}</span> <b class="hl">${esc(v.text) || "∅"}</b> <span class="ctx">${esc(head(c[1], ctxA))}</span>
       ${twin ? `<div class="same">זהה ל${esc(twin)}</div>` : ""}</div>`;
   });
@@ -399,10 +419,10 @@ function focusHtml(spot) {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
     h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
       <span class="c">${esc(tail(c[0], ctxB))}</span> <b>${esc(v.text) || "∅ (לא נאמר)"}</b> <span class="c">${esc(head(c[1], ctxA))}</span>
-      ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span>${acts(v.text)}</button>`;
+      ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span>${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
-  h += `</div><div class="fextra"><input type="text" id="fcustom" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר ולחץ Enter">
+  h += `</div><div class="fextra"><input type="text" id="fcustom" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ ✓ או Enter"><button class="confirm" id="fconfirm">✓ אשר</button>
     <button class="chip ${saved[spot.id] === "unclear" ? "on" : ""}" id="funclear">0 · לא שומעים ברור</button>
     <button class="chip" id="fback">→ הקודם</button><button class="chip" id="fskip">דלג ←</button></div></div>
     <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>+</kbd> / <kbd>−</kbd> יותר או פחות הקשר · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
@@ -427,12 +447,13 @@ function showFocus(spot, push = true) {
   document.getElementById("fskip").onclick = () => showFocus(nextFocus());
   document.getElementById("fback").onclick = focusBack;
   const input = document.getElementById("fcustom");
-  input.onkeydown = e => { if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); focusChoose(input.value.trim()); } };
+  input.onkeydown = e => { if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); focusChoose(input.value.trim(), null, input); } };
+  document.getElementById("fconfirm").onclick = () => { if (input.value.trim()) focusChoose(input.value.trim(), null, input); else input.focus(); };
   player.playbackRate = rate;
   play(spot);
 }
-function focusChoose(value, button) {
-  const spot = fSpot; saved[spot.id] = value; persist(); fSession++;
+function focusChoose(value, button, input) {
+  const spot = fSpot; setRef(spot, value, input); saved[spot.id] = value; persist(); fSession++;
   if (button) { document.querySelectorAll(".fopt").forEach(b => b.classList.remove("on")); button.classList.add("on"); }
   const card = document.getElementById("fcard");
   setTimeout(() => {
@@ -463,7 +484,10 @@ document.addEventListener("click", e => {
   } else {
     const root = ic.closest(".spot, #fcard, #sheetBody, tr") || document;
     const input = root.querySelector("#fcustom, [data-custom]");
-    if (input) { input.value = ic.dataset.edittext; input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+    if (input) {
+      input.value = [ic.dataset.before, ic.dataset.edittext, ic.dataset.after].filter(Boolean).join(" ");
+      input.dataset.refBefore = ic.dataset.before || ""; input.dataset.refMid = ic.dataset.edittext; input.dataset.refAfter = ic.dataset.after || "";
+      input.focus(); input.setSelectionRange(input.value.length, input.value.length);
       input.style.outline = "3px solid var(--accent)"; setTimeout(() => input.style.outline = "", 900); }
   }
 }, true);
@@ -671,7 +695,7 @@ document.getElementById("next").onclick = () => {
   if (view === "flow") openSheet(s); scrollTo(s); play(s);
 };
 document.getElementById("save").onclick = () => {
-  const blob = new Blob([JSON.stringify({ audio: DATA.audio, names: DATA.names, decisions: saved }, null, 1)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ audio: DATA.audio, names: DATA.names, decisions: saved, refs }, null, 1)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
 };
 /* ---------- מהירות ההשמעה ---------- */
@@ -695,5 +719,11 @@ document.getElementById("sprange").oninput = e => setRate(+e.target.value);
 player.addEventListener("loadedmetadata", () => { player.playbackRate = rate; document.getElementById("audioerr").hidden = true; });
 player.addEventListener("error", () => { document.getElementById("audioerr").hidden = false; });
 setRate(rate);
+/* החלטות חופשיות שנשמרו לפני שהדף זכר את ההקשר שלהן: משייכים את ההקשר שמוגדר עכשיו */
+DATA.spots.forEach(spot => {
+  const v = saved[spot.id];
+  if (v != null && v !== "unclear" && !spot.variants.some(x => x.text === v) && !refs[spot.id]) refs[spot.id] = mainWindow(spot);
+});
+try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (e) {}
 pairsTable(); topCtx(); draw(); progress();
 </script></body></html>
