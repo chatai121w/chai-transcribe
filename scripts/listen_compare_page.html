@@ -209,7 +209,7 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
  </span>
  <span class="ctxbox" id="topctx" title="הקשר בטקסט ובהשמעה, בכל התצוגות"></span>
  <select id="order"><option value="rand">מדגם אקראי (מספיק כ-100)</option><option value="seq">לפי הסדר</option><option value="answered">לפי סדר שהכרעתי</option></select>
- <label class="onlylist"><input type="checkbox" id="hideDone"> להסתיר מה שהוכרע</label>
+ <span class="seg onlylist" id="showfilter" title="אילו מקומות להציג"><button data-f="all">הכול</button><button data-f="open">רק מה שלא נענה</button><button data-f="done">רק מה שנענה</button></span>
  <button id="next" class="onlylist">▶ למקום הבא שלא הוכרע</button>
  
  <button id="undobtn" disabled title="אין מה לבטל">↶ בטל פעולה אחרונה</button> <button id="markbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)">✍️ סימון מילים</button> <button id="lookbtn" title="מראה: גופן, גודל, צבעים">🎨 מראה</button> <button id="theme" title="מצב לילה / יום">🌙</button>
@@ -291,7 +291,7 @@ function setRef(spot, value, input) {
   try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (e) {}
 }
 function fadeIfHidden(spot) {
-  if (!document.getElementById("hideDone").checked || !isDone(spot.id) || view === "focus" || view === "flow") return;
+  if (showFilter !== "open" || !isDone(spot.id) || view === "focus" || view === "flow") return;
   const el = document.querySelector(`#s${spot.id}, tr[data-id="${spot.id}"]`); if (!el) return;
   setTimeout(() => { el.classList.add("gone"); setTimeout(() => { if (isDone(spot.id)) el.remove(); }, 500); }, 900);
 }
@@ -338,6 +338,8 @@ function choose(spot, value, input) {
 }
 function variantOf(spot, name) { return spot.variants.find(v => v.who.includes(name)); }
 function isCustom(spot) { const v = saved[spot.id]; return v != null && v !== "unclear" && !spot.variants.some(x => x.text === v); }
+let showFilter = "all";
+try { showFilter = localStorage.getItem(PREF + ":filter") || (localStorage.getItem(PREF + ":hideDone") === "1" ? "open" : "all"); } catch (e) {}
 function order() {
   let list = DATA.spots.slice();
   if (document.getElementById("order").value === "rand") {
@@ -349,7 +351,8 @@ function order() {
     const done = list.filter(s => isDone(s.id)).sort((x, y) => (times[x.id] || 0) - (times[y.id] || 0) || x.id - y.id);
     list = [...done, ...list.filter(s => !isDone(s.id))];
   }
-  if (document.getElementById("hideDone").checked) list = list.filter(s => !isDone(s.id));
+  if (showFilter === "open") list = list.filter(s => !isDone(s.id));
+  if (showFilter === "done") list = list.filter(s => isDone(s.id));
   return list;
 }
 function acts(text, before = "", after = "") {
@@ -982,9 +985,11 @@ function topCtx() {
 const orderSel = document.getElementById("order");
 try { const o = localStorage.getItem(PREF + ":order"); if (o) orderSel.value = o; } catch (e) {}
 orderSel.onchange = () => { try { localStorage.setItem(PREF + ":order", orderSel.value); } catch (e) {} draw(); progress(); };
-const hideBox = document.getElementById("hideDone");
-try { hideBox.checked = localStorage.getItem(PREF + ":hideDone") === "1"; } catch (e) {}
-hideBox.onchange = () => { try { localStorage.setItem(PREF + ":hideDone", hideBox.checked ? "1" : "0"); } catch (e) {} draw(); };
+function paintFilter() { document.querySelectorAll("#showfilter button").forEach(b => b.classList.toggle("on", b.dataset.f === showFilter)); }
+document.querySelectorAll("#showfilter button").forEach(b => b.onclick = () => {
+  showFilter = b.dataset.f; try { localStorage.setItem(PREF + ":filter", showFilter); } catch (e) {} paintFilter(); draw();
+});
+paintFilter();
 document.getElementById("next").onclick = () => {
   const s = order().find(x => !isDone(x.id)) || DATA.spots.find(x => !isDone(x.id)); if (!s) return;
   if (view === "flow") openSheet(s); scrollTo(s); play(s);
