@@ -76,7 +76,8 @@ details{margin:6px 0}
 .swatch{display:flex;gap:4px;justify-content:center;margin-bottom:4px}.swatch i{width:16px;height:16px;border-radius:50%;border:1px solid rgba(0,0,0,.15)}
 #look input[type=range]{width:100%}
 /* ---- תצוגת מיקוד (05.12.2026): החלטה אחת בכל פעם, מקלדת, השמעה אוטומטית ---- */
-body.focusmode header h1,body.focusmode header audio,body.focusmode .onlylist{display:none}
+body.focusmode header h1,body.focusmode .onlylist{display:none}
+header audio{height:40px}
 body.focusmode header{padding:6px 16px}
 .focus{max-width:var(--cardw);margin:10px auto 0;display:flex;flex-direction:column;gap:16px}
 .fcard{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:20px 24px;transition:transform .25s,opacity .25s}
@@ -114,6 +115,20 @@ body.focusmode header{padding:6px 16px}
 .ctxbox button{width:34px;height:34px;border-radius:10px;font-size:20px;font-weight:700;padding:0;background:var(--accent);border-color:var(--accent);color:#fff;line-height:1}
 .ctxbox button:hover{background:var(--accent2)}
 .ctxnum{min-width:26px;text-align:center;font-size:19px}
+.speedbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;padding:6px 10px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+.splabel{font-weight:700;font-size:15px}
+.speedbar>button{width:32px;height:32px;padding:0;border-radius:10px;font-size:20px;font-weight:700;background:var(--accent);border-color:var(--accent);color:#fff;line-height:1}
+#sprange{width:180px;accent-color:var(--accent)}
+#spval{min-width:52px;font-size:17px}
+.spchips{display:inline-flex;flex-wrap:wrap;gap:4px}
+.spchips button{padding:2px 9px;font-size:14px;border-radius:999px}
+.spchips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.audioerr{margin-top:6px;padding:6px 10px;border-radius:10px;background:#ffe3e0;color:#8a1c12;font-weight:600}
+.acts{display:inline-flex;gap:4px;margin-inline-start:auto;flex:none}
+.ic{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);font-size:16px;cursor:pointer;line-height:1}
+.ic:hover{border-color:var(--accent);background:var(--opthover)}
+.ic.ok{border-color:var(--ok);background:var(--okbg)}
+.col .acts{float:left;margin:-2px 0 0 0}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -124,6 +139,11 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
 </style></head><body>
 <header><h1>השוואה בשמיעה — רק המקומות שבהם הנוסחים חלוקים</h1>
 <audio id="player" src="__AUDIO__" preload="auto" controls style="width:100%"></audio>
+<div id="audioerr" class="audioerr" hidden>⚠ קובץ ההקלטה לא נטען. ודא שהקובץ __AUDIO__ נמצא באותה תיקייה כמו הדף, ורענן (F5).</div>
+<div class="speedbar"><span class="splabel">🐢 מהירות ההשמעה</span>
+ <button data-sp="-" title="לאט יותר">−</button><input type="range" id="sprange" min="0.4" max="1.6" step="0.05"><button data-sp="+" title="מהר יותר">+</button>
+ <b id="spval">×1.00</b>
+ <span class="spchips"></span></div>
 <div class="bar">
  <span class="seg" id="views">
   <button data-v="focus">מיקוד ✨</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
@@ -200,6 +220,10 @@ function order() {
   if (document.getElementById("hideDone").checked) list = list.filter(s => !isDone(s.id));
   return list;
 }
+function acts(text) {
+  const t = esc(text);
+  return `<span class="acts"><span class="ic" role="button" data-copytext="${t}" title="העתק את הנוסח">📋</span><span class="ic" role="button" data-edittext="${t}" title="העבר לשדה 'אחר' ותקן רק מה שצריך">✏️</span></span>`;
+}
 function extraControls(spot) {
   const custom = isCustom(spot) ? saved[spot.id] : "";
   return `<div class="extra"><input type="text" data-custom value="${esc(custom)}" placeholder="אחר — מה נאמר באמת">
@@ -208,7 +232,10 @@ function extraControls(spot) {
 }
 function wireExtra(root, spot) {
   const text = root.querySelector("[data-custom]");
-  if (text) text.onchange = () => choose(spot, text.value.trim() || null);
+  if (text) {
+    text.onchange = () => choose(spot, text.value.trim() || null);
+    text.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); choose(spot, text.value.trim() || null); } };
+  }
   const un = root.querySelector("[data-unclear]"); if (un) un.onclick = () => choose(spot, "unclear");
   const cl = root.querySelector("[data-clear]"); if (cl) cl.onclick = () => choose(spot, null);
   const pl = root.querySelector("[data-play]"); if (pl) pl.onclick = () => play(spot);
@@ -220,7 +247,7 @@ function cardHtml(spot) {
   const mc = spot.ctx[DATA.main] || [spot.before, spot.after];
   h += `<div class="ctx">${esc(tail(mc[0], ctxB))} <b class="hl">…</b> ${esc(head(mc[1], ctxA))}</div><div class="opts">`;
   spot.variants.forEach((v, i) => {
-    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${esc(v.text) || "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span></label>`;
+    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${esc(v.text) || "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span>${acts(v.text)}</label>`;
   });
   return h + "</div>" + extraControls(spot);
 }
@@ -237,7 +264,7 @@ function colsHtml(spot) {
     const v = variantOf(spot, name); if (!v) return;
     const c = spot.ctx[name] || ["", ""];
     const twin = seen[v.text]; seen[v.text] = seen[v.text] || name;
-    h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}"><h4>${esc(name)}</h4>
+    h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${acts(v.text)}<h4>${esc(name)}</h4>
       <span class="ctx">${esc(tail(c[0], ctxB))}</span> <b class="hl">${esc(v.text) || "∅"}</b> <span class="ctx">${esc(head(c[1], ctxA))}</span>
       ${twin ? `<div class="same">זהה ל${esc(twin)}</div>` : ""}</div>`;
   });
@@ -321,7 +348,7 @@ function focusHtml(spot) {
     <div class="fplay"><button class="playbig" id="fplay" title="השמע שוב (רווח)">▶</button>
     <div class="clipbar"><i id="fbar"></i></div><span id="fhint" class="small" hidden>לחץ ▶ או רווח כדי לשמוע</span>
 
-    <select id="frate" title="מהירות">${[0.75, 1, 1.25].map(r => `<option ${r === fRate ? "selected" : ""} value="${r}">×${r}</option>`).join("")}</select></div>
+</div>
     <div class="ctxrow"><span class="ctxlabel">🔎 הקשר — בטקסט ובהשמעה:</span>
       <span class="ctxbox"><span>מילים <b>לפני</b></span><button data-ctx="b-">−</button><b class="ctxnum">${ctxB}</b><button data-ctx="b+">+</button></span>
       <span class="ctxbox"><span>מילים <b>אחרי</b></span><button data-ctx="a-">−</button><b class="ctxnum">${ctxA}</b><button data-ctx="a+">+</button></span></div>
@@ -330,7 +357,7 @@ function focusHtml(spot) {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
     h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
       <span class="c">${esc(tail(c[0], ctxB))}</span> <b>${esc(v.text) || "∅ (לא נאמר)"}</b> <span class="c">${esc(head(c[1], ctxA))}</span>
-      ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span></button>`;
+      ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span>${acts(v.text)}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
   h += `</div><div class="fextra"><input type="text" id="fcustom" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר ולחץ Enter">
@@ -353,14 +380,13 @@ function showFocus(spot, push = true) {
     setCtx(ctxB + (k === "b+" ? step : k === "b-" ? -step : 0), ctxA + (k === "a+" ? step : k === "a-" ? -step : 0));
     showFocus(spot, false);
   });
-  document.getElementById("frate").onchange = e => { fRate = +e.target.value; player.playbackRate = fRate; };
   document.getElementById("fnames").onclick = () => { fBlind = !fBlind; try { localStorage.setItem(PREF + ":blind", fBlind ? "1" : "0"); } catch (e) {} showFocus(spot, false); };
   document.getElementById("funclear").onclick = () => focusChoose("unclear");
   document.getElementById("fskip").onclick = () => showFocus(nextFocus());
   document.getElementById("fback").onclick = focusBack;
   const input = document.getElementById("fcustom");
   input.onkeydown = e => { if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); focusChoose(input.value.trim()); } };
-  player.playbackRate = fRate;
+  player.playbackRate = rate;
   play(spot);
 }
 function focusChoose(value, button) {
@@ -382,6 +408,23 @@ function restCard() {
     <p>העיניים והאוזניים עובדות קשה. דקה של מנוחה שומרת על דיוק השיפוט.</p><button class="primary" id="fgo">להמשיך</button></div></div>`;
   document.getElementById("fgo").onclick = () => showFocus(nextFocus());
 }
+document.addEventListener("click", e => {
+  const ic = e.target.closest(".ic"); if (!ic) return;
+  e.stopPropagation(); e.preventDefault();
+  if (ic.dataset.copytext !== undefined) {
+    const text = ic.dataset.copytext;
+    const done = () => { ic.classList.add("ok"); ic.textContent = "✓"; setTimeout(() => { ic.classList.remove("ok"); ic.textContent = "📋"; }, 900); };
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(done).catch(() => {
+      const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy"); done(); } catch (err) {} ta.remove();
+    });
+  } else {
+    const root = ic.closest(".spot, #fcard, #sheetBody, tr") || document;
+    const input = root.querySelector("#fcustom, [data-custom]");
+    if (input) { input.value = ic.dataset.edittext; input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+      input.style.outline = "3px solid var(--accent)"; setTimeout(() => input.style.outline = "", 900); }
+  }
+}, true);
 document.addEventListener("keydown", e => {
   if (view !== "focus" || !fSpot) return;
   if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT" || e.ctrlKey || e.altKey || e.metaKey) return;
@@ -589,5 +632,24 @@ document.getElementById("save").onclick = () => {
   const blob = new Blob([JSON.stringify({ audio: DATA.audio, names: DATA.names, decisions: saved }, null, 1)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
 };
+/* ---------- מהירות ההשמעה ---------- */
+const SPEEDS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
+let rate = 1; try { rate = +(localStorage.getItem(PREF + ":rate") || 1); } catch (e) {}
+function setRate(r) {
+  rate = Math.round(Math.max(0.4, Math.min(1.6, r)) * 100) / 100;
+  player.playbackRate = rate; player.defaultPlaybackRate = rate;
+  document.getElementById("sprange").value = rate;
+  document.getElementById("spval").textContent = "×" + rate.toFixed(2);
+  document.querySelectorAll(".spchips button").forEach(b => b.classList.toggle("on", +b.dataset.r === rate));
+  try { localStorage.setItem(PREF + ":rate", rate); } catch (e) {}
+}
+document.querySelector(".spchips").innerHTML = SPEEDS.map(r => `<button data-r="${r}">${r === 1 ? "רגיל" : "×" + r}</button>`).join("");
+document.querySelectorAll(".spchips button").forEach(b => b.onclick = () => setRate(+b.dataset.r));
+document.querySelector('[data-sp="-"]').onclick = () => setRate(rate - 0.05);
+document.querySelector('[data-sp="+"]').onclick = () => setRate(rate + 0.05);
+document.getElementById("sprange").oninput = e => setRate(+e.target.value);
+player.addEventListener("loadedmetadata", () => { player.playbackRate = rate; document.getElementById("audioerr").hidden = true; });
+player.addEventListener("error", () => { document.getElementById("audioerr").hidden = false; });
+setRate(rate);
 pairsTable(); topCtx(); draw(); progress();
 </script></body></html>
