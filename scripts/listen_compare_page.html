@@ -418,18 +418,61 @@ function pairsTable() {
 document.querySelectorAll("#views button").forEach(b => b.onclick = () => { view = b.dataset.v; try { localStorage.setItem(PREF + ":v2", view); } catch (e) {} draw(); });
 /* ---------- מראה: גופן, גודל, מרווח, צבעים, הדגשה, רוחב (נשמר בדפדפן) ---------- */
 const FONTS_TEXT = [
-  ["Frank Ruhl Libre", "פרנק־ריהל", "קלאסי, כמו ספר — מומלץ לקריאה ארוכה"],
-  ["Noto Serif Hebrew", "נוטו סריף", "ספרותי ונקי"],
-  ["David Libre", "דוד", "מסורתי, מוכר מעיתונים"],
-  ["Assistant", "אסיסטנט", "נקי ומודרני"],
-  ["Heebo", "היבו", "מודרני וברור"],
-  ["Rubik", "רוביק", "עגלגל וידידותי"],
-  ["Alef", "אלף", "פשוט ומותאם למסך"],
-  ["Noto Sans Hebrew", "נוטו", "נייטרלי וקריא"],
-  ["IBM Plex Sans Hebrew", "פלקס", "טכני ומסודר"],
-  ["Varela Round", "וראלה", "רך ועגול"],
+  // מהרשת (גוגל) — נטענים כשיש חיבור
+  ["Frank Ruhl Libre", "פרנק־ריהל", "קלאסי, כמו ספר — מומלץ לקריאה ארוכה", "web"],
+  ["Noto Serif Hebrew", "נוטו סריף", "ספרותי ונקי", "web"],
+  ["David Libre", "דוד ליברה", "מסורתי, מוכר מעיתונים", "web"],
+  ["Assistant", "אסיסטנט", "נקי ומודרני", "web"],
+  ["Heebo", "היבו", "מודרני וברור", "web"],
+  ["Rubik", "רוביק", "עגלגל וידידותי", "web"],
+  ["Alef", "אלף", "פשוט ומותאם למסך", "web"],
+  ["Noto Sans Hebrew", "נוטו", "נייטרלי וקריא", "web"],
+  ["IBM Plex Sans Hebrew", "פלקס", "טכני ומסודר", "web"],
+  ["Varela Round", "וראלה", "רך ועגול", "web"],
+  // מותקנים במחשב הזה (נמצאו 05.12.2026) — עובדים גם בלי אינטרנט
+  ["Narkisim", "נרקיסים", "קלאסי ישראלי, קריא מאוד", "local"],
+  ["David", "דוד", "הגופן המוכר של מסמכים", "local"],
+  ["FrankRuehl", "פרנק־ריהל של חלונות", "כמו ספר", "local"],
+  ["Hadassah Friedlaender", "הדסה", "ספרותי, אלגנטי", "local"],
+  ["Guttman Vilna", "גוטמן וילנא", "כמו בגמרא וילנא", "local"],
+  ["Guttman Frank", "גוטמן פרנק", "ספר קודש", "local"],
+  ["Guttman Frnew", "גוטמן פרנק חדש", "ספר קודש, מעודכן", "local"],
+  ["Guttman Haim", "גוטמן חיים", "ספרי, מעוגל", "local"],
+  ["Guttman Mantova", "גוטמן מנטובה", "דפוס ישן", "local"],
+  ["Guttman Hatzvi", "גוטמן הצבי", "בולט", "local"],
+  ["Guttman Miryam", "גוטמן מרים", "נקי", "local"],
+  ["Guttman Kav", "גוטמן קו", "דק ונקי", "local"],
+  ["Guttman-Aram", "גוטמן ארם", "מודגש", "local"],
+  ["Guttman Aharoni", "גוטמן אהרוני", "כבד, לכותרות", "local"],
+  ["Guttman Drogolin", "גוטמן דרוגולין", "מעוצב", "local"],
+  ["Guttman Mantova-Decor", "גוטמן מנטובה מקושט", "מקושט", "local"],
+  ["Miriam", "מרים", "פשוט ונקי", "local"],
+  ["Gisha", "גישה", "מודרני, נוח למסך", "local"],
+  ["Rod", "רוד", "מודגש ועגלגל", "local"],
+  ["Aharoni", "אהרוני", "כבד, לכותרות", "local"],
+  ["Levenim MT", "לבנים", "מרובע", "local"],
+  ["Segoe UI", "סגואי", "הגופן של חלונות", "local"],
+  ["Arial", "אריאל", "נייטרלי", "local"],
+  ["Tahoma", "טהומה", "צר וברור", "local"],
+  ["Calibri", "קליברי", "רך", "local"],
+  ["Times New Roman", "טיימס", "קלאסי", "local"],
+  ["Lucida Sans Unicode", "לוסידה", "פשוט", "local"],
+  ["Microsoft Sans Serif", "מיקרוסופט", "בסיסי", "local"],
+  ["Arial Unicode MS", "אריאל מלא", "נייטרלי", "local"],
+  ["Courier New", "קורייר", "מכונת כתיבה", "local"],
+  ["Miriam Fixed", "מרים קבוע", "מכונת כתיבה", "local"],
+  ["Guttman-CourMir", "גוטמן קורייר", "מכונת כתיבה", "local"],
+  ["Guttman Myamfix", "גוטמן מרים קבוע", "מכונת כתיבה", "local"],
+  // מיוחדים — יפים, אבל קשים לקריאה ארוכה
+  ["Guttman Rashi", "כתב רש\"י", "כמו בפירוש רש\"י", "special"],
+  ["Guttman Stam", "סת\"ם", "כתב ספר תורה", "special"],
+  ["Guttman Stam1", "סת\"ם 2", "כתב ספר תורה", "special"],
+  ["Guttman Yad", "כתב יד", "כתב יד", "special"],
+  ["Guttman Yad-Brush", "כתב יד במכחול", "כתב יד", "special"],
 ];
-const FONTS_UI = FONTS_TEXT.filter(f => ["Assistant", "Heebo", "Rubik", "Alef", "Noto Sans Hebrew", "IBM Plex Sans Hebrew"].includes(f[0]));
+const FONT_GROUPS = [["web", "מהרשת"], ["local", "מותקנים אצלך במחשב"], ["special", "מיוחדים — קשים לקריאה ארוכה"]];
+const FONTS_UI = FONTS_TEXT.filter(f => ["Assistant", "Heebo", "Rubik", "Alef", "Noto Sans Hebrew", "IBM Plex Sans Hebrew",
+  "Segoe UI", "Gisha", "Arial", "Tahoma", "Miriam", "Rod", "Calibri"].includes(f[0]));
 const PALETTES = [
   ["paper", "נייר חם", ["#f6f3ec", "#9a6400", "#ffefb8"]],
   ["white", "לבן נקי", ["#f4f5f7", "#2f5bd3", "#fff0a8"]],
@@ -455,8 +498,9 @@ function lookPanel() {
   const pal = look.palette || (document.documentElement.dataset.theme === "dark" ? "night" : "paper");
   const btns = (list, key, fn) => list.map(item => fn(item, look[key] === item[0])).join("");
   return `<h2>🎨 מראה</h2><div class="num">כל שינוי נראה מיד, ונשמר לפעם הבאה.</div>
-  <h3>גופן הנוסחים (הטקסט שמכריעים עליו)</h3><div class="lgrid">${btns(FONTS_TEXT, "text", ([f, n, d], on) =>
-    `<button class="lbtn ${on ? "on" : ""}" data-k="text" data-v="${f}" style="font-family:'${f}'"><span style="font-size:19px">${n} — אמר רבא</span><small>${d}</small></button>`)}</div>
+  <h3>גופן הנוסחים (הטקסט שמכריעים עליו) — ${FONTS_TEXT.length} גופנים</h3>
+  ${FONT_GROUPS.map(([g, title]) => `<div class="num" style="margin:10px 0 6px">${title}</div><div class="lgrid">${btns(FONTS_TEXT.filter(f => f[3] === g), "text", ([f, n, d], on) =>
+    `<button class="lbtn ${on ? "on" : ""}" data-k="text" data-v="${f}" style="font-family:'${f}'"><span style="font-size:19px">${n} — אמר רבא</span><small>${d}</small></button>`)}</div>`).join("")}
   <h3>גודל הטקסט: <b id="lsizev">${look.size}</b></h3><input type="range" min="16" max="30" step="1" value="${look.size}" data-k="size">
   <h3>מרווח בין שורות</h3><div class="lgrid">${[[1.35, "צפוף"], [1.6, "רגיל"], [1.9, "מרווח"], [2.2, "מרווח מאוד"]].map(([v, n]) =>
     `<button class="lbtn ${look.lh === v ? "on" : ""}" data-k="lh" data-v="${v}">${n}</button>`).join("")}</div>
