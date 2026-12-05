@@ -283,6 +283,15 @@ def score(folder: str, decisions_path: str) -> None:
         est_errors = errors[name] / share
         print(f"{name:<14} {wins[name]:>12} {errors[name]:>8} {100 * (1 - est_errors / est_ref):>11.2f}% "
               f"{100 * (1 - (est_errors + shared) / est_ref):>19.2f}%")
+    marks = decisions.get("word_marks", []) if isinstance(decisions, dict) else []
+    if marks:
+        # מילים שהמשתמש סימן בלחיצה: מה שחוזר כמה פעמים הוא מועמד לרשימת "טעויות חוזרות"
+        from collections import Counter
+        pairs = Counter((norm(m["word"]), m.get("fix") or "✗ (שגויה, בלי תיקון)") for m in marks)
+        print()
+        print(f"מילים שסימנת ({len(marks)}) — מסודרות לפי כמה פעמים חזרו:")
+        for (word, fix), count in pairs.most_common():
+            print(f"  {count}× {word} ← {fix}" + ("   ← טעות חוזרת" if count >= 2 else ""))
     if unique_fixes:
         print()
         print(f"טעויות משותפות שנמצאו בהקשר ({len(unique_fixes)}, {shared} מילים) — כל הנוסחים כתבו אותה מילה שגויה.")

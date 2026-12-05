@@ -150,6 +150,21 @@ input.on{border:2px solid var(--ok)!important;background:var(--okbg)!important;f
 .extra.flash,.fextra.flash{animation:flash .9s ease-out}
 @keyframes flash{0%{box-shadow:0 0 0 0 rgba(31,122,58,.6)}100%{box-shadow:0 0 0 14px rgba(31,122,58,0)}}
 .mplay.playing{background:var(--accent);border-color:var(--accent);color:#fff}
+/* ---- סימון מילים ---- */
+.w{border-radius:4px;transition:background .1s}
+.ctxline .w,body.marking .w{cursor:pointer}
+.ctxline .w:hover,body.marking .w:hover{background:var(--mark);outline:1px dashed var(--accent)}
+.w.bad{text-decoration:line-through wavy #c0392b;text-decoration-thickness:2px}
+.w.fixed{background:#ffe0dc}
+.w.fixed::after{content:attr(data-fix);font-size:.8em;color:var(--ok);font-weight:700;margin-inline-start:3px;background:var(--okbg);border-radius:4px;padding:0 3px}
+body.marking::before{content:"✍️ מצב סימון מילים — לחץ על מילה כדי לסמן אותה כשגויה או לתקן. לחיצה על הכפתור שוב (או M) מכבה";position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:30;background:var(--accent);color:#fff;padding:6px 14px;border-radius:999px;font-size:14px;box-shadow:var(--shadow)}
+#markbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+#wpop{position:fixed;z-index:40;background:var(--card);border:2px solid var(--accent);border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.2);padding:10px;width:280px}
+#wpop .wh{font-weight:700;font-size:18px;margin-bottom:6px}
+#wpop .row{display:flex;gap:6px;margin-top:6px}
+#wpop input{flex:1;min-width:0;font-size:16px;padding:6px 8px;border-radius:8px}
+#wpop .bad{background:#c0392b;border-color:#c0392b;color:#fff;font-weight:700}
+#wpop .where{font-size:12px;color:var(--muted)}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -174,7 +189,7 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
  <label class="onlylist"><input type="checkbox" id="hideDone"> להסתיר מה שהוכרע</label>
  <button id="next" class="onlylist">▶ למקום הבא שלא הוכרע</button>
  <span id="progress" class="num"></span>
- <button id="lookbtn" title="מראה: גופן, גודל, צבעים">🎨 מראה</button> <button id="theme" title="מצב לילה / יום">🌙</button>
+ <button id="markbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)">✍️ סימון מילים</button> <button id="lookbtn" title="מראה: גופן, גודל, צבעים">🎨 מראה</button> <button id="theme" title="מצב לילה / יום">🌙</button>
  <button class="primary" id="save">שמור החלטות לקובץ</button>
 </div></header>
 <main>
@@ -182,6 +197,7 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
 <p class="num">מילים שכל הנוסחים כתבו זהה אינן מסומנות — שם כולם נספרים כצודקים.</p></details>
 <div id="list"></div></main>
 <aside id="look" hidden></aside>
+<div id="wpop" hidden></div>
 <div id="sheet" hidden><div class="inner" id="sheetBody"></div></div>
 <script>
 const DATA = __DATA__;
@@ -232,8 +248,11 @@ function progress() {
 /* החלון שתיקון חופשי מתייחס אליו: המילים שלפני, המקום עצמו והמילים שאחרי. הספירה מוציאה
    מהטקסט שהמשתמש כתב רק את החלק שמול המקום, ותיקונים בהקשר נרשמים בנפרד (05.12.2026). */
 let refs = {}; try { refs = JSON.parse(localStorage.getItem(KEY + ":ref") || "{}"); } catch (e) {}
+/* ההקשר שמוצג: מהנוסח המתוקן בקלוד אם יש, כי במנוע לבדו יש טעויות שחוזרות בכל מקום ("גדירה",
+   "יד צודדת") שהתיקון כבר מתקן. הזמנים להשמעה נשארים מהנוסח הראשי. */
+const SHOW = DATA.names.find(n => n.includes("פייבל") && !n.includes("פעמיים")) || DATA.main;
 function mainWindow(spot) {
-  const mc = spot.ctx[DATA.main] || [spot.before, spot.after], mv = variantOf(spot, DATA.main);
+  const mc = spot.ctx[SHOW] || spot.ctx[DATA.main] || [spot.before, spot.after], mv = variantOf(spot, SHOW);
   return { before: tail(mc[0], ctxB), mid: mv ? mv.text : "", after: head(mc[1], ctxA) };
 }
 function setRef(spot, value, input) {
@@ -336,14 +355,65 @@ player.addEventListener("timeupdate", () => {
   box.querySelector(".mtime").textContent = mmss(player.currentTime) + " · " + Math.round((playWin[1] - playWin[0])) + " שנ׳";
 });
 
+/* ---------- סימון מילים: שגויה, או תיקון מיידי ---------- */
+let wmarks = {}; try { wmarks = JSON.parse(localStorage.getItem(KEY + ":wmarks") || "{}"); } catch (e) {}
+function markKey(spot, where, i) { return `${spot.id}|${where}|${i}`; }
+function wh(text, spot, where) {
+  return String(text).split(" ").filter(Boolean).map((w, i) => {
+    const m = wmarks[markKey(spot, where, i)];
+    const cls = m ? (m.fix ? "w fixed" : "w bad") : "w";
+    return `<span class="${cls}" data-s="${spot.id}" data-where="${esc(where)}" data-i="${i}"${m && m.fix ? ` data-fix="${esc(m.fix)}"` : ""}>${esc(w)}</span>`;
+  }).join(" ");
+}
+let marking = false;
+function setMarking(on) { marking = on; document.body.classList.toggle("marking", on); document.getElementById("markbtn").classList.toggle("on", on); }
+document.getElementById("markbtn").onclick = () => setMarking(!marking);
+function closePop() { document.getElementById("wpop").hidden = true; }
+function openPop(span) {
+  const spot = byId[span.dataset.s], where = span.dataset.where, i = +span.dataset.i, word = span.textContent;
+  const k = markKey(spot, where, i), m = wmarks[k];
+  const pop = document.getElementById("wpop");
+  pop.innerHTML = `<div class="wh">"${esc(word)}"</div><div class="where">מקום ${spot.id + 1} · ${esc(where)}</div>
+    <div class="row"><button class="bad" data-a="bad">✗ שגויה</button><button data-a="play">▶ השמע</button>${m ? '<button data-a="clear">בטל סימון</button>' : ""}</div>
+    <div class="row"><input type="text" value="${esc(m && m.fix ? m.fix : word)}" placeholder="הנכון"><button class="confirm" data-a="fix">✓</button></div>`;
+  const box = span.getBoundingClientRect();
+  pop.style.top = Math.min(window.innerHeight - 170, box.bottom + 6) + "px";
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - 296, box.left + box.width / 2 - 140)) + "px";
+  pop.hidden = false;
+  const input = pop.querySelector("input"); input.focus(); input.select();
+  const save = fix => {
+    wmarks[k] = { word, fix: fix && fix !== word ? fix : null, where, spot: spot.id, at: Date.now() };
+    try { localStorage.setItem(KEY + ":wmarks", JSON.stringify(wmarks)); } catch (e) {}
+    closePop(); redrawSpot(spot);
+  };
+  pop.querySelector('[data-a="bad"]').onclick = () => save(null);
+  pop.querySelector('[data-a="fix"]').onclick = () => save(input.value.trim());
+  pop.querySelector('[data-a="play"]').onclick = () => togglePlay(spot);
+  const cl = pop.querySelector('[data-a="clear"]');
+  if (cl) cl.onclick = () => { delete wmarks[k]; try { localStorage.setItem(KEY + ":wmarks", JSON.stringify(wmarks)); } catch (e) {} closePop(); redrawSpot(spot); };
+  input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); save(input.value.trim()); } if (e.key === "Escape") closePop(); };
+}
+function redrawSpot(spot) { if (view === "focus" && fSpot && fSpot.id === spot.id) showFocus(spot, false); else refresh(spot); }
+document.addEventListener("click", e => {
+  const span = e.target.closest(".w");
+  const pop = document.getElementById("wpop");
+  if (!span) { if (!pop.hidden && !e.target.closest("#wpop")) closePop(); return; }
+  if (!marking && !span.closest(".ctxline")) return;      // בלי מצב סימון — רק שורת ההקשר
+  e.stopPropagation(); e.preventDefault(); openPop(span);
+}, true);
+document.addEventListener("keydown", e => {
+  if ((e.key === "m" || e.key === "M" || e.key === "צ") && !e.target.closest("input,textarea,select")) setMarking(!marking);
+  if (e.key === "Escape") closePop();
+});
+
 /* ---------- כרטיסים ---------- */
 function cardHtml(spot) {
   let h = `<div class="top">${miniPlayer(spot)}<span class="num">מקום ${spot.id + 1}</span></div>`;
-  const mc = spot.ctx[DATA.main] || [spot.before, spot.after];
-  const mv = variantOf(spot, DATA.main);
-  h += `<div class="ctxline"><div class="ctx">${esc(tail(mc[0], ctxB))} <b class="hl">…</b> ${esc(head(mc[1], ctxA))}</div>${acts(mv ? mv.text : "", tail(mc[0], ctxB), head(mc[1], ctxA))}</div><div class="opts">`;
+  const mc = spot.ctx[SHOW] || spot.ctx[DATA.main] || [spot.before, spot.after];
+  const mv = variantOf(spot, SHOW);
+  h += `<div class="ctxline"><div class="ctx">${wh(tail(mc[0], ctxB), spot, "לפני")} <b class="hl">…</b> ${wh(head(mc[1], ctxA), spot, "אחרי")}</div>${acts(mv ? mv.text : "", tail(mc[0], ctxB), head(mc[1], ctxA))}</div><div class="opts">`;
   spot.variants.forEach((v, i) => {
-    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${esc(v.text) || "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span>${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA))}</label>`;
+    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span>${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA))}</label>`;
   });
   return h + "</div>" + extraControls(spot);
 }
@@ -361,7 +431,7 @@ function colsHtml(spot) {
     const c = spot.ctx[name] || ["", ""];
     const twin = seen[v.text]; seen[v.text] = seen[v.text] || name;
     h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}<h4>${esc(name)}</h4>
-      <span class="ctx">${esc(tail(c[0], ctxB))}</span> <b class="hl">${esc(v.text) || "∅"}</b> <span class="ctx">${esc(head(c[1], ctxA))}</span>
+      <span class="ctx">${wh(tail(c[0], ctxB), spot, "לפני: " + name)}</span> <b class="hl">${v.text ? wh(v.text, spot, "נוסח: " + name) : "∅"}</b> <span class="ctx">${wh(head(c[1], ctxA), spot, "אחרי: " + name)}</span>
       ${twin ? `<div class="same">זהה ל${esc(twin)}</div>` : ""}</div>`;
   });
   return h + "</div>" + extraControls(spot);
@@ -453,7 +523,7 @@ function focusHtml(spot) {
   shuffledVariants(spot).forEach(({ v, i }, n) => {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
     h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
-      <span class="c">${esc(tail(c[0], ctxB))}</span> <b>${esc(v.text) || "∅ (לא נאמר)"}</b> <span class="c">${esc(head(c[1], ctxA))}</span>
+      <span class="c">${wh(tail(c[0], ctxB), spot, "לפני: " + v.who[0])}</span> <b>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "∅ (לא נאמר)"}</b> <span class="c">${wh(head(c[1], ctxA), spot, "אחרי: " + v.who[0])}</span>
       ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span>${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
@@ -731,7 +801,7 @@ document.getElementById("next").onclick = () => {
   if (view === "flow") openSheet(s); scrollTo(s); play(s);
 };
 document.getElementById("save").onclick = () => {
-  const blob = new Blob([JSON.stringify({ audio: DATA.audio, names: DATA.names, decisions: saved, refs }, null, 1)], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ audio: DATA.audio, names: DATA.names, decisions: saved, refs, word_marks: Object.values(wmarks) }, null, 1)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
 };
 /* ---------- מהירות ההשמעה ---------- */
