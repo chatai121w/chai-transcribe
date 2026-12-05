@@ -107,6 +107,7 @@ body.focusmode header{padding:6px 16px}
 .fopt.on .k{background:var(--ok);color:#fff}
 .fopt .c{color:var(--muted)} .fopt b{background:var(--mark);border-radius:6px;padding:0 4px;font-weight:700}
 .fopt .w{display:block;font:13px "Assistant",sans-serif;color:var(--muted);margin-top:2px}
+.ctxctl{display:inline-flex;align-items:center;gap:4px;font-size:14px;white-space:nowrap}.ctxctl .chip{padding:1px 9px;font-size:16px;line-height:1.3}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
 .fextra input{flex:1;min-width:200px;font-size:17px;padding:8px 12px;border-radius:12px;background:var(--opt)}
 .keys{color:var(--muted);font-size:13px;text-align:center}
@@ -121,7 +122,7 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
  <span class="seg" id="views">
   <button data-v="focus">מיקוד ✨</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
  </span>
- <label>הקשר: <select id="ctxn"><option>3</option><option>5</option><option>8</option></select> מילים</label>
+ <label>הקשר: <select id="ctxn"><option>0</option><option>3</option><option>5</option><option>8</option><option>12</option><option>20</option></select> מילים</label>
  <select id="order"><option value="rand">מדגם אקראי (מספיק כ-100)</option><option value="seq">לפי הסדר</option></select>
  <label class="onlylist"><input type="checkbox" id="hideDone"> להסתיר מה שהוכרע</label>
  <button id="next" class="onlylist">▶ למקום הבא שלא הוכרע</button>
@@ -142,12 +143,29 @@ const PREF = "listen-compare-view";
 let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
 let view = "focus"; try { view = localStorage.getItem(PREF + ":v2") || "focus"; } catch (e) {}
 let ctxN = 3; try { ctxN = +(localStorage.getItem(PREF + ":ctx") || 3); } catch (e) {}
+/* הקשר לפני ואחרי — אותו מספר מילים בטקסט ובהשמעה (05.12.2026, בקשת המשתמש) */
+let ctxB = ctxN, ctxA = ctxN;
+try { ctxB = +(localStorage.getItem(PREF + ":ctxB") || ctxN); ctxA = +(localStorage.getItem(PREF + ":ctxA") || ctxN); } catch (e) {}
+const CTX_MAX = 20;
+function setCtx(b, a) {
+  ctxB = Math.max(0, Math.min(CTX_MAX, b)); ctxA = Math.max(0, Math.min(CTX_MAX, a));
+  try { localStorage.setItem(PREF + ":ctxB", ctxB); localStorage.setItem(PREF + ":ctxA", ctxA); } catch (e) {}
+}
+/* חלון ההשמעה: מתחילת המילה שנמצאת ctxB מילים לפני המקום, ועד סוף המילה שנמצאת ctxA מילים אחריו */
+function windowOf(spot) {
+  const t = DATA.main_times;
+  if (!t || !t.length) return [Math.max(0, spot.start - ctxB * 0.4), spot.end + ctxA * 0.4];
+  const first = Math.max(0, spot.a - ctxB), last = Math.min(t.length - 1, Math.max(spot.a, spot.b - 1) + ctxA);
+  return [Math.max(0, t[first][0] - 0.25), t[last][1] + 0.35];
+}
 const byId = {}; DATA.spots.forEach(s => byId[s.id] = s);
 const player = document.getElementById("player");
 let stopAt = null;
 player.addEventListener("timeupdate", () => { if (stopAt !== null && player.currentTime >= stopAt) { player.pause(); stopAt = null; } });
+let playWin = null;
 function play(spot) {
-  player.currentTime = spot.start; stopAt = spot.end;
+  const [from, to] = windowOf(spot); playWin = [from, to];
+  player.currentTime = from; stopAt = to;
   const p = player.play();
   if (p) p.then(() => { const h = document.getElementById("fhint"); if (h) h.hidden = true; })
          .catch(() => { const h = document.getElementById("fhint"); if (h) h.hidden = false; });
@@ -191,7 +209,8 @@ function wireExtra(root, spot) {
 /* ---------- כרטיסים ---------- */
 function cardHtml(spot) {
   let h = `<div class="top"><button data-play>▶ השמע (${mmss(spot.start)})</button><span class="num">מקום ${spot.id + 1}</span></div>`;
-  h += `<div class="ctx">${esc(tail(spot.before, ctxN))} <b class="hl">…</b> ${esc(head(spot.after, ctxN))}</div><div class="opts">`;
+  const mc = spot.ctx[DATA.main] || [spot.before, spot.after];
+  h += `<div class="ctx">${esc(tail(mc[0], ctxB))} <b class="hl">…</b> ${esc(head(mc[1], ctxA))}</div><div class="opts">`;
   spot.variants.forEach((v, i) => {
     h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${esc(v.text) || "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span></label>`;
   });
@@ -211,7 +230,7 @@ function colsHtml(spot) {
     const c = spot.ctx[name] || ["", ""];
     const twin = seen[v.text]; seen[v.text] = seen[v.text] || name;
     h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}"><h4>${esc(name)}</h4>
-      <span class="ctx">${esc(tail(c[0], ctxN))}</span> <b class="hl">${esc(v.text) || "∅"}</b> <span class="ctx">${esc(head(c[1], ctxN))}</span>
+      <span class="ctx">${esc(tail(c[0], ctxB))}</span> <b class="hl">${esc(v.text) || "∅"}</b> <span class="ctx">${esc(head(c[1], ctxA))}</span>
       ${twin ? `<div class="same">זהה ל${esc(twin)}</div>` : ""}</div>`;
   });
   return h + "</div>" + extraControls(spot);
@@ -293,20 +312,21 @@ function focusHtml(spot) {
     <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "מסתיר שמות"}</button></div>
     <div class="fplay"><button class="playbig" id="fplay" title="השמע שוב (רווח)">▶</button>
     <div class="clipbar"><i id="fbar"></i></div><span id="fhint" class="small" hidden>לחץ ▶ או רווח כדי לשמוע</span>
-    <button class="chip" id="fmore" title="השמעה עם 3 שניות לפני">+ הקשר</button>
+    <span class="ctxctl" title="כמה מילים לפני — בטקסט ובהשמעה"><button class="chip" data-ctx="b-">−</button><span>לפני <b>${ctxB}</b></span><button class="chip" data-ctx="b+">+</button></span>
+    <span class="ctxctl" title="כמה מילים אחרי — בטקסט ובהשמעה"><button class="chip" data-ctx="a-">−</button><span>אחרי <b>${ctxA}</b></span><button class="chip" data-ctx="a+">+</button></span>
     <select id="frate" title="מהירות">${[0.75, 1, 1.25].map(r => `<option ${r === fRate ? "selected" : ""} value="${r}">×${r}</option>`).join("")}</select></div>
     <div class="fopts">`;
   shuffledVariants(spot).forEach(({ v, i }, n) => {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
     h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
-      <span class="c">${esc(tail(c[0], ctxN))}</span> <b>${esc(v.text) || "∅ (לא נאמר)"}</b> <span class="c">${esc(head(c[1], ctxN))}</span>
+      <span class="c">${esc(tail(c[0], ctxB))}</span> <b>${esc(v.text) || "∅ (לא נאמר)"}</b> <span class="c">${esc(head(c[1], ctxA))}</span>
       ${fBlind ? "" : `<span class="w">${v.who.join(" · ")}</span>`}</span></button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
   h += `</div><div class="fextra"><input type="text" id="fcustom" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר ולחץ Enter">
     <button class="chip ${saved[spot.id] === "unclear" ? "on" : ""}" id="funclear">0 · לא שומעים ברור</button>
     <button class="chip" id="fback">→ הקודם</button><button class="chip" id="fskip">דלג ←</button></div></div>
-    <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
+    <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>+</kbd> / <kbd>−</kbd> יותר או פחות הקשר · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
   return h;
 }
 function showFocus(spot, push = true) {
@@ -318,7 +338,11 @@ function showFocus(spot, push = true) {
   const card = document.getElementById("fcard");
   card.querySelectorAll(".fopt").forEach(b => b.onclick = () => focusChoose(spot.variants[+b.dataset.i].text, b));
   document.getElementById("fplay").onclick = () => play(spot);
-  document.getElementById("fmore").onclick = () => { player.currentTime = Math.max(0, spot.start - 3); stopAt = spot.end; player.play().catch(() => {}); };
+  card.querySelectorAll("[data-ctx]").forEach(b => b.onclick = () => {
+    const k = b.dataset.ctx, step = 2;
+    setCtx(ctxB + (k === "b+" ? step : k === "b-" ? -step : 0), ctxA + (k === "a+" ? step : k === "a-" ? -step : 0));
+    showFocus(spot, false);
+  });
   document.getElementById("frate").onchange = e => { fRate = +e.target.value; player.playbackRate = fRate; };
   document.getElementById("fnames").onclick = () => { fBlind = !fBlind; try { localStorage.setItem(PREF + ":blind", fBlind ? "1" : "0"); } catch (e) {} showFocus(spot, false); };
   document.getElementById("funclear").onclick = () => focusChoose("unclear");
@@ -355,6 +379,8 @@ document.addEventListener("keydown", e => {
   if (e.key === "ArrowLeft") { e.preventDefault(); showFocus(nextFocus()); return; }
   if (e.key === "ArrowRight" || e.key === "Backspace") { e.preventDefault(); focusBack(); return; }
   if (e.key === "0") { focusChoose("unclear"); return; }
+  if (e.key === "+" || e.key === "=") { setCtx(ctxB + 2, ctxA + 2); showFocus(fSpot, false); return; }
+  if (e.key === "-") { setCtx(ctxB - 2, ctxA - 2); showFocus(fSpot, false); return; }
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= 9) {
     const opts = document.querySelectorAll(".fopt");
@@ -363,7 +389,8 @@ document.addEventListener("keydown", e => {
 });
 player.addEventListener("timeupdate", () => {
   const bar = document.getElementById("fbar"); if (!bar || !fSpot) return;
-  const f = (player.currentTime - fSpot.start) / Math.max(0.1, fSpot.end - fSpot.start);
+  const w = playWin || [fSpot.start, fSpot.end];
+  const f = (player.currentTime - w[0]) / Math.max(0.1, w[1] - w[0]);
   bar.style.width = Math.max(0, Math.min(1, f)) * 100 + "%";
 });
 
@@ -532,8 +559,8 @@ document.getElementById("theme").onclick = () => {
   applyLook(); if (!document.getElementById("look").hidden) openLook();
 };
 applyLook();
-const ctxSel = document.getElementById("ctxn"); ctxSel.value = String(ctxN);
-ctxSel.onchange = () => { ctxN = +ctxSel.value; try { localStorage.setItem(PREF + ":ctx", ctxN); } catch (e) {} draw(); };
+const ctxSel = document.getElementById("ctxn"); ctxSel.value = String(ctxB === ctxA ? ctxB : "");
+ctxSel.onchange = () => { setCtx(+ctxSel.value, +ctxSel.value); draw(); };
 document.getElementById("order").onchange = draw;
 document.getElementById("hideDone").onchange = draw;
 document.getElementById("next").onclick = () => {

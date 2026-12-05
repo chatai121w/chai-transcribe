@@ -31,7 +31,7 @@ from second_witness import bare  # noqa: E402
 
 GAP = 2          # הבדלים שקרובים עד 2 מילים מתאחדים למקום אחד
 CONTEXT = 5      # מילים לפני ואחרי, להקשר
-MAX_CONTEXT = 8  # הכי הרבה הקשר שהדף יכול להציג (בורר: 3, 5, 8)
+MAX_CONTEXT = 20  # הכי הרבה הקשר שהדף יכול להציג (טקסט והשמעה, לפני ואחרי)
 
 
 def norm(word: str) -> str:
@@ -140,6 +140,7 @@ def build(folder: str, main_name: str, audio: str, until: float) -> str:
                      "variants": list(variants.values()), "ctx": ctx})
 
     data = {"names": names, "main": main_name, "audio": audio, "total_words": len(main), "main_words": main,
+            "main_times": [[round(x, 2), round(y, 2)] for x, y in main_times],
             "words_in_spots": sum(b - a for a, b in spots), "spots": rows,
             "pairwise": pairwise(words, names)}
     with io.open(os.path.join(folder, "השוואה.json"), "w", encoding="utf-8") as handle:
