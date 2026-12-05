@@ -1,0 +1,256 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>השוואה בשמיעה</title>
+<!-- תבנית הדף של scripts/listen_compare.py (05.12.2026). ארבע תצוגות על אותן החלטות:
+     כרטיסים, עמודות (נוסח לכל עמודה, עם הקשר מהטקסט שלו), טבלה מרוכזת, טקסט רציף. -->
+<style>
+:root{--bg:#f7f5f0;--card:#fff;--fg:#222;--muted:#6b6b6b;--accent:#8a5a00;--ok:#1f7a3a;--okbg:#eef8f0;--line:#e2ddd2;--mark:#fff1c2;--markdone:#d9f0de}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,"Segoe UI",Arial,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:8px 16px}
+header h1{margin:0 0 4px;font-size:18px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}
+button,select{font:inherit;font-size:15px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;border-inline-start:1px solid var(--line)}
+.seg button:first-child{border-inline-start:0}
+.seg button.on{background:var(--accent);color:#fff}
+main{max-width:1200px;margin:0 auto;padding:10px 16px 140px}
+.spot{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0}
+.spot.done{border-color:var(--ok);box-shadow:inset -3px 0 0 var(--ok)}
+.ctx{color:var(--muted)} b.hl{color:var(--fg);background:var(--mark);padding:0 3px;border-radius:4px}
+.opts{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+label.opt{display:flex;gap:8px;align-items:baseline;padding:6px 8px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+label.opt.on{border-color:var(--ok);background:var(--okbg)}
+.who{font-size:13px;color:var(--muted);margin-inline-start:auto;white-space:nowrap}
+.top{display:flex;gap:8px;align-items:center;justify-content:space-between}
+.num{font-size:13px;color:var(--muted)}
+input[type=text]{font:inherit;flex:1;min-width:120px;padding:4px 8px;border:1px solid var(--line);border-radius:6px}
+.cols{display:grid;gap:8px;margin-top:8px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.col{border:1px solid var(--line);border-radius:8px;padding:6px 8px;cursor:pointer;background:#fff}
+.col:hover{border-color:var(--accent)}
+.col.on{border-color:var(--ok);background:var(--okbg)}
+.col h4{margin:0 0 4px;font-size:13px;color:var(--accent)}
+.col .same{font-size:12px;color:var(--muted)}
+.extra{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
+.tablewrap{overflow-x:auto}
+table.grid{border-collapse:collapse;width:100%;background:#fff;font-size:15px}
+table.grid th,table.grid td{border:1px solid var(--line);padding:4px 6px;vertical-align:top}
+table.grid th{background:#f1ede4;position:sticky;top:0;font-size:13px}
+table.grid td.cell{cursor:pointer;min-width:110px}
+table.grid td.cell:hover{outline:2px solid var(--accent)}
+table.grid td.cell.on{background:var(--okbg);outline:2px solid var(--ok)}
+table.grid tr.done td:first-child{box-shadow:inset -3px 0 0 var(--ok)}
+.flow{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;line-height:2.1;font-size:17px}
+.flow mark{background:var(--mark);border-radius:4px;padding:1px 3px;cursor:pointer}
+.flow mark.done{background:var(--markdone)}
+.flow mark.cur{outline:2px solid var(--accent)}
+#sheet{position:fixed;inset:auto 0 0 0;z-index:6;background:var(--card);border-top:2px solid var(--accent);box-shadow:0 -6px 24px rgba(0,0,0,.12);padding:10px 16px;max-height:55vh;overflow:auto}
+#sheet .inner{max-width:1200px;margin:0 auto}
+table.pairs{border-collapse:collapse;font-size:14px;margin:6px 0} table.pairs td,table.pairs th{border:1px solid var(--line);padding:3px 8px}
+details{margin:6px 0}
+</style></head><body>
+<header><h1>השוואה בשמיעה — רק המקומות שבהם הנוסחים חלוקים</h1>
+<audio id="player" src="__AUDIO__" preload="auto" controls style="width:100%"></audio>
+<div class="bar">
+ <span class="seg" id="views">
+  <button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
+ </span>
+ <label>הקשר: <select id="ctxn"><option>3</option><option>5</option><option>8</option></select> מילים</label>
+ <select id="order"><option value="seq">לפי הסדר</option><option value="rand">מדגם אקראי (מספיק כ-100)</option></select>
+ <label><input type="checkbox" id="hideDone"> להסתיר מה שהוכרע</label>
+ <button id="next">▶ למקום הבא שלא הוכרע</button>
+ <span id="progress" class="num"></span>
+ <button class="primary" id="save">שמור החלטות לקובץ</button>
+</div></header>
+<main>
+<details><summary>כמה הנוסחים דומים זה לזה (בלי שמיעה)</summary><div id="pairs"></div>
+<p class="num">מילים שכל הנוסחים כתבו זהה אינן מסומנות — שם כולם נספרים כצודקים.</p></details>
+<div id="list"></div></main>
+<div id="sheet" hidden><div class="inner" id="sheetBody"></div></div>
+<script>
+const DATA = __DATA__;
+const KEY = "listen-compare:" + DATA.audio;
+const PREF = "listen-compare-view";
+let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+let view = "cards"; try { view = localStorage.getItem(PREF) || "cards"; } catch (e) {}
+let ctxN = 3; try { ctxN = +(localStorage.getItem(PREF + ":ctx") || 3); } catch (e) {}
+const byId = {}; DATA.spots.forEach(s => byId[s.id] = s);
+const player = document.getElementById("player");
+let stopAt = null;
+player.addEventListener("timeupdate", () => { if (stopAt !== null && player.currentTime >= stopAt) { player.pause(); stopAt = null; } });
+function play(spot) { player.currentTime = spot.start; stopAt = spot.end; player.play(); }
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function tail(text, n) { const w = text.split(" ").filter(Boolean); return w.slice(Math.max(0, w.length - n)).join(" "); }
+function head(text, n) { return text.split(" ").filter(Boolean).slice(0, n).join(" "); }
+function mmss(t) { return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"); }
+function isDone(id) { return saved[id] != null; }
+function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} progress(); }
+function progress() {
+  const done = DATA.spots.filter(s => isDone(s.id)).length;
+  document.getElementById("progress").textContent = `הוכרעו ${done} מתוך ${DATA.spots.length}`;
+}
+function choose(spot, value) { saved[spot.id] = value; persist(); refresh(spot); }
+function variantOf(spot, name) { return spot.variants.find(v => v.who.includes(name)); }
+function isCustom(spot) { const v = saved[spot.id]; return v != null && v !== "unclear" && !spot.variants.some(x => x.text === v); }
+function order() {
+  let list = DATA.spots.slice();
+  if (document.getElementById("order").value === "rand") {
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
+  }
+  if (document.getElementById("hideDone").checked) list = list.filter(s => !isDone(s.id));
+  return list;
+}
+function extraControls(spot) {
+  const custom = isCustom(spot) ? saved[spot.id] : "";
+  return `<div class="extra"><input type="text" data-custom value="${esc(custom)}" placeholder="אחר — מה נאמר באמת">
+    <button data-unclear>${saved[spot.id] === "unclear" ? "✓ " : ""}לא שומעים ברור — לדלג</button>
+    ${isDone(spot.id) ? '<button data-clear>בטל החלטה</button>' : ""}</div>`;
+}
+function wireExtra(root, spot) {
+  const text = root.querySelector("[data-custom]");
+  if (text) text.onchange = () => choose(spot, text.value.trim() || null);
+  const un = root.querySelector("[data-unclear]"); if (un) un.onclick = () => choose(spot, "unclear");
+  const cl = root.querySelector("[data-clear]"); if (cl) cl.onclick = () => choose(spot, null);
+  const pl = root.querySelector("[data-play]"); if (pl) pl.onclick = () => play(spot);
+}
+
+/* ---------- כרטיסים ---------- */
+function cardHtml(spot) {
+  let h = `<div class="top"><button data-play>▶ השמע (${mmss(spot.start)})</button><span class="num">מקום ${spot.id + 1}</span></div>`;
+  h += `<div class="ctx">${esc(tail(spot.before, ctxN))} <b class="hl">…</b> ${esc(head(spot.after, ctxN))}</div><div class="opts">`;
+  spot.variants.forEach((v, i) => {
+    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${esc(v.text) || "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span></label>`;
+  });
+  return h + "</div>" + extraControls(spot);
+}
+function wireCard(div, spot) {
+  div.querySelectorAll("label.opt").forEach(l => l.onclick = () => choose(spot, spot.variants[+l.dataset.i].text));
+  wireExtra(div, spot);
+}
+
+/* ---------- עמודות ---------- */
+function colsHtml(spot) {
+  let h = `<div class="top"><button data-play>▶ השמע (${mmss(spot.start)})</button><span class="num">מקום ${spot.id + 1} · לחץ על העמודה הנכונה</span></div><div class="cols">`;
+  const seen = {};
+  DATA.names.forEach(name => {
+    const v = variantOf(spot, name); if (!v) return;
+    const c = spot.ctx[name] || ["", ""];
+    const twin = seen[v.text]; seen[v.text] = seen[v.text] || name;
+    h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}"><h4>${esc(name)}</h4>
+      <span class="ctx">${esc(tail(c[0], ctxN))}</span> <b class="hl">${esc(v.text) || "∅"}</b> <span class="ctx">${esc(head(c[1], ctxN))}</span>
+      ${twin ? `<div class="same">זהה ל${esc(twin)}</div>` : ""}</div>`;
+  });
+  return h + "</div>" + extraControls(spot);
+}
+function wireCols(div, spot) {
+  div.querySelectorAll(".col").forEach(c => c.onclick = () => choose(spot, variantOf(spot, c.dataset.name).text));
+  wireExtra(div, spot);
+}
+
+/* ---------- טבלה מרוכזת ---------- */
+function tableHtml(list) {
+  let h = `<div class="tablewrap"><table class="grid"><tr><th></th><th>זמן</th>${DATA.names.map(n => `<th>${esc(n)}</th>`).join("")}<th>אחר / דילוג</th></tr>`;
+  for (const spot of list) {
+    h += `<tr data-id="${spot.id}" class="${isDone(spot.id) ? "done" : ""}"><td><button data-play>▶</button></td><td class="num">${mmss(spot.start)}</td>`;
+    for (const name of DATA.names) {
+      const v = variantOf(spot, name);
+      h += `<td class="cell ${v && saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${v ? (esc(v.text) || "∅") : ""}</td>`;
+    }
+    h += `<td>${extraControls(spot)}</td></tr>`;
+  }
+  return h + "</table></div>";
+}
+function wireTableRow(tr) {
+  const spot = byId[tr.dataset.id];
+  tr.querySelectorAll("td.cell").forEach(td => td.onclick = () => choose(spot, variantOf(spot, td.dataset.name).text));
+  wireExtra(tr, spot);
+}
+
+/* ---------- טקסט רציף ---------- */
+let current = null;
+function flowHtml() {
+  const words = DATA.main_words; const starts = {}; DATA.spots.forEach(s => starts[s.a] = s);
+  let h = '<div class="flow">'; let i = 0;
+  while (i < words.length) {
+    const s = starts[i];
+    if (s) { h += `<mark data-id="${s.id}" class="${isDone(s.id) ? "done" : ""}">${esc(words.slice(s.a, s.b).join(" "))}</mark> `; i = s.b; }
+    else { h += esc(words[i]) + " "; i++; }
+  }
+  return h + "</div>";
+}
+function openSheet(spot) {
+  current = spot;
+  document.querySelectorAll(".flow mark.cur").forEach(m => m.classList.remove("cur"));
+  const m = document.querySelector(`.flow mark[data-id="${spot.id}"]`); if (m) m.classList.add("cur");
+  const box = document.getElementById("sheetBody");
+  box.innerHTML = cardHtml(spot) + `<div class="extra"><button data-nextsheet>למקום הבא ←</button><button data-close>סגור</button></div>`;
+  wireCard(box, spot);
+  box.querySelector("[data-close]").onclick = () => { document.getElementById("sheet").hidden = true; };
+  box.querySelector("[data-nextsheet]").onclick = () => {
+    const next = DATA.spots.find(s => s.id > spot.id && !isDone(s.id)); if (next) { openSheet(next); play(next); scrollTo(next); }
+  };
+  document.getElementById("sheet").hidden = false;
+}
+
+/* ---------- ציור ---------- */
+function scrollTo(spot) {
+  const el = document.querySelector(`[data-id="${spot.id}"], #s${spot.id}`); if (el) el.scrollIntoView({ block: "center" });
+}
+function refresh(spot) {
+  if (view === "cards" || view === "cols") {
+    const div = document.getElementById("s" + spot.id); if (!div) return;
+    div.className = "spot" + (isDone(spot.id) ? " done" : "");
+    div.innerHTML = view === "cards" ? cardHtml(spot) : colsHtml(spot);
+    (view === "cards" ? wireCard : wireCols)(div, spot);
+  } else if (view === "table") {
+    const tr = document.querySelector(`tr[data-id="${spot.id}"]`); if (!tr) return;
+    const tmp = document.createElement("tbody"); tmp.innerHTML = tableHtml([spot]).match(/<tr data-id[\s\S]*<\/tr>/)[0];
+    const fresh = tmp.firstElementChild; tr.replaceWith(fresh); wireTableRow(fresh);
+  } else {
+    const m = document.querySelector(`.flow mark[data-id="${spot.id}"]`); if (m) m.classList.toggle("done", isDone(spot.id));
+    if (current && current.id === spot.id) openSheet(spot);
+  }
+}
+function draw() {
+  document.querySelectorAll("#views button").forEach(b => b.classList.toggle("on", b.dataset.v === view));
+  document.getElementById("sheet").hidden = true;
+  const box = document.getElementById("list"); box.innerHTML = "";
+  if (view === "table") {
+    box.innerHTML = tableHtml(order()); box.querySelectorAll("tr[data-id]").forEach(wireTableRow);
+  } else if (view === "flow") {
+    box.innerHTML = flowHtml();
+    box.querySelectorAll(".flow mark").forEach(m => m.onclick = () => { const s = byId[m.dataset.id]; openSheet(s); play(s); });
+  } else {
+    for (const spot of order()) {
+      const div = document.createElement("div"); div.className = "spot" + (isDone(spot.id) ? " done" : ""); div.id = "s" + spot.id;
+      div.innerHTML = view === "cards" ? cardHtml(spot) : colsHtml(spot);
+      (view === "cards" ? wireCard : wireCols)(div, spot);
+      box.appendChild(div);
+    }
+  }
+}
+function pairsTable() {
+  const n = DATA.names; let h = "<table class='pairs'><tr><th></th>" + n.map(x => `<th>${esc(x)}</th>`).join("") + "</tr>";
+  for (const a of n) { h += `<tr><th>${esc(a)}</th>`; for (const b of n) {
+    const k = a < b ? a + "|" + b : b + "|" + a; h += `<td>${a === b ? "—" : (DATA.pairwise[k] ?? "") + "%"}</td>`; }
+    h += "</tr>"; }
+  document.getElementById("pairs").innerHTML = h + "</table>";
+}
+document.querySelectorAll("#views button").forEach(b => b.onclick = () => { view = b.dataset.v; try { localStorage.setItem(PREF, view); } catch (e) {} draw(); });
+const ctxSel = document.getElementById("ctxn"); ctxSel.value = String(ctxN);
+ctxSel.onchange = () => { ctxN = +ctxSel.value; try { localStorage.setItem(PREF + ":ctx", ctxN); } catch (e) {} draw(); };
+document.getElementById("order").onchange = draw;
+document.getElementById("hideDone").onchange = draw;
+document.getElementById("next").onclick = () => {
+  const s = order().find(x => !isDone(x.id)) || DATA.spots.find(x => !isDone(x.id)); if (!s) return;
+  if (view === "flow") openSheet(s); scrollTo(s); play(s);
+};
+document.getElementById("save").onclick = () => {
+  const blob = new Blob([JSON.stringify({ audio: DATA.audio, names: DATA.names, decisions: saved }, null, 1)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
+};
+pairsTable(); draw(); progress();
+</script></body></html>

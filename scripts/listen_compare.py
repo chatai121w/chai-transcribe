@@ -31,6 +31,7 @@ from second_witness import bare  # noqa: E402
 
 GAP = 2          # הבדלים שקרובים עד 2 מילים מתאחדים למקום אחד
 CONTEXT = 5      # מילים לפני ואחרי, להקשר
+MAX_CONTEXT = 8  # הכי הרבה הקשר שהדף יכול להציג (בורר: 3, 5, 8)
 
 
 def norm(word: str) -> str:
@@ -128,11 +129,17 @@ def build(folder: str, main_name: str, audio: str, until: float) -> str:
             entry["who"].append(name)
         start = max(0.0, main_times[a][0] - 1.2) if a < len(main_times) else main_times[-1][0]
         end = main_times[min(b, len(main_times)) - 1][1] + 0.8
+        # הקשר מהטקסט של כל נוסח עצמו (לתצוגת העמודות): עד 8 מילים לפני ואחרי
+        ctx = {}
+        for name in names:
+            own = main if name == main_name else words[name]
+            s, e = (a, b) if name == main_name else (maps[name][a], maps[name][b])
+            ctx[name] = [" ".join(own[max(0, s - MAX_CONTEXT):s]), " ".join(own[e:e + MAX_CONTEXT])]
         rows.append({"id": index, "a": a, "b": b, "start": round(start, 2), "end": round(end, 2),
                      "before": " ".join(main[max(0, a - CONTEXT):a]), "after": " ".join(main[b:b + CONTEXT]),
-                     "variants": list(variants.values())})
+                     "variants": list(variants.values()), "ctx": ctx})
 
-    data = {"names": names, "main": main_name, "audio": audio, "total_words": len(main),
+    data = {"names": names, "main": main_name, "audio": audio, "total_words": len(main), "main_words": main,
             "words_in_spots": sum(b - a for a, b in spots), "spots": rows,
             "pairwise": pairwise(words, names)}
     with io.open(os.path.join(folder, "השוואה.json"), "w", encoding="utf-8") as handle:
@@ -159,7 +166,8 @@ def pairwise(words: dict, names: list[str]) -> dict:
 
 def render(data: dict) -> str:
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-    return PAGE.replace("__DATA__", payload).replace("__AUDIO__", html.escape(data["audio"]))
+    page = io.open(PAGE_FILE, encoding="utf-8").read()
+    return page.replace("__DATA__", payload).replace("__AUDIO__", html.escape(data["audio"]))
 
 
 def edit_distance(x: list[str], y: list[str]) -> int:
@@ -203,109 +211,7 @@ def score(folder: str, decisions_path: str) -> None:
         print(f"{name:<14} {wins[name]:>12} {errors[name]:>8} {100 * (1 - est_errors / est_ref):>19.2f}%")
 
 
-PAGE = r"""<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>השוואה בשמיעה</title>
-<style>
-:root{--bg:#f7f5f0;--card:#fff;--fg:#222;--muted:#6b6b6b;--accent:#8a5a00;--ok:#1f7a3a;--line:#e2ddd2}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,"Segoe UI",Arial,sans-serif}
-header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px}
-header h1{margin:0 0 6px;font-size:19px}
-.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-button,select{font:inherit;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
-button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
-main{max-width:980px;margin:0 auto;padding:12px 16px 80px}
-.spot{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0}
-.spot.done{border-color:var(--ok);box-shadow:inset 3px 0 0 var(--ok)}
-.ctx{color:var(--muted)} .ctx b{color:var(--fg);background:#fff3cf;padding:0 3px;border-radius:4px}
-.opts{display:flex;flex-direction:column;gap:6px;margin-top:8px}
-label.opt{display:flex;gap:8px;align-items:baseline;padding:6px 8px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
-label.opt:has(input:checked){border-color:var(--ok);background:#eef8f0}
-.who{font-size:13px;color:var(--muted);margin-inline-start:auto;white-space:nowrap}
-.top{display:flex;gap:8px;align-items:center;justify-content:space-between}
-.num{font-size:13px;color:var(--muted)}
-input[type=text]{font:inherit;flex:1;padding:4px 8px;border:1px solid var(--line);border-radius:6px}
-table{border-collapse:collapse;font-size:14px;margin:6px 0} td,th{border:1px solid var(--line);padding:3px 8px}
-details{margin:6px 0}
-</style></head><body>
-<header><h1>השוואה בשמיעה — רק המקומות שבהם הנוסחים חלוקים</h1>
-<audio id="player" src="__AUDIO__" preload="auto" controls style="width:100%"></audio>
-<div class="bar">
- <span id="progress"></span>
- <select id="order"><option value="seq">לפי הסדר</option><option value="rand">מדגם אקראי (מספיק כ-100)</option></select>
- <button id="next">למקום הבא שלא הוכרע</button>
- <button class="primary" id="save">שמור החלטות לקובץ</button>
-</div></header>
-<main>
-<details><summary>כמה הנוסחים דומים זה לזה (בלי שמיעה)</summary><div id="pairs"></div>
-<p class="num">מילים שכל הנוסחים כתבו זהה אינן מוצגות — שם כולם נספרים כצודקים.</p></details>
-<div id="list"></div></main>
-<script>
-const DATA = __DATA__;
-const KEY = "listen-compare:" + DATA.audio;
-let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
-const player = document.getElementById("player");
-let stopAt = null;
-player.addEventListener("timeupdate", () => { if (stopAt !== null && player.currentTime >= stopAt) { player.pause(); stopAt = null; } });
-function play(spot) { player.currentTime = spot.start; stopAt = spot.end; player.play(); }
-function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} progress(); }
-function progress() {
-  const done = Object.keys(saved).filter(k => saved[k] !== null).length;
-  document.getElementById("progress").textContent = `הוכרעו ${done} מתוך ${DATA.spots.length} מקומות`;
-}
-function pairsTable() {
-  const n = DATA.names; let h = "<table><tr><th></th>" + n.map(x => `<th>${x}</th>`).join("") + "</tr>";
-  for (const a of n) { h += `<tr><th>${a}</th>`; for (const b of n) {
-    const k = a < b ? a + "|" + b : b + "|" + a; h += `<td>${a === b ? "—" : (DATA.pairwise[k] ?? "") + "%"}</td>`; }
-    h += "</tr>"; }
-  document.getElementById("pairs").innerHTML = h + "</table>";
-}
-function order() {
-  const list = DATA.spots.slice();
-  if (document.getElementById("order").value === "rand") {
-    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
-  }
-  return list;
-}
-function esc(s) { return s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c])); }
-function draw() {
-  const box = document.getElementById("list"); box.innerHTML = "";
-  for (const spot of order()) {
-    const div = document.createElement("div"); div.className = "spot" + (saved[spot.id] != null ? " done" : "");
-    div.id = "s" + spot.id;
-    const mm = Math.floor(spot.start / 60), ss = String(Math.floor(spot.start % 60)).padStart(2, "0");
-    let h = `<div class="top"><button data-play>▶ השמע (${mm}:${ss})</button><span class="num">מקום ${spot.id + 1}</span></div>`;
-    h += `<div class="ctx">${esc(spot.before)} <b>…</b> ${esc(spot.after)}</div><div class="opts">`;
-    spot.variants.forEach((v, i) => {
-      const val = v.text; const checked = saved[spot.id] === val ? "checked" : "";
-      h += `<label class="opt"><input type="radio" name="r${spot.id}" value="${i}" ${checked}><span>${esc(v.text) || "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span></label>`;
-    });
-    const custom = saved[spot.id] != null && saved[spot.id] !== "unclear" && !spot.variants.some(v => v.text === saved[spot.id]) ? saved[spot.id] : "";
-    h += `<label class="opt"><input type="radio" name="r${spot.id}" value="custom" ${custom ? "checked" : ""}><span>אחר:</span><input type="text" value="${esc(custom)}" placeholder="מה נאמר באמת"></label>`;
-    h += `<label class="opt"><input type="radio" name="r${spot.id}" value="unclear" ${saved[spot.id] === "unclear" ? "checked" : ""}><span>לא שומעים ברור — לדלג</span></label></div>`;
-    div.innerHTML = h;
-    div.querySelector("[data-play]").onclick = () => play(spot);
-    const text = div.querySelector("input[type=text]");
-    div.querySelectorAll("input[type=radio]").forEach(r => r.onchange = () => {
-      saved[spot.id] = r.value === "custom" ? (text.value.trim() || null) : r.value === "unclear" ? "unclear" : spot.variants[+r.value].text;
-      div.classList.toggle("done", saved[spot.id] != null); persist();
-    });
-    text.oninput = () => { div.querySelector('input[value=custom]').checked = true; saved[spot.id] = text.value.trim() || null; persist(); };
-    box.appendChild(div);
-  }
-}
-document.getElementById("order").onchange = draw;
-document.getElementById("next").onclick = () => {
-  const s = order().find(x => saved[x.id] == null); if (!s) return;
-  document.getElementById("s" + s.id).scrollIntoView({ block: "center" }); play(s);
-};
-document.getElementById("save").onclick = () => {
-  const blob = new Blob([JSON.stringify({ audio: DATA.audio, decisions: saved }, null, 1)], { type: "application/json" });
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
-};
-pairsTable(); draw(); progress();
-</script></body></html>"""
+PAGE_FILE = os.path.join(HERE, "scripts", "listen_compare_page.html")  # תבנית הדף, עם ארבע התצוגות
 
 
 def main() -> int:
