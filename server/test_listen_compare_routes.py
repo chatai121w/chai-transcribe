@@ -65,6 +65,24 @@ def test_imports_from_downloads_once(lesson, tmp_path, monkeypatch):
     with io.open(home / "Downloads" / "החלטות-השוואה.json", "w", encoding="utf-8") as handle:
         json.dump({"audio": "קטע.mp3", "decisions": {"5": "כן"}}, handle, ensure_ascii=False)
     c = client()
+    assert c.get("/listen/שיעור/state?audio=הקלטה-אחרת.mp3").get_json() == {}   # הקלטה אחרת — לא מייבאים
     got = c.get("/listen/שיעור/state?audio=קטע.mp3").get_json()
     assert got["decisions"] == {"5": "כן"} and got["imported_from"]
-    assert c.get("/listen/שיעור/state?audio=הקלטה-אחרת.mp3").get_json() == {}
+    assert (lesson / L.STATE).is_file()                                          # הייבוא נשמר מיד במחשב
+
+
+def test_newer_download_is_merged_after_state_exists(lesson, tmp_path, monkeypatch):
+    home = tmp_path / "בית2"
+    (home / "Downloads").mkdir(parents=True)
+    monkeypatch.setattr(os.path, "expanduser", lambda p: str(home) if p == "~" else p)
+    c = client()
+    c.post("/listen/שיעור/state", json={"audio": "קטע.mp3", "decisions": {"1": "א", "2": "ב"}})
+    import time as _t
+    _t.sleep(0.05)
+    with io.open(home / "Downloads" / "החלטות-השוואה (3).json", "w", encoding="utf-8") as handle:
+        json.dump({"audio": "קטע.mp3", "decisions": {"2": "ב חדש", "3": "ג"}}, handle, ensure_ascii=False)
+    got = c.get("/listen/שיעור/state?audio=קטע.mp3").get_json()
+    assert got["decisions"] == {"1": "א", "2": "ב חדש", "3": "ג"}
+    # אותה הורדה לא מתמזגת שוב אחרי שנשמרה
+    c.post("/listen/שיעור/state", json={"audio": "קטע.mp3", "decisions": {"1": "א"}})
+    assert c.get("/listen/שיעור/state?audio=קטע.mp3").get_json()["decisions"] == {"1": "א"}

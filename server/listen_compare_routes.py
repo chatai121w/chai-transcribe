@@ -66,10 +66,28 @@ def write_state(folder: str, state: dict) -> str:
     return state["saved_at"]
 
 
-def import_from_downloads(audio: str) -> dict:
-    """ייבוא חד־פעמי: קובץ ההחלטות האחרון שהדף הישן הוריד לתיקיית ההורדות, לאותה הקלטה."""
+def merge_states(base: dict, extra: dict) -> dict:
+    """איחוד שני מצבים: מה שב-extra גובר לכל מקום שהוא מכיל; סימוני מילים מתאחדים בלי כפילות."""
+    out = dict(base)
+    for key in ("decisions", "refs", "times"):
+        out[key] = {**(base.get(key) or {}), **(extra.get(key) or {})}
+    marks = {f"{m.get('spot')}|{m.get('where')}|{m.get('i')}": m for m in (base.get("word_marks") or [])}
+    marks.update({f"{m.get('spot')}|{m.get('where')}|{m.get('i')}": m for m in (extra.get("word_marks") or [])})
+    out["word_marks"] = list(marks.values())
+    for key in ("audio", "names"):
+        out[key] = extra.get(key) or base.get(key)
+    if extra.get("imported_from"):
+        out["imported_from"] = extra["imported_from"]
+    return out
+
+
+def import_from_downloads(audio: str, newer_than: float = 0) -> dict:
+    """קובץ ההחלטות האחרון שהדף הישן (מקובץ) הוריד לתיקיית ההורדות, לאותה הקלטה — רק אם חדש
+    מהשמירה האחרונה במחשב (newer_than), כדי שלא יוחזר שוב ושוב מצב ישן."""
     downloads = os.path.join(os.path.expanduser("~"), "Downloads")
     for path in sorted(glob.glob(os.path.join(downloads, "החלטות-השוואה*.json")), key=os.path.getmtime, reverse=True):
+        if os.path.getmtime(path) <= newer_than:
+            break
         try:
             with io.open(path, encoding="utf-8") as handle:
                 data = json.load(handle)
@@ -110,8 +128,12 @@ def register_listen_compare_routes(app, allowed) -> None:
             return jsonify({"error": "אין דף השוואה בשם הזה"}), 404
         if request.method == "GET":
             state = read_state(folder)
-            if not state:
-                state = import_from_downloads(request.args.get("audio", ""))
+            audio = request.args.get("audio", "")
+            newer = import_from_downloads(audio, newer_than=os.path.getmtime(os.path.join(folder, STATE)) if state else 0)
+            if newer:
+                # הדף הישן (מקובץ) הוריד החלטות אחרי השמירה האחרונה — ממזגים: ההורדה גוברת לכל מקום שבה
+                state = merge_states(state, newer)
+                write_state(folder, state)
             return jsonify(state)
         if request.content_length and request.content_length > MAX_STATE_BYTES:
             return jsonify({"error": "גדול מדי"}), 413
