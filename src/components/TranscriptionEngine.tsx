@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, memo, useRef } from "react";
-import { allTranscriptionModels, DEFAULT_TRANSCRIPTION_MODEL, readPreferredModel, recommendedModel } from "@/lib/transcriptionModels";
+import { allTranscriptionModels, DEFAULT_TRANSCRIPTION_MODEL, readPreferredModel, recommendedModel, shouldSwitchToRecommended } from "@/lib/transcriptionModels";
 import { trainedModelsKnown, useTrainedModels } from "@/hooks/useTrainedModels";
 import { LayoutSwitch } from "@/components/ui/LayoutSwitch";
 import { Columns3, LayoutGrid, Rows3 } from "lucide-react";
@@ -60,8 +60,6 @@ const getLocalModelLabel = (): string => {
 };
 
 /** המנועים שהמנוע המומלץ מחליף. נמדד: בשיעורי גמרא הוא טוב משניהם, ובעברית רגילה אינו נופל מהם. */
-const REPLACED_BY_RECOMMENDED = [DEFAULT_TRANSCRIPTION_MODEL, 'ivrit-ai/whisper-large-v3-ct2'];
-
 const START_CMD_LOCAL = '.\\scripts\\start-whisper-server.ps1';
 const START_CMD_LOVABLE = '.\\scripts\\start-lovable.ps1';
 
@@ -161,7 +159,8 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
     const mark = recommended ? `${recommended}|2` : undefined;
     if (recommended && applied !== mark) {
       patchTabSettings({ recommendedModelApplied: mark });
-      if (REPLACED_BY_RECOMMENDED.includes(cudaModel)) {
+      // מי שעדיין על המנוע שהומלץ קודם (06.12.2026: אומן מנוע טוב ממנו) עובר לחדש; מי שבחר ביד מנוע אחר — לא
+      if (shouldSwitchToRecommended(cudaModel, applied)) {
         setCudaModel(recommended);
         localStorage.setItem('preferred_local_model', recommended);
         localStorage.setItem('preferred_local_model_runtime', 'server');

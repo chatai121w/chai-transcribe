@@ -7,6 +7,7 @@ import {
   writePreferredModel,
   availableModels,
   recommendedModel,
+  shouldSwitchToRecommended,
   trainedModels,
 } from "./transcriptionModels";
 
@@ -167,5 +168,22 @@ describe("המנוע שהמחשב הזה ממליץ עליו", () => {
   it("בלי המלצה, או כשהשרת לא ענה, נשארת ברירת המחדל הרגילה", () => {
     expect(recommendedModel(trainedModels(rows.slice(0, 1)))).toBeNull();
     expect(recommendedModel([])).toBeNull();
+  });
+});
+
+describe("מעבר למנוע מומלץ חדש", () => {
+  it("מנוע רגיל מוחלף", () => {
+    expect(shouldSwitchToRecommended(DEFAULT_TRANSCRIPTION_MODEL, undefined)).toBe(true);
+    expect(shouldSwitchToRecommended("ivrit-ai/whisper-large-v3-ct2", "lora:a|2")).toBe(true);
+  });
+
+  it("מי שעדיין על המנוע שהומלץ קודם עובר לחדש", () => {
+    expect(shouldSwitchToRecommended("lora:night-20261201-1215", "lora:night-20261201-1215|2")).toBe(true);
+  });
+
+  it("מנוע אחר שנבחר ביד נשאר", () => {
+    expect(shouldSwitchToRecommended("lora:night-20261201-0221", "lora:night-20261201-1215|2")).toBe(false);
+    expect(shouldSwitchToRecommended("large-v3", "lora:night-20261201-1215|2")).toBe(false);
+    expect(shouldSwitchToRecommended("lora:x", undefined)).toBe(false);
   });
 });

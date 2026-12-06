@@ -112,6 +112,21 @@ export function recommendedModel(trained: TranscriptionModel[] = knownTrained): 
   return trained.find((model) => model.recommended)?.value ?? null;
 }
 
+/** המנועים הרגילים שמוחלפים לבד במנוע המומלץ (03.12.2026, בהחלטת המשתמש). */
+export const REPLACED_BY_RECOMMENDED = [DEFAULT_TRANSCRIPTION_MODEL, "ivrit-ai/whisper-large-v3-ct2"];
+
+/**
+ * האם להחליף את הבחירה הנוכחית במנוע המומלץ.
+ *
+ * applied הוא הסימון שנשמר בפעם הקודמת ("מנוע|גרסה"). מוחלפים רק מנוע רגיל, או המנוע
+ * שהומלץ בפעם הקודמת (06.12.2026: אומן מנוע טוב ממנו). מנוע אחר שהמשתמש בחר ביד נשאר.
+ */
+export function shouldSwitchToRecommended(current: string, applied: string | undefined): boolean {
+  if (REPLACED_BY_RECOMMENDED.includes(current)) return true;
+  const previous = applied?.split("|")[0];
+  return !!previous && previous.startsWith("lora:") && current === previous;
+}
+
 /** המפתח שבו נשמרת הבחירה, משותף לכל המסכים. */
 export const PREFERRED_MODEL_KEY = "preferred_local_model";
 
