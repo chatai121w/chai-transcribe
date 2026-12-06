@@ -982,6 +982,11 @@ DEFAULT_MODEL = "ivrit-ai/whisper-large-v3-ct2"
 DEFAULT_PYANNOTE_MODEL = "pyannote/speaker-diarization-community-1"
 
 
+# ברירות המחדל של כתובת התמלול הרגילה (לא הזורמת): פענוח ישיר, רוחב חיפוש 3, בלי הקשר מהקטע
+# הקודם, וגלאי הדיבור הרגיל — בדיוק מה שהכתובת עשתה לפני שעברה לבונה ההגדרות המשותף.
+TRANSCRIBE_ROUTE_DEFAULTS = {"fast_mode": False, "no_condition_prev": True, "vad_aggressive": False, "beam_size": 3}
+
+
 def _default_model_for(language: str = "he") -> str:
     """Return the best default model, preferring ivrit-ai for Hebrew."""
     if language == "he":
@@ -1752,21 +1757,19 @@ def transcribe():
     language = request.form.get("language", "he")
     model_id = request.form.get("model", _request_default_model(language))
 
-    # Honour the quality preset here too. Fixed 2026-10-23: this route read
-    # beam_size straight from the form and ignored "preset" entirely, so the
-    # fast / balanced / accurate choice had NO effect on anything transcribed
-    # through it — three runs at different presets produced byte-identical
-    # output. An explicit beam_size still wins, as before.
-    _preset_name = request.form.get("preset", "").strip()
-    _preset = TRANSCRIPTION_PRESETS.get(_preset_name) if _preset_name else None
-    _beam_raw = request.form.get("beam_size")
-    if _beam_raw and _beam_raw.isdigit():
-        beam_size = int(_beam_raw)
-    elif _preset:
-        beam_size = int(_preset["beam_size"])
-    else:
-        beam_size = 3
-    _condition_on_prev = bool(_preset["condition_on_previous_text"]) if _preset else False
+    # ההגדרות נבנות באותו מקור כמו בתמלול הזורם ובזיהוי הדוברים (transcribe_settings.py),
+    # עם ברירות המחדל של הכתובת הזאת (06.12.2026, מפת הכשלים ממצא 14). בעבר הכתובת הזאת
+    # קראה את ההגדרות בעצמה: התעלמה מדיוק החישוב שנשלח ושל רמת הדיוק, ולא קיבלה את סף
+    # הדחיסה ואת גלאי הדיבור — ולכן אותה בקשה יצאה שונה כאן ובתמלול הזורם.
+    tx_settings = resolve_transcribe_settings(
+        request.form, language,
+        presets=TRANSCRIPTION_PRESETS, auto_batch_size=auto_batch_size,
+        resolve_prompt=_resolve_prompt_and_hotwords, defaults=TRANSCRIBE_ROUTE_DEFAULTS,
+    )
+    beam_size = tx_settings.beam_size or TRANSCRIBE_ROUTE_DEFAULTS["beam_size"]
+    _condition_on_prev = tx_settings.condition_on_previous
+    compute_type_req = tx_settings.compute_type
+    vad_filter = True if tx_settings.vad_filter is None else tx_settings.vad_filter
     # Preserve clean source audio by default. Normalization is opt-in because
     # even non-denoising filters can alter Hebrew phonemes in an already clean
     # recording and measurably increase WER.
@@ -1797,14 +1800,10 @@ def transcribe():
             except Exception as denoise_err:
                 _log.warning(f"  [ai_denoise] Failed, continuing without: {denoise_err}")
 
-        # Resolve decoding hints before cache lookup. Prompt/hotword changes alter
+        # Decoding hints come from the shared settings. Prompt/hotword changes alter
         # the decoder output and therefore must be part of the cache identity.
-        user_initial_prompt = request.form.get("initial_prompt", "")
-        user_hotwords = request.form.get("hotwords", "")
-        loshon_kodesh = request.form.get("loshon_kodesh", "0") == "1"
-        initial_prompt, hotwords = _resolve_prompt_and_hotwords(
-            language, user_initial_prompt, user_hotwords, loshon_kodesh
-        )
+        loshon_kodesh = tx_settings.loshon_kodesh
+        initial_prompt, hotwords = tx_settings.prompt, tx_settings.hotwords
 
         # SHA-256 cache lookup — skip GPU work for truly identical requests.
         # Include every decoding input that can change the resulting text.
@@ -1818,7 +1817,8 @@ def transcribe():
             # Added 2026-10-23 — without this, two runs that differ only in
             # whether previous-segment context is carried forward collide and
             # the second silently returns the first one's text.
-            f"cprev={int(_condition_on_prev)}"
+            f"cprev={int(_condition_on_prev)}:ct={compute_type_req or ''}:"
+            f"crt={tx_settings.compression_ratio_threshold or ''}:vad={int(vad_filter)}"
         )
         cached = _cache_get(cache_key)
         if cached:
@@ -1834,7 +1834,7 @@ def transcribe():
                 transcribe_path = norm_path
 
         pressure = engine_report.machine_pressure()
-        model = load_model(resolved)
+        model = load_model(resolved, compute_type_override=compute_type_req)
 
         print(f"\n  Transcribing: {audio_file.filename} (model={resolved}, lang={language})")
         start = time.time()
@@ -1845,12 +1845,15 @@ def transcribe():
             # Hebrew CT2 models used here. BatchedInferencePipeline previously
             # truncated normalized speech and produced different Hebrew output
             # for the same audio/model.
+            extra = {}
+            if tx_settings.compression_ratio_threshold is not None:
+                extra["compression_ratio_threshold"] = tx_settings.compression_ratio_threshold
             return m.transcribe(
                 transcribe_path,
                 language=language if language != "auto" else None,
                 word_timestamps=True,
                 beam_size=beam_size,
-                vad_filter=True,
+                vad_filter=vad_filter,
                 initial_prompt=safe_prompt,
                 hotwords=safe_hotwords,
                 # Fixed 2026-10-23: this was hardcoded True, so disabling it in
@@ -1859,6 +1862,7 @@ def transcribe():
                 # it and sends Whisper into a repetition loop.
                 condition_on_previous_text=_condition_on_prev,
                 temperature=0.0,
+                **extra,
             )
 
         try:
@@ -1920,7 +1924,7 @@ def transcribe():
             "model": resolved,
             "processing_time": round(elapsed, 2),
             "run_report": engine_report.run_report(
-                engine_report.actual_engine(model), None, get_device(), pressure=pressure),
+                engine_report.actual_engine(model), compute_type_req, get_device(), pressure=pressure),
         }
 
         # תוצאה שהושפעה מעומס אינה נשמרת: היא הייתה חוזרת גם כשהמחשב כבר פנוי

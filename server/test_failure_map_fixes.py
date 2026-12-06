@@ -201,5 +201,32 @@ class DefaultModelTest(unittest.TestCase):
                 self.assertIsNone(training_routes.recommended_trained_model())
 
 
+class TranscribeRouteSettingsTest(unittest.TestCase):
+    """כתובת התמלול הרגילה בונה את ההגדרות באותו מקור כמו התמלול הזורם (ממצא 14)."""
+
+    def post(self, **fields):
+        seen = {}
+
+        def fake_load(model_id, compute_type_override=None):
+            seen["compute_type"] = compute_type_override
+            raise RuntimeError("עוצרים כאן — רק בודקים מה הגיע לטעינה")
+
+        with patch.object(server, "load_model", fake_load):
+            server.app.test_client().post("/transcribe", data={
+                "file": (io.BytesIO(make_wav()), "a.wav"), "language": "he",
+                "model": "ivrit-ai/whisper-large-v3-ct2", **fields}, content_type="multipart/form-data")
+        return seen
+
+    def test_requested_precision_reaches_the_engine(self):
+        self.assertEqual(self.post(compute_type="float16")["compute_type"], "float16")
+
+    def test_without_a_request_the_precision_is_left_to_the_engine_default(self):
+        self.assertIsNone(self.post()["compute_type"])
+
+    def test_route_defaults_match_what_it_did_before(self):
+        self.assertEqual(server.TRANSCRIBE_ROUTE_DEFAULTS["beam_size"], 3)
+        self.assertTrue(server.TRANSCRIBE_ROUTE_DEFAULTS["no_condition_prev"])
+
+
 if __name__ == "__main__":
     unittest.main()
