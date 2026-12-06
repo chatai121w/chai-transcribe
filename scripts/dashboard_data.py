@@ -366,7 +366,9 @@ def engines_table(measurements: list[dict], general: dict[str, dict], approved: 
 
 DIARY_START = "2026-11-28"      # תחילת העבודה על שיעורי התורה; לפני כן נמדדו דברים אחרים
 BIG_TRACK = "המבחן הגדול · מנוע לבדו"
-TRACKS = ("מנוע לבדו", "מנוע + תיקון", BIG_TRACK)
+UNSEEN_TRACK = "שיעורים שהמנוע לא ראה · מנוע לבדו"
+TRACKS = ("מנוע לבדו", "מנוע + תיקון", BIG_TRACK, UNSEEN_TRACK)
+UNSEEN_RUNS = os.path.join(HERE, "benchmark_private", "daf-yomi-unseen", "runs")
 BIG_TEST_RESULTS = os.path.join(HERE, "benchmark_private", "daf-yomi-test24", "results")
 
 
@@ -457,6 +459,56 @@ def big_test_measurements(results_dir: str = BIG_TEST_RESULTS) -> list[dict]:
             verdict = next(lenient_iter)
             row["lenient_success"] = success(row["lenient"], row["words"])
             row["lenient_verdict"] = verdict["verdict"]
+    return judged
+
+
+def unseen_measurements(runs_dir: str = UNSEEN_RUNS, trained_names: dict | None = None) -> list[dict]:
+    """27 שיעורים שלא היו באימון ולא במבחן (5,100 מילים): כל מדידה לפי הזמן, מול השיא שהיה לפניה.
+
+    נושא נפרד: הוא בודק שהשיפור של המנועים המאומנים אינו תלוי בחומר של 11 השיעורים.
+    נכנסות רק מדידות שעברו דרך השרת, כמו באתר. המדידות הישירות במנוע (02.12) רצו מוחלשות,
+    על המעבד ובדיוק מקוצר, ולכן אינן נספרות (נמצא ב-03.12.2026).
+    בגלל שהמבחן קטן, לכל מדידה מוצגת גם השוואה שיעור מול שיעור מול מחזיק השיא.
+    """
+    from record_judge import FIRST, NEW_RECORD, paired_noise
+    names = trained_names or {}
+    rows = []
+    for path in glob.glob(os.path.join(runs_dir, "*", "summary.json")):
+        try:
+            item = json.load(io.open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        fields = item.get("fields") or {}
+        total = item.get("all") or {}
+        if fields.get("engine") != "server" or not total.get("words"):
+            continue
+        model = str(fields.get("model") or "")
+        when = item.get("stamp") or dt.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")
+        rows.append({"when": when, "track": UNSEEN_TRACK, "name": item.get("label") or os.path.basename(os.path.dirname(path)),
+                     "what": ENGINES.get(model) or names.get(model) or model, "model": model,
+                     "correct": total["correct"], "words": total["words"], "lessons": total.get("lessons"),
+                     "speed": total.get("speed"),
+                     "per_lesson": {lesson["lesson"]: lesson["score"]["correct"] for lesson in item.get("lessons", [])}})
+    if not rows:
+        return []
+    usual = max({row["words"] for row in rows}, key=lambda words: sum(row["words"] == words for row in rows))
+    rows = sorted((row for row in rows if row["words"] == usual), key=lambda row: row["when"])   # רק על אותן מילים בדיוק
+    judged = judge_against_record(rows)
+    holder = None
+    for number, row in enumerate(judged, 1):
+        row["order"] = number
+        row["success"] = success(row["correct"], row["words"])
+        row["record_success_before"] = success(row["record_before"], row["words"])
+        row.update(record_name=None, lessons_up=None, lessons_down=None, paired_noise=None)
+        if holder:
+            diffs = [row["per_lesson"][lesson] - holder["per_lesson"][lesson]
+                     for lesson in row["per_lesson"] if lesson in holder["per_lesson"]]
+            row.update(record_name=holder["what"], lessons_up=sum(d > 0 for d in diffs),
+                       lessons_down=sum(d < 0 for d in diffs), paired_noise=round(paired_noise(diffs)))
+        if row["verdict"] in (FIRST, NEW_RECORD):
+            holder = row
+    for row in judged:
+        row.pop("per_lesson", None)
     return judged
 
 
@@ -649,7 +701,8 @@ def main() -> int:
     from regression_check import read_lessons
     big = big_test_measurements()
     quick = quick_measurements()
-    days = diary(sorted(lessons + big + quick, key=lambda row: row["when"]), read_lessons(), git_commits())
+    unseen = unseen_measurements(trained_names=trained_names)
+    days = diary(sorted(lessons + big + quick + unseen, key=lambda row: row["when"]), read_lessons(), git_commits())
     journal = read_journal()
     engines = engines_table(lessons, general_checks_by_engine(CHECKS_DIR, trained_names), approved,
                             ENGINES[DEFAULT_ENGINE], big_general_by_engine(journal, trained_names))
@@ -661,6 +714,7 @@ def main() -> int:
         "training.json": with_meta(training, "תיקיות ריצות האימון", now),
         "quick.json": with_meta(quick, "ניסויים מהירים על שלושה שיעורים קבועים, 12,716 מילים (benchmark_private/daf-yomi/runs)", now),
         "bigtest.json": with_meta(big, "המבחן הגדול — 23 שיעורים, 70,194 מילים (benchmark_private/daf-yomi-test24/results)", now),
+        "unseen.json": with_meta(unseen, "27 שיעורים שהמנוע לא ראה, 5,100 מילים — רק מדידות דרך השרת (benchmark_private/daf-yomi-unseen/runs)", now),
     }
     for name, content in files.items():
         with io.open(os.path.join(OUT_DIR, name), "w", encoding="utf-8") as handle:
@@ -677,6 +731,11 @@ def main() -> int:
     for row in big:
         print(f"  מבחן גדול {row['when']} | {row['what']} | {row['success']}% | {row['verdict']}"
               + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else ""))
+    for row in unseen:
+        print(f"  לא ראה {row['when']} | {row['what']} | {row['success']}% | {row['verdict']}"
+              + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else "")
+              + (f" | מול {row['record_name']}: עלה ב-{row['lessons_up']}, ירד ב-{row['lessons_down']}, "
+                 f"רעש מזווג {row['paired_noise']}" if row["record_name"] else ""))
     for row in engines:
         print(f"  מנוע {row['engine']} | שיעורים {row['lessons_success']}% | עברית רגילה {row['general_success']}% "
               f"| {row['general_verdict']} | מדגם גדול {row['big_success']}% {row['big_verdict']} | {row['status']}")

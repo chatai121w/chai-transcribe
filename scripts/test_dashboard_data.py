@@ -415,3 +415,29 @@ def test_quick_runs_judged_by_method_and_rerun_repairs_the_cut_lesson(tmp_path):
     assert rows["שני-עדים"]["verdict"] == "מדידה ראשונה"
     assert "ניסוי-חוזר" not in rows
     assert rows["אחר"]["correct"] == 240 and not rows["אחר"]["note"]
+
+
+# ── שיעורים שהמנוע לא ראה (06.12.2026) ──────────────────────────────────────
+
+def _unseen_run(root, name, model, engine, stamp, per_lesson):
+    import json as _json
+    folder = root / name
+    folder.mkdir(parents=True)
+    lessons = [{"lesson": lesson, "score": {"correct": correct, "words": 100}} for lesson, correct in per_lesson.items()]
+    total = {"correct": sum(per_lesson.values()), "words": 100 * len(per_lesson), "lessons": len(per_lesson), "speed": 5.0}
+    (folder / "summary.json").write_text(_json.dumps({"label": name, "stamp": stamp, "all": total, "lessons": lessons,
+                                                      "fields": {"model": model, "engine": engine}}, ensure_ascii=False),
+                                         encoding="utf-8")
+
+
+def test_unseen_counts_only_server_runs_and_compares_lesson_by_lesson(tmp_path):
+    from dashboard_data import UNSEEN_TRACK, unseen_measurements
+    _unseen_run(tmp_path, "ישיר", "x", "direct", "2026-12-02 10:00", {"a": 99, "b": 99, "c": 99})
+    _unseen_run(tmp_path, "שרת-ישן", "lora:a", "server", "2026-12-03 10:00", {"a": 80, "b": 80, "c": 80})
+    _unseen_run(tmp_path, "שרת-חדש", "lora:b", "server", "2026-12-06 10:00", {"a": 90, "b": 85, "c": 79})
+    rows = unseen_measurements(str(tmp_path), {"lora:a": "מאומן א", "lora:b": "מאומן ב"})
+    assert [row["name"] for row in rows] == ["שרת-ישן", "שרת-חדש"]          # המדידה הישירה רצה מוחלשת — לא נספרת
+    assert rows[0]["verdict"] == "מדידה ראשונה" and rows[0]["track"] == UNSEEN_TRACK
+    newer = rows[1]
+    assert newer["record_name"] == "מאומן א" and newer["lessons_up"] == 2 and newer["lessons_down"] == 1
+    assert newer["delta"] == 14 and "per_lesson" not in newer

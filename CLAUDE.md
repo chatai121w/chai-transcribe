@@ -19,6 +19,7 @@
    | המבחן הגדול · מנוע לבד | 70,194 | `benchmark_private/daf-yomi-test24/results` |
    | ניסוי מהיר · לפי מספר התמלולים שהמתקן מקבל | 12,716 | `benchmark_private/daf-yomi/runs/*/summary-partial.json` |
    | עברית רגילה · בדיקות רגרסיה | 593 | `benchmark_private/server-checks` |
+   | שיעורים שהמנוע לא ראה · מנוע לבד (27 שיעורים, רק דרך השרת) | 5,100 | `benchmark_private/daf-yomi-unseen/runs/*/summary.json` |
 
    מבחן חדש = נושא חדש. ביום שבו הוא נפתח נרשמת נקודת פתיחה, לא התקדמות.
 4. **כל ניסוי נרשם גם ביומן הלקחים**, עם השערה, שינוי, תוצאה, לקח ופסיקה:
