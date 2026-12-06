@@ -429,7 +429,7 @@ def machine_and_speed(set_dir: str, label: str) -> dict:
             "speed_valid": "לא — כרטיס המסך היה חנוק" if throttled else ("לא — המחשב היה עמוס" if loaded else "כן")}
 
 
-def big_test_measurements(results_dir: str = BIG_TEST_RESULTS) -> list[dict]:
+def big_test_measurements(results_dir: str = BIG_TEST_RESULTS, trained_names: dict | None = None) -> list[dict]:
     """המבחן הגדול (23 שיעורים, 70,194 מילים, 06.12.2026): כל מדידה לפי סדר הזמן, מול השיא שהיה לפניה.
 
     מסלול נפרד: מספר מהמבחן הגדול אינו מושווה לעולם למספר מ-11 השיעורים.
@@ -442,7 +442,10 @@ def big_test_measurements(results_dir: str = BIG_TEST_RESULTS) -> list[dict]:
             continue
         if not item.get("words"):
             continue
-        rows.append({"when": item["when"], "track": BIG_TRACK, "name": item["label"], "what": item["label"],
+        model = str(item.get("model") or "")
+        # השם להצגה: שם המנוע בעברית, ולא שם הקובץ של הריצה (למשל "אימון-night-...")
+        shown = ENGINES.get(model) or (trained_names or {}).get(model) or item["label"]
+        rows.append({"when": item["when"], "track": BIG_TRACK, "name": item["label"], "what": shown,
                      "model": item.get("model", ""), "correct": item["correct"], "words": item["words"],
                      "lessons": item.get("lessons"), "lenient": item.get("lenient"),
                      **machine_and_speed(os.path.dirname(results_dir), item["label"])})
@@ -699,7 +702,7 @@ def main() -> int:
     checks = regression_checks(CHECKS_DIR, PINNED_MODEL, PINNED_COMPUTE_TYPE)
     training = training_runs(JOBS_DIR, {})
     from regression_check import read_lessons
-    big = big_test_measurements()
+    big = big_test_measurements(trained_names=trained_names)
     quick = quick_measurements()
     unseen = unseen_measurements(trained_names=trained_names)
     days = diary(sorted(lessons + big + quick + unseen, key=lambda row: row["when"]), read_lessons(), git_commits())
