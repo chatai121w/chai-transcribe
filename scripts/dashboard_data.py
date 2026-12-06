@@ -410,6 +410,63 @@ TRACKS = ("מנוע לבדו", "מנוע + תיקון", BIG_TRACK)
 BIG_TEST_RESULTS = os.path.join(HERE, "benchmark_private", "daf-yomi-test24", "results")
 
 
+def _gpu_numbers(text: str) -> tuple[float | None, float | None, float | None]:
+    """'1095 MHz, 19.41 W, 2270 MiB, 55' ← (תדר, ואט, חום)."""
+    try:
+        parts = [part.strip().split()[0] for part in str(text).split(",")]
+        return float(parts[0]), float(parts[1]), float(parts[3])
+    except (IndexError, ValueError):
+        return None, None, None
+
+
+def machine_and_speed(set_dir: str, label: str) -> dict:
+    """מהירות ומצב המחשב בזמן מדידה במבחן הגדול, מתוך התוצאות השמורות של כל שיעור.
+
+    עומס משפיע על המהירות ולא על הדיוק: מדידה שבה כרטיס המסך היה חנוק (מטען חלש, חום) או
+    שהמחשב היה עמוס מסומנת כ"מהירות לא ברת השוואה", והדיוק שלה נשאר תקף.
+    """
+    audio = took = 0.0
+    clocks, watts, temps, cpus, free_ram, busy, power = [], [], [], [], [], 0, []
+    settings = set()
+    for folder in glob.glob(os.path.join(set_dir, "*", "")):
+        path = os.path.join(folder, f"{label}.json")
+        if not os.path.isfile(path):
+            continue
+        try:
+            item = json.load(io.open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        audio += float(item.get("duration") or 0)
+        took += float(item.get("_seconds") or item.get("processing_time") or 0)
+        clock, watt, temp = _gpu_numbers(item.get("_gpu_after", ""))
+        if clock is not None:
+            clocks.append(clock); watts.append(watt); temps.append(temp)
+        report = item.get("run_report") or {}
+        if report.get("cpu_percent") is not None:
+            cpus.append(report["cpu_percent"])
+        if report.get("free_ram_mb") is not None:
+            free_ram.append(report["free_ram_mb"])
+        busy += bool(report.get("busy"))
+        if item.get("device"):
+            settings.add(f"{item.get('device', '')} · {item.get('compute_type', '')} · רוחב חיפוש {item.get('beam_size', '')}"
+                         f"{' · מצב מהיר' if item.get('fast_mode') else ''}")
+        if item.get("_power"):
+            power.append(item["_power"])
+    if not took:
+        return {}
+    middle = lambda values: sorted(values)[len(values) // 2] if values else None
+    clock = middle(clocks)
+    # התדר נדגם רגע אחרי סוף התמלול ולכן יורד מעצמו; ההספק מעיד טוב יותר: מטען חלש נעל את הכרטיס על כ-5.5 ואט
+    throttled = middle(watts) is not None and middle(watts) < 10
+    loaded = (middle(cpus) or 0) > 60 or busy > 0
+    return {"audio_hours": round(audio / 3600, 2), "seconds": round(took), "speed": round(audio / took, 1) if took else None,
+            "gpu_clock": clock, "gpu_watts": middle(watts), "gpu_temp": middle(temps), "cpu": middle(cpus),
+            "free_ram_gb": round(min(free_ram) / 1024, 1) if free_ram else None,
+            "settings": " | ".join(sorted(settings)),
+            "power": max(set(power), key=power.count) if power else "לא נרשם",
+            "speed_valid": "לא — כרטיס המסך היה חנוק" if throttled else ("לא — המחשב היה עמוס" if loaded else "כן")}
+
+
 def big_test_measurements(results_dir: str = BIG_TEST_RESULTS) -> list[dict]:
     """המבחן הגדול (23 שיעורים, 70,194 מילים, 06.12.2026): כל מדידה לפי סדר הזמן, מול השיא שהיה לפניה.
 
@@ -425,7 +482,8 @@ def big_test_measurements(results_dir: str = BIG_TEST_RESULTS) -> list[dict]:
             continue
         rows.append({"when": item["when"], "track": BIG_TRACK, "name": item["label"], "what": item["label"],
                      "model": item.get("model", ""), "correct": item["correct"], "words": item["words"],
-                     "lessons": item.get("lessons"), "lenient": item.get("lenient")})
+                     "lessons": item.get("lessons"), "lenient": item.get("lenient"),
+                     **machine_and_speed(os.path.dirname(results_dir), item["label"])})
     rows.sort(key=lambda row: row["when"])
     judged = judge_against_record(rows)
     lenient = judge_against_record([{"track": row["track"], "correct": row["lenient"], "words": row["words"]}
@@ -442,6 +500,56 @@ def big_test_measurements(results_dir: str = BIG_TEST_RESULTS) -> list[dict]:
     return judged
 
 
+QUICK_LESSONS = ("general_151849", "general_303619", "israeli_310660")     # 12,716 מילים
+QUICK_RUNS = os.path.join(HERE, "benchmark_private", "daf-yomi", "runs")
+
+
+def quick_measurements(runs_dir: str = QUICK_RUNS) -> list[dict]:
+    """הניסויים המהירים על שלושה שיעורים קבועים (12,716 מילים): כל ניסוי לפי הזמן, מול השיא של שיטתו.
+
+    המסלול נקבע לפי השיטה (כמה תמלולים קיבל המתקן), כי ניסוי בעד אחד אינו מושווה לשיא של שלושה עדים.
+    לכל ניסוי נרשם גם ההפרש מבסיס טרי מאותו יום, אם נמדד כזה — כך רואים גם "עלה מול הבסיס של היום"
+    וגם "מתחת לשיא של כל הזמנים", ואף אחד מהם אינו מסתיר את השני.
+    הרצה חוזרת על חלק מהשיעורים (שם שמסתיים ב"-חוזר") מחליפה בניסוי המקורי את השיעורים שנקטעו.
+    """
+    found = {}
+    for path in glob.glob(os.path.join(runs_dir, "*", "summary-partial.json")):
+        try:
+            item = json.load(io.open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        lessons = {row["lesson"]: row["score"]["correct"] for row in item.get("lessons", [])}
+        found[item.get("label")] = {"item": item, "lessons": lessons,
+                                    "when": dt.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")}
+    for label, run in list(found.items()):
+        if label and label.endswith("-חוזר") and label[:-len("-חוזר")] in found:
+            base = found[label[:-len("-חוזר")]]
+            base["lessons"].update(run["lessons"])
+            base["note"] = "קטע שנקטע הורץ שוב: " + ", ".join(sorted(run["lessons"]))
+    rows = []
+    for label, run in found.items():
+        if label.endswith("-חוזר") or set(run["lessons"]) != set(QUICK_LESSONS):
+            continue
+        fields = run["item"].get("fields") or {}
+        witnesses = 1 + bool(fields.get("עד שני")) + bool(fields.get("עד שלישי"))
+        extras = [value for key, value in fields.items() if key in ("הנחיה", "טקסט הדף", "טבלה") and value not in ("בלי",)]
+        rows.append({"when": run["when"], "name": label, "what": label,
+                     "track": f"ניסוי מהיר · {witnesses} {'תמלול' if witnesses == 1 else 'תמלולים'} למתקן",
+                     "model": fields.get("model", ""), "settings": " · ".join(str(x) for x in extras),
+                     "correct": sum(run["lessons"].values()), "words": run["item"]["all"]["words"],
+                     "note": run.get("note", "")})
+    rows.sort(key=lambda row: row["when"])
+    judged = judge_against_record(rows)
+    for number, row in enumerate(judged, 1):
+        row["order"] = number
+        row["success"] = success(row["correct"], row["words"])
+        row["record_success_before"] = success(row["record_before"], row["words"])
+        same_day = [other for other in judged if other["when"][:10] == row["when"][:10] and other is not row
+                    and "בסיס" in other["name"] and other["track"] == row["track"]]
+        row["vs_day_base"] = (row["correct"] - same_day[0]["correct"]) if same_day and "בסיס" not in row["name"] else None
+    return judged
+
+
 def real_progress(day_rows: list[dict]) -> tuple[str, str, list[str]]:
     """האם היום הזה הביא התקדמות אמיתית. מחזיר (כן / לא / לא נמדד, משפט הסבר, שורות פירוט).
 
@@ -452,7 +560,7 @@ def real_progress(day_rows: list[dict]) -> tuple[str, str, list[str]]:
     if not day_rows:
         return "לא נמדד", "ביום הזה לא נעשתה מדידה מלאה (11 השיעורים או המבחן הגדול), ולכן אי אפשר לדעת.", []
     lines, records, baselines = [], [], []
-    for track in TRACKS:
+    for track in TRACKS + tuple(sorted({row["track"] for row in day_rows} - set(TRACKS))):
         mine = [row for row in day_rows if row["track"] == track]
         if not mine:
             continue
@@ -566,7 +674,8 @@ def main() -> int:
     training = training_runs(JOBS_DIR, {})
     from regression_check import read_lessons
     big = big_test_measurements()
-    days = diary(sorted(lessons + big, key=lambda row: row["when"]), read_lessons(), git_commits())
+    quick = quick_measurements()
+    days = diary(sorted(lessons + big + quick, key=lambda row: row["when"]), read_lessons(), git_commits())
     journal = read_journal()
     engines = engines_table(lessons, general_checks_by_engine(CHECKS_DIR, trained_names), approved,
                             ENGINES[DEFAULT_ENGINE], big_general_by_engine(journal, trained_names))
@@ -576,6 +685,7 @@ def main() -> int:
         "measurements.json": with_meta(lessons, "יומן המדידות — 11 שיעורים מלאים, 50,169 מילים", now),
         "checks.json": with_meta(checks, "בדיקות הרגרסיה הקבועות — 30 קטעי עברית רגילה במנוע המדויק", now),
         "training.json": with_meta(training, "תיקיות ריצות האימון", now),
+        "quick.json": with_meta(quick, "ניסויים מהירים על שלושה שיעורים קבועים, 12,716 מילים (benchmark_private/daf-yomi/runs)", now),
         "bigtest.json": with_meta(big, "המבחן הגדול — 23 שיעורים, 70,194 מילים (benchmark_private/daf-yomi-test24/results)", now),
     }
     for name, content in files.items():
@@ -586,6 +696,10 @@ def main() -> int:
         print(f"  {row['when']} | {row['what']} | {row['correct']} | {row['verdict']}"
               + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else "")
               + f" || מקל: {row['lenient_correct']} ({row['lenient_error']}%) {row['lenient_verdict']}")
+    for row in quick:
+        print(f"  ניסוי מהיר {row['when']} | {row['track']} | {row['what']} | {row['success']}% | {row['verdict']}"
+              + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else "")
+              + (f" | מול בסיס היום {row['vs_day_base']:+d}" if row["vs_day_base"] is not None else ""))
     for row in big:
         print(f"  מבחן גדול {row['when']} | {row['what']} | {row['success']}% | {row['verdict']}"
               + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else ""))

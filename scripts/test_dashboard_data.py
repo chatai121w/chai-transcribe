@@ -385,3 +385,27 @@ def test_the_first_day_of_a_new_test_is_a_baseline_not_progress():
             "record_success_before": 80.0}]
     real, why, lines = real_progress(day)
     assert real != "כן" and "נקודת הפתיחה" in lines[0]
+
+
+def test_quick_runs_judged_by_method_and_rerun_repairs_the_cut_lesson(tmp_path):
+    """ניסוי מהיר: שיטה עם עד אחד אינה מושווית לשיא של שני עדים, והרצה חוזרת מחליפה שיעור שנקטע."""
+    import json as _json
+    from dashboard_data import QUICK_LESSONS, quick_measurements
+
+    def save(label, scores, fields):
+        folder = tmp_path / label
+        folder.mkdir()
+        (folder / "summary-partial.json").write_text(_json.dumps({
+            "label": label, "fields": fields, "all": {"words": 300},
+            "lessons": [{"lesson": name, "score": {"correct": value}} for name, value in scores.items()]},
+            ensure_ascii=False), encoding="utf-8")
+    one = {}
+    two = {"עד שני": "x"}
+    save("בסיס", dict.fromkeys(QUICK_LESSONS, 90), one)
+    save("שני-עדים", dict.fromkeys(QUICK_LESSONS, 95), two)
+    save("ניסוי", {QUICK_LESSONS[0]: 10, QUICK_LESSONS[1]: 92, QUICK_LESSONS[2]: 92}, one)
+    save("ניסוי-חוזר", {QUICK_LESSONS[0]: 92}, one)
+    rows = {row["name"]: row for row in quick_measurements(str(tmp_path))}
+    assert rows["ניסוי"]["correct"] == 276 and "הורץ שוב" in rows["ניסוי"]["note"]
+    assert rows["שני-עדים"]["verdict"] == "מדידה ראשונה"
+    assert "ניסוי-חוזר" not in rows

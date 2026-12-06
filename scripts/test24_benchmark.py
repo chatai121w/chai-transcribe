@@ -44,6 +44,20 @@ def gpu_state() -> str:
         return f"לא ידוע: {error}"
 
 
+def power_state() -> str:
+    """מטען מחובר או סוללה, ואחוז הסוללה — מטען חלש חונק את כרטיס המסך, וזה משנה את המהירות (06.12.2026)."""
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "$s=Get-CimInstance -Namespace root/wmi BatteryStatus; "
+                              "$f=(Get-CimInstance -Namespace root/wmi BatteryFullChargedCapacity).FullChargedCapacity; "
+                              "'{0}|{1:N0}' -f $s.PowerOnline, (100*$s.RemainingCapacity/$f)"],
+                             capture_output=True, text=True, timeout=20).stdout.strip()
+        online, percent = out.split("|")
+        return f"{'מטען מחובר' if online == 'True' else 'סוללה'} · {percent}%"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return ""
+
+
 def lessons() -> list[str]:
     out = []
     for meta_path in sorted(glob.glob(os.path.join(ROOT, "*", "meta.json"))):
@@ -94,6 +108,7 @@ def measure(model: str, label: str) -> dict:
             began, before = time.time(), gpu_state()
             result = transcribe(os.path.join(folder, "audio.mp3"), model)
             result["_seconds"], result["_gpu_before"], result["_gpu_after"] = round(time.time() - began, 1), before, gpu_state()
+            result["_power"] = power_state()
             with io.open(cache, "w", encoding="utf-8") as handle:
                 json.dump(result, handle, ensure_ascii=False)
         if result.get("model") and result["model"] != model:
