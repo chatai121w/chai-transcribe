@@ -7,6 +7,7 @@ import time
 import unittest
 import wave
 from pathlib import Path
+import unittest.mock
 from unittest.mock import patch
 
 import transcribe_server as server
@@ -142,6 +143,62 @@ class GpuQueueTest(unittest.TestCase):
         self.assertTrue(server._gpu_job_acquire("זיהוי דוברים", timeout=1))
         self.assertNotEqual(activity_marker.describe(server._transcribe_lock.locked(), None),
                             activity_marker.describe(False, None))
+
+
+class PreloadTest(unittest.TestCase):
+    """הטעינה המוקדמת מזהה מנוע שכבר טעון בכל דיוק, ולא מפנה מנועים באמצע עבודה (ממצא 13)."""
+
+    def setUp(self):
+        self.saved = dict(server._model_cache)
+        server._model_cache.clear()
+
+    def tearDown(self):
+        server._model_cache.clear()
+        server._model_cache.update(self.saved)
+        if server._transcribe_lock.locked():
+            server._gpu_job_release()
+
+    def events(self, body):
+        response = server.app.test_client().post("/preload-stream", json=body)
+        return [line for line in response.get_data(as_text=True).splitlines() if line.startswith("data: ")]
+
+    def test_engine_loaded_in_another_precision_counts_as_ready(self):
+        server._model_cache["מנוע-בדיקה::int8_float16"] = object()
+        out = self.events({"model": "מנוע-בדיקה"})
+        self.assertEqual(len(out), 1)
+        self.assertIn("ready", out[0])
+
+    def test_preload_waits_its_turn_and_does_not_evict(self):
+        server._model_cache["מנוע-אחר::int8_float16"] = object()
+        self.assertTrue(server._gpu_job_acquire("תמלול שרץ", timeout=1))
+        with unittest.mock.patch.object(server, "_gpu_job_acquire", lambda label, timeout=0: False):
+            out = self.events({"model": "מנוע-בדיקה"})
+        self.assertIn("busy", out[-1])
+        self.assertIn("מנוע-אחר::int8_float16", server._model_cache)     # לא פונה באמצע התמלול
+
+
+class DefaultModelTest(unittest.TestCase):
+    """בקשה בלי מנוע מקבלת תמיד את אותו מנוע — לא "מה שנטען אחרון" (ממצא 14)."""
+
+    def test_default_does_not_depend_on_the_last_loaded_engine(self):
+        with patch("training_routes.recommended_trained_model", return_value=None):
+            first = server._request_default_model("he")
+            with patch.object(server, "_current_model_id", "large-v3"):
+                self.assertEqual(server._request_default_model("he"), first)
+        self.assertEqual(first, "ivrit-ai/whisper-large-v3-turbo-ct2")
+
+    def test_hebrew_uses_the_engine_recommended_on_this_computer(self):
+        with patch("training_routes.recommended_trained_model", return_value="lora:בדיקה"):
+            self.assertEqual(server._request_default_model("he"), "lora:בדיקה")
+            self.assertEqual(server._request_default_model("en"), "large-v3-turbo")
+
+    def test_recommended_engine_must_pass_the_gate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "trained_models.json"
+            path.write_text("[{\"model_id\": \"lora:x\", \"recommended\": true, \"ct2_path\": \"לא-קיים\"}]",
+                            encoding="utf-8")
+            with patch.object(training_routes, "TRAINED_MODELS_FILE", path):
+                self.assertIsNone(training_routes.recommended_trained_model())
 
 
 if __name__ == "__main__":

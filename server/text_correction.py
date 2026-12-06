@@ -255,7 +255,8 @@ JOBS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "claude_jobs
 
 
 def correct_text_batch(client, model: str, system: str, text: str, max_tokens: int = CHUNK_MAX_TOKENS,
-                       second_text: str = "", third_text: str = "", batch=None) -> dict:
+                       second_text: str = "", third_text: str = "", batch=None,
+                       on_batch_created=None, resume_batch_id: str | None = None) -> dict:
     """כמו correct_text, בעיבוד לא דחוף ובחצי מחיר (03.12.2026). אותם קטעים, אותם עדים,
     אותה בדיקה של כל תשובה; ההבדל היחיד הוא שהתשובה מגיעה אחרי דקות עד שעה."""
     batch = batch or correct_in_batch
@@ -272,7 +273,12 @@ def correct_text_batch(client, model: str, system: str, text: str, max_tokens: i
         done[key] = {"text": fixed or message, "tokens_in": tokens_in, "tokens_out": tokens_out,
                      "truncated": cut, "dollars": cost_in_dollars(model, tokens_in, tokens_out)}
     if jobs:
-        done.update(batch(client, model, jobs, max_tokens))
+        extra = {}
+        if on_batch_created:
+            extra["on_created"] = on_batch_created
+        if resume_batch_id:
+            extra["resume_id"] = resume_batch_id
+        done.update(batch(client, model, jobs, max_tokens, **extra))
     failed = [part.get("failed") for part in done.values() if part.get("failed")]
     if failed and len(failed) == len(done):
         raise RuntimeError(f"כל הקטעים נדחו בעיבוד הלא דחוף ({failed[0]})")
@@ -312,7 +318,8 @@ def usage_dollars(model: str, usage, discount: float = 1.0) -> float:
 
 
 def correct_in_batch(client, model: str, jobs: list[tuple[str, str, str]], max_tokens: int = CHUNK_MAX_TOKENS,
-                     sleep=time.sleep, poll_seconds: float = 30, say=None) -> dict[str, dict]:
+                     sleep=time.sleep, poll_seconds: float = 30, say=None,
+                     on_created=None, resume_id: str | None = None) -> dict[str, dict]:
     """מתקן הרבה קטעים בעיבוד לא דחוף, בחצי מחיר. jobs: (מזהה, הנחיה, קטע).
 
     אותו מודל, אותה הנחיה ואותן הגדרות כמו בתיקון המיידי; ההבדל היחיד הוא שהתשובות
@@ -331,7 +338,13 @@ def correct_in_batch(client, model: str, jobs: list[tuple[str, str, str]], max_t
             messages=[{"role": "user", "content": chunk}], **shape))
         for key, system, chunk in jobs
     ]
-    batch = client.messages.batches.create(requests=requests_list)
+    if resume_id:
+        # המשך עבודה שכבר נשלחה ושולמה, אחרי שהשרת הופעל מחדש באמצע ההמתנה (מפת הכשלים, ממצא 15)
+        batch = client.messages.batches.retrieve(resume_id)
+    else:
+        batch = client.messages.batches.create(requests=requests_list)
+        if on_created:
+            on_created(batch.id)
     # ההמתנה נמשכת דקות עד שעה. בדיקת מצב אחת שנכשלה בגלל תקלה רגעית לא מפילה את העבודה —
     # העיבוד אצל קלוד ממשיך (ומשולם) גם כשהחיבור שלנו נפל לרגע.
     misses = 0
@@ -459,10 +472,17 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
             json.dump(state, handle, ensure_ascii=False)
         os.replace(temporary, path)
 
-    def run_job(job_id, client, model, system, text, second_text, third_text):
+    def run_job(job_id, client, model, system, text, second_text, third_text, resume_batch_id=None):
+        inputs = {"model": model, "system": system, "text": text, "second_text": second_text, "third_text": third_text}
+
+        def remember_batch(batch_id):
+            # המזהה נשמר מיד: אם השרת יופעל מחדש באמצע ההמתנה, העבודה תמשיך ולא תאבד תוצאה ששולמה
+            save_job(job_id, {"status": "running", "batch_id": batch_id, **inputs})
+
         try:
             result = correct_text_batch(client, model, system, text, max_tokens=WITNESS_MAX_TOKENS,
-                                        second_text=second_text, third_text=third_text)
+                                        second_text=second_text, third_text=third_text,
+                                        on_batch_created=remember_batch, resume_batch_id=resume_batch_id)
             if not result["text"]:
                 raise RuntimeError("התקבלה תשובה ריקה")
             save_job(job_id, {"status": "done", "text": result["text"], "model": model,
@@ -486,9 +506,25 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
         with io.open(path, encoding="utf-8") as handle:
             state = json.load(handle)
         if state.get("status") == "running" and job_id not in active_jobs:
+            if state.get("batch_id") and state.get("text"):
+                # העבודה כבר נשלחה לקלוד ושולמה: ממשיכים לחכות לה, במקום לוותר עליה
+                try:
+                    key = api_key()
+                    client = clients.get(key) or make_client(key)
+                    clients[key] = client
+                    active_jobs.add(job_id)
+                    threading.Thread(target=run_job, args=(
+                        job_id, client, state.get("model", ""), state.get("system", ""), state["text"],
+                        state.get("second_text", ""), state.get("third_text", ""), state["batch_id"]),
+                        daemon=True).start()
+                    return jsonify({"status": "running", "model": state.get("model"), "resumed": True})
+                except MissingKey:
+                    pass
             state = {"status": "failed",
                      "error": "שרת התמלול הופעל מחדש באמצע התיקון, והעבודה נקטעה. שלח את התיקון שוב."}
             save_job(job_id, state)
+        if state.get("status") == "running":      # הקלט שנשמר להמשך העבודה אינו נשלח בחזרה לאתר
+            state = {k: v for k, v in state.items() if k not in ("system", "text", "second_text", "third_text")}
         return jsonify(state)
 
     @app.route("/claude-edit", methods=["POST"])

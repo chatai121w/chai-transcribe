@@ -432,6 +432,18 @@ def resolve_trained_model(model_id: str) -> Optional[str]:
     return None
 
 
+def recommended_trained_model() -> Optional[str]:
+    """המנוע המסומן כמומלץ במחשב הזה — רק אם עבר את שער האיכות והקבצים שלו קיימים."""
+    try:
+        if TRAINED_MODELS_FILE.is_file():
+            for item in json.loads(TRAINED_MODELS_FILE.read_text(encoding="utf-8")):
+                if item.get("recommended") and resolve_trained_model(str(item.get("model_id", ""))):
+                    return item["model_id"]
+    except Exception:
+        pass
+    return None
+
+
 def explain_unusable_model(model_id: str) -> str:
     """Say why a trained model cannot be used, instead of guessing.
 

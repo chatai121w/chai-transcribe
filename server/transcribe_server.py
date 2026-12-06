@@ -989,6 +989,24 @@ def _default_model_for(language: str = "he") -> str:
     return "large-v3-turbo"
 
 
+def _request_default_model(language: str = "he") -> str:
+    """ברירת המחדל האחת לבקשה שלא ציינה מנוע (06.12.2026, מפת הכשלים ממצא 14).
+
+    בעבר: "המנוע שנטען אחרון", ואם אין — מנוע אחר בכל כתובת. כך אותה בקשה החזירה
+    טקסט שונה לפי מה שרץ לפניה. עכשיו: בעברית — המנוע המומלץ במחשב הזה (זה שהאתר בוחר),
+    ואם אין כזה — המנוע המהיר של ivrit-ai. בשפה אחרת — המנוע הרב-לשוני.
+    """
+    if (language or "he") in ("he", "auto"):
+        try:
+            from training_routes import recommended_trained_model  # type: ignore
+            recommended = recommended_trained_model()
+            if recommended:
+                return recommended
+        except Exception:
+            pass
+    return _default_model_for(language or "he")
+
+
 def get_device() -> str:
     """Detect best available device using CTranslate2 (cached)."""
     global _cached_device
@@ -1729,7 +1747,7 @@ def transcribe():
 
     audio_file = request.files["file"]
     language = request.form.get("language", "he")
-    model_id = request.form.get("model", _current_model_id or _default_model_for(language))
+    model_id = request.form.get("model", _request_default_model(language))
 
     # Honour the quality preset here too. Fixed 2026-10-23: this route read
     # beam_size straight from the form and ignored "preset" entirely, so the
@@ -1997,7 +2015,7 @@ def transcribe_stream():
         # Don't reject — wait for lock in generate()
 
     language = request.form.get("language", "he")
-    model_id = request.form.get("model", _current_model_id or _default_model_for(language))
+    model_id = request.form.get("model", _request_default_model(language))
     start_from = max(0.0, float(request.form.get("start_from", "0")))
 
     # ── Input validation ──
@@ -2621,7 +2639,7 @@ def transcribe_live():
 
     audio_file = request.files["file"]
     language = request.form.get("language", "he")
-    model_id = request.form.get("model", _current_model_id or _default_model_for(language))
+    model_id = request.form.get("model", _request_default_model(language))
     is_final = str(request.form.get("final", "0")).lower() in ("1", "true", "yes")
     # Context from previous chunk (last N words) — used as initial_prompt for continuity
     live_context = request.form.get("context", "").strip()
@@ -2995,7 +3013,7 @@ def _yt_run_job(job_id: str, params: dict):
         need_audio = mode in ("audio", "transcribe", "full")
         need_video = mode in ("video", "full")
         needs_transcription = mode in ("transcribe", "full")
-        target_model = (params.get("model") or _default_model_for(language)) if needs_transcription else None
+        target_model = (params.get("model") or _request_default_model(language)) if needs_transcription else None
         resolved_target = MODEL_REGISTRY.get(target_model, target_model) if target_model else None
         model_was_cached = bool(
             resolved_target and any(key.startswith(resolved_target + "::") for key in _model_cache)
@@ -3617,7 +3635,7 @@ def youtube_transcribe():
     data = request.get_json(force=True) or {}
     url = (data.get("url") or "").strip()
     language = data.get("language", "he")
-    model_id = data.get("model") or _default_model_for(language)
+    model_id = data.get("model") or _request_default_model(language)
 
     if not url:
         return jsonify({"error": "No URL provided"}), 400
@@ -3671,7 +3689,7 @@ def youtube_transcribe():
             return jsonify({"error": f"Audio too large ({file_size_mb:.1f}MB > {MAX_UPLOAD_SIZE_MB}MB)"}), 400
 
         # Model handling
-        target_model = model_id or _current_model_id or DEFAULT_MODEL
+        target_model = model_id or _request_default_model("he")
         resolved = MODEL_REGISTRY.get(target_model, target_model)
 
         model = load_model(resolved)
@@ -4452,7 +4470,7 @@ def ai_enhance_status():
 def load_model_endpoint():
     """Pre-load a model into GPU memory (unloads others first to free VRAM)."""
     data = request.get_json() or {}
-    model_id = data.get("model", DEFAULT_MODEL)
+    model_id = data.get("model") or _request_default_model("he")
     resolved = MODEL_REGISTRY.get(model_id, model_id)
 
     compute_type = data.get("compute_type")  # optional
@@ -4477,18 +4495,24 @@ def preload_stream():
     """Preload model via SSE — streams loading progress. Non-blocking if model already cached."""
     global _model_loading, _model_loading_id, _model_loading_progress, _model_loading_cancel_requested
     data = request.get_json() or {}
-    model_id = data.get("model", _current_model_id or DEFAULT_MODEL)
+    model_id = data.get("model") or _request_default_model("he")
     resolved = MODEL_REGISTRY.get(model_id, model_id)
     compute_type = data.get("compute_type")
 
     def generate():
         global _model_loading, _model_loading_id, _model_loading_progress, _model_loading_cancel_requested, _current_model_id
-        device = get_device()
-        ct = compute_type or ("float16" if device == "cuda" else "int8")
-        cache_key = f"{resolved}::{ct}"
+        # אותו כלל כמו בטעינה עצמה (plan_model_load): בלי דיוק מבוקש — כל עותק טעון של המנוע מתאים.
+        # בעבר נבנה כאן מפתח בדיוק 16 בעוד שהטעינה טוענת בדיוק 8+16, ולכן מי שחיכה קיבל
+        # "הטעינה נכשלה" אף שהמנוע נטען (מפת הכשלים 06.12.2026, ממצא 13).
+        def cached_key():
+            same = [k for k in list(_model_cache.keys()) if k.rsplit("::", 1)[0] == resolved]
+            if compute_type:
+                same = [k for k in same if k.rsplit("::", 1)[-1] == compute_type]
+            return same[0] if same else None
 
         # Already cached — instant response
-        if cache_key in _model_cache:
+        cache_key = cached_key()
+        if cache_key:
             _model_last_used[cache_key] = time.time()
             yield f"data: {json.dumps({'type': 'status', 'status': 'ready', 'model': resolved, 'message': 'Model already loaded'})}\n\n"
             return
@@ -4500,10 +4524,17 @@ def preload_stream():
             while _model_loading and _model_loading_id == resolved:
                 time.sleep(0.5)
                 yield f"data: {json.dumps({'type': 'progress', 'message': _model_loading_progress or 'Loading...'})}\n\n"
-            if cache_key in _model_cache:
+            if cached_key():
                 yield f"data: {json.dumps({'type': 'status', 'status': 'ready', 'model': resolved, 'message': 'Model loaded'})}\n\n"
             else:
                 yield f"data: {json.dumps({'type': 'status', 'status': 'error', 'message': 'Loading failed'})}\n\n"
+            return
+
+        # הטעינה עומדת בתור של כרטיס המסך: מנוע אחר לא יפונה באמצע תמלול שרץ עכשיו
+        if not _gpu_job_acquire("טעינת מנוע"):
+            busy = {"type": "status", "status": "error", "busy": True,
+                    "message": "השרת עסוק בעבודה אחרת על כרטיס המסך. נסה שוב בעוד כמה דקות."}
+            yield "data: " + json.dumps(busy, ensure_ascii=False) + chr(10) + chr(10)
             return
 
         # Start loading
@@ -4516,13 +4547,7 @@ def preload_stream():
         yield f"data: {json.dumps({'type': 'status', 'status': 'loading', 'model': resolved, 'message': 'Loading model...'})}\n\n"
 
         try:
-            # Unload other models first
-            for cached_id in list(_model_cache.keys()):
-                if not cached_id.startswith(resolved + "::"):
-                    del _model_cache[cached_id]
-                    print(f"  [preload] Unloaded model to free VRAM: {cached_id}")
-            import gc; gc.collect()
-
+            # פינוי מנועים אחרים נעשה בטעינה עצמה, ורק כשאין מקום בכרטיס (plan_model_load)
             _model_loading_progress = 'Loading model into GPU...'
             yield f"data: {json.dumps({'type': 'progress', 'message': 'Loading model into GPU...'})}\n\n"
 
@@ -4562,6 +4587,7 @@ def preload_stream():
                 _model_loading_id = None
                 _model_loading_progress = ''
                 _model_loading_cancel_requested = False
+            _gpu_job_release()
 
     return Response(generate(), mimetype="text/event-stream", headers={
         "Cache-Control": "no-cache",
@@ -4586,7 +4612,7 @@ def cancel_model_load_endpoint():
 def download_model_endpoint():
     """Download a model to disk cache without loading into GPU memory."""
     data = request.get_json() or {}
-    model_id = data.get("model", DEFAULT_MODEL)
+    model_id = data.get("model") or _request_default_model("he")
     resolved = MODEL_REGISTRY.get(model_id, model_id)
 
     try:
@@ -4935,7 +4961,7 @@ def align_text_to_audio():
             isinstance(approximate_timings, list)
             and len(approximate_timings) == len(text.split())
         ):
-            bootstrap_model_id = previous_model_id or _default_model_for(language)
+            bootstrap_model_id = previous_model_id or _request_default_model(language)
             approximate_timings, evidence_coverage = _bootstrap_alignment_timings(
                 tmp_path, text, language, bootstrap_model_id, duration
             )
@@ -5066,7 +5092,7 @@ def align_text_to_audio_stream():
             evidence_coverage = 1.0
             if not (isinstance(approx, list) and len(approx) == len(text.split())):
                 yield f"data: {json.dumps({'type': 'status', 'stage': 'bootstrap', 'message': 'Locating text in audio...'})}\n\n"
-                bootstrap_model_id = previous_model_id or _default_model_for(language)
+                bootstrap_model_id = previous_model_id or _request_default_model(language)
                 approx, evidence_coverage = _bootstrap_alignment_timings(
                     tmp_path, text, language, bootstrap_model_id, duration
                 )
@@ -5261,7 +5287,7 @@ def diarize_stream():
 
     audio_file = request.files["file"]
     language = request.form.get("language", "he")
-    model_id = request.form.get("model", _current_model_id or _default_model_for(language))
+    model_id = request.form.get("model", _request_default_model(language))
     min_gap = float(request.form.get("min_gap", "1.5"))
     hf_token = request.form.get("hf_token", "")
     diarization_engine = request.form.get("diarization_engine", "auto").strip().lower()
@@ -5583,7 +5609,7 @@ def diarize():
 
     audio_file = request.files["file"]
     language = request.form.get("language", "he")
-    model_id = request.form.get("model", _current_model_id or _default_model_for(language))
+    model_id = request.form.get("model", _request_default_model(language))
     min_gap = float(request.form.get("min_gap", "1.5"))
     hf_token = request.form.get("hf_token", "")
     diarization_engine = request.form.get("diarization_engine", "auto").strip().lower()
@@ -6835,7 +6861,7 @@ def lk_transcribe():
     normalize = request.form.get("normalize", "0") == "1"
 
     # Force LK mode
-    model_id = request.form.get("model", _current_model_id or _default_model_for("he"))
+    model_id = request.form.get("model", _request_default_model("he"))
     resolved = MODEL_REGISTRY.get(model_id, model_id)
     user_hotwords = request.form.get("hotwords", "")
     user_initial_prompt = request.form.get("initial_prompt", "").strip()
@@ -7238,7 +7264,7 @@ def compare_run():
             # Emit audio_info event
             yield f"data: {json.dumps({'type':'audio_info','audio_info':audio_info,'session_id':session_id,'recommended_id':recommended_id,'rec_reason':rec_reason,'total':len(_CMP_SYSTEMS)}, ensure_ascii=False)}\n\n"
 
-            model = load_model(_current_model_id or DEFAULT_MODEL)
+            model = load_model(_request_default_model("he"))
             results = []
 
             for idx, (sid_sys, label, beam, cond_prev, vad_agg, compute, do_norm, do_denoise) in enumerate(_CMP_SYSTEMS):
@@ -7452,7 +7478,7 @@ def lk_benchmark_run():
 
     try:
         t0 = time.time()
-        model = load_model(_current_model_id or DEFAULT_MODEL)
+        model = load_model(_request_default_model("he"))
 
         segments_iter, info = model.transcribe(
             tmp_path,

@@ -518,3 +518,69 @@ def test_a_cut_chunk_is_sent_again_once_with_a_double_limit_and_gets_corrected()
     result = tc.correct_text(fake, "claude-fable-5-2", "הנחיה", "אמר אברייסה כך", workers=1)
     assert result["text"] == "אמר הברייתא כך" and result["truncated"] == 0
     assert len(fake.calls) == 2 and fake.calls[1]["max_tokens"] >= tc.RETRY_CUT_MAX_TOKENS
+
+
+# ── המשך עבודה לא דחופה אחרי הפעלה מחדש של השרת (מפת הכשלים 06.12.2026, ממצא 15) ──
+
+def test_batch_id_is_saved_and_a_restarted_server_resumes_the_paid_job(app, monkeypatch, tmp_path):
+    import json as _json
+    import time as _time
+    monkeypatch.setattr(tc, "JOBS_DIR", str(tmp_path))
+    seen = {}
+
+    def first_run(*args, on_batch_created=None, resume_batch_id=None, **kwargs):
+        on_batch_created("batch-123")                 # העבודה נשלחה לקלוד
+        import threading as _threading
+        _threading.Event().wait(3)                    # והשרת "נפל" לפני שהתשובה חזרה: התשובה לא מגיעה
+
+    monkeypatch.setattr(tc, "correct_text_batch", first_run)
+    response = post(app, {**GOOD, "batch": True})
+    job = response.get_json()["job"]
+    _time.sleep(0.2)
+    saved = _json.loads((tmp_path / f"{job}.json").read_text(encoding="utf-8"))
+    assert saved["status"] == "running" and saved["batch_id"] == "batch-123" and saved["text"]
+
+    def resumed(*args, on_batch_created=None, resume_batch_id=None, **kwargs):
+        seen["resume"] = resume_batch_id
+        return {"text": "התוצאה ששולמה", "tokens_in": 1, "tokens_out": 1, "chunks": 1, "truncated": 0, "dollars": 0.01}
+
+    monkeypatch.setattr(tc, "correct_text_batch", resumed)
+    # שרת חדש: אין לו את העבודה ברשימת העבודות הפעילות
+    fresh = Flask("שרת-חדש")
+    tc.register_text_correction_routes(fresh)
+    state = fresh.test_client().get(f"/claude-edit/job/{job}", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+    assert state["status"] == "running" and state.get("resumed") and "text" not in state
+    for _ in range(50):
+        state = fresh.test_client().get(f"/claude-edit/job/{job}", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+        if state["status"] != "running":
+            break
+        _time.sleep(0.05)
+    assert seen["resume"] == "batch-123"
+    assert state["status"] == "done" and state["text"] == "התוצאה ששולמה"
+
+
+def test_resume_reads_the_existing_batch_instead_of_paying_again():
+    created, retrieved = [], []
+
+    class Batches:
+        def create(self, requests):
+            created.append(1)
+            return type("B", (), {"id": "new", "processing_status": "ended"})()
+
+        def retrieve(self, batch_id):
+            retrieved.append(batch_id)
+            return type("B", (), {"id": batch_id, "processing_status": "ended"})()
+
+        def results(self, batch_id):
+            return []
+
+    client = type("C", (), {"messages": type("M", (), {"batches": Batches()})()})()
+    tc.THINKING_SHAPES.setdefault("claude-opus-5-5", 0)
+    out = tc.correct_in_batch(client, "claude-opus-5-5", [("part-0", "הנחיה", "קטע")], resume_id="old",
+                              sleep=lambda _s: None)
+    assert created == [] and set(retrieved) == {"old"}       # לא נשלחה עבודה חדשה, ולא שולם שוב
+    assert out["part-0"]["failed"] == "missing"
+    ids = []
+    tc.correct_in_batch(client, "claude-opus-5-5", [("part-0", "הנחיה", "קטע")], on_created=ids.append,
+                        sleep=lambda _s: None)
+    assert created == [1] and ids == ["new"]
