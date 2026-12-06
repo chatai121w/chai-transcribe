@@ -184,6 +184,18 @@ def _correct_chunk_once(client, model: str, system: str, chunk: str, max_tokens:
     return "".join(pieces).strip(), usage.input_tokens, usage.output_tokens, False
 
 
+RETRY_CUT_MAX_TOKENS = 32000   # תקרה לניסיון השני של קטע שנקטע (06.12.2026)
+
+
+def retry_cut(client, model: str, system: str, message: str, max_tokens: int) -> tuple[str, int, int, bool]:
+    """קטע שנקטע בתקרת האורך נשלח שוב פעם אחת, במסלול הרגיל ועם תקרה כפולה (06.12.2026).
+
+    בלי זה קטע שנקטע נשאר בלי תיקון בשקט: בשיעור אשכנזי אחד זה קרה פעמיים ביום אחד, ועלה
+    כ-200 מילים נכונות (נראה כמו נסיגה של חצי נקודה ב-11 השיעורים). מחזיר כמו correct_chunk.
+    """
+    return correct_chunk(client, model, system, message, max(max_tokens * 2, RETRY_CUT_MAX_TOKENS))
+
+
 def witness_messages(chunks: list[str], second_text: str, third_text: str = "") -> list[str]:
     """ההודעות למתקן: כל קטע, ולצידו הקטעים המקבילים מתמלולים של מנועים אחרים. בלי עדים — הקטעים עצמם.
 
@@ -218,6 +230,10 @@ def correct_text(client, model: str, system: str, text: str, target_words: int =
         for job in concurrent.futures.as_completed(jobs):
             index = jobs[job]
             fixed, tokens_in, tokens_out, cut = job.result()
+            if cut:
+                fixed, more_in, more_out, cut = retry_cut(client, model, system, messages[index], max_tokens)
+                tokens_in += more_in
+                tokens_out += more_out
             if with_second:
                 # קטע שנקטע חוזר כמו שנשלח, כלומר עם שני התמלולים: מחזירים את הראשי לבדו.
                 # תשובה שכוללת את התמלול השני נפסלת, וסימוני הקטעים מוסרים.
@@ -257,6 +273,13 @@ def correct_text_batch(client, model: str, system: str, text: str, max_tokens: i
     failed = [part.get("failed") for part in done.values() if part.get("failed")]
     if failed and len(failed) == len(done):
         raise RuntimeError(f"כל הקטעים נדחו בעיבוד הלא דחוף ({failed[0]})")
+    for index, message in enumerate(messages):
+        part = done[f"part-{index}"]
+        if part.get("truncated") and not part.get("failed"):
+            fixed, more_in, more_out, cut = retry_cut(client, model, system, message, max_tokens)
+            part.update(text=fixed, truncated=cut, tokens_in=part.get("tokens_in", 0) + more_in,
+                        tokens_out=part.get("tokens_out", 0) + more_out,
+                        dollars=part.get("dollars", 0.0) + cost_in_dollars(model, more_in, more_out))
     results, went_in, came_out, truncated, dollars = [], 0, 0, 0, 0.0
     for index, chunk in enumerate(chunks):
         part = done[f"part-{index}"]

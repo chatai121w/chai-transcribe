@@ -503,3 +503,18 @@ def test_a_chunk_with_a_real_error_is_not_sent_again(monkeypatch):
     with pytest.raises(ValueError):
         tc.correct_chunk(None, "claude-fable-5-2", "הנחיה", "קטע", 100, sleep=lambda s: None)
     assert len(calls) == 1
+
+
+class CutOnceClient(FakeClient):
+    """נקטע בפעם הראשונה בלבד — כמו קטע אמיתי שנקטע בתקרה של 8,000 ועבר בתקרה כפולה."""
+
+    def _stream(self, **kwargs):
+        self.stop_reason = "max_tokens" if not self.calls else "end_turn"
+        return super()._stream(**kwargs)
+
+
+def test_a_cut_chunk_is_sent_again_once_with_a_double_limit_and_gets_corrected():
+    fake = CutOnceClient()
+    result = tc.correct_text(fake, "claude-fable-5-2", "הנחיה", "אמר אברייסה כך", workers=1)
+    assert result["text"] == "אמר הברייתא כך" and result["truncated"] == 0
+    assert len(fake.calls) == 2 and fake.calls[1]["max_tokens"] >= tc.RETRY_CUT_MAX_TOKENS

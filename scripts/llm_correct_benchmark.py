@@ -45,7 +45,7 @@ from lesson_benchmark import summary_file_name  # noqa: E402
 from text_correction import (  # noqa: E402,F401
     MissingKey, PRICES, api_key as _server_api_key, correct_chunk, correct_text,
     correct_in_batch, cost_in_dollars, make_client, split_into_chunks,
-    clean_answer, witness_messages,
+    clean_answer, witness_messages, retry_cut, CHUNK_MAX_TOKENS, WITNESS_MAX_TOKENS,
 )
 from second_witness import parallel_parts, with_witnesses  # noqa: E402
 
@@ -103,7 +103,8 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--chunk-words", type=int, default=700, help="גודל קטע מבוקש, במילים")
     parser.add_argument("--workers", type=int, default=4, help="כמה קטעים נשלחים במקביל")
-    parser.add_argument("--max-tokens", type=int, default=8000)
+    parser.add_argument("--max-tokens", type=int, default=0,
+                        help="תקרת התשובה לקטע. ברירת מחדל: כמו באתר — 8,000 בלי עדים, 16,000 עם עדים")
     parser.add_argument("--prompt", help="קובץ הנחיה חלופי, למדידת נוסח אחר")
     parser.add_argument("--no-table", action="store_true",
                         help="להריץ בלי טבלת השיבושים — כדי למדוד כמה היא תורמת")
@@ -123,6 +124,9 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true",
                         help="רק להראות כמה קטעים ומה ההערכה — בלי לשלוח ובלי לשלם")
     args = parser.parse_args()
+    if not args.max_tokens:
+        # אותה תקרה כמו באתר (06.12.2026): עם עדים התשובה ארוכה יותר, ובתקרה של 8,000 קטעים נקטעו
+        args.max_tokens = WITNESS_MAX_TOKENS if args.second else CHUNK_MAX_TOKENS
 
     folder = os.path.join(HERE, "benchmark_private", args.set)
     source_dir = os.path.join(folder, "runs", args.source)
@@ -259,6 +263,14 @@ def main() -> int:
             print(f"  נשלחים {len(jobs) - 1} קטעים לעיבוד לא דחוף...")
             batched.update(correct_in_batch(client, args.model, jobs[1:], args.max_tokens,
                                             say=lambda text: print("  " + text)))
+            for key, _system, message in jobs:
+                part = batched[key]
+                if part["truncated"] and not part.get("failed"):
+                    fixed, more_in, more_out, cut = retry_cut(client, args.model, _system, message, args.max_tokens)
+                    print(f"  קטע {key} נקטע בתקרת האורך — נשלח שוב עם תקרה כפולה: {'עדיין נקטע' if cut else 'תוקן'}")
+                    part.update(text=fixed, truncated=cut, tokens_in=part["tokens_in"] + more_in,
+                                tokens_out=part["tokens_out"] + more_out,
+                                dollars=part["dollars"] + cost_in_dollars(args.model, more_in, more_out))
             if args.second:
                 # קטע שנקטע או שנכשל חוזר מהשרת כמו שנשלח, כלומר עם שני התמלולים.
                 # כאן הוא מוחלף בקטע הראשי לבדו, וסימוני הקטעים מוסרים מכל תשובה.

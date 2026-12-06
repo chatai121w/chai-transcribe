@@ -20,15 +20,17 @@ def test_each_training_run_gets_its_own_measurement_names():
 
 def test_the_full_run_measures_then_asks_the_gate_then_refreshes_the_board():
     plan = steps(JOB, "py", clips=5987)
-    assert [step["name"] for step in plan] == ["11 השיעורים המלאים", "עברית רגילה", "שער האיכות", "נתוני לוח המצב"]
-    lessons, general, gate, _ = [step["command"] for step in plan]
+    assert [step["name"] for step in plan] == ["11 השיעורים המלאים", "המבחן הגדול (23 שיעורים)", "עברית רגילה",
+                                               "שער האיכות", "נתוני לוח המצב"]
+    lessons, big_test, general, gate, _ = [step["command"] for step in plan]
+    assert f"lora:{JOB}" in big_test and "scripts/test24_benchmark.py" in big_test   # גם המבחן הגדול, מול השיא שלו
     assert f"lora:{JOB}" in lessons and "--limit" not in lessons
     assert f"model=lora:{JOB}" in general
     # שער האיכות מקבל את המדידות של הריצה הזאת, לא של ריצה אחרת
     assert gate[gate.index("--after") + 1] == run_names(JOB)["lessons"]
     assert gate[gate.index("--general-after") + 1] == run_names(JOB)["general"]
     assert "5,987" in gate[gate.index("--label") + 1]
-    assert plan[2].get("may_refuse") is True                  # סירוב של השער הוא תוצאה, לא תקלה
+    assert plan[3].get("may_refuse") is True                  # סירוב של השער הוא תוצאה, לא תקלה
 
 
 def test_the_quick_check_measures_little_and_registers_nothing():
@@ -107,7 +109,7 @@ def test_engines_already_measured_on_the_big_sample_are_not_measured_again():
 def test_the_big_steps_run_after_the_gate_and_before_the_board_is_refreshed():
     big = big_general_steps(JOB, "py", set(), [])
     names = [step["name"] for step in steps(JOB, "py", clips=5987, big=big)]
-    assert names[2] == "שער האיכות" and names[-1] == "נתוני לוח המצב" and len(names) == 4 + len(big)
+    assert names[3] == "שער האיכות" and names[-1] == "נתוני לוח המצב" and len(names) == 5 + len(big)
 
 
 def test_the_summary_says_plainly_whether_ordinary_speech_was_harmed():

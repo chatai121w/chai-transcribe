@@ -7,6 +7,7 @@
 
   1. מפעיל שרת מדידה נפרד (השרת הראשי אינו מושפע) שמכיר את המנוע החדש.
   2. מודד את 11 השיעורים המלאים. המדידה נרשמת ביומן ומושווית מול השיא.
+     אחריהם את המבחן הגדול (23 שיעורים), גם הוא מול השיא שלו (נוסף ב-06.12.2026).
   3. מודד את 30 קטעי העברית הרגילה, כדי לוודא שהאימון לא קלקל אותה.
   4. מגיש את המנוע לשער האיכות. אם הראיה מספיקה, המנוע נוסף לרשימת הבחירה
      באתר. המנוע שבשימוש אינו מוחלף.
@@ -82,6 +83,19 @@ def big_general_verdict(new: dict | None, base: dict | None) -> str | None:
             f"הפרש {delta:+,} מילים, רעש המדידה {noise:.0f}. הפסיקה: העברית הרגילה {verdict}.")
 
 
+def big_test_verdict(label: str) -> str | None:
+    """משפט אחד על המבחן הגדול (23 שיעורים): התוצאה מול השיא שהיה לפני המדידה (06.12.2026)."""
+    from dashboard_data import big_test_measurements
+    row = next((item for item in big_test_measurements() if item["name"] == label), None)
+    if not row:
+        return None
+    line = f"המבחן הגדול (23 שיעורים): {row['success']}% הצלחה ({row['correct']:,} מתוך {row['words']:,})."
+    if row["record_before"] is None:
+        return line + " זו המדידה הראשונה במבחן."
+    return line + (f" השיא שהיה לפני: {row['record_success_before']}%. הפרש {row['delta']:+,} מילים, "
+                   f"רעש {row['noise']:,}. הפסיקה: {row['verdict']}.")
+
+
 def steps(job: str, python: str, quick: bool = False, base_lessons: str = "מהיר",
           base_general: str = "עברית-רגילה-מהיר-היום", clips: int | None = None,
           big: list[dict] | None = None) -> list[dict]:
@@ -100,7 +114,9 @@ def steps(job: str, python: str, quick: bool = False, base_lessons: str = "מה�
                 "--before", base_lessons, "--after", names["lessons"],
                 "--general-before", base_general, "--general-after", names["general"],
                 "--train-data", "daf-yomi-train", "--label-source", LABEL_SOURCE, "--label", label]
+    big_test = [python, "scripts/test24_benchmark.py", "--model", model, "--label", names["lessons"]]
     return [{"name": "11 השיעורים המלאים", "command": lessons},
+            {"name": "המבחן הגדול (23 שיעורים)", "command": big_test},
             {"name": "עברית רגילה", "command": general},
             {"name": "שער האיכות", "command": register, "may_refuse": True},
             *(big or []),
@@ -304,6 +320,9 @@ def main() -> int:
         return 0 if not problems else 1
     measured_big = big_measurements()
     big_line = big_general_verdict(measured_big.get(f"lora:{args.job}"), measured_big.get(BASE_ENGINE))
+    big_test_line = big_test_verdict(names["lessons"])
+    if big_test_line:
+        big_line = (big_line + "\n" if big_line else "") + big_test_line
     text = summary_text(args.job, row, general, general_before, gate_passed, gate_output, problems, big_line)
     with io.open(os.path.join(job_dir, "מדידה.txt"), "w", encoding="utf-8") as handle:
         handle.write(text + "\n")
