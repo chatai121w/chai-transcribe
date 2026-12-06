@@ -23,6 +23,9 @@ param(
     [double]$MaxDrainWatts = 3,
     [int]$IntervalSeconds = 20,
     [string]$ChainPattern = "night_chain.ps1|test24_benchmark.py|night_train.py",
+    [double]$DiskAlertGB = 4,
+    [double]$DiskPauseGB = 2.5,
+    [double]$DiskResumeGB = 5,
     [switch]$Once
 )
 $ErrorActionPreference = "Continue"
@@ -105,6 +108,23 @@ function Read-Battery {
     }
 }
 
+function Get-FreeDiskGB {
+    try { return [math]::Round((Get-PSDrive -Name ($root.Substring(0, 1))).Free / 1GB, 2) } catch { return $null }
+}
+
+function Invoke-Training([string]$what) {
+    # ההשהיה וההמשך של האימון עצמו: קובץ השהיה בתיקיית הריצה האחרונה, דרך night_train.py
+    $py = Join-Path $root ".venv\Scripts\python.exe"
+    $out = & $py -I (Join-Path $root "scripts/night_train.py") $what 2>&1 | Out-String
+    return $out.Trim()
+}
+
+function Test-TrainingRunning {
+    $all = Get-CimInstance Win32_Process -Filter "Name='python.exe'" -Property CommandLine
+    return [bool]($all | Where-Object { $_.CommandLine -match 'night_train\.py' -and $_.CommandLine -notmatch '--pause|--continue' })
+}
+
+$diskAlerted = $false; $diskPaused = $false
 $paused = $false; $alerted = $false; $fullAlerted = $false; $lastReport = Get-Date 0
 Note "שומר הסוללה התחיל: התראה ב-$AlertPercent%, השהיה ב-$PausePercent% (פריקה מעל $MaxDrainWatts ואט), המשך ב-$ResumePercent%"
 try {
@@ -138,6 +158,28 @@ try {
             $paused = $false
             Note "המשך: $state — הופעלו מחדש $($ids.Count) תהליכים"
         }
+
+        $freeGB = Get-FreeDiskGB
+        if ($null -ne $freeGB) {
+            if ($freeGB -lt $DiskAlertGB -and -not $diskAlerted) {
+                Note "כונן: נשארו $freeGB גיגה — מתקרב לסוף"
+                Show-Toast "הכונן הראשי כמעט מלא" ("נשארו {0} גיגה. ב-{1} גיגה האימון יושהה וישמור את מקומו." -f $freeGB, $DiskPauseGB)
+                $diskAlerted = $true
+            }
+            if ($freeGB -gt $DiskAlertGB + 1) { $diskAlerted = $false }
+            if ($freeGB -lt $DiskPauseGB -and -not $diskPaused -and (Test-TrainingRunning)) {
+                $said = Invoke-Training "--pause"
+                $diskPaused = $true
+                Note "כונן: נשארו $freeGB גיגה — האימון הושהה ושמר את מקומו. $said"
+                Show-Toast "האימון הושהה — אין מקום בכונן" ("נשארו {0} גיגה. המקום נשמר; כשיתפנה מקום הוא ימשיך לבד." -f $freeGB)
+            }
+            elseif ($diskPaused -and $freeGB -ge $DiskResumeGB) {
+                $said = Invoke-Training "--continue"
+                $diskPaused = $false
+                Note "כונן: התפנה מקום ($freeGB גיגה) — האימון ממשיך מאותה נקודה. $said"
+            }
+        }
+        $state += " · כונן $freeGB גיגה"
 
         # דופק: מתעדכן בכל בדיקה — כך רואים שהשומר באמת עובד ולא רק "חי"
         try { Set-Content -Path $beat -Value ("{0}  {1}{2}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $state, $(if ($paused) { ' · מושהה' })) -Encoding utf8 } catch {}
