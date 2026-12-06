@@ -83,34 +83,121 @@ def words(text: str) -> list[str]:
     return [w for w in (norm(x) for x in text.split()) if w]
 
 
-def carry_decisions(old_dir: str, new_dir: str) -> tuple[int, int, int]:
-    """מעביר הכרעה ישנה למקום חדש רק כשהגבולות זהים והטקסט שנבחר עדיין קיים כאחד הנוסחים (או נכתב ביד)."""
-    old = json.load(io.open(os.path.join(old_dir, "השוואה.json"), encoding="utf-8"))
-    new = json.load(io.open(os.path.join(new_dir, "השוואה.json"), encoding="utf-8"))
+def known_reference(old_dir: str, until: float) -> list[tuple[str, bool]]:
+    """טקסט ייחוס מההשוואה הקיימת: (מילה, האם ידועה).
+
+    מילה מחוץ לכל מקום בדיקה — כל הנוסחים כתבו אותה זהה, ולכן היא נחשבת ידועה.
+    מקום שהוכרע בשמיעה — הנוסח שנבחר, ידוע. מקום שלא הוכרע — לא ידוע, ואינו נספר.
+    כך אפשר לשפוט כל נוסח, גם כזה שלא היה בהשוואה, בלי לשמוע שוב.
+    """
+    sys.path.insert(0, os.path.join(HERE, "scripts"))
+    from listen_compare import load_versions, norm, split_custom
+    data = json.load(io.open(os.path.join(old_dir, "השוואה.json"), encoding="utf-8"))
     saved = json.load(io.open(os.path.join(old_dir, "החלטות-שמורות.json"), encoding="utf-8"))
-    by_range = {(spot["a"], spot["b"]): spot for spot in old["spots"]}
     chosen, refs = saved.get("decisions", {}), saved.get("refs", {})
-    out_decisions, out_refs, carried = {}, {}, 0
+    bulk = set(((saved.get("meta") or {}).get("bulk") or {}).keys())
+    main = load_versions(old_dir, until)[0][data["main"]]
+    spots = {spot["a"]: spot for spot in data["spots"]}
+    out, i = [], 0
+    while i < len(main):
+        spot = spots.get(i)
+        if spot is None:
+            word = norm(main[i])
+            if word:
+                out.append((word, True))
+            i += 1
+            continue
+        key = str(spot["id"])
+        value = chosen.get(key)
+        known = value not in (None, "unclear") and key not in bulk
+        if known and key in refs and not any(v["text"] == value for v in spot["variants"]):
+            value, _fixes = split_custom(value, refs[key])
+        text = value if known else " ".join(main[spot["a"]:spot["b"]])
+        out += [(norm(w), known) for w in str(text).split() if norm(w)]
+        i = spot["b"]
+    return out
+
+
+def score_known(reference: list[tuple[str, bool]], text_words: list[str]) -> tuple[int, int]:
+    """(שגיאות, מילים ידועות) של נוסח מול טקסט הייחוס, רק במקומות הידועים."""
+    import difflib
+    ref = [w for w, _ in reference]
+    known = [k for _, k in reference]
+    ops = difflib.SequenceMatcher(None, ref, text_words, autojunk=False).get_opcodes()
+    # מילים של הנוסח לפני ההתאמה הראשונה ואחרי האחרונה הן מחוץ לקטע שנבדק (למשל אחרי 34 הדקות)
+    equal = [op for op in ops if op[0] == "equal"]
+    first_j, last_j = (equal[0][3], equal[-1][4]) if equal else (0, len(text_words))
+    errors = 0
+    for tag, i1, i2, j1, j2 in ops:
+        if tag == "equal":
+            continue
+        if tag == "insert":
+            if j2 <= first_j or j1 >= last_j:
+                continue
+            neighbours = [known[i] for i in (i1 - 1, i1) if 0 <= i < len(known)]
+            if neighbours and all(neighbours):
+                errors += j2 - j1
+            continue
+        span = [known[i] for i in range(i1, i2)]
+        if all(span):
+            errors += max(i2 - i1, j2 - j1)
+        elif any(span):                       # חלק ידוע וחלק לא: נספר רק החלק הידוע
+            errors += sum(span)
+    return errors, sum(known)
+
+
+def known_report(old_dir: str, folders: list[str], until: float) -> None:
+    sys.path.insert(0, os.path.join(HERE, "scripts"))
+    from listen_compare import load_versions
+    reference = known_reference(old_dir, until)
+    rows = []
+    for folder in folders:
+        words = load_versions(folder, until)[0]
+        for name, version in words.items():
+            errors, total = score_known(reference, [w for w in (words_norm(version))])
+            rows.append((100 * (1 - errors / total), name, os.path.basename(folder), errors, total))
+    known_total = rows[0][4] if rows else 0
+    print(f"מילים ידועות בטקסט הייחוס: {known_total:,} (מוסכמות + הכרעות בשמיעה; מקומות שלא הוכרעו אינם נספרים)")
+    for success, name, folder, errors, total in sorted(rows, reverse=True):
+        print(f"  {success:6.2f}%  {name:<26} ({folder})  שגיאות {errors}")
+
+
+def words_norm(version) -> list[str]:
+    sys.path.insert(0, os.path.join(HERE, "scripts"))
+    from listen_compare import norm
+    return [norm(w) for w in version if norm(w)]
+
+
+def carry_decisions(old_dir: str, new_dir: str, until: float) -> tuple[int, int, int]:
+    """מעביר את מה שכבר ידוע לדף החדש, דרך טקסט הייחוס (ולא לפי מספרי המקומות, שזזים).
+
+    לכל מקום בדף החדש מוצאים את הקטע המקביל בטקסט הייחוס. אם כל המילים בו ידועות — מוסכמות או
+    שהוכרעו בשמיעה — הוא מקבל אותן כהכרעה. מקום שנופל על קטע שלא הוכרע נשאר פתוח לשמיעה.
+    """
+    sys.path.insert(0, os.path.join(HERE, "scripts"))
+    from listen_compare import boundary_map, load_versions, norm
+    reference = known_reference(old_dir, until)
+    ref_words = [w for w, _ in reference]
+    new = json.load(io.open(os.path.join(new_dir, "השוואה.json"), encoding="utf-8"))
+    main = load_versions(new_dir, until)[0][new["main"]]
+    bmap, _ranges = boundary_map(main, ref_words)
+    decisions, carried = {}, 0
     for spot in new["spots"]:
-        before = by_range.get((spot["a"], spot["b"]))
-        if not before:
+        start, end = bmap[spot["a"]], bmap[spot["b"]]
+        if start is None or end is None or end < start:
             continue
-        key_old, key_new = str(before["id"]), str(spot["id"])
-        if key_old not in chosen or chosen[key_old] is None:
+        if not all(known for _, known in reference[start:end]):
             continue
-        value = chosen[key_old]
-        if value != "unclear" and key_old not in refs and not any(v["text"] == value for v in spot["variants"]):
-            continue                      # הנוסח שנבחר כבר לא קיים כאן — המקום השתנה, צריך לשמוע מחדש
-        out_decisions[key_new] = value
-        if key_old in refs:
-            out_refs[key_new] = refs[key_old]
+        truth = ref_words[start:end]
+        match = next((v["text"] for v in spot["variants"] if [norm(w) for w in v["text"].split() if norm(w)] == truth), None)
+        decisions[str(spot["id"])] = match if match is not None else " ".join(truth)
         carried += 1
-    state = {"audio": new.get("audio"), "names": new["names"], "decisions": out_decisions, "refs": out_refs,
-             "imported_from": "העברה מהבדיקה של " + os.path.basename(old_dir)}
+    state = {"audio": new.get("audio"), "names": new["names"], "decisions": decisions, "refs": {},
+             "imported_from": "הועבר מהבדיקה של " + os.path.basename(old_dir) + " דרך טקסט הייחוס"}
     with io.open(os.path.join(new_dir, "החלטות-שמורות.json"), "w", encoding="utf-8") as handle:
         json.dump(state, handle, ensure_ascii=False, indent=1)
-    decided_old = sum(1 for v in chosen.values() if v is not None)
-    return carried, decided_old, len(new["spots"])
+    old_decided = sum(known for _, known in reference)
+    return carried, old_decided, len(new["spots"])
 
 
 def main() -> int:
@@ -126,7 +213,17 @@ def main() -> int:
     parser.add_argument("--fix-model", default="claude-fable-5-2")
     parser.add_argument("--prompt", default="prompt3.prompt", help="ההנחיה של התיקון, בתוך התיקייה הישנה")
     parser.add_argument("--batch-size", type=int, default=8, help="גודל המנה, כמו בתמלול שמשווים אליו")
+    parser.add_argument("--carry-only", action="store_true", help="רק העברת ההכרעות לדף החדש שכבר נבנה")
+    parser.add_argument("--known-only", action="store_true",
+                        help="רק ספירה מול טקסט הייחוס של ההשוואה הקיימת, לנוסחים בשתי התיקיות")
     args = parser.parse_args()
+    if args.known_only:
+        known_report(args.old, [args.old, args.new], args.until)
+        return 0
+    if args.carry_only:
+        carried, _known, spots = carry_decisions(args.old, args.new, args.until)
+        print(f"בדף החדש {spots} מקומות: {carried} קיבלו הכרעה מהבדיקה הקודמת, {spots - carried} פתוחים לשמיעה.")
+        return 0
 
     os.makedirs(args.new, exist_ok=True)
     audio = os.path.join(args.old, args.audio)
@@ -174,8 +271,8 @@ def main() -> int:
     print("שלב 3: דף השוואה חדש, והעברת ההכרעות של אתמול למקומות שלא השתנו")
     subprocess.run([sys.executable, os.path.join(HERE, "scripts", "listen_compare.py"), "--dir", args.new,
                     "--main", args.main, "--audio", args.page_audio, "--until", str(args.until)], check=True)
-    carried, decided_old, spots = carry_decisions(args.old, args.new)
-    print(f"  הועברו {carried} הכרעות מתוך {decided_old}. בדף החדש {spots} מקומות; {spots - carried} פתוחים לשמיעה.")
+    carried, _known, spots = carry_decisions(args.old, args.new, args.until)
+    print(f"  בדף החדש {spots} מקומות: {carried} קיבלו הכרעה מהבדיקה הקודמת, {spots - carried} פתוחים לשמיעה.")
 
     print("שלב 4: ספירה")
     subprocess.run([sys.executable, os.path.join(HERE, "scripts", "listen_compare.py"), "--dir", args.new,
