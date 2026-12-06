@@ -92,5 +92,57 @@ class RejectedUploadTest(unittest.TestCase):
         self.assertEqual(left, set())
 
 
+class GpuQueueTest(unittest.TestCase):
+    """תור אחד לכרטיס המסך (מפת הכשלים, ממצא 9)."""
+
+    def tearDown(self):
+        if server._transcribe_lock.locked():
+            server._gpu_job_release()
+
+    def test_busy_card_answers_busy_instead_of_running_in_parallel(self):
+        self.assertTrue(server._gpu_job_acquire("עבודה אחרת", timeout=1))
+        response = server.app.test_client().post("/transcribe", data={
+            "file": (io.BytesIO(make_wav()), "a.wav"), "queue_wait": "0"}, content_type="multipart/form-data")
+        self.assertEqual(response.status_code, 503)
+        self.assertTrue(response.get_json()["busy"])
+        self.assertTrue(server._transcribe_lock.locked())      # העבודה האחרת עדיין מחזיקה בתור
+
+    def test_queue_is_released_even_when_the_job_fails(self):
+        @server.gpu_exclusive("בדיקה", timeout=1)
+        def failing():
+            self.assertTrue(server._transcribe_lock.locked())
+            raise RuntimeError("נפל")
+
+        with server.app.test_request_context("/", method="POST"):
+            with self.assertRaises(RuntimeError):
+                failing()
+        self.assertFalse(server._transcribe_lock.locked())
+
+    def test_stream_holds_the_queue_until_it_ends_or_is_closed(self):
+        def events():
+            yield "א"
+            yield "ב"
+
+        stream = server.gpu_exclusive_stream(events(), "בדיקה", timeout=1)
+        self.assertEqual(next(stream), "א")
+        self.assertTrue(server._transcribe_lock.locked())
+        stream.close()                                          # הדפדפן נסגר באמצע
+        self.assertFalse(server._transcribe_lock.locked())
+        self.assertEqual(list(server.gpu_exclusive_stream(events(), "בדיקה", timeout=1)), ["א", "ב"])
+        self.assertFalse(server._transcribe_lock.locked())
+
+    def test_stream_on_a_busy_card_sends_a_busy_message(self):
+        self.assertTrue(server._gpu_job_acquire("עבודה אחרת", timeout=1))
+        out = list(server.gpu_exclusive_stream(iter(["לא אמור לרוץ"]), "בדיקה", timeout=0))
+        self.assertEqual(len(out), 1)
+        self.assertIn("busy", out[0])
+
+    def test_watchdog_sees_any_gpu_job_as_busy(self):
+        import activity_marker
+        self.assertTrue(server._gpu_job_acquire("זיהוי דוברים", timeout=1))
+        self.assertNotEqual(activity_marker.describe(server._transcribe_lock.locked(), None),
+                            activity_marker.describe(False, None))
+
+
 if __name__ == "__main__":
     unittest.main()

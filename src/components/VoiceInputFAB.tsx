@@ -96,11 +96,16 @@ export function VoiceInputFAB() {
       form.append("language", "he");
       form.append("beam_size", "3");
       form.append("normalize", "1");
+      form.append("queue_wait", "15"); // הכתבה לא מחכה בתור מאחורי שיעור ארוך שמתמלל עכשיו
 
       try {
         const res = await fetch(`http://localhost:${WHISPER_PORT}/transcribe`, {
           method: "POST", body: form,
         });
+        if (res.status === 503) {
+          toast({ title: "השרת עסוק", description: "כרטיס המסך מתמלל עכשיו משהו אחר. נסה שוב בעוד כמה דקות." });
+          setState("idle"); return;
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
         const text = (data.text ?? "").trim();

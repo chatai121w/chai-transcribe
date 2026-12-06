@@ -395,6 +395,74 @@ _transcribe_lock = threading.Lock()
 _transcribe_active: bool = False
 _transcribe_active_info: dict | None = None  # metadata about active transcription
 
+GPU_QUEUE_WAIT_SECONDS = 600       # עבודה שמחכה בתור לכרטיס המסך — עד עשר דקות, כמו בתמלול הזורם
+
+
+def _gpu_job_acquire(label: str, timeout: float = GPU_QUEUE_WAIT_SECONDS) -> bool:
+    """תור אחד לכל עבודה על כרטיס המסך: תמלול, זיהוי דוברים, יישור, השוואה, חימום (06.12.2026).
+
+    לפני כן רק התמלול הזורם עמד בתור, ושאר העבודות רצו במקביל לו: הזיכרון של הכרטיס נגמר
+    והשרת נפל, והשומר (שבודק רק את המנעול הזה) חשב שהשרת פנוי והרג אותו באמצע עבודה
+    (מפת הכשלים, ממצא 9).
+    """
+    global _transcribe_active, _transcribe_active_info
+    if not _transcribe_lock.acquire(timeout=timeout):
+        return False
+    _transcribe_active = True
+    _transcribe_active_info = {"request_id": label, "filename": label, "started": time.time()}
+    return True
+
+
+def _gpu_job_release() -> None:
+    global _transcribe_active, _transcribe_active_info
+    _transcribe_active = False
+    _transcribe_active_info = None
+    _transcribe_lock.release()
+
+
+def _gpu_busy_response():
+    return jsonify({"error": "השרת עסוק בעבודה אחרת על כרטיס המסך. נסה שוב בעוד כמה דקות.",
+                    "busy": True}), 503
+
+
+def gpu_exclusive(label: str, timeout: float = GPU_QUEUE_WAIT_SECONDS):
+    """מעטפת לכתובת רגילה (לא זורמת): מחכה לתור, מריצה, ומשחררת גם בתקלה."""
+    import functools
+
+    def decorate(view):
+        @functools.wraps(view)
+        def wrapper(*args, **kwargs):
+            wait = timeout
+            try:      # בקשה קצרה (הכתבה) יכולה לבקש לא לחכות בתור מאחורי שיעור ארוך
+                wait = min(timeout, max(0.0, float(request.form.get("queue_wait", timeout))))
+            except (TypeError, ValueError):
+                pass
+            if not _gpu_job_acquire(label, wait):
+                return _gpu_busy_response()
+            try:
+                return view(*args, **kwargs)
+            finally:
+                _gpu_job_release()
+        return wrapper
+    return decorate
+
+
+def gpu_exclusive_stream(events, label: str, timeout: float = GPU_QUEUE_WAIT_SECONDS):
+    """מעטפת לתשובה זורמת: התור נתפס כשהזרימה מתחילה, ומשתחרר כשהיא נגמרת או נסגרת באמצע."""
+    close = getattr(events, "close", lambda: None)
+    if not _gpu_job_acquire(label, timeout):
+        close()
+        busy = {"type": "error", "error": "השרת עסוק בעבודה אחרת על כרטיס המסך. נסה שוב בעוד כמה דקות.", "busy": True}
+        yield "data: " + json.dumps(busy, ensure_ascii=False) + chr(10) + chr(10)
+        return
+    try:
+        yield from events
+    finally:
+        try:
+            close()
+        finally:
+            _gpu_job_release()
+
 # Settings
 MAX_UPLOAD_SIZE_MB = 500  # reject files larger than this
 WAITRESS_CHANNEL_TIMEOUT = 1800  # 30 minutes — enough for very long audio
@@ -1346,6 +1414,7 @@ def health():
 
 
 @app.route("/diarizen/warm", methods=["POST"])
+@gpu_exclusive("חימום זיהוי הדוברים", timeout=30)
 def diarizen_warm():
     """מתחיל לטעון את מנוע הדוברים ברקע, כדי שיהיה מוכן כשתגיע הקלטה.
 
@@ -1651,6 +1720,7 @@ def list_presets():
 
 
 @app.route("/transcribe", methods=["POST"])
+@gpu_exclusive("תמלול")
 def transcribe():
     """Transcribe audio file with word-level timestamps."""
     # Get the audio file
@@ -4828,6 +4898,7 @@ def _bootstrap_alignment_timings(audio_path, text, language, model_id, duration)
 
 
 @app.route("/align-text", methods=["POST"])
+@gpu_exclusive("יישור טקסט")
 def align_text_to_audio():
     """Force-align corrected text to audio while preserving the text verbatim."""
     if "file" not in request.files:
@@ -5071,7 +5142,7 @@ def align_text_to_audio_stream():
             except OSError:
                 pass
 
-    return Response(generate(), mimetype="text/event-stream", headers={
+    return Response(gpu_exclusive_stream(generate(), "יישור טקסט"), mimetype="text/event-stream", headers={
         "Cache-Control": "no-cache",
         "X-Accel-Buffering": "no",
     })
@@ -5485,11 +5556,12 @@ def diarize_stream():
             except OSError:
                 pass
 
-    return app.response_class(generate(), mimetype="text/event-stream",
+    return app.response_class(gpu_exclusive_stream(generate(), "זיהוי דוברים"), mimetype="text/event-stream",
                               headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @app.route("/diarize", methods=["POST"])
+@gpu_exclusive("זיהוי דוברים")
 def diarize():
     """Transcribe audio with speaker diarization.
 
@@ -5879,6 +5951,7 @@ def diarize():
 
 
 @app.route("/warmup", methods=["POST"])
+@gpu_exclusive("חימום", timeout=30)        # חימום מיותר כשהכרטיס כבר עובד
 def warmup_endpoint():
     """Warm up the GPU pipeline with a short silent audio — reduces first-transcription latency."""
     import numpy as np
@@ -6745,6 +6818,7 @@ def lk_rules_delete(rule_id: int):
 
 
 @app.route("/lk/transcribe", methods=["POST"])
+@gpu_exclusive("תמלול לשון הקודש")
 def lk_transcribe():
     """
     Transcribe audio with Lashon Kodesh mode ON + post-processing.
@@ -7276,7 +7350,7 @@ def compare_run():
                     pass
 
     return Response(
-        _sse_stream(),
+        gpu_exclusive_stream(_sse_stream(), "השוואת מנועים"),
         mimetype="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
@@ -7355,6 +7429,7 @@ def lk_benchmark_stats():
 
 # ── Benchmark run ─────────────────────────────────────────────────────────────
 @app.route("/lk/benchmark/run", methods=["POST"])
+@gpu_exclusive("מדידת לשון הקודש")
 def lk_benchmark_run():
     """
     Full benchmark analysis of an audio file.
