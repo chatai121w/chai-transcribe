@@ -64,17 +64,31 @@ def test_a_failed_write_does_not_raise(tmp_path):
     assert write_beat(str(blocker / "sub" / "beat.json"), False, "", now=1.0, pid=1) is False
 
 
+def wait_until(read, condition, timeout=10.0):
+    """מחכה לתנאי עם תקרת זמן, במקום המתנה קבועה שנכשלת סתם כשהמחשב עמוס (מפת הכשלים, ממצא 18)."""
+    deadline = time.time() + timeout
+    while True:
+        try:
+            value = read()
+            if condition(value):
+                return value
+        except (OSError, ValueError):
+            pass
+        if time.time() > deadline:
+            raise AssertionError("התנאי לא התקיים בזמן")
+        time.sleep(0.02)
+
+
 def test_the_background_beat_keeps_the_time_fresh_and_follows_the_state(tmp_path):
     path = str(tmp_path / "beat.json")
     state = {"value": (False, "")}
     start_beating(path, lambda: state["value"], interval=0.05)
-    time.sleep(0.3)
-    first = json.load(open(path, encoding="utf-8"))
+    read = lambda: json.load(open(path, encoding="utf-8"))  # noqa: E731
+    first = wait_until(read, lambda beat: True)
     assert first["pid"] == os.getpid() and first["busy"] is False
     state["value"] = (True, "transcribing")
-    time.sleep(0.3)
-    second = json.load(open(path, encoding="utf-8"))
-    assert second["busy"] is True and second["beat"] > first["beat"]
+    second = wait_until(read, lambda beat: beat["busy"] is True)
+    assert second["beat"] > first["beat"]
 
 
 def test_a_state_reader_that_crashes_does_not_stop_the_beat(tmp_path):
@@ -84,6 +98,6 @@ def test_a_state_reader_that_crashes_does_not_stop_the_beat(tmp_path):
         raise RuntimeError("תקלה בקריאת המצב")
 
     thread = start_beating(path, broken, interval=0.05)
-    time.sleep(0.25)
-    assert thread.is_alive() and json.load(open(path, encoding="utf-8"))["busy"] is False
+    beat = wait_until(lambda: json.load(open(path, encoding="utf-8")), lambda value: True)
+    assert thread.is_alive() and beat["busy"] is False
     assert isinstance(thread, threading.Thread)

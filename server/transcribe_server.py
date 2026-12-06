@@ -1277,6 +1277,9 @@ def _load_model_now(model_id: str, compute_type_override: str | None = None) -> 
             print(f"  CUDA library missing ({e}), falling back to CPU...")
             device = "cpu"
             compute_type = "int8"
+            # בלי זה המנוע שרץ על המעבד נשמר תחת המפתח של כרטיס המסך, ובקשה הבאה חשבה שהוא
+            # טעון בכרטיס בדיוק המבוקש (נמצא בכתיבת הבדיקות לשרשרת הגיבוי, 06.12.2026)
+            cache_key = f"{model_id}::{compute_type}"
             model = _load(device, compute_type)
         # GPU OOM — free VRAM (Ollama + cached models) and retry with lighter precision, then CPU
         elif device == "cuda" and "out of memory" in err_str:
