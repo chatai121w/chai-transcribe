@@ -34,6 +34,7 @@ ROOT = os.path.join(HERE, "benchmark_private", "daf-yomi-test24")
 RESULTS = os.path.join(ROOT, "results")
 FAILED = 3                 # קוד יציאה לתקלה. 1 שמור ל"נמדד ונמצא מתחת לשיא" בכלים האחרים — תקלה אסור שתיבלע
 SERVER = os.environ.get("WHISPER_SERVER_URL", "http://127.0.0.1:3000")
+COMPUTE_TYPE = "int8_float16"   # כמו בכל המדידות של 11 השיעורים — נשלח במפורש ונבדק בתשובה (מפת הכשלים, ממצא 5)
 MIN_QUALITY = 0.5          # שיעור שתמלול המאגר שלו פגום (23423: ציון 0.29, 119 מילים ב-4.4 דקות) — לא נספר
 
 
@@ -71,7 +72,8 @@ def lessons() -> list[str]:
 def transcribe(audio: str, model: str) -> dict:
     with open(audio, "rb") as handle:
         response = requests.post(f"{SERVER}/transcribe-stream", files={"file": ("audio.mp3", handle)},
-                                 data={"language": "he", "model": model}, stream=True, timeout=7200)
+                                 data={"language": "he", "model": model, "compute_type": COMPUTE_TYPE},
+                                 stream=True, timeout=7200)
     response.raise_for_status()
     final = None
     for raw in response.iter_lines(decode_unicode=True):
@@ -99,13 +101,14 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 def measure(model: str, label: str) -> dict:
     os.makedirs(RESULTS, exist_ok=True)
-    rows = []
+    rows, weak = [], []
     for lesson in lessons():
         folder = os.path.join(ROOT, lesson)
         cache = os.path.join(folder, f"{label}.json")
-        if os.path.isfile(cache):
-            result = json.load(io.open(cache, encoding="utf-8"))
-        else:
+        result = json.load(io.open(cache, encoding="utf-8")) if os.path.isfile(cache) else None
+        if result and (result.get("run_report") or {}).get("status") == "affected":
+            result = None             # שיעור שרץ מוחלש נמדד שוב: התוצאה שלו אינה מעידה על המנוע
+        if result is None:
             began, before = time.time(), gpu_state()
             result = transcribe(os.path.join(folder, "audio.mp3"), model)
             result["_seconds"], result["_gpu_before"], result["_gpu_after"] = round(time.time() - began, 1), before, gpu_state()
@@ -115,6 +118,11 @@ def measure(model: str, label: str) -> dict:
         if result.get("model") and result["model"] != model:
             print(f"השרת תמלל ב-{result['model']} ולא ב-{model} — המדידה לא תקפה", flush=True)
             raise SystemExit(FAILED)
+        if result.get("compute_type") and result["compute_type"] != COMPUTE_TYPE:
+            print(f"השרת תמלל בדיוק {result['compute_type']} ולא ב-{COMPUTE_TYPE} — המדידה לא תקפה", flush=True)
+            raise SystemExit(FAILED)
+        if (result.get("run_report") or {}).get("status") == "affected":
+            weak.append(lesson)
         ref = normalise(io.open(os.path.join(folder, "reference.txt"), encoding="utf-8").read())
         hyp = normalise(result.get("text", ""))
         score = score_words(ref, hyp)
@@ -123,6 +131,10 @@ def measure(model: str, label: str) -> dict:
                      "run": (result.get("run_report") or {}).get("status")})
         print(f"  {label} · {lesson}: {100 * score['correct'] / max(1, len(ref)):.1f}% ({score['correct']}/{len(ref)}) "
               f"· {result.get('_seconds')} שניות · {result.get('_gpu_after', '')}", flush=True)
+    if weak:
+        print(f"⚠ {len(weak)} שיעורים רצו מוחלשים ({', '.join(weak[:5])}). לא נרשם — לסגור תוכנות כבדות "
+              "ולהריץ שוב: רק הם יימדדו מחדש.", flush=True)
+        raise SystemExit(FAILED)
     total = sum(r["words"] for r in rows); correct = sum(r["correct"] for r in rows); lenient = sum(r["lenient"] for r in rows)
     # זמן המדידה הוא הזמן שבו נמדדה לראשונה. הרצה חוזרת (שכל שיעוריה כבר שמורים) אינה מזיזה אותו,
     # אחרת מדידה ישנה נראית חדשה ונשפטת מול שיא שנקבע אחריה (נמצא בסקירה, 06.12.2026).
@@ -135,7 +147,7 @@ def measure(model: str, label: str) -> dict:
                 when = old["when"]
         except (OSError, ValueError):
             pass
-    summary = {"label": label, "model": model, "when": when, "lessons": len(rows),
+    summary = {"label": label, "model": model, "compute_type": COMPUTE_TYPE, "when": when, "lessons": len(rows),
                "words": total, "correct": correct, "lenient": lenient, "rows": rows}
     with io.open(os.path.join(RESULTS, f"{label}.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)
@@ -146,16 +158,24 @@ def measure(model: str, label: str) -> dict:
 
 
 def against_record(label: str) -> None:
-    """משווה מדידה מול השיא ההיסטורי של המבחן הגדול — לא מול המדידה הקודמת (80 ← 70 ← 75 אינו התקדמות)."""
+    """משווה מדידה מול השיא ההיסטורי של המבחן הגדול — לא מול המדידה הקודמת (80 ← 70 ← 75 אינו התקדמות).
+
+    הפסיקה מהשופט המשותף (record_judge), כמו בלוח המצב. ההשוואה המזווגת לפי שיעור מוצגת בנוסף.
+    """
+    from record_judge import FIRST, judge_one, record_holder
     others = [json.load(io.open(p, encoding="utf-8")) for p in glob.glob(os.path.join(RESULTS, "*.json"))]
     mine = next((s for s in others if s["label"] == label), None)
-    others = [s for s in others if s["label"] != label and s.get("words")
-              and (mine is None or s.get("when", "") < mine.get("when", ""))]      # רק מה שנמדד לפניה
-    if not others:
+    earlier = sorted((s for s in others if s["label"] != label and s.get("words")
+                      and (mine is None or s.get("when", "") < mine.get("when", ""))),     # רק מה שנמדד לפניה
+                     key=lambda s: s.get("when", ""))
+    record = record_holder([{**s, "correct": s["correct"], "words": s["words"]} for s in earlier
+                            if mine is None or s["words"] == mine["words"]])
+    judged = judge_one(mine["correct"], mine["words"], record["correct"] if record else None) if mine else None
+    if not judged or judged["verdict"] == FIRST:
         print("זו המדידה הראשונה במבחן הגדול — אין עדיין שיא להשוות אליו.")
         return
-    record = max(others, key=lambda s: s["correct"] / s["words"])
     print(f"השיא ההיסטורי לפני המדידה: {record['label']} — {100 * record['correct'] / record['words']:.2f}% ({record['when']})")
+    print(f"הפסיקה מול השיא: {judged['verdict']} ({judged['delta']:+,} מילים, רעש {judged['noise']:,})")
     compare(label, record["label"])
 
 
@@ -180,10 +200,10 @@ def compare(a: str, b: str) -> None:
         up += d > 0; down += d < 0
     n = up + down
     p = sum(math.comb(n, i) for i in range(0, min(up, down) + 1)) * 2 / 2 ** n if n else 1.0
-    mean = diff / max(1, len(diffs)); sd = math.sqrt(sum((x - mean) ** 2 for x in diffs) / max(1, len(diffs) - 1))
-    noise = 1.96 * sd * math.sqrt(len(diffs))     # רעש על הסכום, מזווג לפי שיעור
+    from record_judge import paired_noise
+    noise = paired_noise(diffs)     # רעש על הסכום, מזווג לפי שיעור — מידע נוסף; הפסיקה מול השיא באה מהשופט המשותף
     print(f"{a} מול {b}: {diff:+,} מילים נכונות · עלה ב-{up} שיעורים, ירד ב-{down} · מובהקות סימנים {min(1, p):.3f} · "
-          f"רעש מזווג ±{noise:,.0f} מילים → {'הבדל אמיתי' if abs(diff) > noise else 'בתוך הרעש'}")
+          f"רעש מזווג ±{noise:,.0f} מילים → {'הבדל אמיתי' if abs(diff) > noise else 'בתוך הרעש'} (בהשוואה המזווגת)")
 
 
 def table() -> None:

@@ -191,6 +191,11 @@ def main() -> int:
     out_dir = os.path.join(folder, "runs", args.save)
     os.makedirs(out_dir, exist_ok=True)
     fields = {"language": "he", "model": args.model, "compute_type": args.compute_type}
+    # רמזי הדף משנים את התוצאה, ולכן נרשמים בהגדרות — מדידה עם רמזים אינה "רגילה" (מפת הכשלים, ממצא 6)
+    if args.daf_hints:
+        fields["רמזי דף"] = "מילים מועדפות"
+    if args.daf_hint_server:
+        fields["רמז דף לשרת"] = "כן"
     for item in args.field:
         key, _, value = item.partition("=")
         fields[key] = value
@@ -276,6 +281,11 @@ def main() -> int:
     if args.limit or args.only:
         print("מדידה חלקית — לא נרשמת בהיסטוריה ולא מושווית מול השיא.")
         return 0
+    missing = missing_lessons(index, rows)
+    if missing:
+        print(f"⚠ חסרים {len(missing)} שיעורים ({', '.join(missing[:5])}). מדידה חלקית לא נרשמת בהיסטוריה — "
+              "היא הייתה נראית כחומר חדש וכ'מדידה ראשונה'.")
+        return 3
     return record_and_compare(args.save, args.set, folder, rows, summary)
 
 
@@ -289,45 +299,60 @@ def reference_fingerprint(folder: str, lessons: list[str]) -> str:
     return digest.hexdigest()[:16]
 
 
-def verdict_against_record(correct: int, words: int, best: dict | None, significant) -> tuple[str, int]:
-    """מה להגיד על מדידה מול השיא ההיסטורי. מחזיר (הודעה, קוד יציאה).
+def verdict_against_record(correct: int, words: int, best: dict | None, _significant=None) -> tuple[str, int]:
+    """מה להגיד על מדידה מול השיא ההיסטורי של המסלול שלה. מחזיר (הודעה, קוד יציאה).
 
-    ההשוואה היא תמיד מול הטוב ביותר שנמדד אי פעם על אותו חומר — לא מול המדידה
+    ההשוואה היא תמיד מול השיא של כל הזמנים באותו מסלול ועל אותו חומר — לא מול המדידה
     הקודמת. מדידה שעלתה מ-70 ל-75 אחרי שכבר היה 80 היא נסיגה, לא התקדמות.
+    הפסיקה עצמה באה מהשופט המשותף (record_judge), כמו בלוח המצב ובמבחן הגדול.
     """
-    if not best:
-        return "מדידה ראשונה על החומר הזה — היא השיא.", 0
-    gap = correct - best["correct"]
-    real, diff, noise = significant(best["correct"], words, correct, words)
+    from record_judge import BELOW, EQUAL, FIRST, NEW_RECORD, exit_code, judge_one
+    judged = judge_one(correct, words, best["correct"] if best else None)
+    kind, gap, noise = judged["verdict"], judged["delta"], judged["noise"]
+    if kind == FIRST:
+        return "מדידה ראשונה במסלול הזה על החומר הזה — נקודת פתיחה, אין עדיין שיא להשוות אליו.", 0
     where = f"השיא: {best['correct']}/{words} ('{best['label']}', {best['stamp']})"
-    if gap > 0:
-        note = "" if real else f" — בתוך הרעש ({noise:.2f} נקודות), לא להסיק"
-        return f"✓ שיא חדש: +{gap} מילים ({diff:+.2f} נקודות){note}. {where}", 0
-    if gap == 0:
-        return f"= שווה לשיא. {where}", 0
-    if real:
-        return f"✗ נסיגה מול השיא: {gap} מילים ({diff:+.2f} נקודות, מעבר לרעש של {noise:.2f}). {where}", 1
-    return f"≈ מתחת לשיא ב-{-gap} מילים ({diff:+.2f} נקודות), בתוך הרעש של {noise:.2f}. {where}", 0
+    if kind == NEW_RECORD:
+        message = f"✓ שיא חדש: +{gap} מילים, מעבר לרעש של {noise}. {where}"
+    elif kind == EQUAL:
+        message = f"= שווה לשיא. {where}"
+    elif kind == BELOW:
+        message = f"✗ נסיגה מול השיא: {gap} מילים, מעבר לרעש של {noise}. {where}"
+    elif gap > 0:
+        message = f"≈ מעל השיא ב-{gap} מילים, אבל בתוך הרעש של {noise} — לא שיא חדש, לא להסיק. {where}"
+    else:
+        message = f"≈ מתחת לשיא ב-{-gap} מילים, בתוך הרעש של {noise}. {where}"
+    return message, exit_code(kind)
 
 
 def record_and_compare(label: str, set_name: str, folder: str, rows: list[dict], summary: dict) -> int:
-    from regression_check import best_ever, read_journal, record_simple, significant
+    from regression_check import comparable, read_journal, record_simple
+    from record_judge import record_holder, track_of
 
     journal = read_journal()                        # נקרא לפני הרישום, כדי להשוות מול העבר בלבד
+    track = track_of(summary.get("fields"))         # מנוע לבדו ומנוע + תיקון לעולם אינם מושווים זה לזה
     parts = [("הכול", summary["all"], rows)]
     parts += [(group, part, [row for row in rows if str(row.get("set")) == group]) for group, part in summary["groups"].items()]
     status = 0
-    print("מול השיא ההיסטורי:")
+    print(f"מול השיא ההיסטורי (מסלול: {track}):")
     for name, part, part_rows in parts:
         benchmark = f"{set_name}:{name}:{reference_fingerprint(folder, [row['lesson'] for row in part_rows])}"
-        best = best_ever(journal, part["words"], benchmark, "torah-lesson")
-        message, code = verdict_against_record(part["correct"], part["words"], best, significant)
+        pool = [entry for entry in comparable(journal, part["words"], benchmark, "torah-lesson")
+                if track_of(entry.get("fields")) == track]
+        best = record_holder(pool)
+        message, code = verdict_against_record(part["correct"], part["words"], best)
         status = max(status, code)
         print(f"  {name}: {part['correct']}/{part['words']} ({part['percent']}%) — {message}")
         record_simple(f"{label} · {set_name} · {name}", "torah-lesson", part["correct"], part["words"], benchmark,
                       {"fields": summary["fields"], "error_rate": part["error_rate"], "lessons": part["lessons"],
                        "speed": part["speed"]})
     return status
+
+
+def missing_lessons(index: list[dict], rows: list[dict]) -> list[str]:
+    """שיעורים מהמבחן שלא נמדדו. הרצה חסרה אסור שתירשם: היא נראית כ"חומר חדש — מדידה ראשונה"."""
+    measured = {row["lesson"] for row in rows}
+    return [item["lesson"] for item in index if item["lesson"] not in measured]
 
 
 if __name__ == "__main__":

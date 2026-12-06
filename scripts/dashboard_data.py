@@ -16,7 +16,6 @@ import datetime as dt
 import glob
 import io
 import json
-import math
 import os
 import sys
 
@@ -44,10 +43,7 @@ CORRECTORS = {
 }
 
 
-def noise_in_words(correct_a: float, correct_b: float, words: float) -> float:
-    """כמה מילים של הפרש בין שתי מדידות על אותן מילים עדיין יכולות להיות מקרה (95%)."""
-    share = (correct_a + correct_b) / (2 * words)
-    return 1.96 * math.sqrt(max(0.0, 2 * share * (1 - share) * words))
+from record_judge import noise_in_words, judge_against_record  # noqa: E402,F401  השופט האחד לכל הכלים
 
 
 def success(correct, words) -> float | None:
@@ -61,43 +57,7 @@ def success(correct, words) -> float | None:
     return round(100 * correct / words, 2)
 
 
-def judge_against_record(rows: list[dict]) -> list[dict]:
-    """מוסיף לכל מדידה את השיא שהיה לפניה באותו מסלול ואת הפסיקה מולו.
-
-    rows ממוינות מהישנה לחדשה, ולכל אחת track, correct ו-words. הפסיקה:
-    "מדידה ראשונה", "שיא חדש" (מעבר לרעש), "שווה לשיא", "בתוך הרעש" או "מתחת לשיא".
-    מדידה שעולה על השיא רק בתוך הרעש אינה נרשמת כשיא חדש — אחרת סדרה של
-    עליות מקריות קטנות הייתה נראית כהתקדמות.
-    """
-    best: dict[str, dict] = {}
-    judged = []
-    for row in rows:
-        record = best.get(row["track"])
-        out = dict(row)
-        if record is None:
-            out.update(record_before=None, delta=None, noise=None, verdict="מדידה ראשונה")
-            best[row["track"]] = row
-        else:
-            delta = row["correct"] - record["correct"]
-            noise = noise_in_words(row["correct"], record["correct"], row["words"])
-            if delta > noise:
-                verdict = "שיא חדש"
-                best[row["track"]] = row
-            elif delta == 0:
-                verdict = "שווה לשיא"
-            elif delta >= -noise:
-                verdict = "בתוך הרעש"
-            else:
-                verdict = "מתחת לשיא"
-            out.update(record_before=record["correct"], delta=delta, noise=round(noise), verdict=verdict)
-        judged.append(out)
-    holders = {id(row) for row in best.values()}
-    for source, out in zip(rows, judged):
-        out["is_record"] = id(source) in holders
-    return judged
-
-
-PLAIN_FIELDS = {"language", "model", "compute_type", "מקור", "chunk_words", "טבלה"}
+PLAIN_FIELDS = {"language", "model", "compute_type", "מקור", "chunk_words", "טבלה", "חתימת ההנחיה"}
 
 
 def settings_note(fields: dict) -> str:

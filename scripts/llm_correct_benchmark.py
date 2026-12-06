@@ -37,7 +37,7 @@ import time
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "scripts"))
 sys.path.insert(0, os.path.join(HERE, "server"))
-from lesson_benchmark import score_words, summarise, record_and_compare  # noqa: E402
+from lesson_benchmark import score_words, summarise, record_and_compare, missing_lessons  # noqa: E402
 from regression_check import normalise  # noqa: E402
 from lesson_benchmark import summary_file_name  # noqa: E402
 # הליבה — חיתוך לקטעים, פנייה לממשק ומחירון — נמצאת בשרת, כדי שמה שנמדד כאן
@@ -159,6 +159,10 @@ def main() -> int:
         fields["טבלה"] = "בלי"
     if args.prompt:
         fields["הנחיה"] = os.path.basename(args.prompt)
+    # גם תוכן ההנחיה נחתם: שינוי בנוסח בלי שינוי בשם הקובץ אסור שייראה כאותה מדידה (מפת הכשלים, ממצא 6)
+    import hashlib
+    fields["חתימת ההנחיה"] = hashlib.sha256(io.open(args.prompt or PROMPT_PATH, encoding="utf-8").read()
+                                            .encode("utf-8")).hexdigest()[:10]
     if args.daf_text:
         # המדידה הראשונה נרשמה כ"ספריא" לפני שנוספה הבחירה, ולכן הארמית שומרת על השם הזה
         fields["טקסט הדף"] = "ספריא" if args.daf_source == "ארמית" else f"ספריא, {args.daf_source}"
@@ -374,6 +378,11 @@ def main() -> int:
     if args.limit or args.lesson:
         print("מדידה חלקית — לא נרשמת בהיסטוריה ולא מושווית מול השיא.")
         return 0
+    missing = missing_lessons(index, rows)
+    if missing:
+        print(f"⚠ חסרים {len(missing)} שיעורים ({', '.join(missing[:5])}). מדידה חלקית לא נרשמת בהיסטוריה — "
+              "היא הייתה נראית כחומר חדש וכ'מדידה ראשונה'.")
+        return 3
     return record_and_compare(args.save, args.set, folder, rows, summary)
 
 

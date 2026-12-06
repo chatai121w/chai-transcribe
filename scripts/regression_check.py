@@ -309,7 +309,8 @@ def measure_transcription(model_name, device, compute_type, limit=None):
         meta = json.load(io.open(path, encoding="utf-8"))
         audio = os.path.join(AUDIO_DIR, meta["audio"])
         if not os.path.exists(audio):
-            continue
+            # קובץ חסר משנה את מספר המילים, והמדידה הייתה נרשמת כ"נקודת בסיס חדשה" (מפת הכשלים, ממצא 4)
+            return {"error": f"חסר קובץ שמע: {meta['audio']}. מדידה חלקית אינה נרשמת."}
         ref = normalise(meta["text"])
         t0 = time.time()
         segments, _info = model.transcribe(audio, language="he", beam_size=5,
@@ -645,11 +646,7 @@ def run_all(args):
         if any(fields.values()) or args.verdict:
             add_lesson(args.save, fields, result)
             if args.verdict:
-                rows = read_lessons()
-                rows[-1]["verdict"] = args.verdict
-                with io.open(lessons_path(), "w", encoding="utf-8") as fh:
-                    for r in rows:
-                        fh.write(json.dumps(r, ensure_ascii=False) + "\\n")
+                set_last_lesson_verdict(args.verdict)
             print(f"נרשם ביומן הלקחים: {lessons_path()}")
         else:
             print()
@@ -964,6 +961,29 @@ def add_lesson(label, fields, result=None):
     return entry
 
 
+def set_last_lesson_verdict(verdict):
+    """מוסיף פסיקה ללקח האחרון ביומן, בלי לגעת בשאר השורות.
+
+    הגרסה הקודמת כתבה את כל היומן מחדש עם הלוכסן והאות n במקום ירידת שורה, כך שכל
+    היומן היה הופך לשורה אחת שאינה נקראת, ו"בדיקה לפני ניסיון" הייתה עונה "לא נוסה"
+    על דברים שכבר נפסלו (מפת הכשלים, ממצא 7). עכשיו: רק השורה האחרונה משתנה, שורות
+    שאינן נקראות נשמרות כמו שהן, והכתיבה היא לקובץ זמני ואז החלפה.
+    """
+    p = lessons_path()
+    with io.open(p, encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    for i in range(len(lines) - 1, -1, -1):
+        if lines[i].strip():
+            row = json.loads(lines[i])
+            row["verdict"] = verdict
+            lines[i] = json.dumps(row, ensure_ascii=False)
+            break
+    tmp = p + ".tmp"
+    with io.open(tmp, "w", encoding="utf-8", newline="") as fh:
+        fh.write("".join(line + chr(10) for line in lines))
+    os.replace(tmp, p)
+
+
 def read_lessons():
     p = lessons_path()
     if not os.path.exists(p):
@@ -976,6 +996,8 @@ def read_lessons():
         try:
             rows.append(json.loads(line))
         except json.JSONDecodeError:
+            # לא בשקט: שורה שאינה נקראת היא לקח שנעלם מ"בדיקה לפני ניסיון"
+            print(f"  !! שורה ביומן הלקחים אינה נקראת ונדלגה: {line[:80]}", file=sys.stderr)
             continue
     return rows
 
@@ -1235,7 +1257,9 @@ def compare(args):
             sig, diff, noise = significant(best["correct"], w, c, w)
             print(f"\n  מול השיא: {gap:+d} מילים ({diff:+.1f} נקודות אחוז, "
                   f"גבול הרעש {noise:.1f})")
-            if gap < 0 and sig:
+            # הפסיקה מהשופט המשותף (record_judge), כמו בלוח המצב ובכל הכלים
+            from record_judge import BELOW, verdict as judge_verdict, noise_in_words
+            if judge_verdict(gap, noise_in_words(c, best["correct"], w)) == BELOW:
                 problems.append(
                     f"ירידה של {-gap} מילים מתחת לשיא ההיסטורי "
                     f"({best['correct']} במדידה {best['label']!r}). "
@@ -1247,7 +1271,12 @@ def compare(args):
             elif gap == 0:
                 print("  זהה לשיא — אין רגרסיה.")
             else:
-                print("  שיא חדש.")
+                # שיא חדש רק מעבר לרעש, באותו כלל של לוח המצב ושל כל הכלים (record_judge)
+                from record_judge import NEW_RECORD, verdict as judge_verdict, noise_in_words
+                if judge_verdict(gap, noise_in_words(c, best["correct"], w)) == NEW_RECORD:
+                    print("  שיא חדש (מעבר לרעש).")
+                else:
+                    print(f"  מעל השיא ב-{gap} מילים, אבל בתוך הרעש — לא שיא חדש, אי אפשר להסיק.")
 
             # גם אם לא ירדנו מתחת לשיא, כדאי לראות אם ירדנו מהקודמת
             if prev and prev is not best and c < prev["correct"]:
