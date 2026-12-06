@@ -124,6 +124,11 @@ body.focusmode header{padding:6px 16px}
 .spchips{display:inline-flex;flex-wrap:wrap;gap:4px}
 .spchips button{padding:2px 9px;font-size:14px;border-radius:999px}
 .spchips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.bochips{display:inline-flex;flex-wrap:wrap;gap:4px}
+.bochips button{padding:2px 9px;font-size:14px;border-radius:999px}
+.bochips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.speedbar>#clarity{width:auto;height:auto;padding:4px 12px;font-size:14px;font-weight:600;background:var(--card);border-color:var(--line);color:var(--fg)}
+.speedbar>#clarity.on{background:var(--ok);border-color:var(--ok);color:#fff}
 .audioerr{margin-top:6px;padding:6px 10px;border-radius:10px;background:#ffe3e0;color:#8a1c12;font-weight:600}
 .acts{display:inline-flex;gap:4px;margin-inline-start:auto;flex:none}
 .ic{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);font-size:16px;cursor:pointer;line-height:1}
@@ -224,6 +229,11 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
  <button data-sp="-" title="לאט יותר">−</button><input type="range" id="sprange" min="0.4" max="1.6" step="0.05"><button data-sp="+" title="מהר יותר">+</button>
  <b id="spval">×1.00</b>
  <span class="spchips"></span></div>
+<div class="speedbar" id="boostbar"><span class="splabel">🔊 הגברת עוצמה</span>
+ <button data-bo="-" title="פחות חזק">−</button><input type="range" id="borange" min="1" max="8" step="0.5"><button data-bo="+" title="יותר חזק">+</button>
+ <b id="boval">×1</b>
+ <span class="bochips"></span>
+ <button id="clarity" title="מסנן רחש נמוך ומגביר את החלקים השקטים, כך שמילה שנאמרה בשקט נשמעת ברורה">🗣️ הבהרת דיבור</button></div>
 <div class="bar">
  <span id="progress" class="counter" title="כמה מקומות הכרעת"></span>
  <button id="savechip" class="savechip" title="ההחלטות נשמרות לבד במחשב בכל שינוי. לחיצה — שמירה עכשיו">💾 …</button>
@@ -1227,6 +1237,52 @@ document.getElementById("sprange").oninput = e => setRate(+e.target.value);
 player.addEventListener("loadedmetadata", () => { player.playbackRate = rate; document.getElementById("audioerr").hidden = true; });
 player.addEventListener("error", () => { document.getElementById("audioerr").hidden = false; });
 setRate(rate);
+/* ---------- הגברת עוצמה והבהרת דיבור (06.12.2026) ----------
+   לבקשת המשתמש: מקום שלא שומעים בו מה נאמר — להגביר מעבר לעוצמה המקורית (עד פי 8).
+   "הבהרת דיבור" מסננת רחש נמוך (מזגן, זמזום) ודוחסת את העוצמה, כך שהחלקים השקטים עולים.
+   בסוף השרשרת יש מגביל, כדי שהגברה חזקה לא תיצור צרימה בחלקים הרועשים. */
+const BOOSTS = [1, 2, 3, 4, 6];
+let boost = 1, clarity = false, actx = null, nodes = null;
+try { boost = +(localStorage.getItem(PREF + ":boost") || 1) || 1; clarity = localStorage.getItem(PREF + ":clarity") === "1"; } catch (e) {}
+function audioGraph() {
+  if (actx) return true;
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    const src = actx.createMediaElementSource(player);
+    const hp = actx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 140;
+    const lift = actx.createDynamicsCompressor();
+    lift.threshold.value = -45; lift.knee.value = 18; lift.ratio.value = 6; lift.attack.value = 0.004; lift.release.value = 0.3;
+    const gain = actx.createGain();
+    const limit = actx.createDynamicsCompressor();
+    limit.threshold.value = -2; limit.knee.value = 0; limit.ratio.value = 20; limit.attack.value = 0.001; limit.release.value = 0.1;
+    nodes = { src, hp, lift, gain, limit };
+    wireAudio(); return true;
+  } catch (e) { actx = null; return false; }
+}
+function wireAudio() {
+  const { src, hp, lift, gain, limit } = nodes;
+  [src, hp, lift, gain, limit].forEach(n => { try { n.disconnect(); } catch (e) {} });
+  if (clarity) { src.connect(hp); hp.connect(lift); lift.connect(gain); } else src.connect(gain);
+  gain.connect(limit); limit.connect(actx.destination);
+  gain.gain.value = boost;
+}
+function setBoost(b) {
+  boost = Math.round(Math.max(1, Math.min(8, b)) * 2) / 2;
+  if ((boost > 1 || clarity) && audioGraph()) wireAudio();
+  document.getElementById("borange").value = boost;
+  document.getElementById("boval").textContent = boost === 1 ? "רגיל" : "×" + boost;
+  document.querySelectorAll(".bochips button").forEach(x => x.classList.toggle("on", +x.dataset.b === boost));
+  document.getElementById("clarity").classList.toggle("on", clarity);
+  try { localStorage.setItem(PREF + ":boost", boost); localStorage.setItem(PREF + ":clarity", clarity ? "1" : "0"); } catch (e) {}
+}
+document.querySelector(".bochips").innerHTML = BOOSTS.map(b => `<button data-b="${b}">${b === 1 ? "רגיל" : "×" + b}</button>`).join("");
+document.querySelectorAll(".bochips button").forEach(x => x.onclick = () => setBoost(+x.dataset.b));
+document.querySelector('[data-bo="-"]').onclick = () => setBoost(boost - 0.5);
+document.querySelector('[data-bo="+"]').onclick = () => setBoost(boost + 0.5);
+document.getElementById("borange").oninput = e => setBoost(+e.target.value);
+document.getElementById("clarity").onclick = () => { clarity = !clarity; setBoost(boost); };
+player.addEventListener("play", () => { if (actx && actx.state === "suspended") actx.resume(); });
+setBoost(boost);
 /* החלטות חופשיות שנשמרו לפני שהדף זכר את ההקשר שלהן: משייכים את ההקשר שמוגדר עכשיו */
 DATA.spots.forEach(spot => {
   const v = saved[spot.id];
