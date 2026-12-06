@@ -36,12 +36,17 @@ ENGINES = {
 }
 
 
-def transcribe(audio: str, model: str) -> dict:
-    """אותה בקשה שהאתר שולח: שפה ומנוע, ושאר ההגדרות בברירת המחדל של השרת."""
+def transcribe(audio: str, model: str, batch_size: int) -> dict:
+    """אותה בקשה שהאתר שולח: שפה ומנוע, ושאר ההגדרות בברירת המחדל של השרת.
+
+    גודל המנה נקבע במפורש. בלי זה השרת בוחר אותו לפי הזיכרון הפנוי בכרטיס, ומנה של 4 במקום 8
+    שינתה 20 מילים במנוע שלא השתנה כלל (נמצא ב-06.12.2026).
+    """
     began = time.time()
     with open(audio, "rb") as handle:
         response = requests.post(f"{SERVER}/transcribe-stream", files={"file": (os.path.basename(audio), handle)},
-                                 data={"language": "he", "model": model}, stream=True, timeout=7200)
+                                 data={"language": "he", "model": model, "batch_size": str(batch_size)},
+                                 stream=True, timeout=7200)
     response.raise_for_status()
     final = None
     for raw in response.iter_lines(decode_unicode=True):
@@ -120,6 +125,7 @@ def main() -> int:
     parser.add_argument("--fix-from", default="מאומן-שלישי", help="איזה מנוע חדש לתקן בקלוד")
     parser.add_argument("--fix-model", default="claude-fable-5-2")
     parser.add_argument("--prompt", default="prompt3.prompt", help="ההנחיה של התיקון, בתוך התיקייה הישנה")
+    parser.add_argument("--batch-size", type=int, default=8, help="גודל המנה, כמו בתמלול שמשווים אליו")
     args = parser.parse_args()
 
     os.makedirs(args.new, exist_ok=True)
@@ -135,7 +141,7 @@ def main() -> int:
     for label, model in ENGINES.items():
         target = os.path.join(args.new, f"{label}.json")
         if not os.path.exists(target):
-            result = transcribe(audio, model)
+            result = transcribe(audio, model, args.batch_size)
             with io.open(target, "w", encoding="utf-8") as handle:
                 json.dump(result, handle, ensure_ascii=False)
         result = json.load(io.open(target, encoding="utf-8"))
