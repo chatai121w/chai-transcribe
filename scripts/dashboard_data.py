@@ -405,7 +405,41 @@ def engines_table(measurements: list[dict], general: dict[str, dict], approved: 
 
 
 DIARY_START = "2026-11-28"      # תחילת העבודה על שיעורי התורה; לפני כן נמדדו דברים אחרים
-TRACKS = ("מנוע לבדו", "מנוע + תיקון")
+BIG_TRACK = "המבחן הגדול · מנוע לבדו"
+TRACKS = ("מנוע לבדו", "מנוע + תיקון", BIG_TRACK)
+BIG_TEST_RESULTS = os.path.join(HERE, "benchmark_private", "daf-yomi-test24", "results")
+
+
+def big_test_measurements(results_dir: str = BIG_TEST_RESULTS) -> list[dict]:
+    """המבחן הגדול (23 שיעורים, 70,194 מילים, 06.12.2026): כל מדידה לפי סדר הזמן, מול השיא שהיה לפניה.
+
+    מסלול נפרד: מספר מהמבחן הגדול אינו מושווה לעולם למספר מ-11 השיעורים.
+    """
+    rows = []
+    for path in sorted(glob.glob(os.path.join(results_dir, "*.json"))):
+        try:
+            item = json.load(io.open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not item.get("words"):
+            continue
+        rows.append({"when": item["when"], "track": BIG_TRACK, "name": item["label"], "what": item["label"],
+                     "model": item.get("model", ""), "correct": item["correct"], "words": item["words"],
+                     "lessons": item.get("lessons"), "lenient": item.get("lenient")})
+    rows.sort(key=lambda row: row["when"])
+    judged = judge_against_record(rows)
+    lenient = judge_against_record([{"track": row["track"], "correct": row["lenient"], "words": row["words"]}
+                                    for row in rows if row["lenient"] is not None])
+    lenient_iter = iter(lenient)
+    for number, row in enumerate(judged, 1):
+        row["order"] = number
+        row["success"] = success(row["correct"], row["words"])
+        row["record_success_before"] = success(row["record_before"], row["words"])
+        if row["lenient"] is not None:
+            verdict = next(lenient_iter)
+            row["lenient_success"] = success(row["lenient"], row["words"])
+            row["lenient_verdict"] = verdict["verdict"]
+    return judged
 
 
 def real_progress(day_rows: list[dict]) -> tuple[str, str, list[str]]:
@@ -416,8 +450,8 @@ def real_progress(day_rows: list[dict]) -> tuple[str, str, list[str]]:
     שעלתה על השיא בתוך הרעש.
     """
     if not day_rows:
-        return "לא נמדד", "ביום הזה לא נעשתה מדידה מלאה על 11 השיעורים, ולכן אי אפשר לדעת.", []
-    lines, records = [], []
+        return "לא נמדד", "ביום הזה לא נעשתה מדידה מלאה (11 השיעורים או המבחן הגדול), ולכן אי אפשר לדעת.", []
+    lines, records, baselines = [], [], []
     for track in TRACKS:
         mine = [row for row in day_rows if row["track"] == track]
         if not mine:
@@ -425,7 +459,13 @@ def real_progress(day_rows: list[dict]) -> tuple[str, str, list[str]]:
         broke = [row for row in mine if row["verdict"] == "שיא חדש"]
         first = [row for row in mine if row["verdict"] == "מדידה ראשונה"]
         best = max(mine, key=lambda row: row["correct"])
-        if broke:
+        if first and broke:
+            # מבחן שנפתח היום: המדידות הראשונות קובעות נקודת פתיחה. מנוע שהיה קיים כבר
+            # ונמדד היום לראשונה אינו התקדמות של היום, גם אם עלה על מנוע אחר באותו מבחן.
+            lines.append(f"{track}: מסלול חדש — נקודת הפתיחה נקבעה היום. השיא: {best['success']}% הצלחה ({best['what']}). "
+                         "התקדמות תימדד מכאן והלאה.")
+            baselines.append(track)
+        elif broke:
             last = broke[-1]
             start = broke[0]["record_success_before"]
             lines.append(f"{track}: שיא חדש — {start}% ← {last['success']}% הצלחה ({last['what']}).")
@@ -438,8 +478,8 @@ def real_progress(day_rows: list[dict]) -> tuple[str, str, list[str]]:
                          f"מול שיא של {record}%.")
     if records:
         return "כן", "נשבר שיא ב: " + ", ".join(records) + ".", lines
-    if all(row["verdict"] == "מדידה ראשונה" for row in day_rows):
-        return "לא נמדד", "אלה המדידות הראשונות, ולכן אין עדיין שיא להשוות אליו.", lines
+    if all(row["verdict"] == "מדידה ראשונה" or row["track"] in baselines for row in day_rows):
+        return "לא נמדד", "אלה המדידות הראשונות במבחן, ולכן אין עדיין שיא להשוות אליו. התקדמות תימדד מכאן והלאה.", lines
     return "לא", f"נמדדו {len(day_rows)} מדידות, ואף אחת לא עלתה על השיא ביותר מהרעש.", lines
 
 
@@ -525,7 +565,8 @@ def main() -> int:
     checks = regression_checks(CHECKS_DIR, PINNED_MODEL, PINNED_COMPUTE_TYPE)
     training = training_runs(JOBS_DIR, {})
     from regression_check import read_lessons
-    days = diary(lessons, read_lessons(), git_commits())
+    big = big_test_measurements()
+    days = diary(sorted(lessons + big, key=lambda row: row["when"]), read_lessons(), git_commits())
     journal = read_journal()
     engines = engines_table(lessons, general_checks_by_engine(CHECKS_DIR, trained_names), approved,
                             ENGINES[DEFAULT_ENGINE], big_general_by_engine(journal, trained_names))
@@ -535,6 +576,7 @@ def main() -> int:
         "measurements.json": with_meta(lessons, "יומן המדידות — 11 שיעורים מלאים, 50,169 מילים", now),
         "checks.json": with_meta(checks, "בדיקות הרגרסיה הקבועות — 30 קטעי עברית רגילה במנוע המדויק", now),
         "training.json": with_meta(training, "תיקיות ריצות האימון", now),
+        "bigtest.json": with_meta(big, "המבחן הגדול — 23 שיעורים, 70,194 מילים (benchmark_private/daf-yomi-test24/results)", now),
     }
     for name, content in files.items():
         with io.open(os.path.join(OUT_DIR, name), "w", encoding="utf-8") as handle:
@@ -544,6 +586,9 @@ def main() -> int:
         print(f"  {row['when']} | {row['what']} | {row['correct']} | {row['verdict']}"
               + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else "")
               + f" || מקל: {row['lenient_correct']} ({row['lenient_error']}%) {row['lenient_verdict']}")
+    for row in big:
+        print(f"  מבחן גדול {row['when']} | {row['what']} | {row['success']}% | {row['verdict']}"
+              + (f" ({row['delta']:+d}, רעש {row['noise']})" if row["delta"] is not None else ""))
     for row in engines:
         print(f"  מנוע {row['engine']} | שיעורים {row['lessons_success']}% | עברית רגילה {row['general_success']}% "
               f"| {row['general_verdict']} | מדגם גדול {row['big_success']}% {row['big_verdict']} | {row['status']}")

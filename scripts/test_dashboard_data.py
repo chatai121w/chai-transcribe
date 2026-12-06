@@ -364,3 +364,24 @@ def test_slow_processing_is_shown_at_half_the_cost():
                                                 "עיבוד": "לא דחוף"}, {})
     assert later["cost_per_hour"] == round(now["cost_per_hour"] / 2, 2)
     assert "חצי מחיר" in later["settings"] and now["settings"] == ""
+
+
+def test_big_test_judges_against_the_record_not_the_previous_run(tmp_path):
+    """80 ← 70 ← 75: המדידה השלישית עלתה על הקודמת, אבל היא מתחת לשיא — ולא התקדמות."""
+    import json as _json
+    from dashboard_data import big_test_measurements
+    for name, when, correct in (("א", "2026-12-06 01:00", 8000), ("ב", "2026-12-06 02:00", 7000), ("ג", "2026-12-06 03:00", 7500)):
+        (tmp_path / f"{name}.json").write_text(_json.dumps({"label": name, "when": when, "words": 10000, "correct": correct,
+                                                             "lenient": correct, "lessons": 23}, ensure_ascii=False), encoding="utf-8")
+    rows = big_test_measurements(str(tmp_path))
+    assert [row["verdict"] for row in rows] == ["מדידה ראשונה", "מתחת לשיא", "מתחת לשיא"]
+    assert rows[2]["record_success_before"] == 80.0 and rows[0]["is_record"]
+
+
+def test_the_first_day_of_a_new_test_is_a_baseline_not_progress():
+    day = [{"track": "המבחן הגדול · מנוע לבדו", "verdict": "מדידה ראשונה", "correct": 80, "success": 80.0, "what": "א",
+            "record_success_before": None},
+           {"track": "המבחן הגדול · מנוע לבדו", "verdict": "שיא חדש", "correct": 85, "success": 85.0, "what": "ב",
+            "record_success_before": 80.0}]
+    real, why, lines = real_progress(day)
+    assert real != "כן" and "נקודת הפתיחה" in lines[0]
