@@ -19,7 +19,7 @@
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
-import { mockSupabase, injectAuthSession, warmLocalEngine } from './helpers';
+import { mockSupabase, injectAuthSession, warmLocalEngine, requireLiveServer } from './helpers';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -63,7 +63,7 @@ test.describe('דמו וידאו — זיהוי דוברים', () => {
 
     // ── Check server ──
     const up = await isServerUp(page);
-    test.skip(!up, 'שרת CUDA לא זמין — דלג על דמו');
+    requireLiveServer(up, 'שרת CUDA לא זמין — דלג על דמו');
 
     // ── Check fixture ──
     const wavPath = path.join(FIXTURES_DIR, 'hebrew_two_speakers.wav');

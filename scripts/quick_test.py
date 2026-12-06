@@ -1,4 +1,12 @@
 """Quick upload & transcription test — speed + quality."""
+# ── כלי ישן (מפת הכשלים 06.12.2026, ממצא 19) ──
+# הכלי הזה אינו בשימוש: הוא מודד בסרגל אחר ורושם להיסטוריה שאף אחד לא קורא. נשמר רק לעיון.
+import sys as _old_tool_sys
+if __name__ == "__main__" and "--כלי-ישן" not in _old_tool_sys.argv:
+    print("כלי ישן שאינו בשימוש. הכלים הנוכחיים: scripts/lesson_benchmark.py, "
+          "scripts/llm_correct_benchmark.py, scripts/test24_benchmark.py, scripts/regression_check.py. "
+          "להרצה בכל זאת: להוסיף --כלי-ישן")
+    raise SystemExit(2)
 import os, re, time, requests
 
 SERVER = "http://localhost:3000"

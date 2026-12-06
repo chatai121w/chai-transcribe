@@ -15,7 +15,7 @@
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
-import { mockSupabase, injectAuthSession, warmLocalEngine } from './helpers';
+import { mockSupabase, injectAuthSession, warmLocalEngine, requireLiveServer } from './helpers';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -57,7 +57,7 @@ test.describe('דמו וידאו — תמלול עברי אמיתי', () => {
   test('תמלול קובץ עברי עם שרת CUDA מקומי', async ({ page, context }) => {
     // ── Check server is up ──
     const up = await isServerUp(page);
-    test.skip(!up, 'שרת CUDA לא זמין — דלג על דמו וידאו');
+    requireLiveServer(up, 'שרת CUDA לא זמין — דלג על דמו וידאו');
 
     // ── Setup mocks (Supabase only, NOT local server — we use the real one) ──
     await mockSupabase(page);
@@ -154,7 +154,7 @@ test.describe('דמו וידאו — תמלול עברי אמיתי', () => {
 
   test('תמלול קובץ בינוני עם שרת CUDA', async ({ page }) => {
     const up = await isServerUp(page);
-    test.skip(!up, 'שרת CUDA לא זמין');
+    requireLiveServer(up, 'שרת CUDA לא זמין');
 
     await mockSupabase(page);
     await injectAuthSession(page);

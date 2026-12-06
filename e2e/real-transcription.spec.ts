@@ -15,7 +15,7 @@
  */
 
 import { test as base, expect, type Page } from '@playwright/test';
-import { mockSupabase, injectAuthSession, warmLocalEngine } from './helpers';
+import { mockSupabase, injectAuthSession, warmLocalEngine, requireLiveServer } from './helpers';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -213,7 +213,7 @@ test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API',
 
   test('1. בדיקת חיבור ובריאות שרת', async ({ page }) => {
     const up = await isServerUp(page);
-    test.skip(!up, 'שרת CUDA לא זמין');
+    requireLiveServer(up, 'שרת CUDA לא זמין');
 
     const r = await page.request.get(`${SERVER}/health`);
     const health = await r.json();
@@ -232,7 +232,7 @@ test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API',
 
   test('2. אימות ערכות תמלול', async ({ page }) => {
     const up = await isServerUp(page);
-    test.skip(!up, 'שרת CUDA לא זמין');
+    requireLiveServer(up, 'שרת CUDA לא זמין');
 
     const r = await page.request.get(`${SERVER}/presets`);
     expect(r.status()).toBe(200);
@@ -261,7 +261,7 @@ test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API',
     test(`3.${presetName} — /transcribe ערכת "${presetName}"`, async ({ page }) => {
       test.setTimeout(presetName === 'accurate' ? 180_000 : 90_000);
       const up = await isServerUp(page);
-      test.skip(!up, 'שרת CUDA לא זמין');
+      requireLiveServer(up, 'שרת CUDA לא זמין');
 
       // Use real Hebrew audio if available, fallback to synthetic
       const fixture = loadFixture('medium');
@@ -336,7 +336,7 @@ test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API',
     test(`4.${presetName} — /transcribe-stream ערכת "${presetName}"`, async ({ page }) => {
       test.setTimeout(presetName === 'accurate' ? 180_000 : 90_000);
       const up = await isServerUp(page);
-      test.skip(!up, 'שרת CUDA לא זמין');
+      requireLiveServer(up, 'שרת CUDA לא זמין');
 
       // Use real Hebrew audio if available, fallback to synthetic
       const fixture = loadFixture('medium');
@@ -426,7 +426,7 @@ test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API',
   test('5. תמלול עם פרמטרים ידניים (ללא ערכה)', async ({ page }) => {
     test.setTimeout(60_000);
     const up = await isServerUp(page);
-    test.skip(!up, 'שרת CUDA לא זמין');
+    requireLiveServer(up, 'שרת CUDA לא זמין');
 
     const audioBuffer = createToneWavBuffer(3);
     const wallStart = Date.now();
@@ -467,7 +467,7 @@ test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API',
   test('6. תמלול E2E מלא דרך UI', async ({ page }) => {
     test.setTimeout(90_000);
     const up = await isServerUp(page);
-    test.skip(!up, 'שרת CUDA לא זמין');
+    requireLiveServer(up, 'שרת CUDA לא זמין');
 
     // Set fast preset in localStorage before navigation
     await page.addInitScript(() => {
@@ -527,7 +527,7 @@ test.describe('בנצ\'מארק תמלול — כל הערכות וכל ה-API',
 
   test('7. סיכום בנצ\'מארק — טבלת השוואה', async ({ page }) => {
     const up = await isServerUp(page);
-    test.skip(!up, 'שרת CUDA לא זמין');
+    requireLiveServer(up, 'שרת CUDA לא זמין');
 
     // This test just prints the collected results from previous tests
     console.log('\n');

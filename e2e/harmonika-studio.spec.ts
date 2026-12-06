@@ -11,7 +11,7 @@
  */
 
 import { test as base, expect } from '@playwright/test';
-import { mockSupabase, injectAuthSession } from './helpers';
+import { mockSupabase, injectAuthSession, requireLiveServer } from './helpers';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -28,7 +28,7 @@ test.beforeEach(async ({ page }) => {
     const body = await res.json();
     serverOk = body?.tiers?.studio?.available === true;
   } catch { /* server not running */ }
-  test.skip(!serverOk, 'Harmony server not running or Studio tier unavailable');
+  requireLiveServer(serverOk, 'Harmony server not running or Studio tier unavailable');
 
   // Mock Supabase auth so the page loads without login redirect
   await mockSupabase(page);

@@ -556,3 +556,15 @@ export async function warmLocalEngine(request: APIRequestContext): Promise<void>
     timeout: 240_000,
   }).catch(() => undefined);
 }
+
+/**
+ * בחבילה החיה, שרת כבוי הוא כשל ולא דילוג.
+ * בלי זה הבדיקות "עברו" בלי שנבדק בהן דבר (מפת הכשלים 06.12.2026, ממצא 20).
+ * בשאר החבילות ממשיכים לדלג כרגיל.
+ */
+export function requireLiveServer(up: boolean, reason: string): void {
+  if (process.env.PLAYWRIGHT_SUITE === 'live' && !up) {
+    throw new Error(`${reason}. בחבילה החיה זה כשל ולא דילוג: הפעל את השרת והרץ שוב.`);
+  }
+  base.skip(!up, reason);
+}
