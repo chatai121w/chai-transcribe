@@ -32,6 +32,7 @@ from lenient_ruler import lenient_correct  # noqa: E402
 
 ROOT = os.path.join(HERE, "benchmark_private", "daf-yomi-test24")
 RESULTS = os.path.join(ROOT, "results")
+FAILED = 3                 # קוד יציאה לתקלה. 1 שמור ל"נמדד ונמצא מתחת לשיא" בכלים האחרים — תקלה אסור שתיבלע
 SERVER = os.environ.get("WHISPER_SERVER_URL", "http://127.0.0.1:3000")
 MIN_QUALITY = 0.5          # שיעור שתמלול המאגר שלו פגום (23423: ציון 0.29, 119 מילים ב-4.4 דקות) — לא נספר
 
@@ -112,7 +113,8 @@ def measure(model: str, label: str) -> dict:
             with io.open(cache, "w", encoding="utf-8") as handle:
                 json.dump(result, handle, ensure_ascii=False)
         if result.get("model") and result["model"] != model:
-            raise SystemExit(f"השרת תמלל ב-{result['model']} ולא ב-{model} — המדידה לא תקפה")
+            print(f"השרת תמלל ב-{result['model']} ולא ב-{model} — המדידה לא תקפה", flush=True)
+            raise SystemExit(FAILED)
         ref = normalise(io.open(os.path.join(folder, "reference.txt"), encoding="utf-8").read())
         hyp = normalise(result.get("text", ""))
         score = score_words(ref, hyp)
@@ -122,7 +124,18 @@ def measure(model: str, label: str) -> dict:
         print(f"  {label} · {lesson}: {100 * score['correct'] / max(1, len(ref)):.1f}% ({score['correct']}/{len(ref)}) "
               f"· {result.get('_seconds')} שניות · {result.get('_gpu_after', '')}", flush=True)
     total = sum(r["words"] for r in rows); correct = sum(r["correct"] for r in rows); lenient = sum(r["lenient"] for r in rows)
-    summary = {"label": label, "model": model, "when": time.strftime("%Y-%m-%d %H:%M"), "lessons": len(rows),
+    # זמן המדידה הוא הזמן שבו נמדדה לראשונה. הרצה חוזרת (שכל שיעוריה כבר שמורים) אינה מזיזה אותו,
+    # אחרת מדידה ישנה נראית חדשה ונשפטת מול שיא שנקבע אחריה (נמצא בסקירה, 06.12.2026).
+    when = time.strftime("%Y-%m-%d %H:%M")
+    old_path = os.path.join(RESULTS, f"{label}.json")
+    if os.path.isfile(old_path):
+        try:
+            old = json.load(io.open(old_path, encoding="utf-8"))
+            if old.get("model") == model and old.get("when"):
+                when = old["when"]
+        except (OSError, ValueError):
+            pass
+    summary = {"label": label, "model": model, "when": when, "lessons": len(rows),
                "words": total, "correct": correct, "lenient": lenient, "rows": rows}
     with io.open(os.path.join(RESULTS, f"{label}.json"), "w", encoding="utf-8") as handle:
         json.dump(summary, handle, ensure_ascii=False, indent=1)
@@ -135,7 +148,9 @@ def measure(model: str, label: str) -> dict:
 def against_record(label: str) -> None:
     """משווה מדידה מול השיא ההיסטורי של המבחן הגדול — לא מול המדידה הקודמת (80 ← 70 ← 75 אינו התקדמות)."""
     others = [json.load(io.open(p, encoding="utf-8")) for p in glob.glob(os.path.join(RESULTS, "*.json"))]
-    others = [s for s in others if s["label"] != label and s.get("words")]
+    mine = next((s for s in others if s["label"] == label), None)
+    others = [s for s in others if s["label"] != label and s.get("words")
+              and (mine is None or s.get("when", "") < mine.get("when", ""))]      # רק מה שנמדד לפניה
     if not others:
         print("זו המדידה הראשונה במבחן הגדול — אין עדיין שיא להשוות אליו.")
         return
@@ -200,4 +215,10 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except SystemExit:
+        raise
+    except BaseException as error:                 # כל קריסה מחזירה קוד תקלה, לא 1
+        print(f"המדידה נכשלה: {error}", flush=True)
+        raise SystemExit(FAILED)

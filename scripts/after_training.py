@@ -116,7 +116,7 @@ def steps(job: str, python: str, quick: bool = False, base_lessons: str = "מה�
                 "--train-data", "daf-yomi-train", "--label-source", LABEL_SOURCE, "--label", label]
     big_test = [python, "scripts/test24_benchmark.py", "--model", model, "--label", names["lessons"]]
     return [{"name": "11 השיעורים המלאים", "command": lessons},
-            {"name": "המבחן הגדול (23 שיעורים)", "command": big_test},
+            {"name": "המבחן הגדול (23 שיעורים)", "command": big_test, "strict": True},
             {"name": "עברית רגילה", "command": general},
             {"name": "שער האיכות", "command": register, "may_refuse": True},
             *(big or []),
@@ -288,6 +288,9 @@ def main() -> int:
                 print(tail)
                 if step.get("may_refuse"):
                     gate_passed, gate_output = done.returncode == 0, done.stdout
+                elif step.get("strict") and done.returncode != 0:
+                    # המבחן הגדול מחזיר 0 גם כשהמנוע מתחת לשיא; כל קוד אחר הוא תקלה ונכתב בסיכום
+                    problems.append(f"{step['name']}: {(done.stdout + done.stderr).strip().splitlines()[-1][:200] if (done.stdout + done.stderr).strip() else 'נכשל'}")
                 elif done.returncode not in (0, 1):     # 1 = נמדד ונמצא מתחת לשיא; זו תוצאה, לא תקלה
                     problems.append(f"{step['name']}: {(done.stderr or tail).strip().splitlines()[-1][:200]}")
                     break

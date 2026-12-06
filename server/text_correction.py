@@ -231,9 +231,12 @@ def correct_text(client, model: str, system: str, text: str, target_words: int =
             index = jobs[job]
             fixed, tokens_in, tokens_out, cut = job.result()
             if cut:
-                fixed, more_in, more_out, cut = retry_cut(client, model, system, messages[index], max_tokens)
-                tokens_in += more_in
-                tokens_out += more_out
+                try:
+                    fixed, more_in, more_out, cut = retry_cut(client, model, system, messages[index], max_tokens)
+                    tokens_in += more_in
+                    tokens_out += more_out
+                except Exception:         # ניסיון חוזר שנכשל לא מפיל את כל התיקון; הקטע נשאר כמו שהיה
+                    fixed, cut = chunks[index], True
             if with_second:
                 # קטע שנקטע חוזר כמו שנשלח, כלומר עם שני התמלולים: מחזירים את הראשי לבדו.
                 # תשובה שכוללת את התמלול השני נפסלת, וסימוני הקטעים מוסרים.
@@ -276,7 +279,10 @@ def correct_text_batch(client, model: str, system: str, text: str, max_tokens: i
     for index, message in enumerate(messages):
         part = done[f"part-{index}"]
         if part.get("truncated") and not part.get("failed"):
-            fixed, more_in, more_out, cut = retry_cut(client, model, system, message, max_tokens)
+            try:
+                fixed, more_in, more_out, cut = retry_cut(client, model, system, message, max_tokens)
+            except Exception:             # ניסיון חוזר שנכשל לא מפיל את כל העיבוד שכבר שולם
+                continue
             part.update(text=fixed, truncated=cut, tokens_in=part.get("tokens_in", 0) + more_in,
                         tokens_out=part.get("tokens_out", 0) + more_out,
                         dollars=part.get("dollars", 0.0) + cost_in_dollars(model, more_in, more_out))

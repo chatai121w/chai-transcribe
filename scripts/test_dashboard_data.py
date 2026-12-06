@@ -392,9 +392,11 @@ def test_quick_runs_judged_by_method_and_rerun_repairs_the_cut_lesson(tmp_path):
     import json as _json
     from dashboard_data import QUICK_LESSONS, quick_measurements
 
-    def save(label, scores, fields):
+    def save(label, scores, fields, cut=()):
         folder = tmp_path / label
         folder.mkdir()
+        for name in scores:
+            (folder / f"{name}.json").write_text(_json.dumps({"truncated": int(name in cut)}), encoding="utf-8")
         (folder / "summary-partial.json").write_text(_json.dumps({
             "label": label, "fields": fields, "all": {"words": 300},
             "lessons": [{"lesson": name, "score": {"correct": value}} for name, value in scores.items()]},
@@ -403,9 +405,13 @@ def test_quick_runs_judged_by_method_and_rerun_repairs_the_cut_lesson(tmp_path):
     two = {"עד שני": "x"}
     save("בסיס", dict.fromkeys(QUICK_LESSONS, 90), one)
     save("שני-עדים", dict.fromkeys(QUICK_LESSONS, 95), two)
-    save("ניסוי", {QUICK_LESSONS[0]: 10, QUICK_LESSONS[1]: 92, QUICK_LESSONS[2]: 92}, one)
+    save("ניסוי", {QUICK_LESSONS[0]: 10, QUICK_LESSONS[1]: 92, QUICK_LESSONS[2]: 92}, one, cut={QUICK_LESSONS[0]})
     save("ניסוי-חוזר", {QUICK_LESSONS[0]: 92}, one)
+    # שיעור שלא נקטע, או הרצה חוזרת בהגדרות אחרות — לא מחליפים: זו הייתה בחירה של התוצאה הטובה
+    save("אחר", {QUICK_LESSONS[0]: 80, QUICK_LESSONS[1]: 80, QUICK_LESSONS[2]: 80}, one)
+    save("אחר-חוזר", {QUICK_LESSONS[0]: 99}, one)
     rows = {row["name"]: row for row in quick_measurements(str(tmp_path))}
     assert rows["ניסוי"]["correct"] == 276 and "הורץ שוב" in rows["ניסוי"]["note"]
     assert rows["שני-עדים"]["verdict"] == "מדידה ראשונה"
     assert "ניסוי-חוזר" not in rows
+    assert rows["אחר"]["correct"] == 240 and not rows["אחר"]["note"]

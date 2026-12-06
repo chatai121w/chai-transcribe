@@ -9,8 +9,8 @@
 #   - ב-PausePercent (50%) ומטה, כשהסוללה מתרוקנת בקצב של יותר מ-MaxDrainWatts:
 #     משהה את שרשרת הלילה (המבחן / האימון) ואת כל התהליכים שהיא הפעילה.
 #     את שרת התמלול עצמו לא משהים — השומר שלו היה הורג אותו כ"תקוע".
-#   - ממשיך כשהסוללה חזרה ל-ResumePercent (55%), או כשהמטען מחובר והסוללה כבר לא מתרוקנת.
-#     (עם המטען המחשב חונק את כרטיס המסך בעצמו, ולכן העבודה ממשיכה לאט בלי לרוקן.)
+#   - ממשיך כשהסוללה חזרה ל-ResumePercent (55%). ההשהיה נרשמת בקובץ, ושומר שמופעל מחדש
+#     מפעיל בחזרה כל מה שהשומר הקודם השהה.
 #
 #  יומן: logs\battery-guard.log
 #    powershell -NoProfile -ExecutionPolicy Bypass -File scripts\battery-guard.ps1
@@ -22,7 +22,7 @@ param(
     [int]$FullPercent = 97,
     [double]$MaxDrainWatts = 3,
     [int]$IntervalSeconds = 20,
-    [string]$ChainPattern = "night_chain.ps1|test24_benchmark.py|night_train.py",
+    [string]$ChainPattern = "night_chain\.ps1|test24_benchmark\.py|night_train\.py|after_training\.py",
     [double]$DiskAlertGB = 4,
     [double]$DiskPauseGB = 2.5,
     [double]$DiskResumeGB = 5,
@@ -70,8 +70,11 @@ function Get-ChainTree {
     $cur = $PID
     while ($cur -and $mine.Add([int]$cur)) { $cur = ($all | Where-Object { $_.ProcessId -eq $cur }).ParentProcessId }
     $roots = $all | Where-Object {
-        $_.Name -match '^(python|pythonw|powershell|pwsh)\.exe$' -and $_.CommandLine -match $ChainPattern -and
-        $_.CommandLine -notmatch 'battery-guard' -and -not $mine.Contains([int]$_.ProcessId)
+        # רק תהליך שמריץ את הסקריפט עצמו כקובץ (scripts\<שם>), לא פקודה שרק מזכירה את השם בתוכה
+        # (פקודה של עוזר הקוד נתקעה כך — נמצא בסקירה, 06.12.2026), ולא בקשות השהיה/המשך של האימון
+        $_.Name -match '^(python|pythonw|powershell|pwsh)\.exe$' -and
+        $_.CommandLine -match ('scripts[\\/](' + $ChainPattern + ')') -and
+        $_.CommandLine -notmatch ' -c |--pause|--continue|battery-guard' -and -not $mine.Contains([int]$_.ProcessId)
     }
     $ids = New-Object System.Collections.Generic.HashSet[int]
     $queue = New-Object System.Collections.Generic.Queue[int]
@@ -86,14 +89,22 @@ function Get-ChainTree {
     return @($ids)
 }
 
+$pausedFile = Join-Path $root "logs/battery-guard.paused.json"
+
 function Set-Chain([bool]$suspend) {
-    $ids = Get-ChainTree
+    # ההשהיה נרשמת בקובץ: אם השומר נעצר בכוח בזמן השהיה, השומר הבא מפעיל מחדש בדיוק את אותם תהליכים
+    if ($suspend) { $ids = Get-ChainTree; try { ConvertTo-Json @($ids) | Set-Content -Path $pausedFile -Encoding utf8 } catch {} }
+    else {
+        $ids = @(Get-ChainTree)
+        if (Test-Path $pausedFile) { try { $ids = @($ids) + @(Get-Content $pausedFile -Raw | ConvertFrom-Json) | Select-Object -Unique } catch {} }
+    }
     foreach ($id in $ids) {
         $h = [Guard.Native]::OpenProcess(0x0800, $false, $id)   # PROCESS_SUSPEND_RESUME
         if ($h -eq [IntPtr]::Zero) { Note "לא הצלחתי לגשת לתהליך $id"; continue }
         if ($suspend) { [Guard.Native]::NtSuspendProcess($h) | Out-Null } else { [Guard.Native]::NtResumeProcess($h) | Out-Null }
         [Guard.Native]::CloseHandle($h) | Out-Null
     }
+    if (-not $suspend -and (Test-Path $pausedFile)) { Remove-Item $pausedFile -Force -ErrorAction SilentlyContinue }
     return $ids
 }
 
@@ -126,6 +137,11 @@ function Test-TrainingRunning {
 
 $diskAlerted = $false; $diskPaused = $false
 $paused = $false; $alerted = $false; $fullAlerted = $false; $lastReport = Get-Date 0
+if (Test-Path $pausedFile) {
+    # השומר הקודם נעצר באמצע השהיה (למשל בכוח) — מפעילים מחדש את מה שהוא השהה, כדי ששום דבר לא יישאר תקוע
+    $back = Set-Chain $false
+    Note "נמצאה השהיה שנשארה מהשומר הקודם — הופעלו מחדש $($back.Count) תהליכים"
+}
 Note "שומר הסוללה התחיל: התראה ב-$AlertPercent%, השהיה ב-$PausePercent% (פריקה מעל $MaxDrainWatts ואט), המשך ב-$ResumePercent%"
 try {
     while ($true) {
@@ -153,7 +169,9 @@ try {
             Note "השהיה: $state — הושהו $($ids.Count) תהליכים ($($ids -join ', '))"
             Show-Toast "העבודה הכבדה הושהתה" ("הסוללה ב-{0}%. חבר את המטען; ההמשך אוטומטי." -f $b.Percent)
         }
-        elseif ($paused -and ($b.Percent -ge $ResumePercent -or ($b.Online -and $b.DrainW -le $MaxDrainWatts))) {
+        # המשך רק כשהסוללה חזרה ל-ResumePercent. בעבר גם "מטען מחובר והפריקה ירדה" — אבל הפריקה יורדת
+        # בגלל ההשהיה עצמה, וכך העבודה נעצרה והמשיכה לסירוגין כל הלילה עם צפצוף (נמצא בסקירה, 06.12.2026)
+        elseif ($paused -and $b.Percent -ge $ResumePercent) {
             $ids = Set-Chain $false
             $paused = $false
             Note "המשך: $state — הופעלו מחדש $($ids.Count) תהליכים"

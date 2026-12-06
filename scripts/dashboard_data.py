@@ -519,13 +519,27 @@ def quick_measurements(runs_dir: str = QUICK_RUNS) -> list[dict]:
         except (OSError, ValueError):
             continue
         lessons = {row["lesson"]: row["score"]["correct"] for row in item.get("lessons", [])}
-        found[item.get("label")] = {"item": item, "lessons": lessons,
-                                    "when": dt.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")}
+        cut = set()
+        for name in lessons:                       # אילו שיעורים נקטעו במדידה הזאת (נרשם מ-06.12.2026)
+            try:
+                if json.load(io.open(os.path.join(os.path.dirname(path), name + ".json"), encoding="utf-8")).get("truncated"):
+                    cut.add(name)
+            except (OSError, ValueError):
+                pass
+        when = item.get("stamp") or dt.datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")
+        found[item.get("label")] = {"item": item, "lessons": lessons, "cut": cut, "when": when}
     for label, run in list(found.items()):
         if label and label.endswith("-חוזר") and label[:-len("-חוזר")] in found:
             base = found[label[:-len("-חוזר")]]
-            base["lessons"].update(run["lessons"])
-            base["note"] = "קטע שנקטע הורץ שוב: " + ", ".join(sorted(run["lessons"]))
+            same = (base["item"].get("fields") or {}) == (run["item"].get("fields") or {})
+            # רק שיעור שנקטע באמת, ורק באותן הגדרות: אחרת זו בחירה של התוצאה הטובה, לא תיקון
+            # ניסוי-מושגים נמדד לפני שהקטיעה נרשמה לכל שיעור; היומן של אותה הרצה אומר שנקטע קטע ב-general_151849
+            known_cut = {"ניסוי-מושגים": {"general_151849"}}.get(label[:-len("-חוזר")], set())
+            repaired = {name: value for name, value in run["lessons"].items()
+                        if same and (name in base["cut"] or name in known_cut)}
+            if repaired:
+                base["lessons"].update(repaired)
+                base["note"] = "קטע שנקטע הורץ שוב: " + ", ".join(sorted(repaired))
     rows = []
     for label, run in found.items():
         if label.endswith("-חוזר") or set(run["lessons"]) != set(QUICK_LESSONS):

@@ -151,6 +151,10 @@ def main() -> int:
         args.model = "local:" + args.local_model      # כך המדידה נרשמת בשם המודל המקומי, ובעלות אפס
         args.workers = 1
     fields = {"מקור": args.source, "model": args.model, "chunk_words": str(args.chunk_words)}
+    if args.max_tokens != 8000:
+        fields["תקרת תשובה"] = str(args.max_tokens)
+    if not args.local_model:
+        fields["קטע שנקטע"] = "נשלח שוב"     # מ-06.12.2026; מדידות קודמות השאירו קטע שנקטע בלי תיקון
     if args.no_table:
         fields["טבלה"] = "בלי"
     if args.prompt:
@@ -265,8 +269,12 @@ def main() -> int:
                                             say=lambda text: print("  " + text)))
             for key, _system, message in jobs:
                 part = batched[key]
-                if part["truncated"] and not part.get("failed"):
-                    fixed, more_in, more_out, cut = retry_cut(client, args.model, _system, message, args.max_tokens)
+                if part["truncated"] and not part.get("failed") and not args.local_model:
+                    try:
+                        fixed, more_in, more_out, cut = retry_cut(client, args.model, _system, message, args.max_tokens)
+                    except Exception as error:      # ניסיון חוזר שנכשל לא מפיל את כל המדידה שכבר שולמה
+                        print(f"  קטע {key}: הניסיון החוזר נכשל ({error}); נשאר בלי תיקון")
+                        continue
                     print(f"  קטע {key} נקטע בתקרת האורך — נשלח שוב עם תקרה כפולה: {'עדיין נקטע' if cut else 'תוקן'}")
                     part.update(text=fixed, truncated=cut, tokens_in=part["tokens_in"] + more_in,
                                 tokens_out=part["tokens_out"] + more_out,
@@ -325,7 +333,7 @@ def main() -> int:
                "repair": None, "gpu": "לא נעשה שימוש בכרטיס המסך",
                "before": before.get("score"), "chunks": chunks,
                "tokens": {"in": went_in, "out": came_out}, "dollars": round(money, 4),
-               "text": fixed}
+               "truncated": outcome.get("truncated", 0), "text": fixed}
         with io.open(saved, "w", encoding="utf-8") as handle:
             json.dump(row, handle, ensure_ascii=False, indent=1)
         rows.append(row)
@@ -341,7 +349,15 @@ def main() -> int:
         print("לא נמדד אף שיעור")
         return 2
 
-    summary = {"label": args.save, "set": args.set, "fields": fields, "all": summarise(rows),
+    summary_path = os.path.join(out_dir, summary_file_name(bool(args.limit or args.lesson)))
+    stamp = time.strftime("%Y-%m-%d %H:%M")
+    if os.path.isfile(summary_path):
+        try:     # הרצה חוזרת אינה מזיזה את זמן המדידה (נמצא בסקירה, 06.12.2026)
+            old = json.load(io.open(summary_path, encoding="utf-8"))
+            stamp = old.get("stamp") or stamp if old.get("fields") == fields else stamp
+        except (OSError, ValueError):
+            pass
+    summary = {"label": args.save, "set": args.set, "stamp": stamp, "fields": fields, "all": summarise(rows),
                "groups": {group: summarise([row for row in rows if row.get("set") == group])
                           for group in sorted({str(row.get("set")) for row in rows})},
                "lessons": [{key: row[key] for key in ("lesson", "set", "teacher", "score",
