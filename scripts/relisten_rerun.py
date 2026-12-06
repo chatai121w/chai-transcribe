@@ -214,9 +214,22 @@ def main() -> int:
     parser.add_argument("--prompt", default="prompt3.prompt", help="ההנחיה של התיקון, בתוך התיקייה הישנה")
     parser.add_argument("--batch-size", type=int, default=8, help="גודל המנה, כמו בתמלול שמשווים אליו")
     parser.add_argument("--carry-only", action="store_true", help="רק העברת ההכרעות לדף החדש שכבר נבנה")
+    parser.add_argument("--engine", nargs=2, metavar=("מנוע", "שם"),
+                        help="מתמלל את השיעור במנוע אחד (לתיקייה החדשה) ומדרג אותו מול טקסט הייחוס — למנוע אחרי אימון")
     parser.add_argument("--known-only", action="store_true",
                         help="רק ספירה מול טקסט הייחוס של ההשוואה הקיימת, לנוסחים בשתי התיקיות")
     args = parser.parse_args()
+    if args.engine:
+        model, label = args.engine
+        os.makedirs(args.new, exist_ok=True)
+        target = os.path.join(args.new, f"{label}.json")
+        if not os.path.exists(target):
+            result = transcribe(os.path.join(args.old, args.audio), model, args.batch_size)
+            with io.open(target, "w", encoding="utf-8") as handle:
+                json.dump(result, handle, ensure_ascii=False)
+            print(f"{label}: {result.get('_seconds')} שניות · {(result.get('run_report') or {}).get('status')}")
+        known_report(args.old, [args.new], args.until)
+        return 0
     if args.known_only:
         known_report(args.old, [args.old, args.new], args.until)
         return 0
