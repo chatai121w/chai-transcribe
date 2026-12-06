@@ -60,6 +60,18 @@ _jobs_lock = threading.Lock()
 #  Helpers
 # ─────────────────────────────────────────────────────────────────────
 
+def _write_text_safely(path, text: str) -> None:
+    """כותב לקובץ זמני ואז מחליף: נפילה באמצע כתיבה לא משאירה קובץ קטוע.
+
+    בלי זה, נפילה באמצע כתיבה של רשימת המנועים המאומנים מוחקת אותה, והתמלול עונה
+    "מנוע לא מוכר" (מפת הכשלים 06.12.2026, ממצא 11).
+    """
+    path = Path(path)
+    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    temporary.write_text(text, encoding="utf-8")
+    os.replace(temporary, path)
+
+
 def _read_progress(job_id: str) -> dict:
     path = JOBS_DIR / job_id / "progress.json"
     if not path.is_file():
@@ -352,7 +364,7 @@ def _finalize_dataset(ds_dir: Path) -> dict:
         ),
         "warnings": warnings,
     }
-    (ds_dir / "dataset_meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_text_safely(ds_dir / "dataset_meta.json", json.dumps(meta, ensure_ascii=False, indent=2))
     return {"manifest": str(manifest), "rows": len(rows), **meta}
 
 
@@ -400,7 +412,7 @@ def register_trained_model(job_id: str, ct2_path: str, progress: dict, label: Op
     if shown:
         entry["label"] = shown
     models = [m for m in models if m.get("model_id") != model_id] + [entry]
-    TRAINED_MODELS_FILE.write_text(json.dumps(models, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_text_safely(TRAINED_MODELS_FILE, json.dumps(models, ensure_ascii=False, indent=2))
     return model_id
 
 
@@ -625,9 +637,7 @@ def register_training_routes(app):
                 # Process died but progress.json wasn't updated — mark as failed and allow restart
                 cur["status"] = "failed"
                 cur["error"] = cur.get("error") or "trainer process exited unexpectedly"
-                (job_dir / "progress.json").write_text(
-                    json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8"
-                )
+                _write_text_safely(job_dir / "progress.json", json.dumps(cur, ensure_ascii=False, indent=2))
         job_dir.mkdir(parents=True, exist_ok=True)
 
         cmd = [
@@ -670,11 +680,9 @@ def register_training_routes(app):
             _running_jobs[job_id] = {"proc": proc, "started": time.time(), "cmd": cmd}
 
         # Seed progress.json so the UI can poll immediately
-        (job_dir / "progress.json").write_text(
+        _write_text_safely(job_dir / "progress.json",
             json.dumps({"status": "preparing", "progress": 0, "log_tail": f"Launching trainer pid={proc.pid}"},
-                       ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+                       ensure_ascii=False, indent=2))
         return jsonify({"job_id": job_id, "pid": proc.pid, "log": str(log_path), "smoke_test": smoke_test})
 
     @app.route("/training/status/<job_id>", methods=["GET"])
@@ -692,9 +700,7 @@ def register_training_routes(app):
                 state["error"] = state.get("error") or (f"trainer exited with code {rc}" if rc else None)
                 # Write back so subsequent polls see the terminal state.
                 try:
-                    (JOBS_DIR / job_id / "progress.json").write_text(
-                        json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8"
-                    )
+                    _write_text_safely(JOBS_DIR / job_id / "progress.json", json.dumps(state, ensure_ascii=False, indent=2))
                 except Exception:
                     pass
         return jsonify(state)
@@ -715,7 +721,7 @@ def register_training_routes(app):
             return jsonify({"error": str(e)}), 500
         state = _read_progress(job_id)
         state["status"] = "cancelled"
-        (JOBS_DIR / job_id / "progress.json").write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_text_safely(JOBS_DIR / job_id / "progress.json", json.dumps(state, ensure_ascii=False, indent=2))
         return jsonify({"ok": True})
 
     @app.route("/training/jobs", methods=["GET"])
@@ -775,10 +781,10 @@ def register_training_routes(app):
         if body.get("register_only"):
             # מוסיף את המנוע לרשימת הבחירה, בלי להחליף את המנוע שבשימוש
             return jsonify({"ok": True, "active": None, "model_id": model_id, "registered": True})
-        ACTIVE_MODEL_FILE.write_text(json.dumps({
+        _write_text_safely(ACTIVE_MODEL_FILE, json.dumps({
             "active": model_id,
             "ct2_path": str(Path(ct2).resolve()),
-        }, ensure_ascii=False), encoding="utf-8")
+        }, ensure_ascii=False))
         return jsonify({"ok": True, "active": model_id, "model_id": model_id})
 
     @app.route("/training/active-model", methods=["GET"])

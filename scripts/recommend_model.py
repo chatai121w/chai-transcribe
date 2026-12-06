@@ -53,7 +53,9 @@ def main() -> int:
     except ValueError as err:
         print(err)
         return 2
-    TRAINED_MODELS_FILE.write_text(json.dumps(models, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary = TRAINED_MODELS_FILE.with_name(TRAINED_MODELS_FILE.name + ".tmp")   # נפילה באמצע לא תמחק את הרשימה
+    temporary.write_text(json.dumps(models, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temporary, TRAINED_MODELS_FILE)
     print("ההמלצה בוטלה" if args.none else f"{args.model} מסומן כמומלץ במחשב הזה")
     return 0
 

@@ -453,8 +453,11 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
 
     def save_job(job_id: str, state: dict) -> None:
         os.makedirs(JOBS_DIR, exist_ok=True)
-        with io.open(os.path.join(JOBS_DIR, job_id + ".json"), "w", encoding="utf-8") as handle:
+        path = os.path.join(JOBS_DIR, job_id + ".json")
+        temporary = f"{path}.{os.getpid()}.tmp"      # כתיבה לקובץ זמני ואז החלפה: נפילה באמצע לא משאירה קובץ קטוע
+        with io.open(temporary, "w", encoding="utf-8") as handle:
             json.dump(state, handle, ensure_ascii=False)
+        os.replace(temporary, path)
 
     def run_job(job_id, client, model, system, text, second_text, third_text):
         try:

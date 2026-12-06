@@ -1690,6 +1690,7 @@ def transcribe():
     with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
         audio_file.save(tmp)
         tmp_path = tmp.name
+    upload_path = tmp_path      # tmp_path מוחלף בקובץ אחרי ניקוי הרעש; את ההעלאה המקורית מוחקים בנפרד
 
     norm_path = None
     ai_denoise_path = None
@@ -1846,18 +1847,11 @@ def transcribe():
         return jsonify({"error": "Transcription failed"}), 500
 
     finally:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        if norm_path and norm_path != tmp_path:
+        # כל קובץ זמני נמחק פעם אחת: ההעלאה המקורית, הקובץ אחרי ניקוי רעש והקובץ המנורמל.
+        # בעבר ההעלאה המקורית נשארה בכונן בכל תמלול עם ניקוי רעש (מפת הכשלים, ממצא 12).
+        for leftover in {upload_path, tmp_path, norm_path, ai_denoise_path} - {None}:
             try:
-                os.unlink(norm_path)
-            except OSError:
-                pass
-        if ai_denoise_path and ai_denoise_path != tmp_path:
-            try:
-                os.unlink(ai_denoise_path)
+                os.unlink(leftover)
             except OSError:
                 pass
 
@@ -1946,6 +1940,11 @@ def transcribe_stream():
             trained_model_path = None
     if model_id not in MODEL_REGISTRY and not model_id.startswith("ivrit-ai/") and not trained_model_path:
         _release_audio_session_use(audio_session_id)
+        if owns_tmp_path:      # בקשה שנדחתה לא משאירה את הקובץ שהועלה
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
         return jsonify({"error": f"Unknown model: {model_id}", "available": list(MODEL_REGISTRY.keys())}), 400
 
     _VALID_LANGUAGES = {
@@ -1955,6 +1954,11 @@ def transcribe_stream():
     }
     if language and language not in _VALID_LANGUAGES:
         _release_audio_session_use(audio_session_id)
+        if owns_tmp_path:      # בקשה שנדחתה לא משאירה את הקובץ שהועלה
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
         return jsonify({"error": f"Unsupported language: {language}", "supported": sorted(_VALID_LANGUAGES)}), 400
 
     # ── ההגדרות נבנות במקור אחד, משותף לתמלול הרגיל ולזיהוי הדוברים ──
@@ -2023,8 +2027,11 @@ def transcribe_stream():
             trimmed_path = None
             _log.warning(f"[{request_id}] trim failed: {e}, transcribing full file")
 
+    stream_started = {"yes": False}
+
     def generate():
         global _transcribe_active, _transcribe_active_info
+        stream_started["yes"] = True
         request_record = {
             "request_id": request_id,
             "filename": audio_filename,
@@ -2419,10 +2426,26 @@ def transcribe_stream():
             "model": resolved,
         })
 
-    return Response(generate(), mimetype="text/event-stream", headers={
+    response = Response(generate(), mimetype="text/event-stream", headers={
         "Cache-Control": "no-cache",
         "X-Accel-Buffering": "no",
     })
+
+    def cleanup_if_never_started():
+        # דפדפן שנסגר בזמן ההמתנה בתור: הפונקציה לא התחילה לרוץ, ולכן גם שלב הניקוי שלה
+        # לא רץ, והקובץ שהועלה נשאר בכונן (מפת הכשלים 06.12.2026, ממצא 12).
+        if stream_started["yes"]:
+            return
+        for path in (trimmed_path, tmp_path if owns_tmp_path else None):
+            if path:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+        _release_audio_session_use(audio_session_id)
+
+    response.call_on_close(cleanup_if_never_started)
+    return response
 
 
 # ── קריאה חזרה ממשימת תמלול ───────────────────────────────────────
@@ -2683,6 +2706,7 @@ def transcribe_live():
 _YT_JOBS: dict = {}
 _YT_JOBS_LOCK = threading.Lock()
 _YT_ROOT = Path(tempfile.gettempdir()) / "lovable_yt"
+YT_JOB_TTL_SECONDS = 24 * 3600     # הורדת סרטון נמחקת יום אחרי שנוצרה
 _YT_ROOT.mkdir(exist_ok=True)
 _YT_URL_RE = __import__("re").compile(
     r"^https?://(www\.|m\.)?(youtube\.com/(watch\?v=|shorts/|live/)|youtu\.be/)[\w\-]+"
@@ -5916,16 +5940,30 @@ def shutdown_endpoint():
 
 
 def _evict_stale_models():
-    """Background thread: evict models unused for MODEL_TTL_SECONDS and expired staged files."""
-    import gc
+    """Background thread: evict models unused for MODEL_TTL_SECONDS and expired staged files.
+
+    כל סבב עטוף בהגנה: תקלה אחת (למשל רשימה שהשתנתה באמצע המעבר עליה) הרגה בעבר את
+    הרכיב בשקט, ואז קבצים זמניים הצטברו בכונן הראשי ומנועים לא התפנו מהכרטיס
+    (מפת הכשלים 06.12.2026, ממצא 10).
+    """
     while True:
         time.sleep(60)  # check every minute
-        now = time.time()
-        stale = [k for k, ts in _model_last_used.items() if now - ts > MODEL_TTL_SECONDS]
+        try:
+            _evict_stale_models_once()
+        except Exception as exc:  # noqa: BLE001
+            print(f"  [cache] סבב הניקוי נכשל, ינסה שוב בעוד דקה: {exc}")
+
+
+def _evict_stale_models_once():
+    import gc
+    now = time.time()
+    if True:
+        # עובדים על עותק: תמלול שרץ במקביל מעדכן את הרשימות האלה
+        stale = [k for k, ts in list(_model_last_used.items()) if now - ts > MODEL_TTL_SECONDS]
         for key in stale:
             if key in _model_cache:
-                del _model_cache[key]
-                del _model_last_used[key]
+                _model_cache.pop(key, None)
+                _model_last_used.pop(key, None)
                 print(f"  [cache] Evicted idle model: {key}")
         if stale:
             gc.collect()
@@ -5943,7 +5981,7 @@ def _evict_stale_models():
                 print("  [cache] שחרור מנוע ההקראה נכשל: %s" % exc)
 
         # Cleanup expired staged files
-        expired_stages = [sid for sid, info in _staged_files.items() if now - info["timestamp"] > STAGE_TTL_SECONDS]
+        expired_stages = [sid for sid, info in list(_staged_files.items()) if now - info["timestamp"] > STAGE_TTL_SECONDS]
         for sid in expired_stages:
             info = _staged_files.pop(sid, None)
             if info:
@@ -5964,6 +6002,15 @@ def _evict_stale_models():
         for sid in expired_sessions:
             if _delete_audio_session(sid):
                 print(f"  [audio-session] Cleaned up expired session: {sid[:8]}")
+
+        # הורדות סרטונים ישנות: נשארו בתיקייה הזמנית לתמיד (מפת הכשלים 06.12.2026, ממצא 12)
+        import shutil
+        for job_dir in list(_YT_ROOT.iterdir()) if _YT_ROOT.exists() else []:
+            try:
+                if job_dir.is_dir() and now - job_dir.stat().st_mtime > YT_JOB_TTL_SECONDS:
+                    shutil.rmtree(job_dir, ignore_errors=True)
+            except OSError:
+                pass
 
 
 # ════════════════════════════════════════════════════════════════════
