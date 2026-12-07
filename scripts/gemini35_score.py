@@ -30,6 +30,8 @@ def main() -> int:
     p = argparse.ArgumentParser()
     p.add_argument("--save", default="גוגל-תמלול-35")
     p.add_argument("--no-record", action="store_true")
+    p.add_argument("--raw", default="raw-parts", help="תיקיית התמלולים של הקטעים (raw-parts לגוגל, raw-groq לגרוק)")
+    p.add_argument("--engine", default="google", choices=("google", "groq"))
     a = p.parse_args()
     plan = json.load(io.open(os.path.join(BASE, "parts", "plan.json"), encoding="utf-8"))
     index = {x["lesson"]: x for x in json.load(io.open(os.path.join(LESSONS, "index.json"), encoding="utf-8"))}
@@ -37,7 +39,7 @@ def main() -> int:
     for lesson, parts in plan.items():
         chunks = []
         for part in parts:
-            path = os.path.join(BASE, "raw-parts", part["file"][:-4] + ".json")
+            path = os.path.join(BASE, a.raw, part["file"][:-4] + ".json")
             if not os.path.exists(path):
                 missing.append(part["file"]); continue
             chunks.append(json.load(io.open(path, encoding="utf-8"))["text"])
@@ -46,13 +48,16 @@ def main() -> int:
         print("חסרים קטעים — לא נרשם דבר:", ", ".join(missing))
         return 1
     zil = texts.pop("zilberman")
-    json.dump({"text": zil, "engine": "gemini-3.5-transcribe"},
-              io.open(os.path.join(HERE, "benchmark_private", "zilberman-0612", "גוגל-תמלול.json"), "w", encoding="utf-8"),
+    zil_name = "גוגל-תמלול" if a.engine == "google" else "גרוק-ויספר-גדול"
+    json.dump({"text": zil, "engine": a.engine},
+              io.open(os.path.join(HERE, "benchmark_private", "zilberman-0612", zil_name + ".json"), "w", encoding="utf-8"),
               ensure_ascii=False)
     out = os.path.join(LESSONS, "runs", a.save)
     os.makedirs(out, exist_ok=True)
-    fields = {"model": "gemini-3.5-transcribe", "מנוע": "גוגל, תמלול ייעודי", "מצב": "מילה במילה",
-              "קטעים": "עד 290 שניות, חיתוך בשקט", "שפה": "זיהוי אוטומטי (קוד שפה מחזיר ריק)"}
+    fields = ({"model": "gemini-3.5-transcribe", "מנוע": "גוגל, תמלול ייעודי", "מצב": "מילה במילה",
+               "קטעים": "עד 290 שניות, חיתוך בשקט", "שפה": "זיהוי אוטומטי (קוד שפה מחזיר ריק)"} if a.engine == "google" else
+              {"model": "groq/whisper-large-v3", "מנוע": "גרוק, ויספר הגדול הכללי (בלי אימון לעברית)",
+               "קטעים": "עד 290 שניות, חיתוך בשקט", "שפה": "עברית"})
     rows = []
     for lesson, text in sorted(texts.items()):
         ref = normalise(io.open(os.path.join(LESSONS, lesson + ".txt"), encoding="utf-8").read())
