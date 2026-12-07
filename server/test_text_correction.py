@@ -421,6 +421,45 @@ def test_batch_request_returns_a_job_and_the_result_is_kept(app, monkeypatch, tm
                      "truncated": 0, "dollars": 0.01}
 
 
+def test_a_job_that_finishes_while_its_state_is_read_keeps_its_result(app, monkeypatch, tmp_path):
+    """מרוץ שנתפס בגיטהאב (07.12.2026): השאילתה קראה "רצה" מהקובץ, העבודה הסתיימה
+    והוצאה מרשימת הפעילות, והשאילתה חשבה שהשרת הופעל מחדש — ודרסה את התוצאה ב"נכשלה".
+    כאן העבודה מסתיימת בדיוק בין קריאת הקובץ לבדיקת הרשימה, בכל הרצה."""
+    import json as _json
+    import threading
+    import time as _time
+    monkeypatch.setattr(tc, "JOBS_DIR", str(tmp_path))
+    release = threading.Event()
+
+    def batch_that_waits(*a, **k):
+        release.wait(5)
+        return {"text": "טקסט מתוקן", "tokens_in": 1, "tokens_out": 1, "chunks": 1, "truncated": 0, "dollars": 0.01}
+
+    monkeypatch.setattr(tc, "correct_text_batch", batch_that_waits)
+    job = post(app, {**GOOD, "batch": True}).get_json()["job"]
+    path = tmp_path / f"{job}.json"
+    real_load = _json.load
+
+    def load_then_let_the_job_finish(handle):
+        state = real_load(handle)
+        if state.get("status") == "running" and not release.is_set():
+            release.set()                                # העבודה מסתיימת עכשיו, אחרי שהמצב הישן כבר נקרא
+            for _ in range(100):
+                if '"done"' in path.read_text(encoding="utf-8"):
+                    break
+                _time.sleep(0.02)
+            _time.sleep(0.1)                             # גם ההוצאה מרשימת הפעילות כבר קרתה
+        return state
+
+    monkeypatch.setattr(tc.json, "load", load_then_let_the_job_finish)
+    client = app.test_client()
+    first = client.get(f"/claude-edit/job/{job}", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+    assert first["status"] in ("running", "done")
+    second = client.get(f"/claude-edit/job/{job}", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
+    assert second == {"status": "done", "text": "טקסט מתוקן", "model": "claude-opus-5-5", "chunks": 1,
+                      "truncated": 0, "dollars": 0.01}
+
+
 def test_job_lookup_is_local_only_and_validates_the_id(app):
     client = app.test_client()
     assert client.get("/claude-edit/job/abc", environ_base={"REMOTE_ADDR": "127.0.0.1"}).status_code == 400
