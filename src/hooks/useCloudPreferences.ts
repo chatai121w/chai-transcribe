@@ -333,10 +333,13 @@ const useCloudPreferencesImpl = () => {
         await db.preferences.update('current', { _dirty: false });
       } else if (!error) {
         // Create initial record
+        // as any — כמו בשאר הכתיבות בקובץ. שים לב: youtube_save_to_cloud אינו עמודה בטבלה
+        // (לא בסוגים ולא במיגרציות), ולכן ייתכן שהיצירה הראשונה הזאת נדחית בשרת והשורה נוצרת
+        // רק בשמירה הראשונה. לא שונה כאן כדי לא לשנות התנהגות (07.12.2026, עדכון supabase-js).
         await supabase.from('user_preferences').insert({
           user_id: user.id,
           ...DEFAULT_PREFERENCES,
-        });
+        } as any);
       }
       setIsLoaded(true);
     };

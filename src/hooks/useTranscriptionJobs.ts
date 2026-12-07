@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
+import type { TablesUpdate } from '@/integrations/supabase/types';
 import { useAuth } from '@/contexts/AuthContext';
 import { shareInFlight } from '@/lib/shareInFlight';
 import { useRefreshAfterAbsence } from '@/hooks/useRefreshAfterAbsence';
@@ -240,7 +241,7 @@ export const useTranscriptionJobs = () => {
     try {
       const job = jobs.find(j => j.id === jobId);
       // Resume from partial - keep completed_chunks and partial_result
-      const updates: Record<string, unknown> = {
+      const updates: TablesUpdate<'transcription_jobs'> = {
         status: 'pending',
         error_message: null,
         progress: 20,
