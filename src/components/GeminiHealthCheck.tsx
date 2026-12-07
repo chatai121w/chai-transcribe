@@ -27,6 +27,14 @@ interface HealthResponse {
   error?: string;
 }
 
+/** הפסיקה הכוללת בעברית (קודם הוצג הקוד הגולמי, למשל audio_format_issue). */
+function overallText(overall?: string): string {
+  if (overall === "google_busy") return "גוגל עמוסים כרגע — לא תקלה אצלך";
+  if (overall === "auth_issue") return "בעיה במפתח";
+  if (overall === "audio_format_issue") return "השמע נדחה";
+  return overall || "";
+}
+
 export function GeminiHealthCheck({ model }: { model: string }) {
   const [loading, setLoading] = useState(false);
   const [res, setRes] = useState<HealthResponse | null>(null);
@@ -46,7 +54,7 @@ export function GeminiHealthCheck({ model }: { model: string }) {
       setRes(data as HealthResponse);
       const overall = (data as HealthResponse)?.overall;
       if (overall === "ok") toast({ title: "Gemini תקין ✓", description: `מודל: ${cleanModel}` });
-      else toast({ title: "בעיה זוהתה ב-Gemini", description: overall || "raיה פירוט למטה", variant: "destructive" });
+      else toast({ title: "בעיה זוהתה ב-Gemini", description: overallText(overall) || "ראה פירוט למטה", variant: "destructive" });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setRes({ error: msg });
@@ -104,7 +112,7 @@ export function GeminiHealthCheck({ model }: { model: string }) {
                 {res.overall === "ok" ? (
                   <><CheckCircle2 className="w-3 h-3 text-emerald-600" /> תקין</>
                 ) : (
-                  <><AlertTriangle className="w-3 h-3 text-amber-600" /> {res.overall}</>
+                  <><AlertTriangle className="w-3 h-3 text-amber-600" /> {overallText(res.overall)}</>
                 )}
                 <span className="text-muted-foreground font-normal ms-auto">{res.model}</span>
               </div>

@@ -78,11 +78,26 @@ async function checkLovable(model: string) {
   }
 }
 
+// עומס אצל גוגל (503) אינו "פורמט אודיו נדחה". עד 07.12.2026 כל כישלון הוצג כבעיית פורמט, והטעה.
+function failureHint(status: number, formatHint: string): string {
+  if (status === 503) return "גוגל עמוסים כרגע על הגרסה הזאת (לא תקלה אצלך) — נסה שוב בעוד כמה דקות או בחר גרסה אחרת";
+  if (status === 429) return "חריגת מכסה או עומס זמני";
+  if (status === 401 || status === 403) return "המפתח נדחה";
+  if (status === 404) return "הגרסה לא זמינה למפתח הזה";
+  return formatHint;
+}
+
 async function checkAudioFormat(personalKey: string | null, model: string) {
   // Send a tiny 0.1s WAV to verify the audio input pipeline actually accepts multimodal input.
   const t0 = Date.now();
   const audioB64 = tinyWavBase64();
   try {
+    if (personalKey && model === "gemini-3.5-transcribe") {
+      // המנוע הייעודי עובד דרך ממשק אחר (העלאת קובץ ואז interactions) ולא מקבל generateContent.
+      // הזמינות שלו נבדקת ב-checkPersonal; השמע נבדק בתמלול הראשון עצמו.
+      return { ok: true, status: 200, latencyMs: 0, provider: "personal",
+               note: "מנוע תמלול ייעודי — נבדקה זמינות בלבד; השמע נבדק בתמלול עצמו" };
+    }
     if (personalKey) {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(personalKey)}`;
       const res = await fetch(url, {
@@ -102,7 +117,8 @@ async function checkAudioFormat(personalKey: string | null, model: string) {
       const ms = Date.now() - t0;
       if (res.ok) return { ok: true, status: 200, latencyMs: ms, provider: "personal", note: "פורמט אודיו מתקבל" };
       const t = await res.text().catch(() => "");
-      return { ok: false, status: res.status, latencyMs: ms, provider: "personal", error: t.slice(0, 300), hint: "המודל דחה את פורמט האודיו" };
+      return { ok: false, status: res.status, latencyMs: ms, provider: "personal", error: t.slice(0, 300),
+               hint: failureHint(res.status, "המודל דחה את פורמט האודיו") };
     }
     // Lovable path: image_url data URL (this is the format the transcribe function uses).
     const key = Deno.env.get("LOVABLE_API_KEY");
@@ -125,7 +141,8 @@ async function checkAudioFormat(personalKey: string | null, model: string) {
     const ms = Date.now() - t0;
     if (res.ok) return { ok: true, status: 200, latencyMs: ms, provider: "lovable", note: "פורמט אודיו מתקבל" };
     const t = await res.text().catch(() => "");
-    return { ok: false, status: res.status, latencyMs: ms, provider: "lovable", error: t.slice(0, 300), hint: "השער דחה את פורמט האודיו" };
+    return { ok: false, status: res.status, latencyMs: ms, provider: "lovable", error: t.slice(0, 300),
+             hint: failureHint(res.status, "השער דחה את פורמט האודיו") };
   } catch (e) {
     return { ok: false, status: 0, latencyMs: Date.now() - t0, error: (e as Error).message, hint: "שגיאת רשת" };
   }
@@ -161,7 +178,11 @@ serve(async (req) => {
 
     const authOk = personalKey ? (results.personalAuth as { ok?: boolean }).ok : (results.lovable as { ok?: boolean }).ok;
     const formatOk = (results.audioFormat as { ok?: boolean }).ok;
-    results.overall = authOk && formatOk ? "ok" : (authOk ? "audio_format_issue" : "auth_issue");
+    const formatStatus = (results.audioFormat as { status?: number }).status;
+    results.overall = authOk && formatOk ? "ok"
+      : !authOk ? "auth_issue"
+      : formatStatus === 503 || formatStatus === 429 ? "google_busy"
+      : "audio_format_issue";
 
     return new Response(JSON.stringify(results), { headers: jsonHeaders });
   } catch (e) {

@@ -26,7 +26,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "@/hooks/use-toast";
 import { getApiKey } from "@/lib/keyCrypto";
 import { ApiKeyUsagePanel } from "@/components/ApiKeyUsagePanel";
-import { GeminiModelSelect, loadGeminiModel } from "@/components/GeminiModelSelect";
+import { GeminiModelSelect, GEMINI_TRANSCRIPTION_MODELS, loadGeminiModel } from "@/components/GeminiModelSelect";
 import { GeminiHealthCheck } from "@/components/GeminiHealthCheck";
 import { GeminiBadge } from "@/components/GeminiBadge";
 import { GeminiUsageDialog } from "@/components/GeminiUsageDialog";
@@ -245,7 +245,13 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
   const [groqUsageOpen, setGroqUsageOpen] = useState(false);
   const [groqMaxUsagePct, setGroqMaxUsagePct] = useState(0);
   const [geminiModel, setGeminiModel] = useState<string>(() => {
-    try { return `google/${(localStorage.getItem('gemini_transcription_model') || 'gemini-2.5-flash').replace(/^google\//, '')}`; }
+    try {
+      const saved = `google/${(localStorage.getItem('gemini_transcription_model') || 'gemini-2.5-flash').replace(/^google\//, '')}`;
+      // גרסה שנשמרה מהרשימה הישנה ושהשרת לא מכיר (3 Flash, 3.1 Pro) — בפועל תומללה בגרסת ברירת המחדל; מציגים את האמת
+      if (GEMINI_TRANSCRIPTION_MODELS.some((m) => m.value === saved)) return saved;
+      localStorage.setItem('gemini_transcription_model', 'gemini-2.5-flash');   // כדי שגם מסלול השליחה (Index) ישלח את מה שמוצג
+      return 'google/gemini-2.5-flash';
+    }
     catch { return 'google/gemini-2.5-flash'; }
   });
   const handleGeminiModelChange = useCallback((v: string) => {
@@ -453,6 +459,7 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
                     <GeminiModelSelect
                       value={geminiModel}
                       onChange={handleGeminiModelChange}
+                      models={GEMINI_TRANSCRIPTION_MODELS}
                       compact
                       className="w-full h-7 text-[10px]"
                     />

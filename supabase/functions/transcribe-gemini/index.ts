@@ -145,7 +145,13 @@ async function callGemini35Transcribe(params: {
   const file = uploaded?.file || uploaded;
   if (!file?.uri) throw new Error("Gemini uploaded file URI was not returned");
 
-  const languageCodes = params.lang === "auto" ? [] : [params.lang === "he" ? "he-IL" : params.lang];
+  // 07.12.2026, נבדק על דקה של שיעור עברי: עם language_codes כלשהו ("he-IL", "he", "iw-IL", "iw") המנוע מחזיר
+  // תשובה "completed" עם אפס מילים, והאתר עבר בשקט למנוע אחר. בלי קוד שפה הוא מזהה עברית ומתמלל נכון.
+  // לכן קוד שפה נשלח רק לשפות שאינן עברית.
+  const languageCodes = params.lang === "auto" || params.lang === "he" ? [] : [params.lang];
+  const transcriptionConfig: Record<string, unknown> = { mode: { type: "verbatim" } };
+  if (languageCodes.length) transcriptionConfig.language_codes = languageCodes;
+  if (params.customVocabulary.length) transcriptionConfig.custom_vocabulary = params.customVocabulary.slice(0, 1000);
   try {
     const response = await fetch("https://generativelanguage.googleapis.com/v1beta/interactions", {
       method: "POST",
@@ -153,13 +159,7 @@ async function callGemini35Transcribe(params: {
       body: JSON.stringify({
         model: "gemini-3.5-transcribe",
         input: [{ type: "audio", uri: file.uri, mime_type: params.mimeType }],
-        generation_config: {
-          transcription_config: {
-            language_codes: languageCodes,
-            custom_vocabulary: params.customVocabulary.slice(0, 1000),
-            mode: { type: "verbatim" },
-          },
-        },
+        generation_config: { transcription_config: transcriptionConfig },
       }),
     });
     if (!response.ok) {
