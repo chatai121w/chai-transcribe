@@ -33,8 +33,30 @@ jobs:
       - name: Transcript degeneration guard
         run: python -m unittest server/test_transcript_quality.py
 
+      # כל בדיקות היחידה של האתר (155 קבצים), ולא רק 7 קובצי שער האיכות שלמעלה
+      - name: All unit tests
+        run: npm run test:unit
+
       - name: Vite build
         run: npx vite build
+
+  python:
+    # בדיקות השרת והסקריפטים, בלי כרטיס מסך ובלי torch (requirements-ci.txt)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: server/requirements-ci.txt
+
+      - name: Install test dependencies
+        run: pip install -r server/requirements-ci.txt
+
+      - name: Server and scripts tests
+        run: python -m pytest -q -p no:cacheprovider server scripts
 
   e2e:
     # כלי בדיקות הדפדפן (1.59) אינו תומך עדיין ב-26.04, שהיא עכשיו ברירת המחדל
