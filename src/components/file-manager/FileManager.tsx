@@ -86,10 +86,10 @@ export const FileManager = () => {
     }
   });
   useEffect(() => {
-    try { localStorage.setItem('fm_inline_drive_split', inlineDriveSplit ? '1' : '0'); } catch {}
+    try { localStorage.setItem('fm_inline_drive_split', inlineDriveSplit ? '1' : '0'); } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [inlineDriveSplit]);
   useEffect(() => {
-    try { localStorage.setItem('fm_local_view_mode', localViewMode); } catch {}
+    try { localStorage.setItem('fm_local_view_mode', localViewMode); } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [localViewMode]);
 
   const cycleLocalViewMode = () => {
@@ -715,7 +715,7 @@ export const FileManager = () => {
       if (action === 'move') {
         await invokeDrive({ action: 'delete', fileId: drive.id });
       }
-      try { (tInfo as any)?.dismiss?.(); } catch {}
+      try { (tInfo as any)?.dismiss?.(); } catch { /* לא קריטי: ממשיכים בלי */ }
       toast({
         title: action === 'move' ? '✅ תיקייה הועברה מ-Drive' : '✅ תיקייה הועתקה מ-Drive',
         description: `${createdFolders} תיקיות · ${importedTextFiles} קבצי טקסט · ${skippedBinaryFiles} קבצים בינאריים דולגו`,

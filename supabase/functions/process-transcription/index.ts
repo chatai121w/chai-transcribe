@@ -609,7 +609,7 @@ serve(async (req) => {
           .update({ status: 'failed', error_message: msg, updated_at: new Date().toISOString() })
           .eq('id', activeJobId);
       }
-    } catch {}
+    } catch { /* לא קריטי: ממשיכים בלי */ }
 
     return new Response(JSON.stringify({ error: msg }), {
       status: 500,

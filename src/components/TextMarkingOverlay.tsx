@@ -202,7 +202,7 @@ export const TextMarkingOverlay = ({ text, onTextChange, fontSize = 18, fontFami
     // Clear local cache
     try {
       localStorage.removeItem(`${LOCAL_CACHE_KEY}_${hash}`);
-    } catch {}
+    } catch { /* לא קריטי: ממשיכים בלי */ }
 
     // Clear cloud cache
     try {

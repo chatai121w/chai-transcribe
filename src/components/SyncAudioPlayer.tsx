@@ -969,7 +969,7 @@ export const SyncAudioPlayer = memo(forwardRef<SyncAudioPlayerRef, SyncAudioPlay
         mediaSession.setActionHandler("pause", null);
         mediaSession.setActionHandler("seekbackward", null);
         mediaSession.setActionHandler("seekforward", null);
-      } catch {}
+      } catch { /* לא קריטי: ממשיכים בלי */ }
     };
   }, [audioUrl]);
 

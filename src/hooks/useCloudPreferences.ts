@@ -165,7 +165,7 @@ const useCloudPreferencesImpl = () => {
           if (diarize !== null) prefs.diarize_enabled = diarize === '1';
           setPreferences(prefs);
         }
-      } catch {}
+      } catch { /* לא קריטי: ממשיכים בלי */ }
       setIsLoaded(true);
       return;
     }
@@ -477,9 +477,9 @@ const useCloudPreferencesImpl = () => {
 
     const doUpsert = async () => {
       let customThemesParsed: unknown = [];
-      try { customThemesParsed = JSON.parse(updated.custom_themes); } catch {}
+      try { customThemesParsed = JSON.parse(updated.custom_themes); } catch { /* לא קריטי: ממשיכים בלי */ }
       let tabSettingsParsed: unknown = null;
-      try { if (updated.tab_settings_json) tabSettingsParsed = JSON.parse(updated.tab_settings_json); } catch {}
+      try { if (updated.tab_settings_json) tabSettingsParsed = JSON.parse(updated.tab_settings_json); } catch { /* לא קריטי: ממשיכים בלי */ }
 
       const { data: row, error } = await supabase
         .from('user_preferences')

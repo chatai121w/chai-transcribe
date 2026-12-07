@@ -1222,7 +1222,7 @@ const AIEditorDualInner = ({ text: propText, onTextChange, onSaveVersion, onSave
 
     const nextHistory = [summary, ...benchmarkHistory].slice(0, 30);
     setBenchmarkHistory(nextHistory);
-    try { localStorage.setItem(BENCHMARK_HISTORY_KEY, JSON.stringify(nextHistory)); } catch {}
+    try { localStorage.setItem(BENCHMARK_HISTORY_KEY, JSON.stringify(nextHistory)); } catch { /* לא קריטי: ממשיכים בלי */ }
 
     if (benchmarkSaveCloud && onSaveVersion) {
       const cloudText = [

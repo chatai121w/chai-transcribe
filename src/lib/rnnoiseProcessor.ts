@@ -45,7 +45,7 @@ export async function createNoiseSuppressionChain(
     return {
       enable() {}, disable() {}, setStrength() {},
       isEnabled() { return false; },
-      destroy() { try { input.disconnect(output); } catch {} },
+      destroy() { try { input.disconnect(output); } catch { /* לא קריטי: ממשיכים בלי */ } },
     };
   }
 
@@ -156,11 +156,11 @@ export async function createNoiseSuppressionChain(
     },
     isEnabled() { return enabled; },
     destroy() {
-      try { input.disconnect(scriptNode); } catch {}
-      try { input.disconnect(dryGain); } catch {}
-      try { scriptNode.disconnect(); } catch {}
-      try { dryGain.disconnect(); } catch {}
-      try { wetGain.disconnect(); } catch {}
+      try { input.disconnect(scriptNode); } catch { /* לא קריטי: ממשיכים בלי */ }
+      try { input.disconnect(dryGain); } catch { /* לא קריטי: ממשיכים בלי */ }
+      try { scriptNode.disconnect(); } catch { /* לא קריטי: ממשיכים בלי */ }
+      try { dryGain.disconnect(); } catch { /* לא קריטי: ממשיכים בלי */ }
+      try { wetGain.disconnect(); } catch { /* לא קריטי: ממשיכים בלי */ }
       denoiseState.destroy();
     },
   };

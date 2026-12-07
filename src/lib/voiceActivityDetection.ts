@@ -121,7 +121,7 @@ export function createVAD(
         input.disconnect(analyser);
         input.disconnect(vadGain);
         vadGain.disconnect();
-      } catch {}
+      } catch { /* לא קריטי: ממשיכים בלי */ }
     },
   };
 }

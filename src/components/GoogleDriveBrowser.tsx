@@ -81,7 +81,7 @@ export const GoogleDriveBrowser = ({ onImportAudio, onDropLocalItemToFolder }: P
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
-    try { localStorage.setItem("fm_drive_view_mode", viewMode); } catch {}
+    try { localStorage.setItem("fm_drive_view_mode", viewMode); } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [viewMode]);
 
   const openFolder = (f: DriveFile) => {

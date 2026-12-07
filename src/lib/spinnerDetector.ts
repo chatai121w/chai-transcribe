@@ -28,7 +28,7 @@ class SpinnerDetector {
     // Restore previous state
     try {
       this.enabled = localStorage.getItem(STORAGE_KEY) === 'true';
-    } catch {}
+    } catch { /* לא קריטי: ממשיכים בלי */ }
     if (this.enabled) this.start();
   }
 
@@ -57,7 +57,7 @@ class SpinnerDetector {
   start() {
     if (this.enabled && this.observer) return;
     this.enabled = true;
-    try { localStorage.setItem(STORAGE_KEY, 'true'); } catch {}
+    try { localStorage.setItem(STORAGE_KEY, 'true'); } catch { /* לא קריטי: ממשיכים בלי */ }
     debugLog.info('SpinnerDetector', '🔍 זיהוי ספינרים הופעל');
 
     // Scan existing spinners
@@ -110,7 +110,7 @@ class SpinnerDetector {
 
   stop() {
     this.enabled = false;
-    try { localStorage.setItem(STORAGE_KEY, 'false'); } catch {}
+    try { localStorage.setItem(STORAGE_KEY, 'false'); } catch { /* לא קריטי: ממשיכים בלי */ }
     debugLog.info('SpinnerDetector', '🔍 זיהוי ספינרים כובה');
 
     if (this.observer) {

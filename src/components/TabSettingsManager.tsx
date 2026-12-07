@@ -49,12 +49,12 @@ export function loadTabSettings(): { visible: string[]; order: string[] } {
         ) {
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(cleaned));
-          } catch {}
+          } catch { /* לא קריטי: ממשיכים בלי */ }
         }
         return cleaned;
       }
     }
-  } catch {}
+  } catch { /* לא קריטי: ממשיכים בלי */ }
   return getDefaultTabConfig();
 }
 

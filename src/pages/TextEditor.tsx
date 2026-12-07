@@ -504,7 +504,7 @@ const TextEditor = () => {
           updatePreference('tab_settings_json', JSON.stringify(migrated));
         }
       }
-    } catch {}
+    } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [preferences.tab_settings_json, updatePreference]);
 
   // One-time migration: add new tabs from code, remove stale tabs from settings
@@ -589,7 +589,7 @@ const TextEditor = () => {
     try { return localStorage.getItem('ai_polish_enabled') !== '0'; } catch { return true; }
   });
   useEffect(() => {
-    try { localStorage.setItem('ai_polish_enabled', aiPolishEnabled ? '1' : '0'); } catch {}
+    try { localStorage.setItem('ai_polish_enabled', aiPolishEnabled ? '1' : '0'); } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [aiPolishEnabled]);
   const [comparePreselect, setComparePreselect] = useState<{ leftId: string; rightId: string } | null>(null);
   const [folderDialogOpen, setFolderDialogOpen] = useState(false);

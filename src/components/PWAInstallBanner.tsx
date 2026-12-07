@@ -17,7 +17,7 @@ export const PWAInstallBanner = () => {
 
   const handleDismiss = () => {
     setDismissed(true);
-    try { sessionStorage.setItem("pwa-banner-dismissed", "1"); } catch {}
+    try { sessionStorage.setItem("pwa-banner-dismissed", "1"); } catch { /* לא קריטי: ממשיכים בלי */ }
   };
 
   const handleInstall = async () => {

@@ -63,7 +63,7 @@ class DebugLogger {
           this.entries.push({ ...e, id: this.nextId++ });
         });
       }
-    } catch {}
+    } catch { /* לא קריטי: ממשיכים בלי */ }
     // Clear old crash buffer
     localStorage.removeItem(CRASH_KEY);
   }
@@ -98,7 +98,7 @@ class DebugLogger {
           entries: this.entries.slice(0, 20),
           savedAt: Date.now(),
         }));
-      } catch {}
+      } catch { /* לא קריטי: ממשיכים בלי */ }
     }
   }
 

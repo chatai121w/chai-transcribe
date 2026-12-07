@@ -260,7 +260,7 @@ export const SyncMirrorLayout = ({
     const next = !preciseAlign || startedEmpty;
     setStartedEmpty(false);
     setPreciseAlign(next);
-    try { localStorage.setItem('sync_mirror_precise_align', next ? '1' : '0'); } catch {}
+    try { localStorage.setItem('sync_mirror_precise_align', next ? '1' : '0'); } catch { /* לא קריטי: ממשיכים בלי */ }
   };
   const effectiveRichEdit = enableRichEdit && (!preciseAlign || startedEmpty || !text.trim());
 
@@ -270,7 +270,7 @@ export const SyncMirrorLayout = ({
 
   const updateFollowPlayback = useCallback((enabled: boolean) => {
     setFollowPlayback(enabled);
-    try { localStorage.setItem('sync_mirror_follow_playback_v2', enabled ? '1' : '0'); } catch {}
+    try { localStorage.setItem('sync_mirror_follow_playback_v2', enabled ? '1' : '0'); } catch { /* לא קריטי: ממשיכים בלי */ }
   }, []);
 
   // ── Duplicate & save dialog ───────────────────────────────────────────────
@@ -307,7 +307,7 @@ export const SyncMirrorLayout = ({
       try {
         if (next) localStorage.setItem('sync_mirror_locked_pane', next);
         else localStorage.removeItem('sync_mirror_locked_pane');
-      } catch {}
+      } catch { /* לא קריטי: ממשיכים בלי */ }
       toast({ title: next ? `צד ${p === 'right' ? 'ימין' : 'שמאל'} ננעל` : 'הנעילה בוטלה' });
       return next;
     });
@@ -333,7 +333,7 @@ export const SyncMirrorLayout = ({
   const toggleAlignmentMode = useCallback(() => {
     setAlignmentMode(prev => {
       const next: AlignmentMode = prev === 'mirrored-padded' ? 'free' : 'mirrored-padded';
-      try { localStorage.setItem('sync_mirror_alignment_mode', next); } catch {}
+      try { localStorage.setItem('sync_mirror_alignment_mode', next); } catch { /* לא קריטי: ממשיכים בלי */ }
       toast({ title: next === 'mirrored-padded' ? 'יישור 1:1 הופעל' : 'יישור 1:1 כובה' });
       return next;
     });
@@ -356,7 +356,7 @@ export const SyncMirrorLayout = ({
     try {
       if (manualSplit == null) localStorage.removeItem(SPLIT_KEY);
       else localStorage.setItem(SPLIT_KEY, String(manualSplit));
-    } catch {}
+    } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [manualSplit]);
   const autoRightPct = useMemo(() => {
     if (alignmentMode !== 'mirrored-padded' || !lockedPane) return 50;
@@ -799,7 +799,7 @@ export const SyncMirrorLayout = ({
     return (localStorage.getItem('sync.mirror.textAlign') as 'right' | 'left' | 'center' | 'justify') || 'right';
   });
   useEffect(() => {
-    try { localStorage.setItem('sync.mirror.textAlign', sharedTextAlign); } catch {}
+    try { localStorage.setItem('sync.mirror.textAlign', sharedTextAlign); } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [sharedTextAlign]);
 
   const textStyle: React.CSSProperties = {

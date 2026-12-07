@@ -223,7 +223,7 @@ export function useTextMarking(words: string[], onWordReplace?: (index: number, 
   }, []);
 
   const clearCacheForHash = useCallback(async (hash: string) => {
-    try { localStorage.removeItem(`${LOCAL_CACHE_KEY}_${hash}`); } catch {}
+    try { localStorage.removeItem(`${LOCAL_CACHE_KEY}_${hash}`); } catch { /* לא קריטי: ממשיכים בלי */ }
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
