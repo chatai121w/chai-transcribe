@@ -500,12 +500,16 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
         if not re.fullmatch(r"[0-9a-f]{32}", job_id or ""):
             return jsonify({"error": "מזהה עבודה לא תקין"}), 400
         path = os.path.join(JOBS_DIR, job_id + ".json")
+        # נבדק לפני קריאת הקובץ: עבודה כותבת "הסתיימה" לפני שהיא יוצאת מהרשימה, ולכן אם היא כבר
+        # לא ברשימה — הקובץ שנקרא אחר כך כבר סופי. בסדר ההפוך, עבודה שהסתיימה בין הקריאה לבדיקה
+        # נראתה כנקטעה, והתוצאה שלה נדרסה ב"נכשלה" (נתפס בגיטהאב, 07.12.2026).
+        was_active = job_id in active_jobs
         if not os.path.exists(path):
             return jsonify({"status": "missing",
                             "error": "העבודה לא נמצאה. ייתכן ששרת התמלול הופעל מחדש באמצע — שלח שוב."}), 404
         with io.open(path, encoding="utf-8") as handle:
             state = json.load(handle)
-        if state.get("status") == "running" and job_id not in active_jobs:
+        if state.get("status") == "running" and not was_active:
             if state.get("batch_id") and state.get("text"):
                 # העבודה כבר נשלחה לקלוד ושולמה: ממשיכים לחכות לה, במקום לוותר עליה
                 try:
