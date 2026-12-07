@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # מדידת מנוע פורטל הדף היומי (portal-daf-yomi/whisper-large-v3-ct2 (המנוע הגדול)) בכל המבחנים, דרך שרת מדידה נפרד
-# (נטען ישירות מהכונן החיצוני, בלי הפניה מהמחסן. CHAI_MEASURE_MODEL — המנוע נטען למדידה בלבד ולא מופיע באתר). 07.12.2026.
+# (CHAI_MEASURE_MODEL — המנוע נטען למדידה בלבד ולא מופיע באתר). 07.12.2026.
 # אזהרה: אין גישה למאגר האימון שלו — 11 השיעורים, המבחן הגדול ו-27 השיעורים שלא נראו עלולים להיות חלק מהאימון
 # שלו. נקיים בוודאות: זילברמן (הלכה) ושני מבחני העברית הרגילה.
 cd "$(dirname "$0")/.."
 PY=.venv/Scripts/python.exe
 NAME="lora:portal-large"
-DIR="D:/ai/מודלים-לתמלול/portal-whisper-large-v3-ct2"
+DIR="C:/Users/jj121/.cache/huggingface/hub/models--portal-daf-yomi--whisper-large-v3-ct2/snapshots/7c17d49a250b97a3a1093d473bfa394fedcc4fd9"
 LOG=logs/portal-large-measure.log
 export PYTHONIOENCODING=utf-8 WHISPER_SERVER_URL=http://127.0.0.1:3110 CHAI_MEASURE_MODEL="$NAME=$DIR"
 note() { echo "$(date '+%F %T')  $*" >> "$LOG"; }
