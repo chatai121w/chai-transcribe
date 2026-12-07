@@ -271,7 +271,8 @@ const App = () => {
         <DesignModeOverlay />
         <Toaster />
         <Sonner />
-        <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        {/* גרסה 7: מעבר רך ונתיבים יחסיים הם ברירת המחדל, והדגלים כבר אינם קיימים */}
+        <BrowserRouter>
           <DiarizationQueueProvider>
           <PageMarker />
           <RouteLogger />
