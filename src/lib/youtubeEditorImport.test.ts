@@ -15,7 +15,9 @@ describe("YouTube editor import", () => {
         segments: [{ text: "שלום" }, { text: "עולם" }],
         wordTimings: [{ word: "שלום", start: 0, end: 1 }],
       }), { status: 200, headers: { "content-type": "application/json" } });
-      if (url === "/audio") return new Response(new Blob(["audio"], { type: "audio/mp4" }), { status: 200 });
+      // גוף כמחרוזת ולא כ-Blob: בסביבת הבדיקות ה-Blob של jsdom וה-Response של Node
+      // הם ממימושים שונים, ו-Response של Node אינו יודע לקרוא Blob של jsdom (בדפדפן אין בעיה).
+      if (url === "/audio") return new Response("audio", { status: 200, headers: { "content-type": "audio/mp4" } });
       throw new Error(`unexpected ${url}`);
     });
 
