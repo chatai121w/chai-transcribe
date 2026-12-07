@@ -45,7 +45,10 @@ import regression_check as rc  # noqa: E402
 rc.require_project_python()
 rc.add_gpu_dll_dirs()
 
-DATA_DIR = os.path.join("benchmark_private", "saspeech")
+# 07.12.2026: הועבר לכונן החיצוני כשהכונן הראשי התמלא (קובץ הזיכרון הזמני של חלונות גדל ל-30 גיגה).
+# אם יוחזר לכונן הראשי — ייקרא משם קודם.
+DATA_DIR = next((d for d in (os.path.join("benchmark_private", "saspeech"), "D:/archive-from-c/saspeech")
+                 if os.path.isdir(d)), os.path.join("benchmark_private", "saspeech"))
 
 # מילות המילוי שהמדגם מסמן במפורש. המנוע שלנו לרוב אינו מתמלל
 # אותן כלל, וספירתן כשגיאה מודדת מוסכמת סימון ולא איכות תמלול.
