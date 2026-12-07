@@ -161,5 +161,7 @@ describe('SyncMirrorLayout padded alignment', () => {
       expect(editedMarkers.length).toBeGreaterThan(0);
       expect(editedMarkers.length).toBeLessThanOrEqual(8);
     }, { timeout: 10_000 });
-  });
+    // שתי ההמתנות למעלה מקבלות 10 שניות כל אחת, אבל הבדיקה כולה נעצרה אחרי 5 (ברירת המחדל),
+    // ולכן נכשלה בגיטהאב תחת עומס (07.12.2026, 7.7 שניות לקובץ). המגבלה מכסה עכשיו את שתיהן.
+  }, 25_000);
 });
