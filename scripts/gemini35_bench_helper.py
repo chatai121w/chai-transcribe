@@ -13,11 +13,23 @@ import json
 import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.join(HERE, "benchmark_private", "gemini35")
 AUDIO, RAW = os.path.join(BASE, os.environ.get("G35_AUDIO", "parts")), os.path.join(BASE, os.environ.get("G35_RAW", "raw-parts"))
 SAFE = re.compile(r"^[A-Za-z0-9_\-.]+$")
+RAW_NAME = re.compile(r"^raw-[A-Za-z0-9_\-.]+$")
+
+
+def raw_dir(path: str) -> str:
+    """תיקיית השמירה: ברירת המחדל, או ?raw=raw-<שם> — כדי להריץ כמה מנועים ברצף בלי להפעיל מחדש (08.12.2026)."""
+    wanted = (parse_qs(urlparse(path).query).get("raw") or [""])[0]
+    if wanted and RAW_NAME.match(wanted):
+        folder = os.path.join(BASE, wanted)
+        os.makedirs(folder, exist_ok=True)
+        return folder
+    return RAW
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -30,9 +42,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(204); self._cors(); self.end_headers()
 
     def do_GET(self):
-        if self.path == "/list":
+        if urlparse(self.path).path == "/list":
             names = sorted(n for n in os.listdir(AUDIO) if n.endswith((".mp3", ".wav")))
-            done = {n[:-5] for n in os.listdir(RAW) if n.endswith(".json")}
+            done = {n[:-5] for n in os.listdir(raw_dir(self.path)) if n.endswith(".json")}
             body = json.dumps([n for n in names if n[:-4] not in done]).encode()
             self.send_response(200); self._cors(); self.send_header("Content-Type", "application/json")
             self.end_headers(); self.wfile.write(body); return
@@ -45,12 +57,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
 
     def do_POST(self):
-        name = self.path.removeprefix("/save/")
+        name = urlparse(self.path).path.removeprefix("/save/")
         if not SAFE.match(name):
             self.send_response(400); self._cors(); self.end_headers(); return
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         payload = json.loads(body.decode("utf-8"))
-        with open(os.path.join(RAW, name + ".json"), "w", encoding="utf-8") as f:
+        with open(os.path.join(raw_dir(self.path), name + ".json"), "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=1)
         print("נשמר:", name, len(payload.get("text") or ""), "תווים", flush=True)
         self.send_response(200); self._cors(); self.end_headers()
