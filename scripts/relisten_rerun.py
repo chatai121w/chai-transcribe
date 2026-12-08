@@ -83,12 +83,11 @@ def words(text: str) -> list[str]:
     return [w for w in (norm(x) for x in text.split()) if w]
 
 
-def known_reference(old_dir: str, until: float) -> list[tuple[str, bool]]:
-    """טקסט ייחוס מההשוואה הקיימת: (מילה, האם ידועה).
+def known_reference_base(old_dir: str, until: float, with_times: bool = False):
+    """טקסט הייחוס כפי שנבנה מההשוואה הקיימת, בלי תיקוני ייחוס: (מילה, האם ידועה).
 
-    מילה מחוץ לכל מקום בדיקה — כל הנוסחים כתבו אותה זהה, ולכן היא נחשבת ידועה.
-    מקום שהוכרע בשמיעה — הנוסח שנבחר, ידוע. מקום שלא הוכרע — לא ידוע, ואינו נספר.
-    כך אפשר לשפוט כל נוסח, גם כזה שלא היה בהשוואה, בלי לשמוע שוב.
+    with_times=True: מחזיר גם (התחלה, סוף) בשניות לכל מילה, מהזמנים של הנוסח הראשי (למקום שהוכרע —
+    הזמנים של המקום כולו).
     """
     sys.path.insert(0, os.path.join(HERE, "scripts"))
     from listen_compare import load_versions, norm, split_custom
@@ -96,15 +95,18 @@ def known_reference(old_dir: str, until: float) -> list[tuple[str, bool]]:
     saved = json.load(io.open(os.path.join(old_dir, "החלטות-שמורות.json"), encoding="utf-8"))
     chosen, refs = saved.get("decisions", {}), saved.get("refs", {})
     bulk = set(((saved.get("meta") or {}).get("bulk") or {}).keys())
-    main = load_versions(old_dir, until)[0][data["main"]]
+    versions, times = load_versions(old_dir, until)
+    main = versions[data["main"]]
+    main_times = times.get(data["main"]) or []
     spots = {spot["a"]: spot for spot in data["spots"]}
-    out, i = [], 0
+    out, when, i = [], [], 0
     while i < len(main):
         spot = spots.get(i)
         if spot is None:
             word = norm(main[i])
             if word:
                 out.append((word, True))
+                when.append(tuple(main_times[i]) if i < len(main_times) else (None, None))
             i += 1
             continue
         key = str(spot["id"])
@@ -113,9 +115,53 @@ def known_reference(old_dir: str, until: float) -> list[tuple[str, bool]]:
         if known and key in refs and not any(v["text"] == value for v in spot["variants"]):
             value, _fixes = split_custom(value, refs[key])
         text = value if known else " ".join(main[spot["a"]:spot["b"]])
-        out += [(norm(w), known) for w in str(text).split() if norm(w)]
+        words = [(norm(w), known) for w in str(text).split() if norm(w)]
+        out += words
+        when += _spot_times(main_times, spot, len(words))
         i = spot["b"]
-    return out
+    return (out, when) if with_times else out
+
+
+def _spot_times(main_times: list, spot: dict, count: int) -> list[tuple]:
+    """זמנים למילים של מקום: של הנוסח הראשי כשמספר המילים זהה, ואחרת חלוקה שווה של זמן המקום."""
+    a, b = spot["a"], spot["b"]
+    if count == b - a and b <= len(main_times):
+        return [tuple(main_times[k]) for k in range(a, b)]
+    start = main_times[a][0] if a < len(main_times) else spot.get("start")
+    end = main_times[b - 1][1] if 0 < b <= len(main_times) else spot.get("end")
+    if start is None or end is None or count == 0:
+        return [(spot.get("start"), spot.get("end"))] * count
+    step = (end - start) / count
+    return [(start + k * step, start + (k + 1) * step) for k in range(count)]
+
+
+def reference_words(text: str) -> list[str]:
+    """טקסט של החלטה ← מילים, באותה שיטה שבה known_reference בונה את מילות הייחוס."""
+    sys.path.insert(0, os.path.join(HERE, "scripts"))
+    from listen_compare import norm
+    return [norm(w) for w in str(text).split() if norm(w)]
+
+
+def known_reference(old_dir: str, until: float, corrections: list | None = None) -> list[tuple[str, bool]]:
+    """טקסט ייחוס מההשוואה הקיימת: (מילה, האם ידועה).
+
+    מילה מחוץ לכל מקום בדיקה — כל הנוסחים כתבו אותה זהה, ולכן היא נחשבת ידועה.
+    מקום שהוכרע בשמיעה — הנוסח שנבחר, ידוע. מקום שלא הוכרע — לא ידוע, ואינו נספר.
+    כך אפשר לשפוט כל נוסח, גם כזה שלא היה בהשוואה, בלי לשמוע שוב.
+
+    תיקוני ייחוס (08.12.2026): מילים "מוסכמות" לא נשמעו מעולם, ולכן כשכל המנועים טעו יחד הסרגל ירש את
+    הטעות. ההחלטות שהמשתמש קיבל בכלי ההשוואה החיצונית מולבשות כאן, בזמן הקריאה (reference_corrections).
+    corrections=None — לפי הקובץ של התיקייה; [] — בלי תיקונים (הסרגל המקורי).
+    """
+    base = known_reference_base(old_dir, until)
+    if corrections is None:
+        import reference_corrections
+        corrections = reference_corrections.corrections_for_folder(old_dir)
+    if not corrections:
+        return base
+    import reference_corrections
+    got = reference_corrections.apply([w for w, _ in base], [k for _, k in base], corrections, reference_words)
+    return list(zip(got["words"], got["known"]))
 
 
 def score_known(reference: list[tuple[str, bool]], text_words: list[str]) -> tuple[int, int]:

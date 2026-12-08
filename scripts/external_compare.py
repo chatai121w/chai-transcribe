@@ -39,6 +39,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "scripts"))
 sys.path.insert(0, os.path.join(HERE, "server"))
 
+import reference_corrections as rcorr  # noqa: E402
 import regression_check as rc  # noqa: E402
 from lesson_benchmark import score_words  # noqa: E402
 from record_judge import (CORRECTION_TRACK, ENGINE_TRACK, FIRST, judge_one, noise_in_words,  # noqa: E402
@@ -355,20 +356,48 @@ def _kind(name: str) -> str:
 class Scorer:
     """סרגל אחד להקלטה אחת: ref ופונקציית ספירה, והמנועים שלנו נספרים באותה פונקציה."""
 
-    def __init__(self, set_id: str, item_id: str):
+    def __init__(self, set_id: str, item_id: str, corrections: dict | None = None):
+        """corrections: {הקלטה: רשימת תיקונים} — במקום מה שבקובץ (לספירה מול גרסה קודמת של הסרגל)."""
         self.set_id, self.item_id = set_id, resolve_item(set_id, item_id)
         self.unit = SETS[set_id]["unit"]
         self.notes: list[str] = []
+        self._corrections = corrections or {}
+        self.times = None                 # (התחלה, סוף) לכל מילה בסרגל המקורי, כשיש
+        self.stale: list[dict] = []
         getattr(self, "_init_" + set_id.replace("-", "_"))()
+        if self.stale:
+            self.notes.append(f"{len(self.stale)} תיקוני ייחוס לא הולבשו: המילים הישנות שלהם כבר לא תואמות לסרגל "
+                              "(הסרגל השתנה מאז). כדאי לעבור עליהם שוב.")
         if SETS[set_id]["overlap"]:          # שירות חיצוני שנמדד בעבר על חומר ציבורי — גם הוא בסיכון לחפיפה
             for r in self.rows:
                 if r["kind"] == "external-before":
                     r["overlap"] = True
 
-    # ---------- 11 השיעורים ו-3 דקות: normalise + score_words מול טקסט נכון
+    def corr_for(self, item_id: str) -> list[dict]:
+        if item_id in self._corrections:
+            return self._corrections[item_id]
+        return rcorr.corrections(self.set_id, item_id)
+
+    @property
+    def total(self) -> int:
+        if self.mode == "spots":
+            return len(self.truths)
+        if self.mode == "known":
+            return self.known_total
+        return sum(self.known)
+
+    def _overlay(self, base: list[str], corrs: list[dict]):
+        got = rcorr.apply(base, None, corrs, rc.normalise)
+        self.stale += got["stale"]
+        return got["words"], got["known"]
+
+    # ---------- 11 השיעורים ו-3 דקות: normalise + score_words מול טקסט נכון (ותיקוני ייחוס)
     def _init_gold(self, folder: str, runs_glob: str, raw_parts: dict | None = None):
         raw = io.open(os.path.join(folder, self.item_id + ".txt"), encoding="utf-8").read()
-        self.ref, self.ref_show = rc.normalise(raw), display_words(raw)
+        self.base_ref, self.base_show = rc.normalise(raw), display_words(raw)
+        self.base_known = [True] * len(self.base_ref)
+        self.ref, self.known = self._overlay(self.base_ref, self.corr_for(self.item_id))
+        self.ref_show = self.base_show
         self.mode = "gold"
         rows = []
         for path in sorted(glob.glob(runs_glob)):
@@ -379,7 +408,7 @@ class Scorer:
                 continue
             if not isinstance(d, dict) or not isinstance(d.get("text"), str):
                 continue
-            s = score_words(self.ref, rc.normalise(d["text"]))
+            s = score_masked(self.ref, rc.normalise(d["text"]), self.known)
             stored = (d.get("score") or {}).get("correct")
             rows.append(_row(run, s["correct"], s["words"], os.path.getmtime(path), track_of(d.get("fields")),
                              _kind(run), bool(PORTAL_NAME.search(run)), stored))
@@ -389,7 +418,7 @@ class Scorer:
             if len(parts) != 6:
                 continue
             text = " ".join(_json(p).get("text") or "" for p in parts)
-            s = score_words(self.ref, rc.normalise(text))
+            s = score_masked(self.ref, rc.normalise(text), self.known)
             rows.append(_row(label, s["correct"], s["words"], max(os.path.getmtime(p) for p in parts),
                              ENGINE_TRACK, "external-before", True))
             rows[-1]["text"] = text
@@ -409,7 +438,7 @@ class Scorer:
         return getattr(self, "_score_" + self.mode)(text, segments)
 
     def _score_gold(self, text, _segments=None):
-        s = score_words(self.ref, rc.normalise(text))
+        s = score_masked(self.ref, rc.normalise(text), self.known)
         return {"correct": s["correct"], "words": s["words"], "detail": s}
 
     # ---------- 30 הקטעים: normalise + count_correct לכל קטע
@@ -417,9 +446,21 @@ class Scorer:
         clips = _plain_clips()
         if self.item_id != "all":
             clips = [c for c in clips if c["name"] == self.item_id]
-        self.clips = [(c["name"], rc.normalise(c["text"])) for c in clips]
+        # כל קטע מתוקן לבד, מהקובץ שלו (גם כשמסתכלים על כל ה-30 ברצף)
+        self.clips, self.clip_known, self.offsets = [], [], {}
+        base_all = []
+        for c in clips:
+            base = rc.normalise(c["text"])
+            self.offsets[c["name"]] = (len(base_all), len(base))
+            base_all += base
+            words, known = self._overlay(base, self.corr_for(c["name"]))
+            self.clips.append((c["name"], words))
+            self.clip_known.append(known)
+        self.base_ref, self.base_known = base_all, [True] * len(base_all)
+        self.base_show = [w for c in clips for w in display_words(c["text"])]
         self.ref = [w for _, r in self.clips for w in r]
-        self.ref_show = [w for c in clips for w in display_words(c["text"])]
+        self.known = [k for ks in self.clip_known for k in ks]
+        self.ref_show = self.base_show
         self.mode = "clips"
         self.continuous = False
         self.runs = []
@@ -440,11 +481,12 @@ class Scorer:
         rows = []
         for run in self.runs:
             if self.continuous:
-                s = score_words(self.ref, rc.normalise(" ".join(run["texts"])))
+                s = score_masked(self.ref, rc.normalise(" ".join(run["texts"])), self.known)
                 correct = s["correct"]
             else:
-                correct = sum(rc.count_correct(r, rc.normalise(t)) for (_, r), t in zip(self.clips, run["texts"]))
-            rows.append(_row(run["name"], correct, len(self.ref), run["stamp"], ENGINE_TRACK, _kind(run["name"]),
+                correct = sum(count_masked(r, rc.normalise(t), k)
+                              for (_, r), t, k in zip(self.clips, run["texts"], self.clip_known))
+            rows.append(_row(run["name"], correct, sum(self.known), run["stamp"], ENGINE_TRACK, _kind(run["name"]),
                              False, run["stored"]))
             rows[-1]["text"] = "\n".join(run["texts"])
             rows[-1]["texts"] = run["texts"]
@@ -479,19 +521,26 @@ class Scorer:
                 self.notes.append(f"הטקסט לא התחלק ל-{len(self.clips)} קטעים (שורה לכל קטע), ולכן נספר כטקסט רציף "
                                   "אחד מול כל הקטעים ברצף. גם המנועים שלנו נספרו כאן באותה שיטה רציפה, ולכן "
                                   "המספרים שלהם עשויים להיות שונים מעט מהמספרים ביומן.")
-            s = score_words(self.ref, rc.normalise(" ".join(text.split())))
+            s = score_masked(self.ref, rc.normalise(" ".join(text.split())), self.known)
             return {"correct": s["correct"], "words": s["words"], "detail": s, "split": False}
-        correct = sum(rc.count_correct(r, rc.normalise(t)) for (_, r), t in zip(self.clips, parts))
-        return {"correct": correct, "words": len(self.ref), "split": True, "parts": parts}
+        correct = sum(count_masked(r, rc.normalise(t), k) for (_, r), t, k in zip(self.clips, parts, self.clip_known))
+        return {"correct": correct, "words": sum(self.known), "split": True, "parts": parts}
 
     # ---------- זילברמן: known_reference + score_known
     def _init_zilberman(self):
-        from relisten_rerun import known_reference, score_known, words_norm
+        from relisten_rerun import known_reference, known_reference_base, reference_words, score_known, words_norm
         from listen_compare import load_versions
         self._known_fn, self._words_norm = score_known, words_norm
-        self.reference = known_reference(ZIL_OLD, ZIL_UNTIL)
+        corrs = self.corr_for(self.item_id)
+        # אותו בונה סרגל שמעבדת ההנחיות ו---known-only משתמשים בו; התיקונים מולבשים בתוכו
+        self.reference = known_reference(ZIL_OLD, ZIL_UNTIL, corrections=corrs)
+        base, self.times = known_reference_base(ZIL_OLD, ZIL_UNTIL, with_times=True)
+        self.base_ref, self.base_known = [w for w, _ in base], [k for _, k in base]
+        self.base_show = self.base_ref
+        self.stale += rcorr.apply(self.base_ref, self.base_known, corrs, reference_words)["stale"]
         self.known_total = sum(k for _, k in self.reference)
         self.ref = [w for w, _ in self.reference]
+        self.known = [k for _, k in self.reference]
         self.mode = "known"
         saved = _json(os.path.join(ZIL_OLD, "החלטות-שמורות.json"))
         data = _json(os.path.join(ZIL_OLD, "השוואה.json"))
@@ -512,6 +561,19 @@ class Scorer:
                 rows.append(_row(name, total - errors, total, os.path.getmtime(path), track, _kind(name),
                                  False, None, os.path.basename(folder)))
                 rows[-1]["version"] = version
+        # הרצות של מעבדת ההנחיות (תיקון בקלוד) — בלי כפילות של נוסח שכבר בטבלה
+        seen_words = {tuple(words_norm(r["version"])) for r in rows}
+        for out in sorted(glob.glob(os.path.join(BP, "prompt-lab", "zilberman", "*", "output.txt"))):
+            version = [w for w in io.open(out, encoding="utf-8").read().split() if self._norm(w)]
+            normed = tuple(words_norm(version))
+            if normed in seen_words:
+                continue
+            seen_words.add(normed)
+            errors, total = score_known(self.reference, list(normed))
+            run = os.path.basename(os.path.dirname(out))
+            rows.append(_row("מעבדת ההנחיות: " + run, total - errors, total, os.path.getmtime(out), CORRECTION_TRACK,
+                             "ours", False, None, "prompt-lab"))
+            rows[-1]["version"] = version
         self.rows = rows
 
     def _score_known_text(self, text):
@@ -543,6 +605,25 @@ class Scorer:
             if mid is None:
                 continue
             self.truths.append((spot, key_of(mid), mid))
+        self.base_truths = list(self.truths)
+        # תיקוני ייחוס לפי מספר המקום: החלפת ההכרעה, אישור, או הוצאה מהספירה (לא ברור)
+        by_spot = {c["spot"]: c for c in self.corr_for(self.item_id) if c.get("spot") is not None}
+        corrected = []
+        for spot, truth, mid in self.truths:
+            c = by_spot.pop(spot["id"], None)
+            if c is None:
+                corrected.append((spot, truth, mid))
+            elif key_of(c.get("old")) != truth:
+                self.stale.append(c)
+                corrected.append((spot, truth, mid))
+            elif c.get("excluded"):
+                continue
+            elif c.get("confirmed"):
+                corrected.append((spot, truth, mid))
+            else:
+                corrected.append((spot, key_of(c.get("new")), c.get("new") or ""))
+        self.stale += list(by_spot.values())
+        self.truths = corrected
         done = sum(1 for s in self.data["spots"] if chosen.get(str(s["id"])) is not None)
         self.decided = {"decided": done, "counted": len(self.truths), "total": len(self.data["spots"])}
         self.main = self.data["main_words"]
@@ -558,13 +639,13 @@ class Scorer:
                              ENGINE_TRACK, _kind(name), False))
         self.rows = rows
 
-    def ext_spot_texts(self, text: str) -> list[str | None]:
+    def ext_spot_texts(self, text: str, truths: list | None = None) -> list[str | None]:
         """מה הנוסח החיצוני כתב בכל מקום שהוכרע (None — לא ניתן ליישר)."""
         from listen_compare import boundary_map
         ext = [w for w in text.split() if self._norm(w)]
         bmap, _ = boundary_map(self.main, ext)
         out = []
-        for spot, _truth, _mid in self.truths:
+        for spot, _truth, _mid in (self.truths if truths is None else truths):
             a, b = spot["a"], spot["b"]
             if bmap[a] is None or bmap[b] is None or bmap[b] < bmap[a]:
                 out.append(None)
@@ -586,6 +667,24 @@ class Scorer:
         if self.mode == "clips":
             return self._score_clips(text, segments, allow_switch)
         return self.score_text(text, segments)
+
+
+def score_masked(ref: list[str], hyp: list[str], known: list[bool] | None) -> dict:
+    """score_words, אבל רק על מילים שנספרות. בלי מקומות "לא ברור" — זהה בדיוק ל-score_words."""
+    if known is None or all(known):
+        return score_words(ref, hyp)
+    hits = 0
+    for o in Levenshtein.opcodes(ref, hyp):
+        if o.tag == "equal":
+            hits += sum(known[o.src_start:o.src_end])
+    return {"correct": hits, "words": sum(known)}
+
+
+def count_masked(ref: list[str], hyp: list[str], known: list[bool] | None) -> int:
+    """count_correct של בדיקות העברית הרגילה; עם מקומות "לא ברור" — יישור ושקילה רק של מה שנספר."""
+    if known is None or all(known):
+        return rc.count_correct(ref, hyp)
+    return score_masked(ref, hyp, known)["correct"]
 
 
 def key_of(t) -> str:
@@ -655,7 +754,7 @@ def _spans(mask: list[bool], gap: int = 1) -> list[tuple[int, int]]:
 
 
 def _pick(items: list, k: int) -> list:
-    if len(items) <= k:
+    if k <= 0 or len(items) <= k:
         return items
     step = len(items) / k
     return [items[int(i * step)] for i in range(k)]
@@ -669,49 +768,105 @@ def display_words(text: str) -> list[str]:
     return [w for w in text.split() if w]
 
 
-def word_examples(ref, ext, ours, engine="lev", known=None, k=10, ctx=4, show=None) -> dict:
-    """show: (מילות הייחוס, מילות החיצוני, מילות שלנו) לתצוגה — באותו אורך כמו הרשימות שמיושרות."""
+def _window(times, s, e):
+    if not times:
+        return None, None
+    t0, t1 = times[s][0], times[e - 1][1]
+    return (round(t0, 2) if t0 is not None else None), (round(t1, 2) if t1 is not None else None)
+
+
+def word_examples(ref, ext, ours, engine="lev", known=None, k=10, ctx=4, show=None, times=None) -> dict:
+    """show: (מילות הייחוס, מילות החיצוני, מילות שלנו) לתצוגה — באותו אורך כמו הרשימות שמיושרות.
+
+    לכל מקום: ref_start/ref_end — המקום ברשימת מילות הסרגל (כך נשמר תיקון ייחוס), ו-t0/t1 כשיש זמנים.
+    """
     ok_e, lo_e, hi_e = _word_status(ref, ext, engine)
     ok_o, lo_o, hi_o = _word_status(ref, ours, engine)
     known = known or [True] * len(ref)
     sr, se, so = show or (ref, ext, ours)
 
     def place(s, e):
+        theirs = " ".join(se[min(lo_e[s:e]):max(hi_e[s:e])])
+        ours_t = " ".join(so[min(lo_o[s:e]):max(hi_o[s:e])])
+        t0, t1 = _window(times, s, e)
         return {"before": " ".join(sr[max(0, s - ctx):s]), "truth": " ".join(sr[s:e]),
-                "after": " ".join(sr[e:e + ctx]),
-                "theirs": " ".join(se[min(lo_e[s:e]):max(hi_e[s:e])]) or "(חסר)",
-                "ours": " ".join(so[min(lo_o[s:e]):max(hi_o[s:e])]) or "(חסר)"}
+                "after": " ".join(sr[e:e + ctx]), "theirs": theirs or "(חסר)", "ours": ours_t or "(חסר)",
+                "theirs_text": theirs, "ours_text": ours_t, "ref_start": s, "ref_end": e, "t0": t0, "t1": t1}
     they = _spans([known[i] and ok_e[i] and not ok_o[i] for i in range(len(ref))])
     we = _spans([known[i] and ok_o[i] and not ok_e[i] for i in range(len(ref))])
+    both = _spans([known[i] and not ok_o[i] and not ok_e[i] for i in range(len(ref))])
     return {"they_right": [place(s, e) for s, e in _pick(they, k)], "we_right": [place(s, e) for s, e in _pick(we, k)],
-            "they_right_total": len(they), "we_right_total": len(we)}
+            "both_wrong": [place(s, e) for s, e in _pick(both, k)],
+            "they_right_total": len(they), "we_right_total": len(we), "both_wrong_total": len(both)}
+
+
+def word_summary(ref, ext, ours, engine, known) -> dict:
+    """מה נספר ומה לא, במילות הסרגל: שניהם נכונים / רק הם / רק אנחנו / שניהם טועים / לא נספרו."""
+    ok_e, _, _ = _word_status(ref, ext, engine)
+    ok_o, _, _ = _word_status(ref, ours, engine)
+    known = known or [True] * len(ref)
+    out = {"both_right": 0, "only_them": 0, "only_us": 0, "both_wrong": 0, "not_counted": 0, "total": len(ref)}
+    for i in range(len(ref)):
+        if not known[i]:
+            out["not_counted"] += 1
+        elif ok_e[i] and ok_o[i]:
+            out["both_right"] += 1
+        elif ok_e[i]:
+            out["only_them"] += 1
+        elif ok_o[i]:
+            out["only_us"] += 1
+        else:
+            out["both_wrong"] += 1
+    return out
 
 
 def examples_for(sc: Scorer, text: str, segments, ours_row: dict, k: int = 10) -> dict:
+    """הדוגמאות נמצאות מול הסרגל המקורי (בלי תיקוני ייחוס), כדי שכל מקום יישאר במקומו גם אחרי
+    שהמשתמש החליט עליו; ההחלטה עצמה מוצגת על הכרטיס."""
     if sc.mode == "gold" or sc.mode == "clips":
         ext_t, ours_t = " ".join(text.split()), ours_row["text"]
-        show = (sc.ref_show, display_words(ext_t), display_words(ours_t))
-        return word_examples(sc.ref, rc.normalise(ext_t), rc.normalise(ours_t), "lev", None, k, show=show)
+        show = (sc.base_show, display_words(ext_t), display_words(ours_t))
+        ext_n, ours_n = rc.normalise(ext_t), rc.normalise(ours_t)
+        ex = word_examples(sc.base_ref, ext_n, ours_n, "lev", None, k, show=show)
+        ex["summary"] = word_summary(sc.ref, ext_n, ours_n, "lev", sc.known)
+        return ex
     if sc.mode == "known":
-        ext = sc._words_norm([w for w in text.split() if sc._norm(w)])
-        return word_examples(sc.ref, ext, sc._words_norm(ours_row["version"]), "difflib",
-                             [kn for _, kn in sc.reference], k)
+        ext_surface = [w for w in text.split() if sc._norm(w)]
+        show = (sc.base_ref, ext_surface, ours_row["version"])
+        ext_n, ours_n = sc._words_norm(ext_surface), sc._words_norm(ours_row["version"])
+        ex = word_examples(sc.base_ref, ext_n, ours_n, "difflib", sc.base_known, k, show=show, times=sc.times)
+        ex["summary"] = word_summary(sc.ref, ext_n, ours_n, "difflib", sc.known)
+        ex["summary"]["until"] = ZIL_UNTIL
+        return ex
     # מקומות שהוכרעו
-    texts = sc.ext_spot_texts(text)
-    they, we = [], []
-    for (spot, truth, mid), t in zip(sc.truths, texts):
+    texts = sc.ext_spot_texts(text, sc.base_truths)
+    they, we, both = [], [], []
+    for (spot, truth, mid), t in zip(sc.base_truths, texts):
         v = next((x for x in spot["variants"] if ours_row["name"] in x["who"]), None)
         ours_ok = bool(v and key_of(v["text"]) == truth)
         ext_ok = t is not None and key_of(t) == truth
         place = {"before": spot.get("before", ""), "truth": mid, "after": spot.get("after", ""),
                  "theirs": t if t is not None else "(לא התיישר)", "ours": v["text"] if v else "(חסר)",
-                 "spot": spot["id"] + 1, "start": spot.get("start")}
+                 "theirs_text": t if t is not None else None, "ours_text": v["text"] if v else "",
+                 "spot": spot["id"] + 1, "spot_id": spot["id"], "start": spot.get("start"),
+                 "ref_start": spot["a"], "ref_end": spot["b"], "t0": spot.get("start"), "t1": spot.get("end")}
         if ext_ok and not ours_ok:
             they.append(place)
         elif ours_ok and not ext_ok:
             we.append(place)
-    return {"they_right": _pick(they, k), "we_right": _pick(we, k), "they_right_total": len(they),
-            "we_right_total": len(we)}
+        elif not ours_ok and not ext_ok:
+            both.append(place)
+    # הסיכום — מול המקומות הנספרים עכשיו (אחרי תיקוני ייחוס)
+    summary = {"both_right": 0, "only_them": 0, "only_us": 0, "both_wrong": 0, "unit": "spots"}
+    for (spot, truth, _mid), t in zip(sc.truths, sc.ext_spot_texts(text)):
+        v = next((x for x in spot["variants"] if ours_row["name"] in x["who"]), None)
+        e_ok, o_ok = t is not None and key_of(t) == truth, bool(v and key_of(v["text"]) == truth)
+        summary["both_right" if e_ok and o_ok else "only_them" if e_ok else "only_us" if o_ok else "both_wrong"] += 1
+    summary["total"] = len(sc.data["spots"])
+    summary["not_counted"] = summary["total"] - len(sc.truths)
+    return {"they_right": _pick(they, k), "we_right": _pick(we, k), "both_wrong": _pick(both, k),
+            "they_right_total": len(they), "we_right_total": len(we), "both_wrong_total": len(both),
+            "summary": summary}
 
 
 # ===================================================================== השוואה מלאה
@@ -754,19 +909,7 @@ def score(set_id: str, item_id: str, text: str, source: str = "", overlap: bool 
         return res
     got = sc.score(text, segments)
     correct, words = got["correct"], got["words"]
-    rows = list(sc.rows)
-    # השוואות חיצוניות קודמות על אותה הקלטה (לא בסיכון לחפיפה) נכנסות לטבלה ולמאגר השיא
-    for h in _history_rows(set_id, item_id):
-        if h["text"]:
-            try:
-                g = sc.score(h["text"], None, allow_switch=False)
-            except Exception:
-                continue
-            if not g:
-                continue
-            rows.append(_row(f"{h['source']} (הוגש {h['stamp']})", g["correct"], g["words"], h["mtime"],
-                             ENGINE_TRACK, "external-submitted", bool(h["overlap"])))
-            rows[-1]["text"] = h["text"]
+    rows = all_rows(sc)
     # השיא של כל הזמנים בהקלטה, לכל מסלול בנפרד; מדידה בסיכון לחפיפה אינה נכנסת לשיא
     verdicts = []
     for track in (ENGINE_TRACK, CORRECTION_TRACK):
@@ -787,8 +930,13 @@ def score(set_id: str, item_id: str, text: str, source: str = "", overlap: bool 
                   key=lambda r: (r["overlap"], -r["correct"]))
     vs = next((r for r in rows if r["name"] == examples_vs), None) if examples_vs else None
     vs = vs or (ours[0] if ours else (rows[0] if rows else None))
-    ex = examples_for(sc, text, segments, vs, k) if vs else {"they_right": [], "we_right": []}
+    ex = examples_for(sc, text, segments, vs, k) if vs else {"they_right": [], "we_right": [], "both_wrong": []}
     ex["vs"] = vs["name"] if vs else None
+    ex["vs_percent"] = vs["percent"] if vs else None
+    ex["vs_track"] = vs["track"] if vs else None
+    ex["vs_default"] = bool(vs and ours and vs is ours[0])
+    ex["version"] = ref_version(set_id, item_id)
+    ex["timed"] = sc.mode in ("known", "spots")
     table = [{"name": source or "השירות החיצוני", "correct": correct, "words": words,
               "percent": round(100 * correct / words, 2) if words else 0.0, "kind": "external-now",
               "track": "", "overlap": bool(overlap), "is_record": []}]
@@ -821,13 +969,352 @@ def score(set_id: str, item_id: str, text: str, source: str = "", overlap: bool 
     return res
 
 
-def ours_table(set_id: str, item_id: str) -> dict:
+def ours_table(set_id: str, item_id: str, sc: Scorer | None = None) -> dict:
     """המנועים שלנו על ההקלטה, בלי טקסט חיצוני (לדף ההקלטה לפני ההגשה)."""
-    sc = Scorer(set_id, item_id)
-    words = len(sc.truths) if sc.mode == "spots" else (sc.known_total if sc.mode == "known" else len(sc.ref))
+    sc = sc or Scorer(set_id, item_id)
+    words = sc.total
     rows = sorted([{k: r.get(k) for k in ("name", "correct", "words", "percent", "kind", "track", "overlap", "note")}
                    for r in sc.rows if r["words"] == words], key=lambda r: -r["correct"])
     return {"rows": rows, "words": words, "unit": sc.unit, "decided": getattr(sc, "decided", None)}
+
+
+# ===================================================================== הסרגל: כל הנוסחים, תיקוני ייחוס וספירה מחדש
+def all_rows(sc: Scorer) -> list[dict]:
+    """כל הנוסחים של ההקלטה: המנועים שלנו, התיקונים, מעבדת ההנחיות, ושירותים חיצוניים שהוגשו כאן."""
+    rows = list(sc.rows)
+    for h in _history_rows(sc.set_id, sc.item_id):
+        if h["text"]:
+            try:
+                g = sc.score(h["text"], None, allow_switch=False)
+            except Exception:
+                continue
+            if not g:
+                continue
+            rows.append(_row(f"{h['source']} (הוגש {h['stamp']})", g["correct"], g["words"], h["mtime"],
+                             ENGINE_TRACK, "external-submitted", bool(h["overlap"])))
+            rows[-1]["text"] = h["text"]
+    return rows
+
+
+def _board_from(sc: Scorer) -> dict:
+    """כל הנוסחים נספרים מול סרגל אחד, והשיא בכל מסלול נקבע דרך record_judge — רק על אותו סרגל."""
+    words = sc.total
+    rows = [r for r in all_rows(sc) if r["words"] == words]
+    holders = {}
+    for track in (ENGINE_TRACK, CORRECTION_TRACK):
+        pool = sorted([r for r in rows if r["track"] == track and not r["overlap"]], key=lambda r: r["stamp"])
+        holder = record_holder(pool)
+        if holder:
+            holders[track] = {"name": holder["name"], "correct": holder["correct"], "percent": holder["percent"]}
+    slim = sorted([{k: r.get(k) for k in ("name", "correct", "words", "percent", "kind", "track", "overlap")}
+                   for r in rows], key=lambda r: -r["correct"])
+    return {"rows": slim, "words": words, "holders": holders}
+
+
+def ref_version(set_id: str, item_id: str) -> int:
+    item_id = resolve_item(set_id, item_id)
+    if set_id == "plain-30" and item_id == "all":
+        return sum(rcorr.load(set_id, c["name"])["version"] for c in _plain_clips())
+    return rcorr.load(set_id, item_id)["version"]
+
+
+def board(set_id: str, item_id: str, corrections: dict | None = None) -> dict:
+    """corrections=None — מול הסרגל הנוכחי; {הקלטה: רשימה} — מול גרסה אחרת של התיקונים."""
+    return _board_from(Scorer(set_id, resolve_item(set_id, item_id), corrections))
+
+
+def board_diff(before: dict, after: dict) -> list[dict]:
+    old = {r["name"]: r for r in before["rows"]}
+    out = []
+    for r in after["rows"]:
+        o = old.get(r["name"])
+        out.append({**r, "before_correct": o["correct"] if o else None, "before_words": o["words"] if o else None,
+                    "before_percent": o["percent"] if o else None,
+                    "delta_percent": round(r["percent"] - o["percent"], 2) if o else None})
+    return out
+
+
+def _storage(sc: Scorer, start: int, end: int) -> tuple[str, int, int]:
+    """מקום בסרגל של הדף ← (הקלטה שבה נשמר התיקון, התחלה, סוף). בשלושים הקטעים — הקטע עצמו."""
+    if sc.mode == "clips" and sc.item_id == "all":
+        for name, (off, length) in sc.offsets.items():
+            if off <= start and end <= off + length:
+                return name, start - off, end - off
+        raise ValueError("המקום חוצה שני קטעים — אפשר להחליט רק בתוך קטע אחד")
+    return sc.item_id, start, end
+
+
+def corrections_view(sc: Scorer) -> dict:
+    """התיקונים של ההקלטה, במקומות של הסרגל שמוצג בדף."""
+    out = []
+    if sc.mode == "clips" and sc.item_id == "all":
+        for name, (off, _length) in sc.offsets.items():
+            for c in sc.corr_for(name):
+                out.append({**c, "item": name, "ref_start": c["ref_start"] + off, "ref_end": c["ref_end"] + off})
+    else:
+        out = [{**c, "item": sc.item_id} for c in sc.corr_for(sc.item_id)]
+    stale = {c.get("id") for c in sc.stale}
+    for c in out:
+        c["stale"] = c.get("id") in stale
+    return {"corrections": out, "counts": rcorr.counts(out), "version": ref_version(sc.set_id, sc.item_id),
+            "timed": sc.mode in ("known", "spots")}
+
+
+def _place_old(sc: Scorer, start: int, end: int, spot_id) -> tuple[str, int, int, int | None]:
+    """המילים הישנות של המקום — מהסרגל המקורי בשרת, לא ממה שהדף שלח."""
+    if sc.mode == "spots":
+        hit = next(((spot, mid) for spot, _t, mid in sc.base_truths if spot["id"] == spot_id), None)
+        if hit is None:
+            raise ValueError("המקום הזה לא הוכרע בשמיעה, ולכן אינו חלק מהסרגל")
+        return hit[1], hit[0]["a"], hit[0]["b"], spot_id
+    if not (0 <= start < end <= len(sc.base_ref)):
+        raise ValueError("מקום לא תקין בסרגל")
+    return " ".join(sc.base_show[start:end]), start, end, None
+
+
+def _to_words(sc: Scorer):
+    if sc.mode == "known":
+        from relisten_rerun import reference_words
+        return reference_words
+    if sc.mode == "spots":
+        return lambda t: key_of(t).split()
+    return rc.normalise
+
+
+MAX_NEW = 400
+
+
+def decide_reference(set_id: str, item_id: str, body: dict) -> dict:
+    """החלטה על מקום אחד בסרגל, שמירה, ספירה מחדש של כל הנוסחים, ורישום בהיסטוריה של הסרגל.
+
+    body: decision (theirs / ours / both_wrong / pick / typed / unclear / undo), ref_start, ref_end, spot_id,
+    new (המילים שנבחרו או נכתבו), certain, source, note, session, id (לביטול).
+    """
+    item_id = resolve_item(set_id, item_id)
+    decision = body.get("decision")
+    if decision not in set(rcorr.DECISIONS) | {"undo"}:
+        raise ValueError("החלטה לא מוכרת")
+    sc = Scorer(set_id, item_id)
+    before_board = _board_from(sc)
+    view = corrections_view(sc)
+    if decision == "undo":
+        hit = next((c for c in view["corrections"] if c.get("id") == body.get("id")), None)
+        if hit is None:
+            raise KeyError("אין החלטה כזאת")
+        store_item, entry, remove_id = hit["item"], None, hit["id"]
+    else:
+        spot_id = body.get("spot_id")
+        old, start, end, spot = _place_old(sc, int(body.get("ref_start") or 0), int(body.get("ref_end") or 0),
+                                           None if spot_id is None else int(spot_id))
+        new = re.sub(r"\s+", " ", str(body.get("new") if body.get("new") is not None else "")).strip()
+        if len(new) > MAX_NEW:
+            raise ValueError("הנוסח ארוך מדי")
+        if decision == "unclear":
+            new = old
+        to_words = _to_words(sc)
+        confirmed = decision != "unclear" and to_words(new) == to_words(old)
+        source = re.sub(r"\s+", " ", str(body.get("source") or "")).strip()[:160] or "השוואה חיצונית"
+        if spot is None:
+            store_item, s_start, s_end = _storage(sc, start, end)
+        else:
+            store_item, s_start, s_end = item_id, start, end
+        entry = rcorr.make_entry(s_start, s_end, old, new, decision, source, confirmed, bool(body.get("certain")),
+                                 str(body.get("note") or "")[:300], spot)
+        remove_id = None
+    old_state, new_state, removed = rcorr.decide(set_id, store_item, entry, remove_id)
+    sc_after = Scorer(set_id, item_id)
+    after_board = _board_from(sc_after)
+    after_view = corrections_view(sc_after)
+    record = {"version": after_view["version"], "version_before": view["version"], "action": decision,
+              "session": str(body.get("session") or "")[:40], "item": store_item,
+              "correction": entry or (removed[0] if removed else None), "replaced": removed if entry else [],
+              "counts": after_view["counts"], "words_before": before_board["words"], "words_after": after_board["words"],
+              "board_before": before_board, "board_after": after_board}
+    rcorr.append_history(set_id, item_id, record)
+    _log_open_sessions(set_id, item_id, keep=record["session"])
+    changed = sum(1 for c in after_view["corrections"] if not c.get("confirmed"))
+    return {**after_view, "entry": entry, "removed": removed, "board_before": before_board, "board_after": after_board,
+            "diff": board_diff(before_board, after_board),
+            "message": f"הסרגל תוקן ב-{changed} מקומות; כל הנוסחים נספרו מחדש."}
+
+
+def set_certain(set_id: str, item_id: str, cid: str, certain: bool, session: str = "") -> dict:
+    item_id = resolve_item(set_id, item_id)
+    sc = Scorer(set_id, item_id)
+    hit = next((c for c in corrections_view(sc)["corrections"] if c.get("id") == cid), None)
+    if hit is None:
+        raise KeyError("אין החלטה כזאת")
+    rcorr.set_certain(set_id, hit["item"], cid, certain)
+    rcorr.append_history(set_id, item_id, {"version": ref_version(set_id, item_id), "action": "certain",
+                                           "session": session[:40], "id": cid, "certain": bool(certain)})
+    return corrections_view(Scorer(set_id, item_id))
+
+
+def ref_status(set_id: str, item_id: str, sc: Scorer | None = None) -> dict:
+    """מצב הסרגל לדף: התיקונים, הספירות, הגרסה, והלוח האחרון (לפני ואחרי) מההיסטוריה."""
+    item_id = resolve_item(set_id, item_id)
+    out = corrections_view(sc or Scorer(set_id, item_id))
+    last = next((h for h in reversed(rcorr.read_history(set_id, item_id)) if h.get("board_after")), None)
+    if last and last.get("version") == out["version"]:
+        changed = sum(1 for c in out["corrections"] if not c.get("confirmed"))
+        out["last"] = {"stamp": last.get("stamp"), "board_before": last["board_before"],
+                       "board_after": last["board_after"], "diff": board_diff(last["board_before"], last["board_after"]),
+                       "message": f"הסרגל תוקן ב-{changed} מקומות; כל הנוסחים נספרו מחדש."}
+    return out
+
+
+# ---------- יומן הלקחים: רישום אחד לכל סבב תיקונים
+def _session_summary(set_id: str, item_id: str, session: str) -> dict | None:
+    hist = rcorr.read_history(set_id, item_id)
+    if any(h.get("action") == "lesson-logged" and h.get("session") == session for h in hist):
+        return None
+    steps = [h for h in hist if h.get("session") == session and h.get("board_after")]
+    if not steps:
+        return None
+    acts = [h["action"] for h in steps]
+    return {"first": steps[0], "last": steps[-1], "n": len(steps), "acts": acts,
+            "certain": sum(1 for h in steps if (h.get("correction") or {}).get("certain") and h["action"] != "undo")}
+
+
+def _holders_text(b: dict) -> str:
+    parts = []
+    for track, h in (b.get("holders") or {}).items():
+        parts.append(f"{track}: {h['name']} {h['correct']} מתוך {b['words']} ({h['percent']}%)")
+    return "; ".join(parts) or "אין שיא"
+
+
+def end_session(set_id: str, item_id: str, session: str) -> dict | None:
+    """רושם ביומן הלקחים את סבב התיקונים (פעם אחת לכל סבב). מחזיר את מה שנרשם, או None."""
+    item_id = resolve_item(set_id, item_id)
+    session = str(session or "")[:40]
+    if not session:
+        return None
+    summary = _session_summary(set_id, item_id, session)
+    if summary is None:
+        return None
+    first, last, acts = summary["first"], summary["last"], summary["acts"]
+    title = SETS[set_id]["title"]
+    named = {k: acts.count(k) for k in set(acts)}
+    act_text = ", ".join(f"{rcorr.DECISIONS.get(k, 'ביטול')}: {v}" for k, v in sorted(named.items()))
+    fields = {
+        "hypothesis": f"בסרגל של '{title} · {item_id}' יש מקומות שבהם הסרגל עצמו טעה (למשל כשכל המנועים טעו יחד "
+                      "ומילה 'מוסכמת' לא נשמעה מעולם). החלטה בשמיעה על המקומות האלה מתקנת את הסרגל.",
+        "change": f"סבב של {summary['n']} החלטות בכלי ההשוואה החיצונית ({act_text}; ודאיים {summary['certain']}). "
+                  f"גרסת הסרגל {first.get('version_before')} ← {last.get('version')}. הסרגל המקורי לא השתנה על הדיסק; "
+                  "התיקונים בקובץ תיקוני-ייחוס.json ומולבשים בזמן הקריאה.",
+        "outcome": f"מילים נספרות: {first['words_before']} ← {last['words_after']}. "
+                   f"השיא לפני הסבב (על הסרגל הישן): {_holders_text(first['board_before'])}. "
+                   f"השיא אחרי (כל הנוסחים נספרו מחדש מול הסרגל החדש): {_holders_text(last['board_after'])}.",
+        "lesson": "ציונים מהסרגל הישן ומהסרגל החדש אינם מושווים זה לזה: כל הנוסחים נספרו מחדש והשיא נקבע מחדש על "
+                  "הסרגל החדש בלבד. מדידות קודמות ביומן נשארות כפי שנמדדו על הסרגל שלהן.",
+    }
+    rc.add_lesson(f"תיקון-סרגל · {title} · {item_id}", fields, None)
+    rc.set_last_lesson_verdict("לא הוכרע")
+    rcorr.append_history(set_id, item_id, {"action": "lesson-logged", "session": session,
+                                           "version": last.get("version")})
+    return fields
+
+
+def _log_open_sessions(set_id: str, item_id: str, keep: str) -> None:
+    """סבב קודם שלא נסגר (הדף נסגר בלי סיום) נרשם ביומן כשמתחיל סבב אחר."""
+    sessions = []
+    for h in rcorr.read_history(set_id, item_id):
+        sid = h.get("session")
+        if sid and sid != keep and sid not in sessions:
+            sessions.append(sid)
+    for sid in sessions:
+        end_session(set_id, item_id, sid)
+
+
+# ===================================================================== השוואה לפי בחירה: כמה נוסחים זה מול זה
+def candidates(set_id: str, item_id: str, sc: Scorer | None = None) -> list[dict]:
+    """כל הנוסחים שאפשר להשוות ביניהם — אותם נוסחים שבלוח."""
+    sc = sc or Scorer(set_id, item_id)
+    words = sc.total
+    out = []
+    for r in all_rows(sc):
+        if sc.mode == "spots" or r.get("text") is not None or r.get("version") is not None:
+            out.append({"name": r["name"], "kind": r["kind"], "track": r["track"], "percent": r["percent"],
+                        "counted": r["words"] == words})
+    out.sort(key=lambda r: -(r["percent"] or 0))
+    return out
+
+
+def _cand_words(sc: Scorer, row: dict) -> tuple[list[str], list[str]]:
+    """(מילים מנורמלות ליישור, מילים לתצוגה) של נוסח — באותה שיטה שבה הוא נספר."""
+    if sc.mode == "known":
+        surface = row.get("version") or [w for w in (row.get("text") or "").split() if sc._norm(w)]
+        return sc._words_norm(surface), surface
+    text = row.get("text") or ""
+    return rc.normalise(text), display_words(text)
+
+
+def multi_places(set_id: str, item_id: str, names: list[str]) -> dict:
+    """המקומות שבהם הנוסחים שנבחרו שונים זה מזה, מעוגנים לרשימת המילים של הסרגל המקורי, לפי סדר הזמן."""
+    item_id = resolve_item(set_id, item_id)
+    sc = Scorer(set_id, item_id)
+    rows = {r["name"]: r for r in all_rows(sc)}
+    chosen = [rows[n] for n in dict.fromkeys(names) if n in rows]
+    if len(chosen) < 2:
+        raise ValueError("צריך לבחור לפחות שני נוסחים")
+    places = []
+    if sc.mode == "spots":
+        texts = {}
+        for r in chosen:
+            if r.get("text"):
+                texts[r["name"]] = sc.ext_spot_texts(r["text"], sc.base_truths)
+            else:
+                texts[r["name"]] = [next((v["text"] for v in spot["variants"] if r["name"] in v["who"]), "")
+                                    for spot, _t, _m in sc.base_truths]
+        for i, (spot, _truth, mid) in enumerate(sc.base_truths):
+            readings = {r["name"]: texts[r["name"]][i] for r in chosen}
+            groups = _group(readings, key_of)
+            if len(groups) < 2:
+                continue
+            places.append({"spot": spot["id"] + 1, "spot_id": spot["id"], "ref_start": spot["a"], "ref_end": spot["b"],
+                           "before": spot.get("before", ""), "truth": mid, "after": spot.get("after", ""),
+                           "readings": groups, "t0": spot.get("start"), "t1": spot.get("end"), "known": True})
+    else:
+        engine = "difflib" if sc.mode == "known" else "lev"
+        ref, show = sc.base_ref, sc.base_show
+        n = len(ref)
+        status = []
+        for r in chosen:
+            norm_w, surf = _cand_words(sc, r)
+            ok, lo, hi = _word_status(ref, norm_w, engine)
+            status.append((r["name"], norm_w, surf, ok, lo, hi))
+        differ = []
+        for i in range(n):
+            keys = set()
+            for _name, norm_w, _surf, ok, lo, hi in status:
+                keys.add("=" if ok[i] and hi[i] - lo[i] == 1 else " ".join(norm_w[lo[i]:hi[i]]))
+            differ.append(len(keys) > 1)
+        for s, e in _spans(differ):
+            readings, by_norm = {}, {}
+            for name, norm_w, surf, _ok, lo, hi in status:
+                a, b = min(lo[s:e]), max(hi[s:e])
+                readings[name] = " ".join(surf[a:b])
+                by_norm[name] = " ".join(norm_w[a:b])
+            groups = _group(readings, None, by_norm)
+            if len(groups) < 2:
+                continue
+            t0, t1 = _window(sc.times, s, e)
+            places.append({"ref_start": s, "ref_end": e, "before": " ".join(show[max(0, s - 4):s]),
+                           "truth": " ".join(show[s:e]), "after": " ".join(show[e:e + 4]), "readings": groups,
+                           "t0": t0, "t1": t1, "known": all(sc.base_known[s:e])})
+    view = corrections_view(sc)
+    return {"places": places, "names": [r["name"] for r in chosen], "timed": sc.mode in ("known", "spots"),
+            **view}
+
+
+def _group(readings: dict, key, by_key: dict | None = None) -> list[dict]:
+    """נוסחים זהים מקובצים יחד, עם שמות הנוסחים."""
+    groups: dict = {}
+    for name, text in readings.items():
+        k = by_key[name] if by_key is not None else key(text)
+        g = groups.setdefault(k, {"text": text, "names": []})
+        g["names"].append(name)
+    return sorted(groups.values(), key=lambda g: -len(g["names"]))
 
 
 # ===================================================================== שמירה ויומן הלקחים

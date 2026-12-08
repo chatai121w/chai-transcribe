@@ -1,0 +1,233 @@
+# -*- coding: utf-8 -*-
+"""תיקוני ייחוס: כשמתברר שהסרגל עצמו טעה (08.12.2026).
+
+הסרגל של שיעור זילברמן בנוי מהכרעות בשמיעה ומהמילים שכל המנועים כתבו זהה. מילים "מוסכמות" לא
+נשמעו מעולם, ולכן כשכל המנועים טעו באותה מילה — הסרגל ירש את הטעות, ושירות חיצוני שכתב נכון נספר
+כטועה. אותו דבר יכול לקרות בשיעורי הגמרא הנקיים ובטקסטים הנכונים שנבנו במיזוג מכונה.
+
+כאן נשמרות ההחלטות של המשתמש על מקומות כאלה — קובץ אחד לכל הקלטה:
+    benchmark_private/references/<מבחן>/<הקלטה>/תיקוני-ייחוס.json
+הסרגל המקורי על הדיסק לא משתנה. התיקונים מולבשים עליו בזמן הקריאה, במקום אחד: apply(), שנקרא מבוני
+הסרגל עצמם (relisten_rerun.known_reference, והסרגלים של external_compare). כך כל כלי ספירה שמשתמש
+בבונה הסרגל — גם מעבדת ההנחיות — מקבל את הסרגל המתוקן בלי שינוי נוסף.
+
+כל תיקון: {id, ref_start, ref_end (מקומות ברשימת המילים של הסרגל המקורי, כפי שהוא נבנה היום),
+old (מילות הסרגל המקורי), new (המילים שנבחרו), decision, confirmed (הסרגל צדק — המילים לא משתנות,
+רק מסומנות כנבדקות), excluded (לא ברור — המקום יוצא מהספירה), certain (ודאי: שמעתי ואין ספק),
+source, decided_at, note}. בשיעורי הגמרא הנקיים יש גם spot — מספר המקום בדף השמיעה.
+
+תיקון שהמילים הישנות שלו כבר לא תואמות לסרגל (הסרגל השתנה מתחתיו, למשל הכרעה חדשה בשמיעה) — לא
+מולבש, ומדווח כ"לא תואם", כדי לא לשים מילים במקום הלא נכון.
+"""
+from __future__ import annotations
+
+import glob
+import io
+import json
+import os
+import re
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BP = os.path.join(HERE, "benchmark_private")
+ROOT = os.path.join(BP, "references")
+FILE = "תיקוני-ייחוס.json"
+HISTORY = "היסטוריה.jsonl"
+BACKUPS = "גיבויים"
+KEEP_BACKUPS = 60
+
+DECISIONS = {"theirs": "הם צדקו", "ours": "אנחנו צדקנו", "both_wrong": "שניהם טועים", "unclear": "לא ברור",
+             "pick": "נבחר נוסח", "typed": "אף אחד — נכתב נכון", "ref": "הסרגל צדק"}
+
+# תיקיות שהסרגל שלהן נבנה מהן (לבוני סרגל שמקבלים תיקייה ולא שם מבחן)
+FOLDER_KEYS = {"zilberman": ("zilberman", "lesson")}
+
+_SAFE = re.compile(r"^[\w֐-׿\-. ]{1,120}$")
+
+
+def folder(set_id: str, item_id: str) -> str:
+    for part in (set_id, item_id):
+        if not _SAFE.match(part or "") or ".." in part:
+            raise KeyError("שם לא תקין")
+    return os.path.join(ROOT, set_id, item_id)
+
+
+def empty() -> dict:
+    return {"version": 0, "corrections": []}
+
+
+def load(set_id: str, item_id: str) -> dict:
+    path = os.path.join(folder(set_id, item_id), FILE)
+    if not os.path.exists(path):
+        return empty()
+    with io.open(path, encoding="utf-8") as fh:
+        state = json.load(fh)
+    state.setdefault("version", 0)
+    state.setdefault("corrections", [])
+    return state
+
+
+def corrections(set_id: str, item_id: str) -> list[dict]:
+    return load(set_id, item_id)["corrections"]
+
+
+def key_for_folder(path: str) -> tuple[str, str] | None:
+    name = os.path.basename(os.path.normpath(path))
+    if os.path.normcase(os.path.dirname(os.path.normpath(path))) != os.path.normcase(os.path.normpath(BP)):
+        return None
+    return FOLDER_KEYS.get(name)
+
+
+def corrections_for_folder(path: str) -> list[dict]:
+    key = key_for_folder(path)
+    return corrections(*key) if key else []
+
+
+def stamp_for_folder(path: str):
+    """סימן שמשתנה כשהתיקונים משתנים — לזיכרון מטמון של סרגל (מעבדת ההנחיות)."""
+    key = key_for_folder(path)
+    if not key:
+        return None
+    p = os.path.join(folder(*key), FILE)
+    return (p, os.path.getmtime(p), os.path.getsize(p)) if os.path.exists(p) else None
+
+
+def _write(set_id: str, item_id: str, state: dict) -> None:
+    """כתיבה בטוחה, כמו write_state של דף השמיעה: לקובץ זמני ואז החלפה, ועותק קודם לגיבויים."""
+    base = folder(set_id, item_id)
+    os.makedirs(base, exist_ok=True)
+    path = os.path.join(base, FILE)
+    data = json.dumps(state, ensure_ascii=False, indent=1)
+    if os.path.isfile(path):
+        backups = os.path.join(base, BACKUPS)
+        os.makedirs(backups, exist_ok=True)
+        target = os.path.join(backups, time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6] + ".json")
+        os.replace(path, target)
+        for extra in sorted(glob.glob(os.path.join(backups, "*.json")), key=os.path.getmtime)[:-KEEP_BACKUPS]:
+            os.remove(extra)
+    temp = path + ".tmp"
+    with io.open(temp, "w", encoding="utf-8") as fh:
+        fh.write(data)
+    os.replace(temp, path)
+
+
+def _overlaps(a: dict, b: dict) -> bool:
+    if a.get("spot") is not None or b.get("spot") is not None:
+        return a.get("spot") == b.get("spot")
+    return a["ref_start"] < b["ref_end"] and b["ref_start"] < a["ref_end"]
+
+
+def make_entry(ref_start: int, ref_end: int, old: str, new: str, decision: str, source: str,
+               confirmed: bool = False, certain: bool = False, note: str = "", spot: int | None = None) -> dict:
+    entry = {"id": uuid.uuid4().hex[:10], "ref_start": int(ref_start), "ref_end": int(ref_end), "old": old,
+             "new": new, "decision": decision, "confirmed": bool(confirmed), "excluded": decision == "unclear",
+             "certain": bool(certain) and decision != "unclear", "source": source,
+             "decided_at": time.strftime("%Y-%m-%d %H:%M:%S"), "note": note}
+    if spot is not None:
+        entry["spot"] = int(spot)
+    return entry
+
+
+def decide(set_id: str, item_id: str, entry: dict | None, remove_id: str | None = None) -> tuple[dict, dict, list]:
+    """מוסיף החלטה (ומוחק החלטות קודמות שחופפות לה), או מבטל החלטה לפי id.
+
+    מחזיר (המצב הקודם, המצב החדש, ההחלטות שהוסרו). כל שינוי מעלה את גרסת הסרגל באחד.
+    """
+    before = load(set_id, item_id)
+    current = [dict(c) for c in before["corrections"]]
+    removed = []
+    if remove_id is not None:
+        removed = [c for c in current if c.get("id") == remove_id]
+        if not removed:
+            raise KeyError("אין החלטה כזאת")
+        current = [c for c in current if c.get("id") != remove_id]
+    if entry is not None:
+        removed += [c for c in current if _overlaps(c, entry)]
+        current = [c for c in current if not _overlaps(c, entry)] + [entry]
+    current.sort(key=lambda c: (c.get("spot") if c.get("spot") is not None else c["ref_start"], c["ref_end"]))
+    after = {"version": int(before.get("version", 0)) + 1, "corrections": current,
+             "about": "תיקוני ייחוס מכלי ההשוואה החיצונית. הסרגל המקורי לא השתנה; התיקונים מולבשים עליו בזמן הקריאה."}
+    _write(set_id, item_id, after)
+    return before, after, removed
+
+
+def set_certain(set_id: str, item_id: str, cid: str, certain: bool) -> dict:
+    """ודאות אינה משנה את הספירה — לכן גרסת הסרגל לא עולה."""
+    state = load(set_id, item_id)
+    hit = next((c for c in state["corrections"] if c.get("id") == cid), None)
+    if hit is None:
+        raise KeyError("אין החלטה כזאת")
+    if hit.get("excluded"):
+        raise ValueError("מקום לא ברור אינו יכול להיות ודאי")
+    hit["certain"] = bool(certain)
+    _write(set_id, item_id, state)
+    return state
+
+
+def counts(corrs: list[dict]) -> dict:
+    decided = [c for c in corrs if not c.get("excluded")]
+    return {"total": len(corrs), "changed": sum(1 for c in decided if not c.get("confirmed")),
+            "confirmed": sum(1 for c in decided if c.get("confirmed")),
+            "excluded": sum(1 for c in corrs if c.get("excluded")),
+            "certain": sum(1 for c in decided if c.get("certain")),
+            "likely": sum(1 for c in decided if not c.get("certain"))}
+
+
+# ---------------------------------------------------------------- ההלבשה — המקום היחיד שמשנה סרגל
+def apply(base_words: list[str], base_known: list[bool] | None, corrs: list[dict], to_words) -> dict:
+    """מלביש תיקונים על רשימת מילים של סרגל.
+
+    to_words: טקסט ← מילים מנורמלות, באותה שיטה שבה הסרגל עצמו נבנה.
+    מחזיר words, known (נספר או לא), verified (נבדק בידי אדם), origin (לכל מילה: הטווח בסרגל המקורי),
+    applied ו-stale (תיקונים שהמילים הישנות שלהם כבר לא תואמות).
+    """
+    n = len(base_words)
+    known_in = list(base_known) if base_known is not None else [True] * n
+    words, known, verified, origin = [], [], [], []
+    applied, stale = [], []
+    i = 0
+    for c in sorted((c for c in corrs if c.get("spot") is None), key=lambda c: (c["ref_start"], c["ref_end"])):
+        s, e = int(c["ref_start"]), int(c["ref_end"])
+        if not (0 <= s < e <= n) or s < i or to_words(c.get("old") or "") != base_words[s:e]:
+            stale.append(c)
+            continue
+        for k in range(i, s):
+            words.append(base_words[k]); known.append(known_in[k]); verified.append(False); origin.append((k, k + 1))
+        if c.get("excluded"):
+            for k in range(s, e):
+                words.append(base_words[k]); known.append(False); verified.append(False); origin.append((s, e))
+        else:
+            new = base_words[s:e] if c.get("confirmed") else to_words(c.get("new") or "")
+            for w in new:
+                words.append(w); known.append(True); verified.append(True); origin.append((s, e))
+        applied.append(c)
+        i = e
+    for k in range(i, n):
+        words.append(base_words[k]); known.append(known_in[k]); verified.append(False); origin.append((k, k + 1))
+    return {"words": words, "known": known, "verified": verified, "origin": origin, "applied": applied, "stale": stale}
+
+
+# ---------------------------------------------------------------- היסטוריה
+def append_history(set_id: str, item_id: str, record: dict) -> None:
+    base = folder(set_id, item_id)
+    os.makedirs(base, exist_ok=True)
+    record = {"stamp": time.strftime("%Y-%m-%d %H:%M:%S"), **record}
+    with io.open(os.path.join(base, HISTORY), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def read_history(set_id: str, item_id: str) -> list[dict]:
+    path = os.path.join(folder(set_id, item_id), HISTORY)
+    if not os.path.exists(path):
+        return []
+    out = []
+    with io.open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if line:
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+    return out

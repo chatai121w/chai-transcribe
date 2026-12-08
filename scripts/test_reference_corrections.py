@@ -1,0 +1,230 @@
+# -*- coding: utf-8 -*-
+"""בדיקות לתיקוני הייחוס: ההלבשה, ספירה מחדש בכיוון הצפוי, "האם הכלי מסוגל להיכשל", ושומר השוויון
+(בלי תיקונים — מעבדת ההנחיות נותנת בדיוק 148 שגיאות, 94.20%).
+
+כל השמירות לתיקייה זמנית, ויומן הלקחים נתפס כאן — שום החלטה אמיתית לא נשמרת.
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import external_compare as ec  # noqa: E402
+import prompt_lab as lab  # noqa: E402
+import reference_corrections as rcorr  # noqa: E402
+import relisten_rerun as rr  # noqa: E402
+
+RECORD_TXT = os.path.join(lab.OLD_DIR, "מאומן-ועוד-פייבל.txt")
+needs_zil = pytest.mark.skipif(not os.path.exists(RECORD_TXT), reason="אין את נתוני שיעור זילברמן במחשב הזה")
+
+
+@pytest.fixture
+def sandbox(tmp_path, monkeypatch):
+    """תיקיית תיקונים זמנית, ויומן לקחים מזויף."""
+    monkeypatch.setattr(rcorr, "ROOT", str(tmp_path / "references"))
+    logged = []
+    monkeypatch.setattr(ec.rc, "add_lesson", lambda label, fields, result=None: logged.append({"label": label, **fields}))
+    monkeypatch.setattr(ec.rc, "set_last_lesson_verdict", lambda v: logged[-1].update(verdict=v))
+    return logged
+
+
+def _ref_text():
+    import io
+    return io.open(RECORD_TXT, encoding="utf-8").read()
+
+
+# ------------------------------------------------------------------ ההלבשה עצמה
+def test_overlay_replaces_confirms_and_excludes():
+    base = ["א", "ב", "ג", "ד", "ה", "ו"]
+    corrs = [rcorr.make_entry(1, 2, "ב", "בב זז", "theirs", "x"),
+             rcorr.make_entry(3, 4, "ד", "ד", "unclear", "x"),
+             rcorr.make_entry(4, 5, "ה", "ה", "ours", "x", confirmed=True)]
+    got = rcorr.apply(base, None, corrs, str.split)
+    assert got["words"] == ["א", "בב", "זז", "ג", "ד", "ה", "ו"]
+    assert got["known"] == [True, True, True, True, False, True, True]
+    assert got["verified"] == [False, True, True, False, False, True, False]
+    assert got["origin"][1] == got["origin"][2] == (1, 2) and got["origin"][-1] == (5, 6)
+    assert not got["stale"]
+
+
+def test_overlay_skips_stale_and_overlapping_and_keeps_known_flags():
+    base, known = ["א", "ב", "ג"], [True, False, True]
+    corrs = [rcorr.make_entry(0, 2, "א ב", "אאא", "theirs", "x"),
+             rcorr.make_entry(1, 2, "ב", "שגוי", "theirs", "x"),          # חופף לקודם — לא מולבש
+             rcorr.make_entry(2, 3, "לא-זה", "חדש", "theirs", "x")]       # המילים הישנות לא תואמות
+    got = rcorr.apply(base, known, corrs, str.split)
+    assert got["words"] == ["אאא", "ג"] and got["known"] == [True, True]
+    assert len(got["stale"]) == 2
+    empty = rcorr.apply(base, known, [], str.split)
+    assert empty["words"] == base and empty["known"] == known
+
+
+def test_decide_replaces_overlapping_writes_atomically_with_backup(sandbox):
+    e1 = rcorr.make_entry(0, 2, "א ב", "x", "theirs", "s")
+    _, after, removed = rcorr.decide("zilberman", "lesson", e1)
+    assert after["version"] == 1 and not removed
+    e2 = rcorr.make_entry(1, 3, "ב ג", "y", "theirs", "s")
+    _, after, removed = rcorr.decide("zilberman", "lesson", e2)
+    assert after["version"] == 2 and [c["id"] for c in removed] == [e1["id"]]
+    assert [c["id"] for c in rcorr.corrections("zilberman", "lesson")] == [e2["id"]]
+    backups = os.listdir(os.path.join(rcorr.folder("zilberman", "lesson"), rcorr.BACKUPS))
+    assert len(backups) == 1
+    _, after, _ = rcorr.decide("zilberman", "lesson", None, remove_id=e2["id"])
+    assert after["corrections"] == [] and after["version"] == 3
+    with pytest.raises(KeyError):
+        rcorr.folder("..", "x")
+
+
+def test_masked_scorer_equals_project_scorer_without_exclusions():
+    ref = ec.rc.normalise("אמר רבי יוחנן הלכה כרבי מאיר")
+    hyp = ec.rc.normalise("אמר רבי יוחנן הלכה כרבי יהודה")
+    assert ec.score_masked(ref, hyp, None)["correct"] == ec.score_words(ref, hyp)["correct"] == 5
+    assert ec.count_masked(ref, hyp, [True] * 6) == ec.rc.count_correct(ref, hyp)
+    masked = ec.score_masked(ref, hyp, [True] * 5 + [False])          # המילה השגויה "לא ברורה" — לא נספרת
+    assert (masked["correct"], masked["words"]) == (5, 5)
+
+
+# ------------------------------------------------------------------ שומר השוויון
+@needs_zil
+def test_parity_no_corrections_prompt_lab_is_148(sandbox):
+    assert rr.known_reference(lab.OLD_DIR, lab.UNTIL) == rr.known_reference_base(lab.OLD_DIR, lab.UNTIL)
+    s = lab.score_text(_ref_text())
+    assert (s["errors"], s["known"], s["percent"]) == (148, 2552, 94.20)
+    row = next(r for r in ec.board("zilberman", "lesson")["rows"] if r["name"] == "מאומן-ועוד-פייבל")
+    assert (row["correct"], row["words"]) == (2552 - 148, 2552)
+
+
+# ------------------------------------------------------------------ ספירה מחדש בכיוון הצפוי
+def _lovable():
+    hist = ec._history_rows("zilberman", "lesson")
+    return hist[0] if hist else None
+
+
+needs_sub = pytest.mark.skipif(not (os.path.exists(RECORD_TXT) and _lovable()), reason="אין הגשה חיצונית לשיעור זילברמן")
+
+
+@needs_sub
+def test_marking_they_were_right_raises_them_and_lowers_us(sandbox):
+    sub = _lovable()
+    res = ec.score("zilberman", "lesson", sub["text"], sub["source"], False, None, k=0)
+    vs = res["examples"]["vs"]
+    place = next(p for p in res["examples"]["we_right"]
+                 if p["theirs_text"] and len(rr.reference_words(p["theirs_text"])) == p["ref_end"] - p["ref_start"])
+    before = {r["name"]: r for r in ec.board("zilberman", "lesson")["rows"]}
+    out = ec.decide_reference("zilberman", "lesson", {
+        "decision": "theirs", "new": place["theirs_text"], "ref_start": place["ref_start"],
+        "ref_end": place["ref_end"], "source": "השוואה חיצונית: בדיקה", "session": "t1", "certain": True})
+    after = {r["name"]: r for r in out["board_after"]["rows"]}
+    ext = next(n for n in after if n.startswith(sub["source"]))
+    assert after[ext]["correct"] > before[ext]["correct"]               # השירות נספר עכשיו כנכון במקום הזה
+    assert after[vs]["correct"] < before[vs]["correct"]                 # ואנחנו כטועים
+    assert out["version"] == 1 and out["counts"]["certain"] == 1 and out["entry"]["certain"] is True
+    assert out["board_before"]["rows"] == ec.board("zilberman", "lesson", {"lesson": []})["rows"]
+    # מעבדת ההנחיות רואה את הסרגל המתוקן בלי שום שינוי בה (הזיכרון מתרענן)
+    lab_score = lab.score_text(_ref_text())
+    assert after["מאומן-ועוד-פייבל"]["correct"] == lab_score["correct"]
+    hist = rcorr.read_history("zilberman", "lesson")
+    assert hist[-1]["version"] == 1 and hist[-1]["board_after"]["rows"] == out["board_after"]["rows"]
+    # רישום אחד ביומן הלקחים לסבב, בעברית, ולא פעמיים
+    logged = ec.end_session("zilberman", "lesson", "t1")
+    assert logged and sandbox[-1]["verdict"] == "לא הוכרע" and "תיקון-סרגל" in sandbox[-1]["label"]
+    assert ec.end_session("zilberman", "lesson", "t1") is None and len(sandbox) == 1
+    # ביטול מחזיר בדיוק את הלוח המקורי
+    undo = ec.decide_reference("zilberman", "lesson", {"decision": "undo", "id": out["entry"]["id"], "session": "t2"})
+    assert undo["board_after"]["rows"] == out["board_before"]["rows"] and undo["version"] == 2
+    assert lab.score_text(_ref_text())["errors"] == 148
+
+
+@needs_zil
+def test_can_fail_wrong_correction_lowers_everyone_and_stale_is_ignored(sandbox):
+    """הכלי מסוגל להיכשל: "תיקון" שגוי במילה שכל הנוסחים כתבו נכון מוריד את כולם."""
+    sc = ec.Scorer("zilberman", "lesson")
+    i = next(k for k in range(200, len(sc.base_ref)) if sc.base_known[k] and sc.base_known[k - 1] and sc.base_known[k + 1])
+    before = {r["name"]: r["correct"] for r in ec.board("zilberman", "lesson")["rows"]}
+    ec.decide_reference("zilberman", "lesson", {"decision": "both_wrong", "new": "שגויזה", "ref_start": i,
+                                                "ref_end": i + 1, "source": "בדיקה", "session": "f"})
+    after = {r["name"]: r["correct"] for r in ec.board("zilberman", "lesson")["rows"]}
+    assert all(after[n] <= before[n] for n in before) and sum(after.values()) < sum(before.values())
+    # תיקון שהמילים הישנות שלו לא תואמות — לא מולבש ומדווח
+    stale = rcorr.make_entry(i + 5, i + 6, "מילה-שלא-שם", "אחרת", "theirs", "בדיקה")
+    rcorr.decide("zilberman", "lesson", stale)
+    sc2 = ec.Scorer("zilberman", "lesson")
+    assert [c["id"] for c in sc2.stale] == [stale["id"]] and any("לא הולבשו" in n for n in sc2.notes)
+    assert {r["name"]: r["correct"] for r in ec.board("zilberman", "lesson")["rows"]} == after
+
+
+@needs_zil
+def test_unclear_removes_words_from_scoring(sandbox):
+    sc = ec.Scorer("zilberman", "lesson")
+    i = next(k for k in range(300, len(sc.base_ref)) if all(sc.base_known[k:k + 3]))
+    out = ec.decide_reference("zilberman", "lesson", {"decision": "unclear", "ref_start": i, "ref_end": i + 3,
+                                                      "source": "בדיקה", "session": "u"})
+    assert out["board_after"]["words"] == out["board_before"]["words"] - 3
+    assert out["entry"]["excluded"] is True and out["entry"]["certain"] is False
+
+
+@needs_zil
+def test_multi_places_ordered_and_really_different(sandbox):
+    names = [c["name"] for c in ec.candidates("zilberman", "lesson")[:3]]
+    m = ec.multi_places("zilberman", "lesson", names)
+    starts = [p["ref_start"] for p in m["places"]]
+    assert m["places"] and starts == sorted(starts)
+    assert all(len(p["readings"]) >= 2 for p in m["places"])
+    assert all(sum(len(g["names"]) for g in p["readings"]) == 3 for p in m["places"])
+    with pytest.raises(ValueError):
+        ec.multi_places("zilberman", "lesson", names[:1])
+
+
+CLEAN = ec._clean_gemara_folders()
+
+
+@pytest.mark.skipif(not CLEAN, reason="אין שיעורי גמרא נקיים")
+def test_clean_gemara_spot_correction_changes_truth(sandbox):
+    item = CLEAN[0]
+    sc = ec.Scorer("clean-gemara", item)
+    if not sc.base_truths:
+        pytest.skip("אין מקומות שהוכרעו")
+    spot, _truth, mid = sc.base_truths[0]
+    out = ec.decide_reference("clean-gemara", item, {"decision": "unclear", "spot_id": spot["id"], "source": "בדיקה",
+                                                     "session": "c"})
+    assert out["board_after"]["words"] == out["board_before"]["words"] - 1
+    out = ec.decide_reference("clean-gemara", item, {"decision": "pick", "new": mid + " שגוי", "spot_id": spot["id"],
+                                                     "source": "בדיקה", "session": "c"})
+    assert out["board_after"]["words"] == out["board_before"]["words"] + 1
+    assert len(rcorr.corrections("clean-gemara", item)) == 1          # ההחלטה הקודמת על אותו מקום הוחלפה
+    assert all(a["correct"] <= b["correct"] for a, b in
+               zip(sorted(out["board_after"]["rows"], key=lambda r: r["name"]),
+                   sorted(ec.board("clean-gemara", item, {item: []})["rows"], key=lambda r: r["name"])))
+
+
+@pytest.mark.skipif(len(ec._plain_clips()) < 2, reason="אין את 30 הקטעים")
+def test_thirty_clips_correction_is_stored_on_the_clip_itself(sandbox):
+    sc = ec.Scorer("plain-30", "all")
+    name, (off, length) = list(sc.offsets.items())[1]
+    out = ec.decide_reference("plain-30", "all", {"decision": "both_wrong", "new": "שגויזה", "ref_start": off,
+                                                  "ref_end": off + 1, "source": "בדיקה", "session": "p"})
+    stored = rcorr.corrections("plain-30", name)
+    assert len(stored) == 1 and stored[0]["ref_start"] == 0 and out["corrections"][0]["ref_start"] == off
+    single = ec.Scorer("plain-30", name)
+    assert single.ref[0] == "שגויזה" and ec.Scorer("plain-30", "all").ref[off] == "שגויזה"
+    with pytest.raises(ValueError):                                     # מקום שחוצה שני קטעים
+        ec.decide_reference("plain-30", "all", {"decision": "unclear", "ref_start": off - 1, "ref_end": off + 1,
+                                                "source": "בדיקה", "session": "p"})
+
+
+@needs_sub
+def test_summary_accounts_for_every_reference_word_and_third_list(sandbox):
+    sub = _lovable()
+    res = ec.score("zilberman", "lesson", sub["text"], sub["source"], False, None, k=0)
+    ex = res["examples"]
+    s = ex["summary"]
+    assert s["both_right"] + s["only_them"] + s["only_us"] + s["both_wrong"] + s["not_counted"] == s["total"]
+    assert s["not_counted"] == s["total"] - res["words"]                 # בלי תיקונים: לא נספר = לא ידוע
+    assert ex["both_wrong_total"] == len(ex["both_wrong"]) > 0 and ex["vs_default"] is True
+    # מקומות קרובים מתאחדים (רווח של מילה אחת), ולכן המקומות מכסים לפחות את כל המילים שבהן שניהם טועים
+    assert sum(p["ref_end"] - p["ref_start"] for p in ex["both_wrong"]) >= s["both_wrong"]
+    other = ec.score("zilberman", "lesson", sub["text"], sub["source"], False, None, examples_vs="מאומן-ועוד-פייבל")
+    assert other["examples"]["vs"] == "מאומן-ועוד-פייבל" and other["examples"]["summary"] != s
