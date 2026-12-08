@@ -5344,6 +5344,30 @@ def _iter_pyannote_tracks(output):
     return annotation.itertracks(yield_label=True)
 
 
+def _diarize_numbers(form):
+    """קורא את הסף לשתיקה ואת מספר הדוברים. מחזיר (min_gap, expected_speakers, שגיאה).
+
+    בעבר: float("abc") או int("two") הפילו את הבקשה בעמוד שגיאה של השרת (500), ו-"nan" או
+    ערך שלילי התקבלו והחזירו תוצאה חסרת משמעות (דובר אחד לכל השיחה, או דובר חדש בכל קטע).
+    """
+    import math
+    raw_gap = str(form.get("min_gap", "1.5") or "1.5").strip()
+    raw_speakers = str(form.get("expected_speakers", "0") or "0").strip()
+    try:
+        min_gap = float(raw_gap)
+    except ValueError:
+        return None, None, f"min_gap must be a number of seconds, got {raw_gap!r}"
+    if not math.isfinite(min_gap) or not 0 <= min_gap <= 60:
+        return None, None, f"min_gap must be between 0 and 60 seconds, got {raw_gap!r}"
+    try:
+        expected_speakers = int(raw_speakers)
+    except ValueError:
+        return None, None, f"expected_speakers must be a whole number, got {raw_speakers!r}"
+    if not 0 <= expected_speakers <= 50:
+        return None, None, f"expected_speakers must be between 0 and 50, got {raw_speakers!r}"
+    return min_gap, expected_speakers, None
+
+
 @app.route("/diarize-stream", methods=["POST"])
 def diarize_stream():
     """Transcribe audio with speaker diarization — SSE streaming progress & partial segments.
@@ -5356,10 +5380,11 @@ def diarize_stream():
     audio_file = request.files["file"]
     language = request.form.get("language", "he")
     model_id = request.form.get("model", _request_default_model(language))
-    min_gap = float(request.form.get("min_gap", "1.5"))
+    min_gap, expected_speakers, numbers_error = _diarize_numbers(request.form)
+    if numbers_error:
+        return jsonify({"error": numbers_error}), 400
     hf_token = request.form.get("hf_token", "")
     diarization_engine = request.form.get("diarization_engine", "auto").strip().lower()
-    expected_speakers = max(0, int(request.form.get("expected_speakers", "0") or 0))
     pyannote_model_id = request.form.get("pyannote_model", DEFAULT_PYANNOTE_MODEL).strip() or DEFAULT_PYANNOTE_MODEL
     # "זיהוי מהיר": חצי מזמן זיהוי הדוברים (ראה FAST_SEGMENTATION_STEP בגשר)
     diarizen_fast = str(request.form.get("diarizen_fast", "0")).strip().lower() in ("1", "true", "yes")
@@ -5678,10 +5703,11 @@ def diarize():
     audio_file = request.files["file"]
     language = request.form.get("language", "he")
     model_id = request.form.get("model", _request_default_model(language))
-    min_gap = float(request.form.get("min_gap", "1.5"))
+    min_gap, expected_speakers, numbers_error = _diarize_numbers(request.form)
+    if numbers_error:
+        return jsonify({"error": numbers_error}), 400
     hf_token = request.form.get("hf_token", "")
     diarization_engine = request.form.get("diarization_engine", "auto").strip().lower()
-    expected_speakers = max(0, int(request.form.get("expected_speakers", "0") or 0))
     whisperx_model = request.form.get("whisperx_model", "large-v3").strip() or "large-v3"
     pyannote_model_id = request.form.get("pyannote_model", DEFAULT_PYANNOTE_MODEL).strip() or DEFAULT_PYANNOTE_MODEL
 

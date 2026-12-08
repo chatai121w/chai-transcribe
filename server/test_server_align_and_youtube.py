@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""בדיקות לליבת השרת, סבב שני: יישור טקסט לשמע, וכתובות יוטיוב.
+"""בדיקות לליבת השרת, סבב שני: יישור טקסט לשמע, זיהוי דוברים, וכתובות יוטיוב.
 
 בלי כרטיס מסך, בלי whisperx אמיתי ובלי yt-dlp אמיתי. מה שנבדק:
 
@@ -195,6 +195,93 @@ class AlignTextRouteTest(_Case):
         response = self.post(fake, approximate_timings=json.dumps(timings(self.TEXT.split())))
         self.assertEqual(response.status_code, 500)
         self.assertEqual(self.restored, ["previous-engine"])
+        self.assertEqual(self.leftovers(), [])
+
+
+class _Seg(SimpleNamespace):
+    pass
+
+
+class _DiarizeEngine:
+    """מנוע מדומה לזיהוי דוברים: ארבעה קטעים, עם שתי הפסקות ארוכות."""
+
+    def __init__(self):
+        self.calls = []
+
+    def transcribe(self, path, **kwargs):
+        self.calls.append(kwargs)
+        word = lambda text, start, end: SimpleNamespace(word=f" {text}", start=start, end=end, probability=0.9)
+        segments = [
+            _Seg(text=" שלום לכולם ", start=0.0, end=1.0, words=[word("שלום", 0.0, 0.4), word("לכולם", 0.5, 1.0)]),
+            _Seg(text=" מה שלומך ", start=1.2, end=2.0, words=None),          # הפסקה קצרה: אותו דובר
+            _Seg(text=" ברוך השם ", start=4.0, end=5.0, words=None),          # הפסקה של 2 שניות: דובר אחר
+            _Seg(text=" יפה מאוד ", start=7.5, end=8.0, words=None),          # עוד הפסקה ארוכה
+        ]
+        return iter(segments), SimpleNamespace(duration=8.0, language="he")
+
+
+class DiarizeSilenceGapTest(_Case):
+    """‎/diarize‎ במצב silence-gap: דובר מתחלף אחרי שתיקה ארוכה, בלי pyannote ובלי whisperx."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine = _DiarizeEngine()
+        for stub in (patch.object(server, "load_model", return_value=self.engine),
+                     patch.object(server.engine_report, "machine_pressure", return_value={})):
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    def post(self, **form):
+        data = {"file": (io.BytesIO(make_wav()), "שיחה.wav"), "diarization_engine": "silence-gap", **form}
+        return self.client.post("/diarize", data=data, content_type="multipart/form-data")
+
+    def test_bad_requests_are_400_not_a_crash(self):
+        self.assertEqual(self.client.post("/diarize", data={}).status_code, 400)
+        for field, value in (("diarization_engine", "magic"), ("min_gap", "abc"), ("min_gap", "nan"),
+                             ("min_gap", "-1"), ("expected_speakers", "two"), ("expected_speakers", "2.5")):
+            with self.subTest(field=field, value=value):
+                response = self.post(**{field: value})
+                self.assertEqual(response.status_code, 400, response.data[:200])
+                self.assertIn("error", response.get_json())
+                server._rate_limit_store.clear()
+        self.assertEqual(self.engine.calls, [], "בקשה שגויה הגיעה למנוע")
+        self.assertEqual(self.leftovers(), [])
+
+    def test_the_streamed_route_checks_the_numbers_too(self):
+        for field, value in (("min_gap", "abc"), ("expected_speakers", "two"), ("min_gap", "inf")):
+            with self.subTest(field=field, value=value):
+                data = {"file": (io.BytesIO(make_wav()), "a.wav"), field: value}
+                response = self.client.post("/diarize-stream", data=data, content_type="multipart/form-data")
+                self.assertEqual(response.status_code, 400, response.data[:200])
+                server._rate_limit_store.clear()
+        self.assertEqual(self.leftovers(), [])
+
+    def test_speakers_change_after_a_long_silence(self):
+        response = self.post()
+        self.assertEqual(response.status_code, 200, response.data[:300])
+        body = response.get_json()
+        self.assertEqual(body["diarization_method"], "silence-gap")
+        self.assertEqual([segment["speaker_label"] for segment in body["segments"]],
+                         ["דובר 1", "דובר 1", "דובר 2", "דובר 3"])
+        self.assertEqual(body["speaker_count"], 3)
+        self.assertEqual(body["text"], "שלום לכולם מה שלומך ברוך השם יפה מאוד")
+        self.assertEqual(body["segments"][0]["words"][0], {"word": "שלום", "start": 0.0, "end": 0.4, "probability": 0.9})
+        self.assertEqual(self.leftovers(), [])
+
+    def test_expected_speakers_and_min_gap_are_respected(self):
+        two = self.post(expected_speakers="2").get_json()
+        self.assertEqual([segment["speaker_label"] for segment in two["segments"]],
+                         ["דובר 1", "דובר 1", "דובר 2", "דובר 1"])
+        server._rate_limit_store.clear()
+        patient = self.post(min_gap="3").get_json()
+        self.assertEqual(patient["speaker_count"], 1, "שתיקה של 2 שניות לא אמורה להחליף דובר כשהסף 3")
+
+    def test_an_engine_failure_is_500_and_cleans_up(self):
+        def broken(*_args, **_kwargs):
+            raise RuntimeError("CUDA out of memory")
+        self.engine.transcribe = broken
+        response = self.post()
+        self.assertEqual(response.status_code, 500)
         self.assertEqual(self.leftovers(), [])
 
 
