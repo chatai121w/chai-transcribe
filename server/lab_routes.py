@@ -53,6 +53,7 @@ VIEWS = {
     "phone": ("בדיקה בטלפון", ["lab-queue.js"]),
     "scores": ("איזה מנוע צדק", ["lab-scores.js"]),
     "eleven": ("בדיקת אילבן-לאבס", ["lab-eleven.js"]),
+    "flip": ("ניסוי היפוך עם גמיני", ["lab-flip.js"]),
 }
 QUIZ_PAGE = os.path.join(STATIC, "quiz.html")
 
@@ -254,6 +255,10 @@ def create_blueprint(allowed, private_allowed=None):
     def eleven_page():
         return page("eleven")
 
+    @bp.route("/lab/flip/")
+    def flip_page():
+        return page("flip")
+
     @bp.route("/lab/static/<path:filename>")
     def static_file(filename):
         resp = send_from_directory(STATIC, filename, max_age=0)
@@ -335,6 +340,22 @@ def create_blueprint(allowed, private_allowed=None):
     def eleven_key():
         import elevenlabs_test
         return safe(elevenlabs_test.save_key, request.get_json(silent=True) or {})
+
+    # ניסוי היפוך התפקידים עם גמיני כמתקן (scripts/lab/gemini_flip_test.py). המפתח רק בזיכרון, לזמן ההרצה.
+    @bp.route("/lab/api/flip/status")
+    def flip_status():
+        import gemini_flip_test
+        return safe(gemini_flip_test.status)
+
+    @bp.route("/lab/api/flip/job")
+    def flip_job():
+        import gemini_flip_test
+        return safe(gemini_flip_test.job)
+
+    @bp.route("/lab/api/flip/start", methods=["POST"])
+    def flip_start():
+        import gemini_flip_test
+        return safe(gemini_flip_test.start, request.get_json(silent=True) or {})
 
     @bp.route("/lab/api/eleven/run", methods=["POST"])
     def eleven_run():
