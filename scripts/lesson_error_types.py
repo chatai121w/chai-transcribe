@@ -32,6 +32,7 @@
 -----
     python scripts/lesson_error_types.py --run <תיקיית מדידה> --set <תיקיית המבחן>
     python scripts/lesson_error_types.py --run ... --set ... --json פירוק.json --examples 20
+    python scripts/lesson_error_types.py --run ... --set ... --source <תיקיית נוסח הדפים>
 
 התיקיות באותו מבנה שלוח המצב קורא: בתיקיית המבחן index.json ו-<שיעור>.txt,
 ובתיקיית המדידה <שיעור>.json עם השדה text.
@@ -127,25 +128,60 @@ def classify(reference: str, hypothesis: str) -> str:
     return OTHER
 
 
-def _region(reference: list[str], hypothesis: list[str], add) -> None:
-    """אזור שבו המילים לא תואמות. מזווג מילה מול מילה, ומזהה הדבקה ופיצול."""
+def _region(reference: list[str], hypothesis: list[str], add, start: int = 0) -> None:
+    """אזור שבו המילים לא תואמות. מזווג מילה מול מילה, ומזהה הדבקה ופיצול.
+
+    add(סוג, מילה שנאמרה, מה שנכתב, מקום מילת הייחוס או None למילה מיותרת).
+    """
     i = j = 0
     while i < len(reference) and j < len(hypothesis):
         r, h = reference[i], hypothesis[j]
         if j + 1 < len(hypothesis) and r == h + hypothesis[j + 1]:             # מילה אחת נכתבה כשתיים
-            add(JOINING, r, h + " " + hypothesis[j + 1])
+            add(JOINING, r, h + " " + hypothesis[j + 1], start + i)
             i, j = i + 1, j + 2
         elif i + 1 < len(reference) and r + reference[i + 1] == h:            # שתי מילים נכתבו כאחת
-            add(JOINING, r, h)
-            add(JOINING, reference[i + 1], h)
+            add(JOINING, r, h, start + i)
+            add(JOINING, reference[i + 1], h, start + i + 1)
             i, j = i + 2, j + 1
         else:
-            add(classify(r, h), r, h)
+            add(classify(r, h), r, h, start + i)
             i, j = i + 1, j + 1
-    for r in reference[i:]:
-        add(MISSING, r, "")
+    for offset, r in enumerate(reference[i:]):
+        add(MISSING, r, "", start + i + offset)
     for h in hypothesis[j:]:
-        add(EXTRA, "", h)
+        add(EXTRA, "", h, None)
+
+
+CORRECT = "correct"
+
+
+def word_kinds(reference: list[str], hypothesis: list[str]) -> tuple[list[str], list]:
+    """לכל מילה שנאמרה: "correct" או סוג השגיאה שלה. בנוסף: רשימת (סוג, נאמר, נכתב) לכל שגיאה.
+
+    אותו יישור מילה מול מילה כמו הסרגל הרגיל (score_words), ולכן מספר הנכונות זהה לו.
+    """
+    kinds: list[str] = [CORRECT] * len(reference)
+    events: list = []
+
+    def add(kind, r, h, position):
+        events.append((kind, r, h))
+        if position is not None:
+            kinds[position] = kind
+
+    pending_r, pending_h, pending_start = [], [], 0
+    for tag, r0, r1, h0, h1 in Levenshtein.opcodes(reference, hypothesis):
+        if tag == "equal":
+            if pending_r or pending_h:
+                _region(pending_r, pending_h, add, pending_start)
+                pending_r, pending_h = [], []
+        else:
+            if not pending_r and not pending_h:
+                pending_start = r0
+            pending_r += reference[r0:r1]
+            pending_h += hypothesis[h0:h1]
+    if pending_r or pending_h:
+        _region(pending_r, pending_h, add, pending_start)
+    return kinds, events
 
 
 def breakdown(reference: list[str], hypothesis: list[str], examples: int = 10) -> dict:
@@ -155,26 +191,12 @@ def breakdown(reference: list[str], hypothesis: list[str], examples: int = 10) -
     """
     counts = {kind: 0 for kind in LABELS}
     samples = {kind: [] for kind in LABELS}
-    correct = 0
-
-    def add(kind, r, h):
+    kinds, events = word_kinds(reference, hypothesis)
+    for kind, r, h in events:
         counts[kind] += 1
         if len(samples[kind]) < examples:
             samples[kind].append([r, h])
-
-    pending_r, pending_h = [], []
-    for tag, r0, r1, h0, h1 in Levenshtein.opcodes(reference, hypothesis):
-        if tag == "equal":
-            if pending_r or pending_h:
-                _region(pending_r, pending_h, add)
-                pending_r, pending_h = [], []
-            correct += r1 - r0
-        else:
-            pending_r += reference[r0:r1]
-            pending_h += hypothesis[h0:h1]
-    if pending_r or pending_h:
-        _region(pending_r, pending_h, add)
-
+    correct = kinds.count(CORRECT)
     words = len(reference)
     spelling = sum(counts[kind] for kind in SPELLING_KINDS)
     return {
@@ -185,6 +207,37 @@ def breakdown(reference: list[str], hypothesis: list[str], examples: int = 10) -
         "counts": counts,
         "examples": samples,
     }
+
+
+# ─── ציטוט מול הסבר ─────────────────────────────────────────────────────────
+QUOTE_NGRAM = 5     # רצף של 5 מילים זהות לנוסח הדף נחשב ציטוט (כמו בפרויקט GIRSA ובמנגנון של ספריא)
+
+
+def quote_positions(reference: list[str], source: list[str], n: int = QUOTE_NGRAM) -> list[bool]:
+    """אילו מילים בטקסט הנכון הן חלק מציטוט: רצף של n מילים לפחות שמופיע גם בנוסח הדף."""
+    grams = {tuple(source[k:k + n]) for k in range(len(source) - n + 1)}
+    inside = [False] * len(reference)
+    for k in range(len(reference) - n + 1):
+        if tuple(reference[k:k + n]) in grams:
+            for m in range(k, k + n):
+                inside[m] = True
+    return inside
+
+
+def zones(reference: list[str], hypothesis: list[str], source: list[str]) -> dict:
+    """דיוק בנפרד בציטוטים מהדף ובהסבר: איפה המנוע טועה יותר."""
+    kinds, _ = word_kinds(reference, hypothesis)
+    inside = quote_positions(reference, source)
+    out = {}
+    for zone, flag in (("quote", True), ("explanation", False)):
+        picked = [kind for kind, here in zip(kinds, inside) if here == flag]
+        out[zone] = {
+            "words": len(picked),
+            "correct": picked.count(CORRECT),
+            "spelling": sum(picked.count(kind) for kind in SPELLING_KINDS),
+            "ashkenazi": picked.count(ASHKENAZI),
+        }
+    return out
 
 
 def merge(results: list[dict], examples: int = 10) -> dict:
@@ -221,22 +274,56 @@ def report(result: dict) -> str:
         lines.append(f"  {label:<22} {count:>6,}{share}  [{hearing}]")
         for r, h in result["examples"][kind][:5]:
             lines.append(f"      נאמר: {r or '—'}  ·  נכתב: {h or '—'}")
+    if result.get("zones"):
+        lines += ["", "ציטוט מהדף מול הסבר (רצף של 5 מילים זהות לנוסח = ציטוט):"]
+        labels = {"quote": "ציטוט מהדף", "explanation": "הסבר"}
+        for zone, values in result["zones"].items():
+            n = values["words"] or 1
+            lines.append(f"  {labels[zone]:<12} {values['words']:>7,} מילים · רגיל {100 * values['correct'] / n:6.2f}%"
+                         f" · הוגן {100 * (values['correct'] + values['spelling']) / n:6.2f}%"
+                         f" · אות אשכנזית {values['ashkenazi']:,}")
+    if result.get("lessons"):
+        lines += ["", "לפי שיעור (מהחלש לחזק, בסרגל הרגיל):"]
+        for row in sorted(result["lessons"], key=lambda r: r["correct"] / max(r["words"], 1)):
+            n = row["words"] or 1
+            lines.append(f"  {row['lesson']:<28} {row['words']:>7,} מילים · רגיל {100 * row['correct'] / n:6.2f}%"
+                         f" · הוגן {100 * row['fair_correct'] / n:6.2f}%")
     return "\n".join(lines)
 
 
-def run_directory(run_dir: str, set_dir: str, examples: int = 10) -> dict:
-    """פירוק של מדידה שמורה, באותו מבנה שלוח המצב קורא."""
+def run_directory(run_dir: str, set_dir: str, examples: int = 10, source_dir: str | None = None) -> dict:
+    """פירוק של מדידה שמורה, באותו מבנה שלוח המצב קורא.
+
+    source_dir: תיקייה עם <שיעור>.txt של נוסח הדף. אם יש, הדוח מפצל גם בין ציטוט להסבר.
+    """
     here = os.path.dirname(os.path.abspath(__file__))
     if here not in sys.path:
         sys.path.insert(0, here)
     from regression_check import normalise
     index = json.load(io.open(os.path.join(set_dir, "index.json"), encoding="utf-8"))
-    results = []
+    results, per_lesson = [], []
+    zone_total = {zone: {"words": 0, "correct": 0, "spelling": 0, "ashkenazi": 0} for zone in ("quote", "explanation")}
+    zones_found = False
     for item in index:
         saved = json.load(io.open(os.path.join(run_dir, item["lesson"] + ".json"), encoding="utf-8"))
-        reference = io.open(os.path.join(set_dir, item["lesson"] + ".txt"), encoding="utf-8").read()
-        results.append(breakdown(normalise(reference), normalise(saved.get("text", "")), examples))
-    return merge(results, examples)
+        reference = normalise(io.open(os.path.join(set_dir, item["lesson"] + ".txt"), encoding="utf-8").read())
+        hypothesis = normalise(saved.get("text", ""))
+        result = breakdown(reference, hypothesis, examples)
+        results.append(result)
+        per_lesson.append({"lesson": item["lesson"], "words": result["words"], "correct": result["correct"],
+                           "fair_correct": result["fair_correct"]})
+        source_path = os.path.join(source_dir, item["lesson"] + ".txt") if source_dir else None
+        if source_path and os.path.isfile(source_path):
+            zones_found = True
+            source = normalise(io.open(source_path, encoding="utf-8").read())
+            for zone, values in zones(reference, hypothesis, source).items():
+                for key, value in values.items():
+                    zone_total[zone][key] += value
+    total = merge(results, examples)
+    total["lessons"] = per_lesson
+    if zones_found:
+        total["zones"] = zone_total
+    return total
 
 
 def main(argv=None) -> int:
@@ -246,8 +333,9 @@ def main(argv=None) -> int:
     parser.add_argument("--set", required=True, help="תיקיית המבחן (index.json ו-<שיעור>.txt)")
     parser.add_argument("--examples", type=int, default=10, help="כמה דוגמאות לשמור מכל סוג")
     parser.add_argument("--json", help="לשמור את התוצאה המלאה לקובץ")
+    parser.add_argument("--source", help="תיקייה עם <שיעור>.txt של נוסח הדף: מפצל גם בין ציטוט להסבר")
     args = parser.parse_args(argv)
-    result = run_directory(args.run, args.set, args.examples)
+    result = run_directory(args.run, args.set, args.examples, args.source)
     print(report(result))
     if args.json:
         with io.open(args.json, "w", encoding="utf-8") as handle:

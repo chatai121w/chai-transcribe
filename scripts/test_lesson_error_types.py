@@ -106,6 +106,34 @@ class BreakdownTest(unittest.TestCase):
         self.assertIn("הסרגל ההוגן (נכון + כתיב בלבד): 66.67%", text)
 
 
+class QuoteZonesTest(unittest.TestCase):
+    SOURCE = normalise("אמר רבא הלכה כרבי יוחנן ואמר רב פפא לא שנו אלא בשבת")
+
+    def test_five_words_from_the_page_are_a_quote(self):
+        reference = normalise("ובכן תראו אמר רבא הלכה כרבי יוחנן וזה מה שהוא אומר")
+        inside = t.quote_positions(reference, self.SOURCE)
+        self.assertEqual([word for word, flag in zip(reference, inside) if flag], normalise("אמר רבא הלכה כרבי יוחנן"))
+
+    def test_four_words_are_not_enough(self):
+        self.assertFalse(any(t.quote_positions(normalise("אמר רבא הלכה כרבי"), self.SOURCE)))
+
+    def test_accuracy_is_split_between_quote_and_explanation(self):
+        reference = normalise("ובכן תראו אמר רבא הלכה כרבי יוחנן וזה מה שהוא אומר")
+        hypothesis = normalise("ובכן תראו אמר רבה הלכה כרבי יוחנן וזה מה שהוא אומר")
+        result = t.zones(reference, hypothesis, self.SOURCE)
+        self.assertEqual(result["quote"], {"words": 5, "correct": 4, "spelling": 0, "ashkenazi": 0})
+        self.assertEqual(result["explanation"]["words"], 6)
+        self.assertEqual(result["explanation"]["correct"], 6)
+
+    def test_word_kinds_agree_with_the_breakdown(self):
+        reference = normalise("אמר רבא קורבן הלכה כרבי יוחנן")
+        hypothesis = normalise("אמר רבה קרבן הלכה יוחנן נוסף")
+        kinds, _ = t.word_kinds(reference, hypothesis)
+        result = t.breakdown(reference, hypothesis)
+        self.assertEqual(kinds.count(t.CORRECT), result["correct"])
+        self.assertEqual(len(kinds), len(reference))
+
+
 class RunDirectoryTest(unittest.TestCase):
     def test_reads_saved_lessons_like_the_dashboard(self):
         with tempfile.TemporaryDirectory() as root:
@@ -122,8 +150,15 @@ class RunDirectoryTest(unittest.TestCase):
             self.assertEqual(result["counts"][t.MATRES], 1)
             self.assertEqual(result["counts"][t.ASHKENAZI], 1)
             self.assertEqual(result["counts"][t.OTHER], 1)
+            self.assertEqual([row["lesson"] for row in result["lessons"]], ["a", "b"])
+            self.assertNotIn("zones", result, "בלי נוסח הדף אין פיצול לציטוט")
+            source_dir = os.path.join(root, "source")
+            os.makedirs(source_dir)
+            io.open(os.path.join(source_dir, "a.txt"), "w", encoding="utf-8").write("אמר רבא קורבן")
+            with_source = t.run_directory(run_dir, set_dir, source_dir=source_dir)
+            self.assertIn("zones", with_source)
             out = os.path.join(root, "out.json")
-            self.assertEqual(t.main(["--run", run_dir, "--set", set_dir, "--json", out]), 0)
+            self.assertEqual(t.main(["--run", run_dir, "--set", set_dir, "--json", out, "--source", source_dir]), 0)
             self.assertEqual(json.load(io.open(out, encoding="utf-8"))["words"], 5)
 
 
