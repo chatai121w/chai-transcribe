@@ -137,7 +137,14 @@ def test_run_variant_saves_scores_and_ledgers(sandbox):
     assert lab.spent_today() == 1.0
 
 
-def test_build_prompt_variants():
+def test_build_prompt_variants(tmp_path, monkeypatch):
+    # ההנחיות האמיתיות שמורות רק במחשב (benchmark_private). כאן הן בקבצים זמניים, כדי שהבדיקה
+    # תרוץ גם בגיטהאב ולא רק במחשב שיש בו את נתוני המבחן.
+    original, translation = tmp_path / "prompt3.prompt", tmp_path / "translation.md"
+    original.write_text("You are a verbatim editor.\n", encoding="utf-8")
+    translation.write_text("# הנחיית מערכת: עורך מילה במילה\n", encoding="utf-8")
+    monkeypatch.setattr(lab, "ORIGINAL_PROMPT", str(original))
+    monkeypatch.setattr(lab, "TRANSLATION", str(translation))
     assert lab.build_prompt("original") == lab.original_prompt().rstrip() + "\n"
     assert lab.build_prompt("hebrew").startswith("# הנחיית מערכת")
     p = lab.build_prompt("original", "  כלל חדש  ")
