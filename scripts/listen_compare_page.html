@@ -5,9 +5,14 @@
      כרטיסים, עמודות (נוסח לכל עמודה, עם הקשר מהטקסט שלו), טבלה מרוכזת, טקסט רציף. -->
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700&family=Frank+Ruhl+Libre:wght@500;700&family=Heebo:wght@400;600;700&family=Rubik:wght@400;600&family=Alef:wght@400;700&family=Noto+Serif+Hebrew:wght@500;700&family=Noto+Sans+Hebrew:wght@400;600&family=David+Libre:wght@500;700&family=Varela+Round&family=IBM+Plex+Sans+Hebrew:wght@400;600&display=swap">
 <style>
-:root{--uifont:"Assistant";--optfont:"Frank Ruhl Libre";--optsize:20px;--lh:1.6;--cardw:860px;--bg:#f6f3ec;--card:#fffdf8;--fg:#24211c;--muted:#7a7266;--accent:#9a6400;--accent2:#c98a16;--ok:#1f7a3a;--okbg:#eaf6ec;--line:#e6dfd1;--mark:#ffefb8;--markdone:#d9f0de;--shadow:0 10px 30px rgba(60,40,0,.08);--opt:#fff;--opthover:#fff7e3}
-@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#17150f;--card:#211e17;--fg:#ece6d8;--muted:#a39a88;--accent:#e0a63a;--accent2:#f0bd5a;--ok:#5cc27a;--okbg:#1d3324;--line:#3a352a;--mark:#4a3d15;--markdone:#1f3a26;--shadow:0 10px 30px rgba(0,0,0,.4);--opt:#26221a;--opthover:#2f2a1f;color-scheme:dark}}
-:root[data-theme="dark"]{--bg:#17150f;--card:#211e17;--fg:#ece6d8;--muted:#a39a88;--accent:#e0a63a;--accent2:#f0bd5a;--ok:#5cc27a;--okbg:#1d3324;--line:#3a352a;--mark:#4a3d15;--markdone:#1f3a26;--shadow:0 10px 30px rgba(0,0,0,.4);--opt:#26221a;--opthover:#2f2a1f;color-scheme:dark}
+/* ---- ערכות הצבעים (08.12.2026): כל ערכה מגדירה את כל הצבעים, כולל כפתורי הסמלים
+   (--ibg רקע העיגול, --iring הטבעת, --iglyph צבע הסמל) והצבע של טקסט על רקע מודגש (--onaccent).
+   ברירת המחדל: שמנת בהיר. */
+:root{--uifont:"Assistant";--optfont:"Frank Ruhl Libre";--optsize:20px;--lh:1.6;--cardw:860px;
+ --bg:#f7f3ea;--card:#fffdf7;--fg:#1f2433;--muted:#6e6a60;--accent:#1f2a44;--accent2:#34446b;--onaccent:#fff;--ok:#1f7a3a;--okbg:#e8f4ea;--line:#e5dccb;--mark:#fbe7a6;--markdone:#d9f0de;--shadow:0 10px 30px rgba(40,35,20,.08);--opt:#fff;--opthover:#fbf5e6;
+ --ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a;--ihalo:rgba(176,138,42,.22);--win:rgba(31,42,68,.16);--warnbg:#fff4d6;--warnfg:#7a5200;--badbg:#ffe3e0;--badfg:#8a1c12}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#17150f;--card:#211e17;--fg:#ece6d8;--muted:#a39a88;--accent:#e0a63a;--accent2:#f0bd5a;--onaccent:#1a140a;--ok:#4fae6c;--okbg:#1d3324;--line:#3a352a;--mark:#4a3d15;--markdone:#1f3a26;--shadow:0 10px 30px rgba(0,0,0,.4);--opt:#26221a;--opthover:#2f2a1f;--ibg:#2a251c;--iring:#cfa852;--iglyph:#e6bf62;--ihalo:rgba(230,191,98,.2);--win:rgba(230,191,98,.2);--warnbg:#3a3012;--warnfg:#f0d68a;--badbg:#3d1a16;--badfg:#ffb4a8;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#17150f;--card:#211e17;--fg:#ece6d8;--muted:#a39a88;--accent:#e0a63a;--accent2:#f0bd5a;--onaccent:#1a140a;--ok:#4fae6c;--okbg:#1d3324;--line:#3a352a;--mark:#4a3d15;--markdone:#1f3a26;--shadow:0 10px 30px rgba(0,0,0,.4);--opt:#26221a;--opthover:#2f2a1f;--ibg:#2a251c;--iring:#cfa852;--iglyph:#e6bf62;--ihalo:rgba(230,191,98,.2);--win:rgba(230,191,98,.2);--warnbg:#3a3012;--warnfg:#f0d68a;--badbg:#3d1a16;--badfg:#ffb4a8;color-scheme:dark}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 var(--uifont),"Segoe UI",system-ui,Arial,sans-serif}
 button,select,input{color:inherit}
@@ -15,11 +20,11 @@ header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px 
 header h1{margin:0 0 4px;font-size:18px}
 .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:4px}
 button,select{font:inherit;font-size:15px;padding:4px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
-button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button.primary{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{border:0;border-radius:0;border-inline-start:1px solid var(--line)}
 .seg button:first-child{border-inline-start:0}
-.seg button.on{background:var(--accent);color:#fff}
+.seg button.on{background:var(--accent);color:var(--onaccent)}
 main{max-width:1200px;margin:0 auto;padding:10px 16px 140px}
 .spot{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin:10px 0}
 .spot.done{border-color:var(--ok);box-shadow:inset -3px 0 0 var(--ok)}
@@ -32,16 +37,16 @@ label.opt.on{border-color:var(--ok);background:var(--okbg)}
 .num{font-size:13px;color:var(--muted)}
 input[type=text]{font:inherit;flex:1;min-width:120px;padding:4px 8px;border:1px solid var(--line);border-radius:6px}
 .cols{display:grid;gap:8px;margin-top:8px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
-.col{border:1px solid var(--line);border-radius:8px;padding:6px 8px;cursor:pointer;background:#fff}
+.col{border:1px solid var(--line);border-radius:8px;padding:6px 8px;cursor:pointer;background:var(--opt)}
 .col:hover{border-color:var(--accent)}
 .col.on{border-color:var(--ok);background:var(--okbg)}
 .col h4{margin:0 0 4px;font-size:13px;color:var(--accent)}
 .col .same{font-size:12px;color:var(--muted)}
 .extra{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
 .tablewrap{overflow-x:auto}
-table.grid{border-collapse:collapse;width:100%;background:#fff;font-size:15px}
+table.grid{border-collapse:collapse;width:100%;background:var(--card);font-size:15px}
 table.grid th,table.grid td{border:1px solid var(--line);padding:4px 6px;vertical-align:top}
-table.grid th{background:#f1ede4;position:sticky;top:0;font-size:13px}
+table.grid th{background:var(--bg);position:sticky;top:0;font-size:13px}
 table.grid td.cell{cursor:pointer;min-width:110px}
 table.grid td.cell:hover{outline:2px solid var(--accent)}
 table.grid td.cell.on{background:var(--okbg);outline:2px solid var(--ok)}
@@ -56,11 +61,22 @@ table.pairs{border-collapse:collapse;font-size:14px;margin:6px 0} table.pairs td
 details{margin:6px 0}
 
 
-/* ---- ערכות צבעים (נבחרות בכפתור 🎨). כל ערכה מגדירה את כל הצבעים ---- */
-:root[data-palette="white"]{--bg:#f4f5f7;--card:#fff;--fg:#1d2129;--muted:#69707d;--accent:#2f5bd3;--accent2:#4a74e8;--ok:#1d7a46;--okbg:#e9f6ee;--line:#e1e4ea;--mark:#fff0a8;--markdone:#dff3e6;--opt:#fff;--opthover:#f3f6ff;--shadow:0 10px 30px rgba(20,30,60,.08)}
+/* ---- ערכות צבעים נוספות (נבחרות בכפתור ערכת הצבעים). כל ערכה מגדירה את כל הצבעים ---- */
+:root[data-palette="white"]{--bg:#f5f6f8;--card:#fff;--fg:#1b1f2a;--muted:#667085;--accent:#1f2a44;--accent2:#34446b;--onaccent:#fff;--ok:#1d7a46;--okbg:#e9f6ee;--line:#e3e6ec;--mark:#fdf0b5;--markdone:#dff3e6;--opt:#fff;--opthover:#f4f6fb;--shadow:0 10px 30px rgba(20,30,60,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="parchment"]{--bg:#ece0c4;--card:#f7efdb;--fg:#2e2416;--muted:#75664c;--accent:#5a3a10;--accent2:#7a5018;--onaccent:#fff;--ok:#3d6b2a;--okbg:#e2ebcd;--line:#d6c397;--mark:#efcf78;--markdone:#d9e6c2;--opt:#fbf5e4;--opthover:#f3e6c4;--shadow:0 10px 30px rgba(80,55,15,.12);--ibg:#fdf8ea;--iring:#3a2a12;--iglyph:#9a6f1c;--ihalo:rgba(154,111,28,.25);--win:rgba(90,58,16,.18)}
+:root[data-palette="navy"]{--bg:#0d1526;--card:#142038;--fg:#e9edf5;--muted:#9aa6bf;--accent:#d4af5a;--accent2:#e3c47a;--onaccent:#10182b;--ok:#3f9e66;--okbg:#143224;--line:#27365a;--mark:#4a3f1c;--markdone:#163a28;--opt:#182644;--opthover:#1e2e52;--shadow:0 10px 30px rgba(0,0,0,.45);--ibg:#1a2746;--iring:#c9a548;--iglyph:#e2c16a;--ihalo:rgba(226,193,106,.22);--win:rgba(226,193,106,.22);--warnbg:#3a3012;--warnfg:#f0d68a;--badbg:#3d1a16;--badfg:#ffb4a8;color-scheme:dark}
 :root[data-palette="blue"]{--bg:#eef3f8;--card:#fbfdff;--fg:#1b2633;--muted:#61707f;--accent:#2b6a8f;--accent2:#3f86ad;--ok:#22795a;--okbg:#e4f4ee;--line:#d7e2ec;--mark:#d8ecff;--markdone:#dff3ea;--opt:#fff;--opthover:#eef6fd;--shadow:0 10px 30px rgba(20,50,80,.08)}
 :root[data-palette="green"]{--bg:#eef3ec;--card:#fbfdf9;--fg:#1f2a1f;--muted:#66735f;--accent:#4b7a32;--accent2:#5f9343;--ok:#2a7a3f;--okbg:#e6f4e8;--line:#dbe4d5;--mark:#f2ecb0;--markdone:#dcefdc;--opt:#fff;--opthover:#f2f8ee;--shadow:0 10px 30px rgba(30,60,20,.08)}
-:root[data-palette="contrast"]{--bg:#fff;--card:#fff;--fg:#000;--muted:#333;--accent:#0040c0;--accent2:#0050f0;--ok:#006b2b;--okbg:#d9f7e3;--line:#000;--mark:#ffe100;--markdone:#c9f2d6;--opt:#fff;--opthover:#eef3ff;--shadow:none}
+:root[data-palette="contrast"]{--bg:#fff;--card:#fff;--fg:#000;--muted:#333;--accent:#0040c0;--accent2:#0050f0;--ok:#006b2b;--okbg:#d9f7e3;--line:#000;--mark:#ffe100;--markdone:#c9f2d6;--opt:#fff;--opthover:#eef3ff;--shadow:none;--ibg:#fff;--iring:#000;--iglyph:#7a5600}
+/* ערכות בהירות נוספות (08.12.2026) */
+:root[data-palette="ivory"]{--bg:#f8f5ee;--card:#fffefa;--fg:#22201b;--muted:#6f6857;--accent:#1f2a44;--accent2:#34446b;--onaccent:#fff;--ok:#1d7a46;--okbg:#e8f4ea;--line:#e8e0cf;--mark:#fae7a5;--markdone:#e8f4ea;--opt:#fffefa;--opthover:#f8f1e2;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="pearl"]{--bg:#f3f4f6;--card:#fcfcfd;--fg:#1d2230;--muted:#6b7280;--accent:#1f2a44;--accent2:#34446b;--onaccent:#fff;--ok:#1d7a46;--okbg:#e7f5ec;--line:#e2e5ea;--mark:#fdeeb3;--markdone:#e7f5ec;--opt:#fcfcfd;--opthover:#f2f4f8;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="sand"]{--bg:#f4ecdf;--card:#fbf7f0;--fg:#2b2419;--muted:#7a6c55;--accent:#6b4a1e;--accent2:#85602a;--onaccent:#fff;--ok:#3d6b2a;--okbg:#e3ecd0;--line:#e4d6bd;--mark:#f3d98a;--markdone:#e3ecd0;--opt:#fbf7f0;--opthover:#f5ecdb;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="stone"]{--bg:#f1ece3;--card:#faf8f3;--fg:#2a2620;--muted:#6f675a;--accent:#4a3f2c;--accent2:#62553c;--onaccent:#fff;--ok:#3d6b2a;--okbg:#e3ecd3;--line:#e0d7c6;--mark:#f1db94;--markdone:#e3ecd3;--opt:#faf8f3;--opthover:#f3eee4;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="mint"]{--bg:#eef6f2;--card:#fbfefc;--fg:#1c2a24;--muted:#5f7369;--accent:#1f5a4a;--accent2:#2c7562;--onaccent:#fff;--ok:#1d7a46;--okbg:#e2f3e8;--line:#d6e7df;--mark:#f6ecb0;--markdone:#e2f3e8;--opt:#fbfefc;--opthover:#eef7f2;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="sky"]{--bg:#eef5fb;--card:#fcfeff;--fg:#1a2533;--muted:#5d6e80;--accent:#1f4f7a;--accent2:#2d6698;--onaccent:#fff;--ok:#1d7a46;--okbg:#e4f4ec;--line:#d5e3f0;--mark:#fdeeb0;--markdone:#e4f4ec;--opt:#fcfeff;--opthover:#eef5fc;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="lavender"]{--bg:#f3f1f8;--card:#fdfcff;--fg:#221e2e;--muted:#6b6580;--accent:#3d3466;--accent2:#52478a;--onaccent:#fff;--ok:#2a7a4a;--okbg:#e6f3ea;--line:#e2ddef;--mark:#fbeaa9;--markdone:#e6f3ea;--opt:#fdfcff;--opthover:#f4f1fb;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="blush"]{--bg:#f9f1f1;--card:#fffbfb;--fg:#2a1f22;--muted:#7a6266;--accent:#6e2f45;--accent2:#8a3d59;--onaccent:#fff;--ok:#2a7a4a;--okbg:#e8f3ea;--line:#eedadc;--mark:#fbe3a8;--markdone:#e8f3ea;--opt:#fffbfb;--opthover:#fbf1f2;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
 :root[data-hl="underline"] .fopt b,:root[data-hl="underline"] b.hl{background:none;text-decoration:underline 3px var(--accent);text-underline-offset:5px}
 :root[data-hl="green"]{--mark:#c9f1d2} :root[data-hl="blue"]{--mark:#cfe6ff} :root[data-hl="pink"]{--mark:#ffd6e7}
 :root[data-theme="dark"][data-hl="green"]{--mark:#1f4a2b} :root[data-theme="dark"][data-hl="blue"]{--mark:#1c3a5c} :root[data-theme="dark"][data-hl="pink"]{--mark:#5a2440}
@@ -93,10 +109,11 @@ body.focusmode header{padding:6px 16px}
 .fmeta .big{font-size:19px;font-weight:700}
 .fmeta .small{color:var(--muted);font-size:14px}
 .chip{border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:14px;background:var(--card);cursor:pointer}
-.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.chip.on{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
 .fplay{display:flex;align-items:center;gap:12px;margin:14px 0 4px}
-.playbig{width:58px;height:58px;border-radius:50%;border:0;background:var(--accent);color:#fff;font-size:22px;box-shadow:0 6px 16px rgba(154,100,0,.3);flex:none}
-.playbig:hover{background:var(--accent2)}
+.playbig{width:58px;height:58px;border-radius:50%;border:2px solid var(--iring);background:var(--ibg);color:var(--iglyph);display:grid;place-items:center;padding:0;box-shadow:var(--shadow);flex:none;transition:box-shadow .15s,transform .15s}
+.playbig:hover{box-shadow:0 0 0 5px var(--ihalo)}
+.playbig .i{width:24px;height:24px}
 .clipbar{flex:1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
 .clipbar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .1s linear}
 .fopts{display:flex;flex-direction:column;gap:7px;margin-top:10px}
@@ -113,8 +130,8 @@ body.focusmode header{padding:6px 16px}
 .ctxrow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:6px 0 4px;padding:10px 12px;border-radius:14px;background:var(--bg);border:1px dashed var(--line)}
 .ctxlabel{font-weight:700;font-size:15px}
 .ctxbox{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:4px 8px;font-size:15px}
-.ctxbox button{width:34px;height:34px;border-radius:10px;font-size:20px;font-weight:700;padding:0;background:var(--accent);border-color:var(--accent);color:#fff;line-height:1}
-.ctxbox button:hover{background:var(--accent2)}
+.ctxbox button{width:28px;height:28px;border-radius:50%;font-size:18px;font-weight:700;padding:0;background:var(--ibg);border:1.5px solid var(--iring);color:var(--iglyph);line-height:1;display:inline-grid;place-items:center}
+.ctxbox button:hover{box-shadow:0 0 0 3px var(--ihalo)}
 .ctxnum{min-width:26px;text-align:center;font-size:19px}
 .speedbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px;padding:6px 10px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
 .splabel{font-weight:700;font-size:15px}
@@ -129,7 +146,8 @@ body.focusmode header{padding:6px 16px}
 .bochips button.on{background:var(--accent);border-color:var(--accent);color:#fff}
 .speedbar>#clarity{width:auto;height:auto;padding:4px 12px;font-size:14px;font-weight:600;background:var(--card);border-color:var(--line);color:var(--fg)}
 .speedbar>#clarity.on{background:var(--ok);border-color:var(--ok);color:#fff}
-.audioerr{margin-top:6px;padding:6px 10px;border-radius:10px;background:#ffe3e0;color:#8a1c12;font-weight:600}
+.audioerr{margin-top:6px;padding:6px 10px;border-radius:10px;background:var(--badbg);color:var(--badfg);font-weight:600}
+.audioerr[hidden]{display:none}
 .acts{display:inline-flex;gap:4px;margin-inline-start:auto;flex:none}
 .ic{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--card);font-size:16px;cursor:pointer;line-height:1}
 .ic:hover{border-color:var(--accent);background:var(--opthover)}
@@ -141,11 +159,11 @@ body.focusmode header{padding:6px 16px}
 .mbar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent2),var(--accent))}
 .mtime{font-size:12px;color:var(--muted);white-space:nowrap;min-width:64px;text-align:center}
 .mspd{flex:none;display:inline-flex;align-items:center;gap:3px;white-space:nowrap;border:1px solid var(--line);border-radius:10px;padding:2px 5px;background:var(--bg)}
-.mspd>button[data-rstep]{width:24px;height:24px;padding:0;border-radius:7px;font-size:15px;font-weight:700;line-height:1;background:var(--accent);border-color:var(--accent);color:#fff}
+.mspd>button[data-rstep]{width:24px;height:24px;padding:0;border-radius:50%;font-size:15px;font-weight:700;line-height:1;background:var(--ibg);border:1.5px solid var(--iring);color:var(--iglyph)}
 .mspd input[type=range]{width:70px;accent-color:var(--accent)}
 .mspd b{font-size:13px;min-width:38px;text-align:center}
 .mspd .mchip{padding:1px 7px;font-size:12px;border-radius:999px;white-space:nowrap;width:auto;height:auto;background:var(--card);color:var(--fg)}
-.mspd .mchip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.mspd .mchip.on{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
 .top .num{white-space:nowrap}
 .confirm{background:var(--ok);border-color:var(--ok);color:#fff;font-weight:700;padding:6px 14px}
 .confirm:hover{filter:brightness(1.1)}
@@ -155,18 +173,18 @@ input.on{border:2px solid var(--ok)!important;background:var(--okbg)!important;f
 .savedmark{color:var(--ok);font-weight:700;white-space:nowrap}
 .extra.flash,.fextra.flash{animation:flash .9s ease-out}
 @keyframes flash{0%{box-shadow:0 0 0 0 rgba(31,122,58,.6)}100%{box-shadow:0 0 0 14px rgba(31,122,58,0)}}
-.mplay.playing{background:var(--accent);border-color:var(--accent);color:#fff}
+.mplay.playing{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
 /* ---- סימון מילים ---- */
 .w{border-radius:4px;transition:background .1s}
 .ctxline .w,body.marking .w{cursor:pointer}
 .ctxline .w:hover,body.marking .w:hover{background:var(--mark);outline:1px dashed var(--accent)}
 .w.bad{text-decoration:line-through wavy #c0392b;text-decoration-thickness:2px}
-.w.fixed{background:#ffe0dc}
+.w.fixed{background:rgba(192,57,43,.16)}
 .w.fixed.nofix::after{content:none}
 .w.fixed::after{content:attr(data-fix);font-size:.8em;color:var(--ok);font-weight:700;margin-inline-start:3px;background:var(--okbg);border-radius:4px;padding:0 3px}
-body.marking::before{content:"✍️ מצב סימון מילים — לחץ על מילה כדי לסמן אותה כשגויה או לתקן. לחיצה על הכפתור שוב (או M) מכבה";position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:30;background:var(--accent);color:#fff;padding:6px 14px;border-radius:999px;font-size:14px;box-shadow:var(--shadow)}
+body.marking::before{content:"מצב סימון מילים — לחץ על מילה כדי לסמן אותה כשגויה או לתקן. לחיצה על הכפתור שוב (או M) מכבה";position:fixed;bottom:10px;left:50%;transform:translateX(-50%);z-index:30;background:var(--accent);color:var(--onaccent);padding:6px 14px;border-radius:999px;font-size:14px;box-shadow:var(--shadow)}
 #undobtn{font-weight:700}#undobtn:disabled{opacity:.45;cursor:default}
-#markbtn.on{background:var(--accent);border-color:var(--accent);color:#fff}
+#markbtn.on{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
 #wpop{position:fixed;z-index:40;background:var(--card);border:2px solid var(--accent);border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.2);padding:10px;width:280px}
 #wpop .wh{font-weight:700;font-size:18px;margin-bottom:6px}
 #wpop .row{display:flex;gap:6px;margin-top:6px}
@@ -178,7 +196,7 @@ body.marking::before{content:"✍️ מצב סימון מילים — לחץ ע�
 .zone:hover{background:rgba(31,160,80,.8)}
 .mbar{overflow:visible;height:10px}
 .mbar>i{border-radius:99px}
-.w.sel{background:#cfe6ff;outline:2px solid #2f5bd3}
+.w.sel{background:rgba(47,91,211,.2);outline:2px solid #2f5bd3}
 .counter{display:inline-flex;align-items:center;gap:8px;padding:4px 12px;border-radius:999px;background:var(--okbg);border:2px solid var(--ok);font-size:16px;white-space:nowrap}
 .counter b{color:var(--ok)}
 .cbar{display:inline-block;width:90px;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
@@ -187,12 +205,12 @@ body.marking::before{content:"✍️ מצב סימון מילים — לחץ ע�
 .spot.gone,tr.gone{transition:opacity .5s,transform .5s;opacity:0;transform:translateX(-30px)}
 .savechip{border-radius:999px;font-size:14px;white-space:nowrap}
 .savechip.ok{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
-.savechip.bad{background:#ffe3e0;border-color:#c0392b;color:#8a1c12}
+.savechip.bad{background:var(--badbg);border-color:#c0392b;color:var(--badfg)}
 .filebanner[hidden]{display:none}
-.filebanner{margin-top:6px;padding:8px 12px;border-radius:12px;background:#fff4d6;border:2px solid #d99a00;font-weight:600;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.filebanner{margin-top:6px;padding:8px 12px;border-radius:12px;background:var(--warnbg);color:var(--warnfg);border:2px solid #d99a00;font-weight:600;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 /* ---- ערכת "כמו באתר" — צבעי האתר (כחול כהה וזהב) וצורת השורות של מסך המעבדה ---- */
 :root[data-palette="site"]{--bg:#f3efe7;--card:#faf7f1;--fg:#111c33;--muted:#5d6475;--accent:#0f1d3f;--accent2:#1d3a7a;--ok:#1f7a3a;--okbg:#e7f4ea;--line:#d9c9a3;--mark:#f6e3a8;--markdone:#dff0e2;--opt:#fffdf8;--opthover:#f7efdc;--shadow:0 1px 2px rgba(15,29,63,.08)}
-:root[data-palette="sitenight"]{--bg:#080d18;--card:#0d1526;--fg:#f3efe6;--muted:#9aa3b5;--accent:#2a5bc0;--accent2:#3a6fd8;--ok:#4cc27a;--okbg:#12301f;--line:#22304a;--mark:#3a3216;--markdone:#16301f;--opt:#101a2e;--opthover:#16213a;--shadow:none;color-scheme:dark}
+:root[data-palette="sitenight"]{--bg:#080d18;--card:#0d1526;--fg:#f3efe6;--muted:#9aa3b5;--accent:#2a5bc0;--accent2:#3a6fd8;--ok:#4cc27a;--okbg:#12301f;--line:#22304a;--mark:#3a3216;--markdone:#16301f;--opt:#101a2e;--opthover:#16213a;--shadow:none;--onaccent:#fff;--ibg:#101a2e;--iring:#c9a548;--iglyph:#e2c16a;--ihalo:rgba(226,193,106,.22);--win:rgba(226,193,106,.22);--warnbg:#3a3012;--warnfg:#f0d68a;--badbg:#3d1a16;--badfg:#ffb4a8;color-scheme:dark}
 :root[data-skin="lab"] .spot,:root[data-skin="lab"] .fcard{border-radius:12px;box-shadow:none}
 :root[data-skin="lab"] label.opt,:root[data-skin="lab"] .fopt{border-width:1px;border-radius:8px;box-shadow:none}
 :root[data-skin="lab"] .opts{gap:0}
@@ -205,11 +223,11 @@ body.marking::before{content:"✍️ מצב סימון מילים — לחץ ע�
 .metarow{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-top:6px;font-size:13px}
 .mlabel{color:var(--muted)}
 .mchip2{padding:1px 8px;font-size:12.5px;border-radius:999px}
-.mchip2.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.mchip2.on{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
 .mchip2.gold.on{background:var(--ok);border-color:var(--ok)}
 .noteedit{display:inline-flex;gap:4px}.noteedit input{min-width:180px;font-size:13px;padding:2px 6px}
 .badge{display:inline-block;border-radius:999px;padding:0 8px;font-size:12px;border:1px solid var(--line)}
-.badge.warn{background:#fff1cc;border-color:#d99a00;color:#7a5200}
+.badge.warn{background:var(--warnbg);border-color:#d99a00;color:var(--warnfg)}
 .bulkbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;margin:8px 0;border:1px dashed var(--accent);border-radius:12px;background:var(--card)}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);z-index:50;background:var(--fg);color:var(--bg);padding:10px 16px;border-radius:12px;box-shadow:var(--shadow);max-width:90vw}
 .fextra{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:16px}
@@ -219,45 +237,214 @@ kbd{display:inline-block;min-width:22px;padding:0 6px;border:1px solid var(--lin
 .rest{background:var(--card);border:1px solid var(--line);border-radius:22px;box-shadow:var(--shadow);padding:34px;text-align:center}
 .rest h2{margin:0 0 6px;font-size:26px}
 .donecard{text-align:center;padding:40px}
+/* ---- סמלים (08.12.2026): קו דק אחיד, בלי צלמיות צבעוניות ---- */
+.i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-4px}
+.i .f{fill:currentColor;stroke:none}
+button>.i:first-child{margin-inline-end:6px}
+button:not(.confirm):not(.primary):not(.on):not(.playing):not(.bad) .i{color:var(--iglyph)}
+.ibtn{flex:none;display:inline-grid;place-items:center;width:36px;height:36px;padding:0;border-radius:50%;background:var(--ibg);border:1.5px solid var(--iring);color:var(--iglyph);cursor:pointer;transition:box-shadow .15s,transform .15s}
+.ibtn:hover{box-shadow:0 0 0 4px var(--ihalo)}
+.ibtn:active{transform:scale(.95)}
+.ibtn .i{margin:0!important;color:var(--iglyph)!important}
+.ibtn.lg{width:42px;height:42px}.ibtn.lg .i{width:20px;height:20px}
+.ibtn.open{box-shadow:0 0 0 4px var(--ihalo)}
+.mchip2 .i,.badge .i,.chip .i{width:14px;height:14px;vertical-align:-2px}
+.ic .i{margin:0!important;width:16px;height:16px;vertical-align:0}
+.ic{color:var(--iglyph);border-radius:50%;border-color:var(--iring);background:var(--ibg)}
+/* ---- הכותרת: שלוש שורות מסודרות, נשארת למעלה בזמן גלילה ---- */
+header{display:flex;flex-direction:column;gap:6px;padding:8px 16px;box-shadow:0 2px 10px rgba(0,0,0,.04)}
+.hrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}
+.hrow .grow{flex:1 1 0;min-width:0}
+.htitle{margin:0!important;font-size:17px!important;font-weight:700;white-space:nowrap}
+.hgroup{display:inline-flex;align-items:center;gap:6px}
+.hsep{width:1px;height:24px;background:var(--line);flex:none}
+body.focusmode header h1{display:none}
+@media (max-width:1180px){.htitle{display:none}}
+@media (max-width:1100px){.wide,.counter .cbar{display:none}.tbtn{padding:0 11px}}
+header .bar{margin-top:0}
+.tbtn{height:34px;border-radius:999px;padding:0 14px;white-space:nowrap;background:var(--ibg);border:1.5px solid var(--iring);color:var(--fg)}
+.tbtn:hover:not(:disabled){box-shadow:0 0 0 4px var(--ihalo)}
+a.tbtn{display:inline-flex;align-items:center;gap:6px;text-decoration:none;font-size:15px}a.tbtn[hidden]{display:none}
+.tbtn:disabled{border-color:var(--line)}
+.seg button{height:32px;white-space:nowrap}
+select#order{height:34px;border-radius:999px;padding:0 10px}
+.counter{padding:3px 12px;font-size:15px}
+.counter .i{color:var(--ok)}
+.savechip{height:34px;display:inline-flex;align-items:center}
+/* ---- נגן ההקלטה ---- */
+.pbar .ctxbox{flex:none;padding:2px 8px;font-size:14px;background:var(--card)}
+.pbar{display:flex;align-items:center;gap:10px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:var(--bg)}
+.ptime{font-variant-numeric:tabular-nums;font-size:14px;color:var(--muted);min-width:44px;text-align:center;flex:none}
+.pseek{flex:1;min-width:120px;height:26px;display:flex;align-items:center;cursor:pointer;touch-action:none;user-select:none}
+.ptrack{position:relative;width:100%;height:6px;border-radius:99px;background:var(--line)}
+.ptrack>i{position:absolute;top:0;bottom:0;inset-inline-start:0;width:0;border-radius:99px;background:var(--iglyph)}
+.ptrack>em{position:absolute;top:-4px;bottom:-4px;border-radius:4px;background:var(--win);display:none}
+.ptrack>b{position:absolute;top:50%;width:14px;height:14px;margin-top:-7px;margin-inline-start:-7px;inset-inline-start:0;border-radius:50%;background:var(--ibg);border:2px solid var(--iring);box-shadow:0 1px 3px rgba(0,0,0,.2)}
+.pseek:hover .ptrack{height:8px}
+.pseek .ptip{position:absolute;bottom:14px;transform:translateX(50%);background:var(--fg);color:var(--bg);font-size:12px;padding:1px 6px;border-radius:6px;white-space:nowrap;pointer-events:none;display:none}
+.pseek:hover .ptip{display:block}
+.pill{flex:none;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:999px;background:var(--ibg);border:1.5px solid var(--iring);font-weight:600;font-size:14px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.pill .i{margin:0!important}
+.pill:hover,.pill.open{box-shadow:0 0 0 4px var(--ihalo)}
+.pill.boosted{border-color:var(--iglyph)}
+/* ---- חלוניות קטנות (מהירות, עוצמה, ערכת צבעים) ---- */
+.pop{position:fixed;z-index:35;width:max-content;min-width:250px;max-width:min(380px,94vw);background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:0 16px 44px rgba(0,0,0,.2);padding:12px 14px 14px}
+.pop[hidden]{display:none}
+.pop h4{margin:0 0 8px;font-size:14px;color:var(--muted);font-weight:600}
+.pop .pchips{display:flex;flex-wrap:wrap;gap:6px}
+.pop .pchips button{border-radius:999px;padding:3px 12px;font-size:14px}
+.pop .pchips button.on{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+.pop .pslide{display:flex;align-items:center;gap:8px;margin-top:12px}
+.pop .pslide input{flex:1;accent-color:var(--iglyph)}
+.pop .pslide b{min-width:52px;text-align:center;font-size:16px;font-variant-numeric:tabular-nums}
+.stepb{width:30px;height:30px;padding:0;border-radius:50%;background:var(--ibg);border:1.5px solid var(--iring);color:var(--iglyph);font-size:18px;font-weight:700;line-height:1}
+.pop .ptoggle{display:flex;align-items:center;gap:8px;width:100%;margin-top:12px;padding:8px 12px;border-radius:12px;text-align:start}
+.pop .ptoggle small{display:block;color:var(--muted);font-size:12px;font-weight:400}
+.pop .ptoggle.on{background:var(--okbg);border-color:var(--ok);color:var(--fg)}
+.pop .ptoggle.on .i{color:var(--ok)}
+.themes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+#themepop{max-height:82vh;overflow:auto;width:min(470px,94vw)}
+.tcard{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px;border:2px solid var(--line);border-radius:12px;background:var(--opt);text-align:start;font-size:14px}
+.tcard.on{border-color:var(--iglyph);box-shadow:0 0 0 2px var(--ihalo)}
+.tcard .tprev{height:38px;border-radius:8px;border:1px solid rgba(0,0,0,.12);display:flex;align-items:center;gap:6px;padding:0 8px}
+.tcard .tprev i{display:block;height:8px;border-radius:99px}
+.tcard .tprev s{width:18px;height:18px;border-radius:50%;flex:none;text-decoration:none}
+.pop .pmore{margin-top:10px;width:100%}
+/* ---- "המילים לא קשורות להקלטה" ---- */
+.mmbtn.on{background:var(--warnbg);border-color:#d99a00;color:var(--warnfg)}
+.mmbtn.on .i{color:var(--warnfg)!important}
+/* ---- החלת ההכרעות על הטקסט: מה בדיוק נכנס ---- */
+.infobox{display:flex;gap:10px;align-items:flex-start;margin:8px 0;padding:10px 12px;border-radius:12px;background:var(--bg);border:1px solid var(--line);font-size:14.5px;line-height:1.6}
+.infobox>.i{margin-top:3px;color:var(--iglyph)}
+.infobox ul{margin:0;padding-inline-start:18px}
+#look h2 .i{color:var(--iglyph)}
+/* ערכים כמו ×1.25 — משמאל לימין, כדי שהסימן × יופיע לפני המספר */
+#spdlabel,#spval,#boval,[data-rateval],.pchips button,.mspd .mchip{direction:ltr;unicode-bidi:isolate}
+#vollabel bdi{direction:ltr;unicode-bidi:isolate}
+.extra button.on:not(.mmbtn){background:var(--okbg);border-color:var(--ok)}
+.extra button,.fextra .chip{display:inline-flex;align-items:center;gap:0}
+table.grid [data-play]{width:34px;height:34px;padding:0;border-radius:50%;background:var(--ibg);border:1.5px solid var(--iring);display:inline-grid;place-items:center}
+table.grid [data-play] .i{margin:0}
+/* מי כתב כל שורה (08.12.2026): תווית קטנה ליד השורה, וסמל פרטים מלאים */
+.wtag{flex:none;align-self:center;display:inline-flex;align-items:center;gap:5px;max-width:260px;padding:1px 4px 1px 9px;border:1px solid var(--line);border-radius:999px;background:var(--card);font:600 12px/1.6 var(--uifont),"Assistant",sans-serif;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wtag .wn{overflow:hidden;text-overflow:ellipsis}
+.winfo{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--ibg);border:1.3px solid var(--iring);color:var(--iglyph);cursor:pointer}
+.winfo .i{width:13px;height:13px;margin:0!important}
+.winfo:hover{box-shadow:0 0 0 3px var(--ihalo)}
+label.opt .who{display:inline-flex;align-items:center;gap:5px}
+#winfopop{position:fixed;z-index:60;width:min(380px,92vw);max-height:70vh;overflow:auto;background:var(--card);color:var(--fg);border:1.5px solid var(--iring);border-radius:14px;box-shadow:0 12px 34px rgba(0,0,0,.18);padding:12px 14px;font:14px/1.55 var(--uifont),"Assistant",sans-serif}
+#winfopop h4{margin:0 0 2px;font-size:16px;display:flex;align-items:center;gap:6px}
+#winfopop .wsub{color:var(--muted);font-size:12.5px;margin-bottom:6px}
+#winfopop .weng+.weng{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+#winfopop dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:4px 0 0}
+#winfopop dt{color:var(--muted)} #winfopop dd{margin:0;font-weight:600;min-width:0;overflow-wrap:anywhere}
+#winfopop code{font:12px ui-monospace,Consolas,monospace;color:var(--muted);direction:ltr;unicode-bidi:isolate}
+#winfopop .wclose{float:left;width:26px;height:26px;padding:0;border-radius:50%;background:var(--ibg);border:1.3px solid var(--iring);color:var(--iglyph);display:inline-grid;place-items:center}
+/* גודל הטקסט שנבחר חל בכל התצוגות, לא רק במיקוד */
+label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-height:var(--lh)}
 </style></head><body>
-<header><h1>השוואה בשמיעה — רק המקומות שבהם הנוסחים חלוקים</h1>
-<audio id="player" src="__AUDIO__" preload="auto" controls style="width:100%"></audio>
-<div id="filebanner" class="filebanner" hidden>⚠ הדף פתוח מקובץ, ולכן ההחלטות שמורות רק בתוך הדפדפן.
- <button id="gosafe" class="confirm">עבור לשמירה אוטומטית במחשב</button></div>
-<div id="audioerr" class="audioerr" hidden>⚠ קובץ ההקלטה לא נטען. ודא שהקובץ __AUDIO__ נמצא באותה תיקייה כמו הדף, ורענן (F5).</div>
-<div class="speedbar"><span class="splabel">🐢 מהירות ההשמעה</span>
- <button data-sp="-" title="לאט יותר">−</button><input type="range" id="sprange" min="0.4" max="1.6" step="0.05"><button data-sp="+" title="מהר יותר">+</button>
- <b id="spval">×1.00</b>
- <span class="spchips"></span></div>
-<div class="speedbar" id="boostbar"><span class="splabel">🔊 הגברת עוצמה</span>
- <button data-bo="-" title="פחות חזק">−</button><input type="range" id="borange" min="1" max="8" step="0.5"><button data-bo="+" title="יותר חזק">+</button>
- <b id="boval">×1</b>
- <span class="bochips"></span>
- <button id="clarity" title="מסנן רחש נמוך ומגביר את החלקים השקטים, כך שמילה שנאמרה בשקט נשמעת ברורה">🗣️ הבהרת דיבור</button></div>
-<div class="bar">
+<header>
+<div class="hrow">
+ <h1 class="htitle" title="רק המקומות שבהם הנוסחים חלוקים">השוואה בשמיעה</h1>
  <span id="progress" class="counter" title="כמה מקומות הכרעת"></span>
- <button id="savechip" class="savechip" title="ההחלטות נשמרות לבד במחשב בכל שינוי. לחיצה — שמירה עכשיו">💾 …</button>
- <span class="seg" id="views">
-  <button data-v="focus">מיקוד ✨</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
+ <button id="savechip" class="savechip" title="ההחלטות נשמרות לבד במחשב בכל שינוי. לחיצה — שמירה עכשיו">…</button>
+ <span class="grow"></span>
+ <span class="seg" id="views" title="צורת התצוגה">
+  <button data-v="focus">מיקוד</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
  </span>
- <span class="ctxbox" id="topctx" title="הקשר בטקסט ובהשמעה, בכל התצוגות"></span>
- <select id="order"><option value="rand">מדגם אקראי (מספיק כ-100)</option><option value="seq">לפי הסדר</option><option value="answered">לפי סדר שהכרעתי</option></select>
+ <span class="hgroup">
+  <button class="ibtn" id="themebtn" title="ערכת צבעים" aria-label="ערכת צבעים"><span data-ic="theme"></span></button>
+  <button class="ibtn" id="lookbtn" title="הגדרות תצוגה: גופן, גודל, מרווח, הדגשה, רוחב" aria-label="הגדרות תצוגה"><span data-ic="sliders"></span></button>
+ </span>
+</div>
+<audio id="player" src="__AUDIO__" preload="auto" hidden></audio>
+<div class="pbar" id="pbar" title="">
+ <button class="ibtn lg" id="pplay" title="השמע / עצור (רווח, בתצוגת מיקוד)" aria-label="השמע או עצור"><span data-ic="play"></span></button>
+ <button class="ibtn" id="pstop" title="עצירה, וחזרה לתחילת הקטע הנוכחי" aria-label="עצירה וחזרה להתחלה"><span data-ic="stop"></span></button>
+ <span class="ptime" id="pcur">0:00</span>
+ <div class="pseek" id="pseek" title="לחיצה או גרירה — בחירת המקום שממנו להשמיע"><div class="ptrack"><em id="pwin"></em><i id="pfill"></i><b id="pknob"></b><span class="ptip" id="ptip"></span></div></div>
+ <span class="ptime" id="pdur">0:00</span>
+ <span class="hsep"></span>
+ <span class="ctxbox" id="topctx" title="כמה מילים לפני ואחרי המקום — בטקסט ובהשמעה, בכל התצוגות"></span>
+ <button class="pill" id="spdbtn" title="מהירות ההשמעה" aria-haspopup="true"><span data-ic="gauge"></span><span id="spdlabel">×1.00</span></button>
+ <button class="pill" id="volbtn" title="הגברת עוצמה והבהרת דיבור" aria-haspopup="true"><span data-ic="volume"></span><span id="vollabel">עוצמה רגילה</span></button>
+</div>
+<div id="filebanner" class="filebanner" hidden><span data-ic="warn"></span> הדף פתוח מקובץ, ולכן ההחלטות שמורות רק בתוך הדפדפן.
+ <button id="gosafe" class="confirm">עבור לשמירה אוטומטית במחשב</button></div>
+<div id="audioerr" class="audioerr" hidden><span data-ic="warn"></span> קובץ ההקלטה לא נטען. ודא שהקובץ __AUDIO__ נמצא באותה תיקייה כמו הדף, ורענן (F5).</div>
+<div class="hrow bar">
+ <select id="order" title="סדר המקומות"><option value="rand">מדגם אקראי (מספיק כ-100)</option><option value="seq">לפי הסדר</option><option value="answered">לפי סדר שהכרעתי</option></select>
  <span class="seg onlylist" id="showfilter" title="אילו מקומות להציג"><button data-f="all">הכול</button><button data-f="open">רק מה שלא נענה</button><button data-f="done">רק מה שנענה</button></span>
- <button id="next" class="onlylist">▶ למקום הבא שלא הוכרע</button>
- 
- <button id="sumbtn" title="כמה כל נוסח צדק, לפי ההכרעות שלך">📊 סיכום</button> <button id="applybtn" class="confirm" title="בונה את הטקסט הסופי מהנוסח המתוקן עם ההכרעות שלך">📝 החל על הטקסט</button> <button id="undobtn" disabled title="אין מה לבטל">↶ בטל פעולה אחרונה</button> <button id="markbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)">✍️ סימון מילים</button> <button id="lookbtn" title="מראה: גופן, גודל, צבעים">🎨 מראה</button> <button id="theme" title="מצב לילה / יום">🌙</button>
- <button class="primary" id="save">שמור החלטות לקובץ</button>
+ <button id="next" class="onlylist tbtn"><span data-ic="next"></span>למקום הבא<span class="wide"> שלא הוכרע</span></button>
+ <span class="grow"></span>
+ <span class="hgroup">
+  <button id="markbtn" class="tbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)"><span data-ic="mark"></span>סימון מילים</button>
+  <button id="undobtn" class="tbtn" disabled title="אין מה לבטל"><span data-ic="undo"></span>בטל<span class="wide"> פעולה אחרונה</span></button>
+ </span>
+ <span class="hsep"></span>
+ <span class="hgroup">
+  <button id="sumbtn" class="tbtn" title="כמה כל נוסח צדק, לפי ההכרעות שלך"><span data-ic="chart"></span>סיכום</button>
+  <a id="extbtn" class="tbtn" hidden target="_blank" rel="noopener" title="להדביק או להעלות תמלול שנעשה במקום אחר, ולהשוות אותו למנועים שלנו על אותה הקלטה"><span data-ic="layers"></span>השוואה לתמלול חיצוני</a>
+  <button id="applybtn" class="tbtn" title="בונה את הטקסט הסופי מהנוסח המתוקן, רק עם המקומות שכבר הוכרעו"><span data-ic="doc"></span>החל על הטקסט</button>
+ </span>
 </div></header>
 <main>
 <details><summary>כמה הנוסחים דומים זה לזה (בלי שמיעה)</summary><div id="pairs"></div>
 <p class="num">מילים שכל הנוסחים כתבו זהה אינן מסומנות — שם כולם נספרים כצודקים.</p></details>
 <div id="list"></div></main>
 <aside id="look" hidden></aside>
+<div id="winfopop" hidden role="dialog" aria-label="פרטי המנוע"></div>
 <div id="wpop" hidden></div>
 <div id="sheet" hidden><div class="inner" id="sheetBody"></div></div>
+<div class="pop" id="spdpop" hidden role="dialog" aria-label="מהירות ההשמעה"><h4>מהירות ההשמעה</h4>
+ <div class="pchips spchips"></div>
+ <div class="pslide"><button class="stepb" data-sp="-" title="לאט יותר">−</button><input type="range" id="sprange" min="0.4" max="1.6" step="0.05"><button class="stepb" data-sp="+" title="מהר יותר">+</button><b id="spval">×1.00</b></div></div>
+<div class="pop" id="volpop" hidden role="dialog" aria-label="הגברת עוצמה"><h4>הגברת עוצמה</h4>
+ <div class="pchips bochips"></div>
+ <div class="pslide"><button class="stepb" data-bo="-" title="פחות חזק">−</button><input type="range" id="borange" min="1" max="8" step="0.5"><button class="stepb" data-bo="+" title="יותר חזק">+</button><b id="boval">רגיל</b></div>
+ <button id="clarity" class="ptoggle" title="מסנן רחש נמוך ומגביר את החלקים השקטים, כך שמילה שנאמרה בשקט נשמעת ברורה"><span data-ic="wave"></span><span><b>הבהרת דיבור</b><small>מסנן רחש נמוך ומגביר את החלקים השקטים</small></span></button></div>
+<div class="pop" id="themepop" hidden role="dialog" aria-label="ערכת צבעים"><h4>ערכת צבעים</h4><div class="themes" id="themelist"></div>
+ <details style="margin-top:10px"><summary class="num">ערכות נוספות</summary><div class="themes" id="themelist2" style="margin-top:8px"></div></details>
+ <button class="tbtn pmore" id="morelook"><span data-ic="sliders"></span>עוד הגדרות תצוגה: גופן, גודל, מרווח</button></div>
 <script>
+/* ---------- סמלים (08.12.2026): קו דק אחיד במקום צלמיות צבעוניות ---------- */
+const ICONS = {
+  play: '<path d="M8 5.5v13l10.5-6.5z"/>',
+  pause: '<path d="M9 5.5v13M15 5.5v13"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2"/>',
+  gauge: '<path d="M4.5 17a8 8 0 1 1 15 0"/><path d="M12 13.5l3.5-4"/><circle cx="12" cy="14" r="1" class="f"/>',
+  volume: '<path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18.5 6.5a7.5 7.5 0 0 1 0 11"/>',
+  wave: '<path d="M3 12h1.5M7 9v6M10.5 6v12M14 9v6M17.5 10.5v3M21 12h0"/>',
+  theme: '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 0 0 17z" class="f"/>',
+  sliders: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  checkc: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l3 3 5-6"/>',
+  x: '<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>',
+  warn: '<path d="M12 4l9 16H3z"/><path d="M12 10v4.5M12 17.2v.1"/>',
+  chart: '<path d="M4 20h16"/><path d="M7 16.5v-5M12 16.5V6M17 16.5v-8"/>',
+  doc: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5"/><path d="M10 13h5.5M10 16.5h5.5"/>',
+  undo: '<path d="M9 13.5L4.5 9 9 4.5"/><path d="M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/>',
+  mark: '<path d="M7.5 4v6a4.5 4.5 0 0 0 9 0V4"/><path d="M5 20h14"/>',
+  download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/>',
+  next: '<path d="M14.5 6l-6 6 6 6"/>',
+  prev: '<path d="M9.5 6l6 6-6 6"/>',
+  search: '<circle cx="11" cy="11" r="6"/><path d="M19.5 19.5l-4-4"/>',
+  copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
+  edit: '<path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="M13 7l4 4"/>',
+  note: '<path d="M5 4.5h14v11l-4 4H5z"/><path d="M15 19.5v-4h4"/><path d="M8.5 9h7M8.5 12.5h4"/>',
+  layers: '<path d="M12 4l8.5 4.5L12 13 3.5 8.5z"/><path d="M3.5 12.5L12 17l8.5-4.5"/>',
+  ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6 6l12 12"/>',
+  ear: '<path d="M7 9.5a5 5 0 0 1 10 0c0 3-3 3.5-3 6.5a2.5 2.5 0 0 1-5 0"/><path d="M10 10a2 2 0 0 1 4 0"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.1"/>',
+  target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/>',
+};
+function I(name) { return `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ""}</svg>`; }
+document.querySelectorAll("[data-ic]").forEach(el => { el.outerHTML = I(el.dataset.ic); });
 const DATA = __DATA__;
-const KEY = "listen-compare:" + DATA.audio;
+// שם השמירה בדפדפן לפי תיקיית השיעור ולא לפי שם קובץ השמע: בשיעורי הגמרא הנקיים כל הקבצים
+// נקראים audio.mp3, והכרעות של שיעור אחד נטענו (ונשמרו!) בשיעור אחר. הקובץ שבמחשב הוא המקור.
+const KEY = "listen-compare:" + (location.protocol.startsWith("http")
+  ? decodeURIComponent(location.pathname).replace(/\/+$/, "") : DATA.audio);
 const PREF = "listen-compare-view";
 let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
 let view = "focus"; try { view = localStorage.getItem(PREF + ":v2") || "focus"; } catch (e) {}
@@ -303,9 +490,13 @@ function progress() {
   const goal = Math.min(100, total), pct = Math.round(100 * done / total);
   const el = document.getElementById("progress");
   // הטקסט עצמו נשאר "הוכרעו X מתוך Y" — בדיקות וכלים אחרים קוראים אותו
-  el.innerHTML = `<b>✓ הוכרעו ${done} מתוך ${total}</b><span class="cbar"><i style="width:${pct}%"></i></span>` +
-    (rand ? `<span class="cgoal">${done >= goal ? "🎉 הגעת ליעד המדגם" : `עוד ${goal - done} ליעד של ${goal}`}</span>` : `<span class="cgoal">${pct}%</span>`);
+  el.innerHTML = `${I("check")}<b>הוכרעו ${done} מתוך ${total}</b><span class="cbar"><i style="width:${pct}%"></i></span>` +
+    (rand ? `<span class="cgoal">${done >= goal ? "הגעת ליעד המדגם" : `עוד ${goal - done} ליעד של ${goal}`}</span>` : `<span class="cgoal">${pct}%</span>`);
+  // ליד "החל על הטקסט": מה בדיוק ייכנס לטקסט
+  const ab = document.getElementById("applybtn");
+  if (ab) ab.title = `בונה את הטקסט הסופי רק מהמקומות שכבר הוכרעו: ${done} מתוך ${total}. בשאר נשאר הנוסח הבסיסי. ההחלטות נשמרות לבד, ואפשר לחזור אחר כך ולהמשיך מאותו מקום.`;
 }
+function mismatchCount() { return DATA.spots.filter(s => saved[s.id] === "unclear" && meta.mismatch[s.id]).length; }
 /* החלון שתיקון חופשי מתייחס אליו: המילים שלפני, המקום עצמו והמילים שאחרי. הספירה מוציאה
    מהטקסט שהמשתמש כתב רק את החלק שמול המקום, ותיקונים בהקשר נרשמים בנפרד (05.12.2026). */
 let refs = {}; try { refs = JSON.parse(localStorage.getItem(KEY + ":ref") || "{}"); } catch (e) {}
@@ -334,12 +525,16 @@ function saveTimes() { try { localStorage.setItem(KEY + ":times", JSON.stringify
 const undoStack = [];
 function remember(entry) { undoStack.push(entry); if (undoStack.length > 200) undoStack.shift(); updateUndo(); }
 function rememberDecision(spot) {
-  remember({ kind: "decision", id: spot.id, value: saved[spot.id], ref: refs[spot.id], time: times[spot.id] });
+  remember({ kind: "decision", id: spot.id, value: saved[spot.id], ref: refs[spot.id], time: times[spot.id],
+    mm: !!meta.mismatch[spot.id], bulk: !!meta.bulk[spot.id] });
 }
 function rememberMarks(spot) { remember({ kind: "marks", id: spot.id, marks: JSON.stringify(wmarks) }); }
-function setDecision(spot, value, input, bulk) {
+/* mismatch: "המילים לא קשורות להקלטה" (08.12.2026). נשמר כ"לא ברור" (כך שאינו נספר בסיכום, בכלי הספירה
+   ובטקסט הסופי — שם נשאר הנוסח הבסיסי), ובנוסף מסומן ב-meta.mismatch, כדי שיוצג וייספר בנפרד. */
+function setDecision(spot, value, input, bulk, mismatch) {
   rememberDecision(spot); setRef(spot, value, input); saved[spot.id] = value;
   if (bulk && value != null) meta.bulk[spot.id] = true; else delete meta.bulk[spot.id];
+  if (mismatch && value === "unclear") meta.mismatch[spot.id] = true; else delete meta.mismatch[spot.id];
   if (value == null) { delete meta.errtype[spot.id]; delete meta.gold[spot.id]; }
   saveMeta();
   if (value == null) delete times[spot.id]; else times[spot.id] = Date.now();
@@ -356,6 +551,9 @@ function undo() {
     if (e.value == null) { delete saved[e.id]; } else saved[e.id] = e.value;
     if (e.ref) refs[e.id] = e.ref; else delete refs[e.id];
     if (e.time) times[e.id] = e.time; else delete times[e.id];
+    if (e.mm) meta.mismatch[e.id] = true; else delete meta.mismatch[e.id];
+    if (e.bulk) meta.bulk[e.id] = true; else delete meta.bulk[e.id];
+    saveMeta();
     try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (err) {}
     saveTimes(); persist();
   } else {
@@ -366,8 +564,8 @@ function undo() {
   if (view === "focus") { fSession = Math.max(0, fSession - (e.kind === "decision" ? 1 : 0)); showFocus(spot, false); }
   else { draw(); const el = document.querySelector(`#s${spot.id}, tr[data-id="${spot.id}"]`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 900); } }
 }
-function choose(spot, value, input) {
-  setDecision(spot, value, input); refresh(spot);
+function choose(spot, value, input, mismatch) {
+  setDecision(spot, value, input, false, mismatch); refresh(spot);
   const box = document.querySelector(`#s${spot.id} .extra, tr[data-id="${spot.id}"] .extra`);
   if (box && isCustom(spot)) { box.classList.add("flash"); setTimeout(() => box.classList.remove("flash"), 900); }
   fadeIfHidden(spot);
@@ -393,22 +591,89 @@ function order() {
 }
 function acts(text, before = "", after = "") {
   const t = esc(text), full = esc([before, text, after].filter(Boolean).join(" "));
-  return `<span class="acts"><span class="ic" role="button" data-copytext="${full}" title="העתק את השורה">📋</span><span class="ic" role="button" data-edittext="${t}" data-before="${esc(before)}" data-after="${esc(after)}" title="העבר את השורה לשדה 'אחר' ותקן רק מה שצריך">✏️</span></span>`;
+  return `<span class="acts"><span class="ic" role="button" data-copytext="${full}" title="העתק את השורה">${I("copy")}</span><span class="ic" role="button" data-edittext="${t}" data-before="${esc(before)}" data-after="${esc(after)}" title="העבר את השורה לשדה 'אחר' ותקן רק מה שצריך">${I("edit")}</span></span>`;
 }
+/* ---------- מי כתב כל שורה: תווית קצרה + סמל פרטים מלאים (08.12.2026) ---------- */
+const ENGINE_INFO = DATA.engine_info || {};
+const MODEL_NAMES = [
+  [/^lora:night-(\d{4})(\d{2})(\d{2})/, m => `המנוע המאומן שלנו (אימון מ־${m[3]}.${m[2]}.${m[1]})`],
+  [/^lora:/, () => "המנוע המאומן שלנו"],
+  [/portal-daf-yomi\/.*turbo/i, () => "המנוע המהיר של פורטל הדף היומי"],
+  [/portal-daf-yomi/i, () => "המנוע הגדול של פורטל הדף היומי"],
+  [/ivrit-ai\/.*turbo/i, () => "המנוע המהיר של עברית־בינה"],
+  [/ivrit-ai\//i, () => "המנוע המדויק של עברית־בינה"],
+  [/gemini/i, () => "גמיני של גוגל"],
+  [/yoob/i, () => "יוב"],
+  [/groq|whisper-large-v3$/i, () => "המנוע הכללי (גרסה 3 הגדולה)"],
+];
+function modelName(id) { for (const [re, f] of MODEL_NAMES) { const m = String(id).match(re); if (m) return f(m); } return ""; }
+function whoShort(who) { return who.length > 2 && who.length === DATA.names.length ? "כל המנועים" : who.join(" · "); }
+function whoTag(spotId, i, who, cls = "wtag") {
+  return `<span class="${cls}" title="${esc(who.join(", "))}"><span class="wn">${esc(whoShort(who))}</span><span class="winfo" role="button" data-winfo="${spotId}:${i}" title="פרטים מלאים: איזה מנוע, באיזה פורמט ובאילו הגדרות">${I("info")}</span></span>`;
+}
+function secs(s) { s = Math.round(+s); return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} דקות` : `${s} שניות`; }
+function engineCard(name) {
+  const x = ENGINE_INFO[name] || {}, rows = [];
+  const add = (k, v) => { if (v !== undefined && v !== null && v !== "") rows.push(`<dt>${k}</dt><dd>${v}</dd>`); };
+  if (x.model) add("מנוע", `${esc(modelName(x.model) || "מנוע לא מוכר")}<br><code>${esc(x.model)}</code>`);
+  if (x.engine && !x.model) add("מנוע", esc(x.engine));
+  add("קובץ", x.file ? `${esc(x.format || "")}<br><code>${esc(x.file)}</code>` : "לא נמצא קובץ בתיקיית השיעור");
+  add("זמני מילים", x.timed === undefined ? "" : x.timed ? "יש — אפשר לקפוץ למילה בהקלטה" : "אין");
+  add("מילים", x.words ? x.words.toLocaleString("he-IL") : "");
+  add("רץ על", x.device ? ({ cuda: "כרטיס המסך", cpu: "המעבד" }[x.device] || esc(x.device)) : "");
+  add("דיוק החישוב", x.compute_type ? ({ int8_float16: "חסכוני (8 סיביות, עם 16 בחישוב)", float16: "מלא (16 סיביות)", int8: "חסכוני (8 סיביות)", float32: "מלא (32 סיביות)" }[x.compute_type] || esc(x.compute_type)) : "");
+  add("חיפוש", x.beam_size ? (x.beam_size === 1 ? "מהיר (אפשרות אחת בכל צעד)" : `רחב (${x.beam_size} אפשרויות בכל צעד)`) : "");
+  add("מצב מהיר", x.fast_mode === undefined ? "" : x.fast_mode ? "כן" : "לא");
+  add("אורך ההקלטה", x.duration ? secs(x.duration) : "");
+  add("זמן התמלול", x.processing_time ? secs(x.processing_time) + (x.duration ? ` (פי ${Math.round(x.duration / x.processing_time)} מהר מההקלטה)` : "") : "");
+  add("תומלל בתאריך", x.saved ? esc(x.saved) : "");
+  const agree = DATA.names.filter(n => n !== name).map(n => {
+    const p = (DATA.pairwise || {})[[name, n].sort().join("|")] ?? (DATA.pairwise || {})[`${name}|${n}`] ?? (DATA.pairwise || {})[`${n}|${name}`];
+    return p == null ? "" : `${esc(n)}: ${p}%`;
+  }).filter(Boolean).join(" · ");
+  add("מסכים עם", agree);
+  const roles = [name === DATA.base ? "הנוסח הבסיסי (בטקסט הסופי, במקומות שלא הוכרעו)" : "", name === DATA.main ? "נוסח הזמנים הראשי" : ""].filter(Boolean).join(" · ");
+  return `<div class="weng"><h4>${I("layers")} ${esc(name)}</h4>${roles ? `<div class="wsub">${roles}</div>` : ""}<dl>${rows.join("")}</dl></div>`;
+}
+function openWinfo(anchor) {
+  const [sid, vi] = anchor.dataset.winfo.split(":").map(Number), spot = byId[sid], v = spot && spot.variants[vi]; if (!v) return;
+  const pop = document.getElementById("winfopop");
+  pop.innerHTML = `<button class="wclose" data-wclose title="סגור">${I("x")}</button>
+    <div class="wsub">מקום ${sid + 1} · הנוסח: <b>${v.text ? esc(v.text) : "(לא נאמר)"}</b><br>${v.who.length > 1 ? `${v.who.length} מנועים כתבו בדיוק את זה` : "רק מנוע אחד כתב את זה"}</div>
+    ${v.who.map(engineCard).join("")}`;
+  pop.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left - w / 2)) + "px";
+  pop.style.top = (r.bottom + h + 12 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - h - 6)) + "px";
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-winfo]");
+  if (a) { e.stopPropagation(); e.preventDefault(); openWinfo(a); return; }
+  const pop = document.getElementById("winfopop");
+  if (!pop.hidden && (e.target.closest("[data-wclose]") || !e.target.closest("#winfopop"))) { pop.hidden = true; if (e.target.closest("[data-wclose]")) { e.stopPropagation(); e.preventDefault(); } }
+}, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.getElementById("winfopop").hidden = true; });
+/* קישור לדף ההשוואה לתמלול חיצוני של אותה הקלטה (scripts/external_compare_server.py, פתחה 3125) */
+(() => {
+  const f = location.protocol.startsWith("http") ? decodeURIComponent(location.pathname).replace(/\/+$/, "").split("/").pop() : (DATA.folder || "");
+  const ext = /^clean-gemara-/.test(f) ? `clean-gemara/${encodeURIComponent(f)}` : /^zilberman/.test(f) ? "zilberman/lesson" : "";
+  const a = document.getElementById("extbtn");
+  if (ext && a) { a.href = `http://127.0.0.1:3125/item/${ext}`; a.hidden = false; }
+})();
 /* ---------- מהמעבדה (05.12.2026): סוג שגיאה, הערת בודק, אישור לאימון, הכרעה מרוכזת ---------- */
 const ERROR_TYPES = [["asr-word", "שגיאת זיהוי"], ["torah-term", "מונח תורני"], ["aramaic", "ארמית"], ["name", "שם תנא/אמורא"],
   ["punctuation", "פיסוק"], ["segmentation", "חלוקה"], ["editorial", "עריכת ניסוח"], ["other", "אחר"]];
-let meta = { errtype: {}, notes: {}, gold: {}, bulk: {} };
+let meta = { errtype: {}, notes: {}, gold: {}, bulk: {}, mismatch: {} };
 try { meta = { ...meta, ...JSON.parse(localStorage.getItem(KEY + ":meta") || "{}") }; } catch (e) {}
 function saveMeta() { try { localStorage.setItem(KEY + ":meta", JSON.stringify(meta)); } catch (e) {} }
 function metaRow(spot) {
   if (!isDone(spot.id) || saved[spot.id] === "unclear") return "";
   const t = meta.errtype[spot.id], note = meta.notes[spot.id] || "", gold = !!meta.gold[spot.id], bulk = !!meta.bulk[spot.id];
   return `<div class="metarow" data-meta="${spot.id}">
-    ${bulk ? '<span class="badge warn" title="הוכרע במרוכז, בלי שמיעה — לא נספר בדיוק">⚡ מרוכז</span>' : ""}
+    ${bulk ? `<span class="badge warn" title="הוכרע במרוכז, בלי שמיעה — לא נספר בדיוק">${I("layers")} מרוכז</span>` : ""}
     <span class="mlabel">סוג:</span>${ERROR_TYPES.map(([k, n]) => `<button class="mchip2 ${t === k ? "on" : ""}" data-et="${k}">${n}</button>`).join("")}
-    <button class="mchip2 ${note ? "on" : ""}" data-note>📝 ${note ? esc(note.slice(0, 24)) + (note.length > 24 ? "…" : "") : "הערה"}</button>
-    <button class="mchip2 gold ${gold ? "on" : ""}" data-gold title="הקטע יעבור לחומר האימון">${gold ? "✓ מאושר לאימון" : "אשר לאימון"}</button>
+    <button class="mchip2 ${note ? "on" : ""}" data-note>${I("note")} ${note ? esc(note.slice(0, 24)) + (note.length > 24 ? "…" : "") : "הערה"}</button>
+    <button class="mchip2 gold ${gold ? "on" : ""}" data-gold title="הקטע יעבור לחומר האימון">${gold ? I("check") + " מאושר לאימון" : "אשר לאימון"}</button>
   </div>`;
 }
 document.addEventListener("click", e => {
@@ -421,7 +686,7 @@ document.addEventListener("click", e => {
   if (gd) { if (meta.gold[id]) delete meta.gold[id]; else meta.gold[id] = true; }
   if (nt) {
     const box = document.createElement("span"); box.className = "noteedit";
-    box.innerHTML = `<input type="text" value="${esc(meta.notes[id] || "")}" placeholder="הערת בודק"><button class="confirm">✓</button>`;
+    box.innerHTML = `<input type="text" value="${esc(meta.notes[id] || "")}" placeholder="הערת בודק"><button class="confirm" title="שמור הערה">${I("check")}</button>`;
     nt.replaceWith(box); const inp = box.querySelector("input"); inp.focus();
     const done = () => { const v = inp.value.trim(); if (v) meta.notes[id] = v; else delete meta.notes[id]; saveMeta(); redrawSpot(spot); };
     box.querySelector("button").onclick = done; inp.onkeydown = ev => { if (ev.key === "Enter") done(); if (ev.key === "Escape") redrawSpot(spot); };
@@ -432,9 +697,11 @@ document.addEventListener("click", e => {
 
 function extraControls(spot) {
   const custom = isCustom(spot) ? saved[spot.id] : "";
+  const mm = saved[spot.id] === "unclear" && !!meta.mismatch[spot.id], unclear = saved[spot.id] === "unclear" && !mm;
   return `<div class="extra ${custom ? "saved" : ""}"><input type="text" data-custom class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אחר — מה נאמר באמת (אפשר עם המילים שלפני ואחרי)">
-    ${custom ? '<span class="savedmark">✓ נשמר</span>' : ""}<button class="confirm" data-confirm>${custom ? "✓ עדכן" : "✓ אשר"}</button>
-    <button data-unclear>${saved[spot.id] === "unclear" ? "✓ " : ""}לא שומעים ברור — לדלג</button>
+    ${custom ? `<span class="savedmark">${I("check")} נשמר</span>` : ""}<button class="confirm" data-confirm>${I("check")}${custom ? "עדכן" : "אשר"}</button>
+    <button data-unclear class="${unclear ? "on" : ""}">${unclear ? I("check") : I("ear")}לא שומעים ברור — לדלג</button>
+    <button data-mismatch class="mmbtn ${mm ? "on" : ""}" title="הנוסחים כאן לא תואמים בכלל למה שנשמע בהקלטה. המקום ייחשב כמוכרע, לא ייספר בסיכום, ובטקסט הסופי יישאר הנוסח הבסיסי">${I("ban")}המילים לא קשורות להקלטה</button>
     ${isDone(spot.id) ? '<button data-clear>בטל החלטה</button>' : ""}</div>${metaRow(spot)}`;
 }
 function wireExtra(root, spot) {
@@ -445,6 +712,7 @@ function wireExtra(root, spot) {
     if (ok) ok.onclick = () => { if (text.value.trim()) choose(spot, text.value.trim(), text); else text.focus(); };
   }
   const un = root.querySelector("[data-unclear]"); if (un) un.onclick = () => choose(spot, "unclear");
+  const mm = root.querySelector("[data-mismatch]"); if (mm) mm.onclick = () => choose(spot, "unclear", null, true);
   const cl = root.querySelector("[data-clear]"); if (cl) cl.onclick = () => choose(spot, null);
   const pl = root.querySelector("[data-play]"); if (pl) pl.onclick = () => togglePlay(spot);
 }
@@ -462,13 +730,15 @@ function playLabels() {
   const playing = !player.paused && lastPlayed;
   document.querySelectorAll(".mplay").forEach(b => {
     const on = playing && b.closest("[data-mini]") && +b.closest("[data-mini]").dataset.mini === lastPlayed.id;
-    b.textContent = on ? "⏸ עצור" : "▶ השמע"; b.classList.toggle("playing", !!on);
+    b.innerHTML = on ? I("pause") + "עצור" : I("play") + "השמע"; b.classList.toggle("playing", !!on);
   });
   document.querySelectorAll("tr[data-id] [data-play]").forEach(b => {
-    b.textContent = playing && +b.closest("tr").dataset.id === lastPlayed.id ? "⏸" : "▶";
+    b.innerHTML = I(playing && +b.closest("tr").dataset.id === lastPlayed.id ? "pause" : "play");
   });
   const big = document.getElementById("fplay");
-  if (big) big.textContent = playing && fSpot && lastPlayed.id === fSpot.id ? "⏸" : "▶";
+  if (big) big.innerHTML = I(playing && fSpot && lastPlayed.id === fSpot.id ? "pause" : "play");
+  const main = document.getElementById("pplay");
+  if (main) { main.innerHTML = I(player.paused ? "play" : "pause"); main.title = player.paused ? "השמע" : "עצור"; }
 }
 player.addEventListener("play", playLabels);
 player.addEventListener("pause", playLabels);
@@ -493,9 +763,9 @@ function playZone(spot) {
   player.currentTime = Math.max(0, s0 - 0.15); stopAt = s1 + 0.25; player.play().catch(() => {});
 }
 function miniPlayer(spot) {
-  return `<div class="mini" data-mini="${spot.id}"><button class="mplay" data-play>▶ השמע</button>
+  return `<div class="mini" data-mini="${spot.id}"><button class="mplay" data-play>${I("play")}השמע</button>
     <div class="mbar" data-mbar title="לחץ כדי לקפוץ בתוך הקטע. החלק הירוק — המילים להכרעה (לחיצה עליו משמיעה רק אותן)"><i></i><em class="zone" data-zone style="${zoneStyle(spot)}"></em></div><span class="mtime">${mmss(spot.start)}</span>
-    <span class="mspd" title="מהירות ההשמעה"><span>🐢</span><button data-rstep="-">−</button><input type="range" min="0.4" max="1.6" step="0.05" value="${rate}" data-rrange><button data-rstep="+">+</button><b data-rateval>×${rate.toFixed(2)}</b>
+    <span class="mspd" title="מהירות ההשמעה">${I("gauge")}<button data-rstep="-">−</button><input type="range" min="0.4" max="1.6" step="0.05" value="${rate}" data-rrange><button data-rstep="+">+</button><b data-rateval>×${rate.toFixed(2)}</b>
     ${MINI_SPEEDS.map(r => `<button class="mchip ${r === rate ? "on" : ""}" data-rchip="${r}">${r === 1 ? "רגיל" : "×" + r}</button>`).join("")}</span></div>`;
 }
 document.addEventListener("click", e => {
@@ -562,8 +832,8 @@ function openPop(span) {
   const k = markKey(spot, where, i), m = wmarks[k];
   const pop = document.getElementById("wpop");
   pop.innerHTML = `<div class="wh">"${esc(word)}"</div><div class="where">מקום ${spot.id + 1} · ${esc(where)}${n > 1 ? ` · ${n} מילים כיחידה אחת` : " · Ctrl + לחיצה מוסיפה מילים"}</div>
-    <div class="row"><button class="bad" data-a="bad">✗ שגויה</button><button data-a="play">▶ השמע</button>${m ? '<button data-a="clear">בטל סימון</button>' : ""}</div>
-    <div class="row"><input type="text" value="${esc(m && m.fix ? m.fix : word)}" placeholder="הנכון"><button class="confirm" data-a="fix">✓</button></div>`;
+    <div class="row"><button class="bad" data-a="bad">${I("x")}שגויה</button><button data-a="play">${I("play")}השמע</button>${m ? '<button data-a="clear">בטל סימון</button>' : ""}</div>
+    <div class="row"><input type="text" value="${esc(m && m.fix ? m.fix : word)}" placeholder="הנכון"><button class="confirm" data-a="fix" title="שמור תיקון">${I("check")}</button></div>`;
   const box = span.getBoundingClientRect();
   pop.style.top = Math.min(window.innerHeight - 170, box.bottom + 6) + "px";
   pop.style.left = Math.max(8, Math.min(window.innerWidth - 296, box.left + box.width / 2 - 140)) + "px";
@@ -664,13 +934,16 @@ function summary() {
   return { n, rows };
 }
 document.getElementById("sumbtn").onclick = () => {
-  const { n, rows } = summary(), bulkN = Object.keys(meta.bulk).length;
+  const { n, rows } = summary(), bulkN = Object.keys(meta.bulk).length, mmN = mismatchCount();
+  const unclearN = DATA.spots.filter(s => saved[s.id] === "unclear").length - mmN;
   const box = document.getElementById("sheetBody");
-  box.innerHTML = `<h3 style="margin:0 0 6px">📊 כמה כל נוסח צדק — לפי ${n} הכרעות ששמעת${bulkN ? ` (בלי ${bulkN} מרוכזות)` : ""}</h3>
+  box.innerHTML = `<h3 style="margin:0 0 6px">${I("chart")} כמה כל נוסח צדק — לפי ${n} הכרעות ששמעת${bulkN ? ` (בלי ${bulkN} מרוכזות)` : ""}</h3>
+    <p class="num" style="margin:0 0 6px">לא נספרו: ${mmN} מקומות שסומנו "המילים לא קשורות להקלטה" · ${unclearN} מקומות "לא שומעים ברור".</p>
     <table class="pairs"><tr><th>נוסח</th><th>צדק</th><th>אחוז</th></tr>${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${r.right} מתוך ${n}</td><td><b>${n ? Math.round(100 * r.right / n) : 0}%</b></td></tr>`).join("")}</table>
     <p class="num">זה אחוז המקומות החלוקים שבהם הנוסח צדק — לא אחוז הדיוק בכל הטקסט (במילים שכולם הסכימו, כולם צודקים). הדיוק המלא: בכלי הספירה במחשב.</p>
-    <div class="extra"><button data-close>סגור</button></div>`;
+    <div class="extra"><button data-savefile title="הורדת קובץ גיבוי של ההחלטות (הן נשמרות לבד במחשב גם בלי זה)">${I("download")}שמור החלטות לקובץ</button><button data-close>סגור</button></div>`;
   box.querySelector("[data-close]").onclick = () => { document.getElementById("sheet").hidden = true; };
+  box.querySelector("[data-savefile]").onclick = saveToFile;
   document.getElementById("sheet").hidden = false;
 };
 function learningAndGold() {
@@ -696,17 +969,24 @@ document.getElementById("applybtn").onclick = () => {
   const final = buildFinal(), extra = learningAndGold(), sum = summary();
   const inEditor = window.parent !== window && DATA.editor;
   const box = document.getElementById("sheetBody");
-  box.innerHTML = `<h3 style="margin:0 0 6px">📝 הטקסט הסופי</h3>
+  const done = DATA.spots.filter(s => isDone(s.id)).length, total = DATA.spots.length, mmN = mismatchCount();
+  const where = SERVER_MODE ? "במחשב הזה, בתיקיית השיעור" : "בדפדפן הזה בלבד (הדף פתוח מקובץ)";
+  box.innerHTML = `<h3 style="margin:0 0 6px">${I("doc")} הטקסט הסופי — לפי מה שהוכרע עד עכשיו</h3>
+    <div class="infobox">${I("info")}<ul>
+      <li>הטקסט נבנה רק מהמקומות שכבר הוכרעו: <b>${done} מתוך ${total}</b>.</li>
+      <li>בכל מקום שעוד לא הוכרע${mmN ? `, וגם ב-${mmN} המקומות שסומנו "המילים לא קשורות להקלטה"` : ""} — נשאר הנוסח הבסיסי (${esc(SHOW)}).</li>
+      <li>ההחלטות נשמרות לבד ${where}, בכל שינוי.</li>
+      <li>אפשר לסגור את הדף ולחזור אחר כך: תמשיך בדיוק מהמקום שבו עצרת, ותוכל להחיל שוב בכל שלב.</li></ul></div>
     <p>נבנה מ<b>${esc(SHOW)}</b>, עם ${final.changed} הכרעות שלך.${final.skipped ? ` ${final.skipped} תיקונים לא הוחלו (ההקשר שנכתב לא תאם את הטקסט) — אפשר לתקן אותם ידנית בעורך.` : ""}</p>
     <p>${extra.corrections.length} תיקונים יילמדו (תיקון שחוזר כמה פעמים יוחל אוטומטית בעתיד) · ${extra.gold.length} קטעים אושרו לאימון.</p>
     <textarea readonly style="width:100%;height:140px;font:15px/1.6 var(--optfont),serif">${esc(final.text.slice(0, 4000))}${final.text.length > 4000 ? "…" : ""}</textarea>
-    <div class="extra">${inEditor ? '<button class="confirm" data-send>✓ שלח לעורך כגרסה חדשה</button>' : '<button class="confirm" data-dl>⬇ הורד את הטקסט</button>'}<button data-close>סגור</button></div>`;
+    <div class="extra">${inEditor ? `<button class="confirm" data-send>${I("check")}שלח לעורך כגרסה חדשה</button>` : `<button class="confirm" data-dl>${I("download")}הורד את הטקסט</button>`}<button data-close>סגור</button></div>`;
   box.querySelector("[data-close]").onclick = () => { document.getElementById("sheet").hidden = true; };
   const send = box.querySelector("[data-send]");
   if (send) send.onclick = () => {
     window.parent.postMessage({ type: "listen-review-apply", review: DATA.folder, text: final.text, corrections: extra.corrections,
       gold: extra.gold, summary: sum, transcriptId: DATA.editor.transcriptId }, DATA.editor.origin || "*");
-    send.textContent = "✓ נשלח לעורך"; send.disabled = true;
+    send.innerHTML = I("check") + "נשלח לעורך"; send.disabled = true;
   };
   const dl = box.querySelector("[data-dl]");
   if (dl) dl.onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([final.text], { type: "text/plain;charset=utf-8" })); a.download = "טקסט-סופי.txt"; a.click(); };
@@ -718,20 +998,21 @@ document.getElementById("applybtn").onclick = () => {
    תוך כשתי שניות, עם עותקים קודמים. כשהדף פתוח מקובץ — מוצג פס שמעביר אליו בלחיצה. */
 const SERVER_MODE = location.protocol.startsWith("http");
 const chip = document.getElementById("savechip");
-function snapshot() { return { audio: DATA.audio, names: DATA.names, decisions: saved, refs, times, meta, word_marks: Object.values(wmarks) }; }
+const FOLDER = location.protocol.startsWith("http") ? decodeURIComponent(location.pathname).replace(/\/+$/, "").split("/").pop() : (DATA.folder || "");
+function snapshot() { return { audio: DATA.audio, folder: FOLDER, names: DATA.names, decisions: saved, refs, times, meta, word_marks: Object.values(wmarks) }; }
 let lastSent = null, saving = false;
-function setChip(cls, text) { chip.className = "savechip " + cls; chip.textContent = text; }
+function setChip(cls, text) { chip.className = "savechip " + cls; chip.innerHTML = I(cls === "bad" ? "warn" : cls === "ok" ? "check" : "doc") + esc(text); }
 async function saveNow(force) {
   if (!SERVER_MODE || saving) return;
   const body = JSON.stringify(snapshot());
   if (!force && body === lastSent) return;
-  saving = true; setChip("", "💾 שומר…");
+  saving = true; setChip("", "שומר…");
   try {
     const r = await fetch("state", { method: "POST", headers: { "Content-Type": "application/json" }, body });
     const j = await r.json();
     if (!r.ok) throw new Error(j.error || r.status);
-    lastSent = body; setChip("ok", `💾 נשמר במחשב ✓ ${j.saved_at.slice(11, 16)}`);
-  } catch (e) { setChip("bad", "⚠ לא נשמר במחשב — נסה שוב"); }
+    lastSent = body; setChip("ok", `נשמר במחשב ${j.saved_at.slice(11, 16)}`);
+  } catch (e) { setChip("bad", "לא נשמר במחשב — נסה שוב"); }
   saving = false;
 }
 async function loadFromComputer() {
@@ -741,7 +1022,7 @@ async function loadFromComputer() {
     Object.entries(st.decisions || {}).forEach(([k, v]) => { if (saved[k] == null && v != null) { saved[k] = v; added++; } });
     Object.entries(st.refs || {}).forEach(([k, v]) => { if (!refs[k]) refs[k] = v; });
     Object.entries(st.times || {}).forEach(([k, v]) => { if (!times[k]) times[k] = v; }); saveTimes();
-    ["errtype", "notes", "gold", "bulk"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
+    ["errtype", "notes", "gold", "bulk", "mismatch"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
     (st.word_marks || []).forEach(m => { const k = `${m.spot}|${m.where}|${m.i}`; if (!wmarks[k]) wmarks[k] = m; });
     try {
       localStorage.setItem(KEY, JSON.stringify(saved)); localStorage.setItem(KEY + ":ref", JSON.stringify(refs));
@@ -749,8 +1030,8 @@ async function loadFromComputer() {
     } catch (e) {}
     if (added) { draw(); progress(); }
     await saveNow(true);
-    if (st.imported_from) setChip("ok", `💾 הועברו ${added} החלטות ונשמרו במחשב ✓`);
-  } catch (e) { setChip("bad", "⚠ אין חיבור לשרת — ההחלטות שמורות רק בדפדפן"); }
+    if (st.imported_from) setChip("ok", `הועברו ${added} החלטות ונשמרו במחשב`);
+  } catch (e) { setChip("bad", "אין חיבור לשרת — ההחלטות שמורות רק בדפדפן"); }
 }
 chip.onclick = () => SERVER_MODE ? saveNow(true) : document.getElementById("gosafe").click();
 if (SERVER_MODE) {
@@ -758,7 +1039,7 @@ if (SERVER_MODE) {
   setInterval(() => saveNow(false), 2000);
   window.addEventListener("pagehide", () => { const b = JSON.stringify(snapshot()); if (b !== lastSent) navigator.sendBeacon("state", new Blob([b], { type: "application/json" })); });
 } else {
-  setChip("bad", "⚠ שמור רק בדפדפן");
+  setChip("bad", "שמור רק בדפדפן");
   document.getElementById("filebanner").hidden = false;
   document.getElementById("gosafe").onclick = () => {
     // שומר קובץ להורדות (השרת מייבא אותו בפתיחה הראשונה), ואז עובר לכתובת שבשרת
@@ -775,7 +1056,7 @@ function cardHtml(spot) {
   const mv = variantOf(spot, SHOW);
   h += `<div class="ctxline"><div class="ctx">${wh(tail(mc[0], ctxB), spot, "לפני")} <b class="hl">…</b> ${wh(head(mc[1], ctxA), spot, "אחרי")}</div>${acts(mv ? mv.text : "", tail(mc[0], ctxB), head(mc[1], ctxA))}</div><div class="opts">`;
   spot.variants.forEach((v, i) => {
-    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span>${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA))}</label>`;
+    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "<i>(כלום — המילים לא נאמרו)</i>"}</span>${whoTag(spot.id, i, v.who, "who")}${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA))}</label>`;
   });
   return h + "</div>" + extraControls(spot);
 }
@@ -813,8 +1094,8 @@ function bulkBar() {
     <button data-bk="agree" title="מקומות שעוד לא הוכרעו, שבהם ${AGREE.join(", ")} כתבו בדיוק אותו דבר">בחר מקומות ש${AGREE.join(" + ")} מסכימים</button>
     <button data-bk="none">נקה בחירה</button>
     <span>קבע לכולם את הנוסח של</span><select id="bkname">${DATA.names.map(n => `<option>${esc(n)}</option>`).join("")}</select>
-    <button class="confirm" data-bk="apply">✓ קבע ל-${picked.size} המסומנים</button>
-    <span class="num">הכרעה מרוכזת מסומנת ⚡ ואינה נספרת בדיוק, כי לא נשמעה.</span></div>`;
+    <button class="confirm" data-bk="apply">${I("check")}קבע ל-${picked.size} המסומנים</button>
+    <span class="num">הכרעה מרוכזת מסומנת "מרוכז" ואינה נספרת בדיוק, כי לא נשמעה.</span></div>`;
 }
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-bk]"); if (!b) return;
@@ -830,7 +1111,7 @@ document.addEventListener("click", e => {
     const name = document.getElementById("bkname").value; let n = 0;
     picked.forEach(id => { const v = variantOf(byId[id], name); if (v) { setDecision(byId[id], v.text, null, true); n++; } });
     picked.clear(); progress();
-    setTimeout(() => alertBox(`נקבע הנוסח של ${name} ל-${n} מקומות (מסומנים ⚡). אפשר לבטל ב"בטל פעולה אחרונה", מקום אחר מקום.`), 50);
+    setTimeout(() => alertBox(`נקבע הנוסח של ${name} ל-${n} מקומות (מסומנים "מרוכז"). אפשר לבטל ב"בטל פעולה אחרונה", מקום אחר מקום.`), 50);
   }
   draw();
 });
@@ -841,7 +1122,7 @@ function alertBox(text) {
 function tableHtml(list) {
   let h = bulkBar() + `<div class="tablewrap"><table class="grid"><tr><th></th><th></th><th>זמן</th>${DATA.names.map(n => `<th>${esc(n)}</th>`).join("")}<th>אחר / דילוג</th></tr>`;
   for (const spot of list) {
-    h += `<tr data-id="${spot.id}" class="${isDone(spot.id) ? "done" : ""}"><td><input type="checkbox" data-pick ${picked.has(spot.id) ? "checked" : ""}></td><td><button data-play>▶</button>${meta.bulk[spot.id] ? '<div class="badge warn">⚡</div>' : ""}</td><td class="num">${mmss(spot.start)}</td>`;
+    h += `<tr data-id="${spot.id}" class="${isDone(spot.id) ? "done" : ""}"><td><input type="checkbox" data-pick ${picked.has(spot.id) ? "checked" : ""}></td><td><button data-play title="השמע">${I("play")}</button>${meta.bulk[spot.id] ? `<div class="badge warn" title="הוכרע במרוכז">${I("layers")}</div>` : ""}</td><td class="num">${mmss(spot.start)}</td>`;
     for (const name of DATA.names) {
       const v = variantOf(spot, name);
       h += `<td class="cell ${v && saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${v ? (esc(v.text) || "∅") : ""}</td>`;
@@ -876,7 +1157,7 @@ function openSheet(spot) {
   document.querySelectorAll(".flow mark.cur").forEach(m => m.classList.remove("cur"));
   const m = document.querySelector(`.flow mark[data-id="${spot.id}"]`); if (m) m.classList.add("cur");
   const box = document.getElementById("sheetBody");
-  box.innerHTML = cardHtml(spot) + `<div class="extra"><button data-nextsheet>למקום הבא ←</button><button data-close>סגור</button></div>`;
+  box.innerHTML = cardHtml(spot) + `<div class="extra"><button data-nextsheet>${I("next")}למקום הבא</button><button data-close>סגור</button></div>`;
   wireCard(box, spot);
   box.querySelector("[data-close]").onclick = () => { document.getElementById("sheet").hidden = true; };
   box.querySelector("[data-nextsheet]").onclick = () => {
@@ -887,8 +1168,8 @@ function openSheet(spot) {
 
 /* ---------- מיקוד: החלטה אחת בכל פעם ---------- */
 let rate = 1; try { rate = +(localStorage.getItem(PREF + ":rate") || 1); } catch (e) {}
-let fSpot = null, fHistory = [], fBlind = true, fRate = 1, fSession = 0, fStarted = Date.now(), fRestShown = 0;
-try { fBlind = localStorage.getItem(PREF + ":blind") !== "0"; } catch (e) {}
+let fSpot = null, fHistory = [], fBlind = false, fRate = 1, fSession = 0, fStarted = Date.now(), fRestShown = 0;
+try { fBlind = localStorage.getItem(PREF + ":blind2") === "1"; } catch (e) {}   // מ־08.12.2026 השמות מוצגים כברירת מחדל (בקשת המשתמש)
 function shuffledVariants(spot) {
   const list = spot.variants.map((v, i) => ({ v, i }));
   if (!fBlind) return list;
@@ -910,12 +1191,12 @@ function focusHtml(spot) {
   let h = `<div class="fcard entering" id="fcard"><div class="fhead">${ring(done, goal)}<div class="fmeta">
     <div class="big">${rand ? `מדגם הוגן: ${done} מתוך ${goal}` : `הוכרעו ${done} מתוך ${total}`}</div>
     <div class="small">מקום ${spot.id + 1} · דקה ${mmss(spot.start)} · נשארו בערך ${minutes} דקות עבודה</div></div>
-    <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "מסתיר שמות"}</button></div>
-    <div class="fplay"><button class="playbig" id="fplay" title="השמע / עצור (רווח)">▶</button>
-    <div class="clipbar" title="החלק הירוק — המילים להכרעה; לחיצה עליו משמיעה רק אותן"><i id="fbar"></i><em class="zone" data-zone style="${zoneStyle(spot)}"></em></div><span id="fhint" class="small" hidden>לחץ ▶ או רווח כדי לשמוע</span>
+    <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "הסתר שמות"}</button></div>
+    <div class="fplay"><button class="playbig" id="fplay" title="השמע / עצור (רווח)">${I("play")}</button>
+    <div class="clipbar" title="החלק הירוק — המילים להכרעה; לחיצה עליו משמיעה רק אותן"><i id="fbar"></i><em class="zone" data-zone style="${zoneStyle(spot)}"></em></div><span id="fhint" class="small" hidden>לחץ על כפתור ההשמעה או על רווח כדי לשמוע</span>
 
 </div>
-    <div class="ctxrow"><span class="ctxlabel">🔎 הקשר — בטקסט ובהשמעה:</span>
+    <div class="ctxrow"><span class="ctxlabel">${I("search")} הקשר — בטקסט ובהשמעה:</span>
       <span class="ctxbox"><span>מילים <b>לפני</b></span><button data-ctx="b-">−</button><b class="ctxnum">${ctxB}</b><button data-ctx="b+">+</button></span>
       <span class="ctxbox"><span>מילים <b>אחרי</b></span><button data-ctx="a-">−</button><b class="ctxnum">${ctxA}</b><button data-ctx="a+">+</button></span></div>
     <div class="fopts">`;
@@ -923,18 +1204,20 @@ function focusHtml(spot) {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
     h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
       <span class="c">${wh(tail(c[0], ctxB), spot, "לפני: " + v.who[0])}</span> <b>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "∅ (לא נאמר)"}</b> <span class="c">${wh(head(c[1], ctxA), spot, "אחרי: " + v.who[0])}</span>
-      ${fBlind ? "" : `<span class="fwho">${v.who.join(" · ")}</span>`}</span>${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
+      </span>${fBlind ? "" : whoTag(spot.id, i, v.who)}${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
-  h += `</div>${metaRow(spot)}<div class="fextra"><input type="text" id="fcustom" class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ ✓ או Enter"><button class="confirm" id="fconfirm">✓ אשר</button>
-    <button class="chip ${saved[spot.id] === "unclear" ? "on" : ""}" id="funclear">0 · לא שומעים ברור</button>
-    <button class="chip" id="fback">→ הקודם</button><button class="chip" id="fskip">דלג ←</button></div></div>
-    <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>+</kbd> / <kbd>−</kbd> יותר או פחות הקשר · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
+  const mm = saved[spot.id] === "unclear" && !!meta.mismatch[spot.id];
+  h += `</div>${metaRow(spot)}<div class="fextra"><input type="text" id="fcustom" class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ אשר או Enter"><button class="confirm" id="fconfirm">${I("check")}אשר</button>
+    <button class="chip ${saved[spot.id] === "unclear" && !mm ? "on" : ""}" id="funclear">0 · לא שומעים ברור</button>
+    <button class="chip mmbtn ${mm ? "on" : ""}" id="fmismatch" title="הנוסחים כאן לא תואמים בכלל למה שנשמע בהקלטה. המקום ייחשב כמוכרע, לא ייספר בסיכום, ובטקסט הסופי יישאר הנוסח הבסיסי (מקש L)">${I("ban")} המילים לא קשורות להקלטה</button>
+    <button class="chip" id="fback">${I("prev")} הקודם</button><button class="chip" id="fskip">דלג ${I("next")}</button></div></div>
+    <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>L</kbd> לא קשורות להקלטה · <kbd>+</kbd> / <kbd>−</kbd> יותר או פחות הקשר · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
   return h;
 }
 function showFocus(spot, push = true) {
   const box = document.getElementById("list");
-  if (!spot) { box.innerHTML = `<div class="focus"><div class="fcard donecard"><h2>🎉 סיימת!</h2><p>כל המקומות הוכרעו. לחץ "שמור החלטות לקובץ" למעלה.</p></div></div>`; return; }
+  if (!spot) { box.innerHTML = `<div class="focus"><div class="fcard donecard"><h2>${I("checkc")} סיימת!</h2><p>כל המקומות הוכרעו, וההחלטות כבר נשמרו לבד. אפשר ללחוץ "החל על הטקסט" למעלה.</p></div></div>`; return; }
   if (push && fSpot && fSpot.id !== spot.id) fHistory.push(fSpot.id);
   fSpot = spot;
   box.innerHTML = `<div class="focus">${focusHtml(spot)}</div>`;
@@ -946,8 +1229,9 @@ function showFocus(spot, push = true) {
     setCtx(ctxB + (k === "b+" ? step : k === "b-" ? -step : 0), ctxA + (k === "a+" ? step : k === "a-" ? -step : 0));
     showFocus(spot, false);
   });
-  document.getElementById("fnames").onclick = () => { fBlind = !fBlind; try { localStorage.setItem(PREF + ":blind", fBlind ? "1" : "0"); } catch (e) {} showFocus(spot, false); };
+  document.getElementById("fnames").onclick = () => { fBlind = !fBlind; try { localStorage.setItem(PREF + ":blind2", fBlind ? "1" : "0"); } catch (e) {} showFocus(spot, false); };
   document.getElementById("funclear").onclick = () => focusChoose("unclear");
+  document.getElementById("fmismatch").onclick = () => focusChoose("unclear", null, null, true);
   document.getElementById("fskip").onclick = () => showFocus(nextFocus());
   document.getElementById("fback").onclick = focusBack;
   const input = document.getElementById("fcustom");
@@ -956,8 +1240,8 @@ function showFocus(spot, push = true) {
   player.playbackRate = rate;
   play(spot);
 }
-function focusChoose(value, button, input) {
-  const spot = fSpot; setDecision(spot, value, input); fSession++;
+function focusChoose(value, button, input, mismatch) {
+  const spot = fSpot; setDecision(spot, value, input, false, mismatch); fSession++;
   if (input) { input.classList.add("on"); input.parentElement.classList.add("flash"); }
   if (button) { document.querySelectorAll(".fopt").forEach(b => b.classList.remove("on")); button.classList.add("on"); }
   const card = document.getElementById("fcard");
@@ -972,7 +1256,7 @@ function focusChoose(value, button, input) {
 function focusBack() { const id = fHistory.pop(); if (id != null) showFocus(byId[id], false); }
 function restCard() {
   player.pause();
-  document.getElementById("list").innerHTML = `<div class="focus"><div class="rest"><h2>כל הכבוד — ${fSession} הכרעות ברצף 👏</h2>
+  document.getElementById("list").innerHTML = `<div class="focus"><div class="rest"><h2>כל הכבוד — ${fSession} הכרעות ברצף</h2>
     <p>העיניים והאוזניים עובדות קשה. דקה של מנוחה שומרת על דיוק השיפוט.</p><button class="primary" id="fgo">להמשיך</button></div></div>`;
   document.getElementById("fgo").onclick = () => showFocus(nextFocus());
 }
@@ -981,7 +1265,7 @@ document.addEventListener("click", e => {
   e.stopPropagation(); e.preventDefault();
   if (ic.dataset.copytext !== undefined) {
     const text = ic.dataset.copytext;
-    const done = () => { ic.classList.add("ok"); ic.textContent = "✓"; setTimeout(() => { ic.classList.remove("ok"); ic.textContent = "📋"; }, 900); };
+    const done = () => { ic.classList.add("ok"); ic.innerHTML = I("check"); setTimeout(() => { ic.classList.remove("ok"); ic.innerHTML = I("copy"); }, 900); };
     (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(done).catch(() => {
       const ta = document.createElement("textarea"); ta.value = text; document.body.appendChild(ta); ta.select();
       try { document.execCommand("copy"); done(); } catch (err) {} ta.remove();
@@ -1003,6 +1287,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "ArrowLeft") { e.preventDefault(); showFocus(nextFocus()); return; }
   if (e.key === "ArrowRight" || e.key === "Backspace") { e.preventDefault(); focusBack(); return; }
   if (e.key === "0") { focusChoose("unclear"); return; }
+  if (e.key === "l" || e.key === "L" || e.key === "ך") { focusChoose("unclear", null, null, true); return; }
   if (e.key === "+" || e.key === "=") { setCtx(ctxB + 2, ctxA + 2); showFocus(fSpot, false); return; }
   if (e.key === "-") { setCtx(ctxB - 2, ctxA - 2); showFocus(fSpot, false); return; }
   const n = parseInt(e.key, 10);
@@ -1087,7 +1372,6 @@ const FONTS_TEXT = [
   ["Hadassah Friedlaender", "הדסה", "ספרותי, אלגנטי", "local"],
   ["Guttman Vilna", "גוטמן וילנא", "כמו בגמרא וילנא", "local"],
   ["Guttman Frank", "גוטמן פרנק", "ספר קודש", "local"],
-  ["Guttman Frnew", "גוטמן פרנק חדש", "ספר קודש, מעודכן", "local"],
   ["Guttman Haim", "גוטמן חיים", "ספרי, מעוגל", "local"],
   ["Guttman Mantova", "גוטמן מנטובה", "דפוס ישן", "local"],
   ["Guttman Hatzvi", "גוטמן הצבי", "בולט", "local"],
@@ -1124,25 +1408,38 @@ const FONTS_TEXT = [
 const FONT_GROUPS = [["web", "מהרשת"], ["local", "מותקנים אצלך במחשב"], ["special", "מיוחדים — קשים לקריאה ארוכה"]];
 const FONTS_UI = FONTS_TEXT.filter(f => ["Assistant", "Heebo", "Rubik", "Alef", "Noto Sans Hebrew", "IBM Plex Sans Hebrew",
   "Segoe UI", "Gisha", "Arial", "Tahoma", "Miriam", "Rod", "Calibri"].includes(f[0]));
+/* ערכות הצבעים (08.12.2026): חמש עיקריות ועוד ערכות. לכל ערכה: רקע, כרטיס, צבע מודגש, צבע הסמלים, הדגשה, טבעת */
 const PALETTES = [
-  ["paper", "נייר חם", ["#f6f3ec", "#9a6400", "#ffefb8"]],
-  ["white", "לבן נקי", ["#f4f5f7", "#2f5bd3", "#fff0a8"]],
-  ["blue", "כחול רגוע", ["#eef3f8", "#2b6a8f", "#d8ecff"]],
-  ["green", "ירוק רך", ["#eef3ec", "#4b7a32", "#f2ecb0"]],
-  ["night", "לילה", ["#17150f", "#e0a63a", "#4a3d15"]],
-  ["contrast", "ניגודיות גבוהה", ["#ffffff", "#0040c0", "#ffe100"]],
-  ["site", "כמו באתר / במעבדה", ["#f3efe7", "#0f1d3f", "#d9a21f"]],
-  ["sitenight", "כמו באתר — לילה", ["#080d18", "#1d3f8a", "#2a5bc0"]],
+  ["paper", "שמנת בהיר", ["#f7f3ea", "#fffdf7", "#1f2a44", "#b08a2a", "#fbe7a6", "#1f2a44"], 1],
+  ["white", "לבן בהיר", ["#f5f6f8", "#ffffff", "#1f2a44", "#b08a2a", "#fdf0b5", "#1f2a44"], 1],
+  ["parchment", "קלף", ["#ece0c4", "#f7efdb", "#5a3a10", "#9a6f1c", "#efcf78", "#3a2a12"], 1],
+  ["navy", "כחול כהה", ["#0d1526", "#142038", "#d4af5a", "#e2c16a", "#4a3f1c", "#c9a548"], 1],
+  ["night", "לילה", ["#17150f", "#211e17", "#e0a63a", "#e6bf62", "#4a3d15", "#cfa852"], 1],
+  ["ivory", "שנהב", ["#f8f5ee", "#fffefa", "#1f2a44", "#b08a2a", "#fae7a5", "#1f2a44"], 1],
+  ["pearl", "פנינה", ["#f3f4f6", "#fcfcfd", "#1f2a44", "#b08a2a", "#fdeeb3", "#1f2a44"], 1],
+  ["sand", "חול", ["#f4ecdf", "#fbf7f0", "#6b4a1e", "#b08a2a", "#f3d98a", "#1f2a44"], 1],
+  ["stone", "אבן ירושלמית", ["#f1ece3", "#faf8f3", "#4a3f2c", "#b08a2a", "#f1db94", "#1f2a44"], 1],
+  ["mint", "מנטה רכה", ["#eef6f2", "#fbfefc", "#1f5a4a", "#b08a2a", "#f6ecb0", "#1f2a44"], 1],
+  ["sky", "תכלת", ["#eef5fb", "#fcfeff", "#1f4f7a", "#b08a2a", "#fdeeb0", "#1f2a44"], 1],
+  ["lavender", "לבנדר", ["#f3f1f8", "#fdfcff", "#3d3466", "#b08a2a", "#fbeaa9", "#1f2a44"], 1],
+  ["blush", "ורוד אבקה", ["#f9f1f1", "#fffbfb", "#6e2f45", "#b08a2a", "#fbe3a8", "#1f2a44"], 1],
+  ["blue", "כחול רגוע", ["#eef3f8", "#fbfdff", "#2b6a8f", "#b08a2a", "#d8ecff", "#1f2a44"], 0],
+  ["green", "ירוק רך", ["#eef3ec", "#fbfdf9", "#4b7a32", "#b08a2a", "#f2ecb0", "#1f2a44"], 0],
+  ["contrast", "ניגודיות גבוהה", ["#ffffff", "#ffffff", "#0040c0", "#7a5600", "#ffe100", "#000000"], 0],
+  ["site", "כמו באתר / במעבדה", ["#f3efe7", "#faf7f1", "#0f1d3f", "#b08a2a", "#f6e3a8", "#1f2a44"], 0],
+  ["sitenight", "כמו באתר — לילה", ["#080d18", "#0d1526", "#2a5bc0", "#e2c16a", "#3a3216", "#c9a548"], 0],
 ];
+const DARK_PALETTES = ["night", "sitenight", "navy"];
 const HLS = [["yellow", "צהוב"], ["green", "ירוק"], ["blue", "כחול"], ["pink", "ורוד"], ["underline", "קו תחתון"]];
-const LOOK_DEFAULT = { text: "Frank Ruhl Libre", ui: "Assistant", size: 20, lh: 1.6, palette: "", hl: "yellow", width: 860, skin: "ours" };
+const LOOK_DEFAULT = { text: "Frank Ruhl Libre", ui: "Assistant", size: 20, lh: 1.6, palette: "", hl: "yellow", width: 860, skin: "ours", zoom: 1 };
 let look = { ...LOOK_DEFAULT }; try { look = { ...LOOK_DEFAULT, ...JSON.parse(localStorage.getItem(PREF + ":look") || "{}") }; } catch (e) {}
 function applyLook() {
   const r = document.documentElement, st = r.style;
   st.setProperty("--optfont", `"${look.text}"`); st.setProperty("--uifont", `"${look.ui}"`);
   st.setProperty("--optsize", look.size + "px"); st.setProperty("--lh", look.lh); st.setProperty("--cardw", look.width + "px");
+  document.body.style.zoom = look.zoom && look.zoom !== 1 ? look.zoom : "";   // גודל כל הדף: כפתורים, תפריטים וטקסט יחד
   const pal = look.palette || (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "paper");
-  r.dataset.theme = pal === "night" || pal === "sitenight" ? "dark" : "light";
+  r.dataset.theme = DARK_PALETTES.includes(pal) ? "dark" : "light";
   r.dataset.skin = look.skin === "lab" ? "lab" : "ours";
   if (pal === "night" || pal === "paper") delete r.dataset.palette; else r.dataset.palette = pal;
   if (look.hl === "yellow") delete r.dataset.hl; else r.dataset.hl = look.hl;
@@ -1151,15 +1448,18 @@ function applyLook() {
 function lookPanel() {
   const pal = look.palette || (document.documentElement.dataset.theme === "dark" ? "night" : "paper");
   const btns = (list, key, fn) => list.map(item => fn(item, look[key] === item[0])).join("");
-  return `<h2>🎨 מראה</h2><div class="num">כל שינוי נראה מיד, ונשמר לפעם הבאה.</div>
+  return `<h2>${I("sliders")} הגדרות תצוגה</h2><div class="num">כל שינוי נראה מיד, ונשמר לפעם הבאה.</div>
   <h3>גופן הנוסחים (הטקסט שמכריעים עליו) — ${FONTS_TEXT.length} גופנים</h3>
   ${FONT_GROUPS.map(([g, title]) => `<div class="num" style="margin:10px 0 6px">${title}</div><div class="lgrid">${btns(FONTS_TEXT.filter(f => f[3] === g), "text", ([f, n, d], on) =>
     `<button class="lbtn ${on ? "on" : ""}" data-k="text" data-v="${f}" style="font-family:'${f}'"><span style="font-size:19px">${n} — אמר רבא</span><small>${d}</small></button>`)}</div>`).join("")}
-  <h3>גודל הטקסט: <b id="lsizev">${look.size}</b></h3><input type="range" min="16" max="30" step="1" value="${look.size}" data-k="size">
+  <h3>גודל הטקסט שמכריעים עליו: <b id="lsizev">${look.size}</b></h3>
+  <div style="display:flex;align-items:center;gap:10px"><button class="stepb" data-sz="-1" title="קטן יותר">−</button><input type="range" min="14" max="34" step="1" value="${look.size}" data-k="size" style="flex:1"><button class="stepb" data-sz="1" title="גדול יותר">+</button></div>
+  <h3>גודל כל הדף (כפתורים, תפריטים וטקסט יחד)</h3><div class="lgrid">${[[0.9, "קטן"], [1, "רגיל"], [1.1, "גדול"], [1.25, "גדול מאוד"], [1.4, "ענק"]].map(([v, n]) =>
+    `<button class="lbtn ${(look.zoom || 1) === v ? "on" : ""}" data-k="zoom" data-v="${v}">${n}</button>`).join("")}</div>
   <h3>מרווח בין שורות</h3><div class="lgrid">${[[1.35, "צפוף"], [1.6, "רגיל"], [1.9, "מרווח"], [2.2, "מרווח מאוד"]].map(([v, n]) =>
     `<button class="lbtn ${look.lh === v ? "on" : ""}" data-k="lh" data-v="${v}">${n}</button>`).join("")}</div>
   <h3>צבעים</h3><div class="lgrid">${PALETTES.map(([k, n, c]) =>
-    `<button class="lbtn ${pal === k ? "on" : ""}" data-k="palette" data-v="${k}"><span class="swatch">${c.map(x => `<i style="background:${x}"></i>`).join("")}</span>${n}</button>`).join("")}</div>
+    `<button class="lbtn ${pal === k ? "on" : ""}" data-k="palette" data-v="${k}"><span class="swatch">${[c[0], c[2], c[3], c[4]].map(x => `<i style="background:${x}"></i>`).join("")}</span>${n}</button>`).join("")}</div>
   <h3>סימון המילים להכרעה</h3><div class="lgrid">${btns(HLS, "hl", ([k, n], on) => `<button class="lbtn ${on ? "on" : ""}" data-k="hl" data-v="${k}">${n}</button>`)}</div>
   <h3>צורת התצוגה</h3><div class="lgrid">${[["ours", "שלנו — כרטיסים רכים"], ["lab", "כמו במעבדה — שורות צמודות"]].map(([v, n]) =>
     `<button class="lbtn ${(look.skin || "ours") === v ? "on" : ""}" data-k="skin" data-v="${v}">${n}</button>`).join("")}</div>
@@ -1173,22 +1473,36 @@ function openLook() {
   const box = document.getElementById("look"); box.innerHTML = lookPanel(); box.hidden = false;
   box.querySelectorAll(".lbtn").forEach(b => b.onclick = () => {
     const k = b.dataset.k, v = b.dataset.v;
-    look[k] = ["lh", "width"].includes(k) ? +v : v;
+    look[k] = ["lh", "width", "zoom"].includes(k) ? +v : v;
     if (k === "palette" && (v === "site" || v === "sitenight")) look.skin = "lab";
     applyLook(); openLook();
   });
   const range = box.querySelector("input[type=range]");
   range.oninput = () => { look.size = +range.value; document.getElementById("lsizev").textContent = look.size; applyLook(); };
+  box.querySelectorAll("[data-sz]").forEach(b => b.onclick = () => { look.size = Math.max(14, Math.min(34, look.size + +b.dataset.sz)); range.value = look.size; document.getElementById("lsizev").textContent = look.size; applyLook(); });
   document.getElementById("lreset").onclick = () => { look = { ...LOOK_DEFAULT }; applyLook(); openLook(); };
   document.getElementById("lclose").onclick = () => { box.hidden = true; };
 }
 document.getElementById("lookbtn").onclick = () => { const box = document.getElementById("look"); if (box.hidden) openLook(); else box.hidden = true; };
-document.getElementById("theme").onclick = () => {
-  const dark = document.documentElement.dataset.theme === "dark";
-  if (dark) look.palette = look.lastLight || "paper";
-  else { look.lastLight = look.palette && look.palette !== "night" ? look.palette : "paper"; look.palette = "night"; }
-  applyLook(); if (!document.getElementById("look").hidden) openLook();
-};
+/* ---------- בחירת ערכת צבעים (חלונית קטנה) ---------- */
+function currentPalette() { return look.palette || (document.documentElement.dataset.theme === "dark" ? "night" : "paper"); }
+function themeCard([k, n, c]) {
+  return `<button class="tcard ${currentPalette() === k ? "on" : ""}" data-pal="${k}"><span class="tprev" style="background:${c[0]}">
+    <s style="background:${c[1]};border:2px solid ${c[5]}"></s><span style="flex:1;display:grid;gap:4px"><i style="background:${c[2]};width:70%"></i><i style="background:${c[4]};width:45%"></i></span><s style="background:${c[3]};width:10px;height:10px"></s></span>${n}</button>`;
+}
+function paintThemes() {
+  const main = PALETTES.filter(p => p[3]);
+  document.getElementById("themelist").innerHTML = [...main.filter(p => !DARK_PALETTES.includes(p[0])), ...main.filter(p => DARK_PALETTES.includes(p[0]))].map(themeCard).join("");
+  document.getElementById("themelist2").innerHTML = PALETTES.filter(p => !p[3]).map(themeCard).join("");
+}
+document.getElementById("themepop").addEventListener("click", e => {
+  const b = e.target.closest("[data-pal]"); if (!b) return;
+  look.palette = b.dataset.pal;
+  if (look.palette === "site" || look.palette === "sitenight") look.skin = "lab";
+  applyLook(); paintThemes();
+  if (!document.getElementById("look").hidden) openLook();
+});
+document.getElementById("morelook").onclick = () => { closePopovers(); openLook(); };
 applyLook();
 function topCtx() {
   const box = document.getElementById("topctx");
@@ -1212,10 +1526,10 @@ document.getElementById("next").onclick = () => {
   const s = order().find(x => !isDone(x.id)) || DATA.spots.find(x => !isDone(x.id)); if (!s) return;
   if (view === "flow") openSheet(s); scrollTo(s); play(s);
 };
-document.getElementById("save").onclick = () => {
+function saveToFile() {
   const blob = new Blob([JSON.stringify(snapshot(), null, 1)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
-};
+}
 /* ---------- מהירות ההשמעה ---------- */
 const SPEEDS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
 function setRate(r) {
@@ -1223,6 +1537,7 @@ function setRate(r) {
   player.playbackRate = rate; player.defaultPlaybackRate = rate;
   document.getElementById("sprange").value = rate;
   document.getElementById("spval").textContent = "×" + rate.toFixed(2);
+  document.getElementById("spdlabel").textContent = "×" + rate.toFixed(2);
   document.querySelectorAll(".spchips button").forEach(b => b.classList.toggle("on", +b.dataset.r === rate));
   document.querySelectorAll("[data-rateval]").forEach(x => x.textContent = "×" + rate.toFixed(2));
   document.querySelectorAll("[data-rrange]").forEach(x => { if (+x.value !== rate) x.value = rate; });
@@ -1273,6 +1588,8 @@ function setBoost(b) {
   document.getElementById("boval").textContent = boost === 1 ? "רגיל" : "×" + boost;
   document.querySelectorAll(".bochips button").forEach(x => x.classList.toggle("on", +x.dataset.b === boost));
   document.getElementById("clarity").classList.toggle("on", clarity);
+  document.getElementById("vollabel").innerHTML = (boost === 1 ? "עוצמה רגילה" : `עוצמה <bdi>×${boost}</bdi>`) + (clarity ? " · הבהרה" : "");
+  document.getElementById("volbtn").classList.toggle("boosted", boost > 1 || clarity);
   try { localStorage.setItem(PREF + ":boost", boost); localStorage.setItem(PREF + ":clarity", clarity ? "1" : "0"); } catch (e) {}
 }
 document.querySelector(".bochips").innerHTML = BOOSTS.map(b => `<button data-b="${b}">${b === 1 ? "רגיל" : "×" + b}</button>`).join("");
@@ -1283,6 +1600,85 @@ document.getElementById("borange").oninput = e => setBoost(+e.target.value);
 document.getElementById("clarity").onclick = () => { clarity = !clarity; setBoost(boost); };
 player.addEventListener("play", () => { if (actx && actx.state === "suspended") actx.resume(); });
 setBoost(boost);
+/* ---------- חלוניות קטנות: נפתחות מתחת לכפתור, נסגרות בלחיצה בחוץ או ב-Esc (08.12.2026) ---------- */
+const POPS = { spdbtn: "spdpop", volbtn: "volpop", themebtn: "themepop" };
+function closePopovers() {
+  Object.entries(POPS).forEach(([b, p]) => { document.getElementById(p).hidden = true; document.getElementById(b).classList.remove("open"); });
+}
+function togglePopover(btnId) {
+  const pop = document.getElementById(POPS[btnId]), btn = document.getElementById(btnId), wasOpen = !pop.hidden;
+  closePopovers(); if (wasOpen) return;
+  if (btnId === "themebtn") paintThemes();
+  pop.hidden = false; btn.classList.add("open");
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth;
+  // מימין לשמאל: הצד הימני של החלונית מיושר לצד הימני של הכפתור, בלי לצאת מהמסך
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + "px";
+  pop.style.top = (r.bottom + 8) + "px";
+}
+Object.keys(POPS).forEach(b => document.getElementById(b).addEventListener("click", e => { e.stopPropagation(); togglePopover(b); }));
+document.addEventListener("pointerdown", e => {
+  if (e.target.closest(".pop") || Object.keys(POPS).some(b => e.target.closest("#" + b))) return;
+  closePopovers();
+}, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closePopovers(); });
+window.addEventListener("resize", closePopovers);
+
+/* ---------- נגן ההקלטה בראש הדף (08.12.2026): השמעה/עצירה, עצירה וחזרה להתחלה, פס לבחירת מקום, זמן ---------- */
+const pseek = document.getElementById("pseek"), pfill = document.getElementById("pfill"), pknob = document.getElementById("pknob");
+const pwin = document.getElementById("pwin"), ptip = document.getElementById("ptip");
+let dragging = false;
+function curWindow() {
+  // הקטע הנוכחי: בתצוגת מיקוד — המקום שעל המסך; אחרת — המקום האחרון שהושמע
+  const s = view === "focus" && fSpot ? fSpot : lastPlayed;
+  return s ? windowOf(s) : null;
+}
+function paintPlayer(t) {
+  const d = player.duration || 0, now = t != null ? t : player.currentTime;
+  const f = d ? Math.max(0, Math.min(1, now / d)) : 0;
+  pfill.style.width = f * 100 + "%"; pknob.style.insetInlineStart = f * 100 + "%";
+  document.getElementById("pcur").textContent = mmss(now);
+  document.getElementById("pdur").textContent = d ? mmss(d) : "0:00";
+  const w = curWindow();
+  if (w && d) { pwin.style.display = "block"; pwin.style.insetInlineStart = (w[0] / d * 100) + "%"; pwin.style.width = Math.max(0.3, (w[1] - w[0]) / d * 100) + "%"; }
+  else pwin.style.display = "none";
+}
+function seekFrac(e) {
+  const box = pseek.getBoundingClientRect();
+  return Math.max(0, Math.min(1, (box.right - e.clientX) / box.width));     // מימין לשמאל
+}
+pseek.addEventListener("pointerdown", e => {
+  if (!player.duration) return;
+  dragging = true; pseek.setPointerCapture(e.pointerId);
+  paintPlayer(seekFrac(e) * player.duration);
+});
+pseek.addEventListener("pointermove", e => {
+  if (!player.duration) return;
+  const t = seekFrac(e) * player.duration;
+  ptip.textContent = mmss(t); ptip.style.insetInlineStart = (seekFrac(e) * 100) + "%";
+  if (dragging) paintPlayer(t);
+});
+pseek.addEventListener("pointerup", e => {
+  if (!dragging) return; dragging = false;
+  // בחירה ידנית של מקום: משמיעים משם ברצף, בלי עצירה בסוף הקטע
+  stopAt = null; player.currentTime = seekFrac(e) * player.duration; paintPlayer();
+});
+pseek.addEventListener("pointercancel", () => { dragging = false; paintPlayer(); });
+document.getElementById("pplay").onclick = () => {
+  if (!player.paused) { player.pause(); return; }
+  if (stopAt !== null && player.currentTime >= stopAt - 0.05) stopAt = null;
+  player.play().catch(() => {});
+};
+document.getElementById("pstop").onclick = () => {
+  player.pause();
+  const w = curWindow();
+  player.currentTime = w ? w[0] : 0; stopAt = w ? w[1] : null;
+  if (w) { const s = view === "focus" && fSpot ? fSpot : lastPlayed; lastPlayed = s; playWin = w; }
+  paintPlayer(); playLabels();
+};
+player.addEventListener("timeupdate", () => { if (!dragging) paintPlayer(); });
+player.addEventListener("loadedmetadata", () => paintPlayer());
+player.addEventListener("seeked", () => { if (!dragging) paintPlayer(); });
+paintPlayer(); playLabels();
 /* החלטות חופשיות שנשמרו לפני שהדף זכר את ההקשר שלהן: משייכים את ההקשר שמוגדר עכשיו */
 DATA.spots.forEach(spot => {
   const v = saved[spot.id];

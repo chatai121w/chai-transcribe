@@ -25,6 +25,7 @@ import os
 import random
 import re
 import sys
+import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(HERE, "server"))
@@ -146,7 +147,7 @@ def build(folder: str, main_name: str, audio: str, until: float, base: str | Non
                      "before": " ".join(main[max(0, a - CONTEXT):a]), "after": " ".join(main[b:b + CONTEXT]),
                      "variants": list(variants.values()), "ctx": ctx})
 
-    data = {"names": names, "main": main_name, "audio": audio, "folder": os.path.basename(os.path.abspath(folder)), "total_words": len(main), "main_words": main, "timed_names": sorted(times),
+    data = {"engine_info": engine_details(folder, names), "names": names, "main": main_name, "audio": audio, "folder": os.path.basename(os.path.abspath(folder)), "total_words": len(main), "main_words": main, "timed_names": sorted(times),
             "main_times": [[round(x, 2), round(y, 2)] for x, y in main_times],
             "words_in_spots": sum(b - a for a, b in spots), "spots": rows,
             "base": base, "base_words": words[base], "editor": editor or None,
@@ -157,6 +158,39 @@ def build(folder: str, main_name: str, audio: str, until: float, base: str | Non
     with io.open(page, "w", encoding="utf-8") as handle:
         handle.write(render(data))
     return page
+
+
+ENGINE_FIELDS = ("model", "device", "compute_type", "beam_size", "fast_mode", "duration", "processing_time", "rtf", "engine", "source")
+
+
+def engine_details(folder: str, names: list[str]) -> dict:
+    """פרטי כל נוסח לדף השמיעה (סמל הפרטים ליד כל שורה): מאיזה קובץ, באיזה פורמט, איזה מנוע ובאילו הגדרות.
+    נקרא מהקובץ של הנוסח בתיקיית השיעור; מה שלא נשמר פשוט לא מוצג."""
+    out: dict = {}
+    for name in names:
+        info: dict = {}
+        for ext in (".json", ".txt", ".srt", ".vtt", ".docx"):
+            path = os.path.join(folder, name + ext)
+            if not os.path.isfile(path):
+                continue
+            info["file"] = name + ext
+            info["format"] = {".json": "מידע מלא עם זמני מילים", ".txt": "טקסט פשוט", ".srt": "כתוביות",
+                              ".vtt": "כתוביות לאתרים", ".docx": "וורד"}[ext]
+            info["saved"] = time.strftime("%d.%m.%Y %H:%M", time.localtime(os.path.getmtime(path)))
+            if ext == ".json":
+                try:
+                    with io.open(path, encoding="utf-8") as handle:
+                        raw = json.load(handle)
+                except (OSError, ValueError):
+                    raw = {}
+                if isinstance(raw, dict):
+                    info.update({k: raw[k] for k in ENGINE_FIELDS if raw.get(k) not in (None, "")})
+                    timings = raw.get("wordTimings") or raw.get("word_timings") or []
+                    info["timed"] = bool(timings)
+                    info["words"] = len(timings) or len(str(raw.get("text", "")).split())
+            break
+        out[name] = info
+    return out
 
 
 def pairwise(words: dict, names: list[str]) -> dict:

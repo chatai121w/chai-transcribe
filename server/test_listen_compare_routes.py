@@ -88,6 +88,29 @@ def test_newer_download_is_merged_after_state_exists(lesson, tmp_path, monkeypat
     assert c.get("/listen/שיעור/state?audio=קטע.mp3").get_json()["decisions"] == {"1": "א"}
 
 
+def test_download_not_imported_into_other_lesson_with_same_audio_name(tmp_path, monkeypatch):
+    """08.12.2026: הכרעות של שיעור הרב דהן יובאו לשיעור הרב סגל, כי לשניהם השמע נקרא audio.mp3."""
+    monkeypatch.setattr(L, "ROOT", str(tmp_path))
+    for name in ("דהן", "סגל"):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / L.PAGE).write_text("<html>דף</html>", encoding="utf-8")
+        (folder / "השוואה.json").write_text(json.dumps({"audio": "audio.mp3"}), encoding="utf-8")
+    home = tmp_path / "בית3"
+    (home / "Downloads").mkdir(parents=True)
+    monkeypatch.setattr(os.path, "expanduser", lambda p: str(home) if p == "~" else p)
+    path = home / "Downloads" / "החלטות-השוואה.json"
+    # קובץ ישן בלי שם תיקייה: שם השמע לא ייחודי, ולכן לא מייבאים לאף אחד מהם
+    path.write_text(json.dumps({"audio": "audio.mp3", "decisions": {"5": "כן"}}, ensure_ascii=False), encoding="utf-8")
+    c = client()
+    assert c.get("/listen/סגל/state?audio=audio.mp3").get_json() == {}
+    assert not (tmp_path / "סגל" / L.STATE).exists()
+    # קובץ חדש עם שם התיקייה: רק לשיעור שלו
+    path.write_text(json.dumps({"audio": "audio.mp3", "folder": "דהן", "decisions": {"5": "כן"}}, ensure_ascii=False), encoding="utf-8")
+    assert c.get("/listen/סגל/state?audio=audio.mp3").get_json() == {}
+    assert c.get("/listen/דהן/state?audio=audio.mp3").get_json()["decisions"] == {"5": "כן"}
+
+
 def test_create_review_from_editor(tmp_path, monkeypatch):
     monkeypatch.setattr(L, "ROOT", str(tmp_path))
     timed = lambda text: [{"word": w, "start": i * 0.5, "end": i * 0.5 + 0.4} for i, w in enumerate(text.split())]
