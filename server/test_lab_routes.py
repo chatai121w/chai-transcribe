@@ -135,6 +135,7 @@ def test_home_and_history_shape():
                                                             "לא נספר", "בלי ציון"}
 
 
+@needs_zilberman
 def test_nav_tree_for_sidebar():
     import external_compare as ec
     c = client()
@@ -150,6 +151,7 @@ def test_nav_tree_for_sidebar():
     assert "total" in home["queue"] and isinstance(home["queue"]["items"], list)
 
 
+@needs_zilberman
 def test_memo_hits_and_item_meta_not_mutated():
     import hub
     c = client()
@@ -165,7 +167,7 @@ def test_memo_hits_and_item_meta_not_mutated():
     assert e1["ref"]["version"] == b1["ruler"]["version"]
 
 
-def test_memo_invalidated_by_decision(temp_refs):
+def test_memo_invalidated_by_decision(temp_refs, synthetic_plain):
     """הכרעה (בתיקייה זמנית) משנה את החותמת — הלוח והנתונים נספרים מחדש, ולא מוגשים מהזיכרון הישן."""
     import external_compare as ec
     import decisions
