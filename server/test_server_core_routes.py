@@ -365,5 +365,49 @@ class MergeAudioTest(_TempFolderCase):
         self.assertEqual(self.leftovers(), [])
 
 
+class SensitiveRoutesTest(_ServerCase):
+    """כיבוי השרת ודפי האבחון: רק מהמחשב עצמו, או עם מפתח הגישה.
+
+    השרת מאזין לכל הרשת (0.0.0.0). בלי ההגנה הזאת, כל מכשיר בבית יכול לכבות אותו.
+    """
+
+    LAN = {"REMOTE_ADDR": "192.168.1.23"}
+    LOCAL = {"REMOTE_ADDR": "127.0.0.1"}
+
+    def setUp(self):
+        super().setUp()
+        self.client = server.app.test_client()
+
+    def test_another_device_cannot_shut_down_or_read_diagnostics(self):
+        with patch.object(server, "_api_key", None), patch.object(server.threading, "Timer") as timer:
+            for method, path in (("post", "/shutdown"), ("get", "/debug"), ("get", "/diagnostics")):
+                with self.subTest(path=path):
+                    response = getattr(self.client, method)(path, environ_base=self.LAN)
+                    self.assertEqual(response.status_code, 403)
+            timer.assert_not_called()
+
+    def test_with_a_key_the_right_key_is_required(self):
+        with patch.object(server, "_api_key", "secret-key"), patch.object(server.threading, "Timer") as timer:
+            wrong = self.client.post("/shutdown", environ_base=self.LOCAL, headers={"X-API-Key": "nope"})
+            self.assertEqual(wrong.status_code, 401)
+            missing = self.client.post("/transcribe", environ_base=self.LAN)
+            self.assertEqual(missing.status_code, 401)
+            timer.assert_not_called()
+            health = self.client.get("/health", environ_base=self.LAN)
+            self.assertEqual(health.status_code, 200, "בדיקת החיים חייבת לענות גם בלי מפתח")
+
+    def test_the_computer_itself_can_shut_down(self):
+        with patch.object(server, "_api_key", None), \
+                patch.object(server.threading, "Timer") as timer, \
+                patch.object(server, "_model_cache", {"x": object()}), \
+                patch.object(server.diarizen_bridge, "shutdown_worker"):
+            response = self.client.post("/shutdown", environ_base=self.LOCAL)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json(), {"status": "shutting_down"})
+            self.assertEqual(server._model_cache, {})
+            timer.assert_called_once()
+            timer.return_value.start.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
