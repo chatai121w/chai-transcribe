@@ -1827,15 +1827,21 @@ const Index = () => {
     try {
       // Personal Gemini key + selected model — client controls both, edge fn falls back to Lovable AI.
       const { getPersonalGeminiKey, getPersonalGeminiModel, noteGeminiTranscriptionResult } = await import('@/lib/personalGemini');
+      const freeOnly = await import('@/lib/geminiFreeTranscription');
       let personalKey = getPersonalGeminiKey();
       const model = (localStorage.getItem('gemini_transcription_model')
         || getPersonalGeminiModel()
         || 'gemini-2.5-flash').replace(/^google\//, '');
+      // גמיני 3 המהיר רץ רק במפתח חינמי, בלי גיבוי בתשלום (08.12.2026)
+      const isFreeOnly = freeOnly.isFreeOnlyCloudModel(model);
+      if (isFreeOnly && freeOnly.geminiFreeAvailability() === 'no-key') throw new freeOnly.GeminiFreeNoKeyError();
 
       setUploadProgress(resumeFrom?.progress || 0);
       toast({
-        title: '✨ שולח ל-Gemini...',
-        description: `${personalKey ? 'מפתח אישי' : 'Lovable AI'} · ${model} · שמירה לפי מקטעים`,
+        title: isFreeOnly ? 'שולח לגמיני 3 המהיר (חינם)...' : '✨ שולח ל-Gemini...',
+        description: isFreeOnly
+          ? 'מפתח חינמי בלבד · שמירה לפי מקטעים · כשהמכסה היומית נגמרת התמלול נעצר'
+          : `${personalKey ? 'מפתח אישי' : 'Lovable AI'} · ${model} · שמירה לפי מקטעים`,
       });
 
       const { duration, segments } = await extractAudioSegments(file, 8 * 60);
@@ -1868,21 +1874,30 @@ const Index = () => {
         form.append('file', segment.file, segment.file.name);
         form.append('model', model);
         form.append('language', sourceLanguage);
-        // בכל מקטע — המפתח הזמין עכשיו (מעבר אוטומטי כשמפתח נגמר או הגיע לתקרה)
-        personalKey = getPersonalGeminiKey();
-        if (personalKey) form.append('apiKey', personalKey);
-
-        const result = await xhrInvoke('transcribe-gemini', form, (uploadPercent) => {
+        const onUpload = (uploadPercent: number) => {
           const overall = ((index + uploadPercent / 100) / segments.length) * 100;
           setUploadProgress(Math.min(99, Math.round(overall)));
-        });
-        if (result.error) throw result.error;
-        const data = result.data as { text?: string; provider?: string; fallbackReason?: string; model?: string; usage?: Record<string, unknown> | null } | null;
-        noteGeminiTranscriptionResult(personalKey, data);
+        };
+        let data: { text?: string; provider?: string; fallbackReason?: string | null; model?: string; usage?: Record<string, unknown> | null } | null;
+        if (isFreeOnly) {
+          freeOnly.prepareFreeGeminiForm(form);
+          data = await freeOnly.sendSegmentWithFreeKey((key) => {
+            form.set('apiKey', key);
+            return xhrInvoke('transcribe-gemini', form, onUpload);
+          }, index);
+        } else {
+          // בכל מקטע — המפתח הזמין עכשיו (מעבר אוטומטי כשמפתח נגמר או הגיע לתקרה)
+          personalKey = getPersonalGeminiKey();
+          if (personalKey) form.append('apiKey', personalKey);
+          const result = await xhrInvoke('transcribe-gemini', form, onUpload);
+          if (result.error) throw result.error;
+          data = result.data;
+          noteGeminiTranscriptionResult(personalKey, data);
+        }
         if (!data?.text) throw new Error(`לא התקבל תמלול מ-Gemini למקטע ${index + 1}`);
         completedText.push(data.text.trim());
         provider = data.provider || provider;
-        if (data.fallbackReason === 'personal_exhausted' && personalKey) {
+        if (!isFreeOnly && data.fallbackReason === 'personal_exhausted' && personalKey) {
           toast({ title: 'מפתח Gemini האישי מוצה', description: 'ממשיך דרך Lovable AI' });
         }
 

@@ -385,6 +385,24 @@ export function pickGeminiKey(): GeminiKeyEntry | null {
   return null;
 }
 
+/**
+ * המפתח החינמי הראשון שאפשר להשתמש בו עכשיו, בלי קשר להגדרת "חינם בלבד" (08.12.2026).
+ * משמש את מנוע התמלול "גמיני 3 המהיר", שרץ רק במסלול החינמי: מפתח בתשלום לא נבחר כאן לעולם,
+ * גם כשהמשתמש כיבה את "חינם בלבד" לשאר השימושים. null = אין מפתח חינמי, או שכולם נגמרו.
+ */
+export function pickFreeGeminiKey(): GeminiKeyEntry | null {
+  for (const entry of getGeminiKeys()) {
+    if (entry.kind !== "free") continue;
+    if (getGeminiKeyStatus(entry).usable) return entry;
+  }
+  return null;
+}
+
+/** האם הוגדר מפתח חינמי כלשהו (גם אם המכסה שלו נגמרה להיום). */
+export function hasFreeGeminiKey(): boolean {
+  return getGeminiKeys().some((e) => e.kind === "free");
+}
+
 function notifyCapReached(entry: GeminiKeyEntry, status: GeminiKeyStatus) {
   const st = stateOf(entry.id);
   if (st.notified === monthNow()) return;

@@ -258,6 +258,14 @@ serve(async (req) => {
     const modelRaw = ((form.get("model") as string | null) || DEFAULT_MODEL).replace(/^google\//, "");
     const model = ALLOWED_MODELS.has(modelRaw) || (personalKey && PERSONAL_MODEL_RE.test(modelRaw)) ? modelRaw : DEFAULT_MODEL;
     const lang = (form.get("language") as string | null) || "he";
+    // "חינם בלבד" (08.12.2026, גמיני 3 המהיר): כשהמפתח האישי נכשל לא עוברים לשירות הגיבוי, שעולה כסף.
+    // מכסה שנגמרה מוחזרת כ-429 עם quotaExhausted, והאתר עוצר את התמלול או עובר למפתח חינמי אחר.
+    const noFallback = String(form.get("noFallback") || "") === "1";
+    if (noFallback && !personalKey) {
+      return new Response(JSON.stringify({ error: "Free-only transcription requires a personal API key", requestId, stage: "validate" }), {
+        status: 400, headers: jsonHeaders,
+      });
+    }
     const mimeType = file.type || "audio/mpeg";
     let customVocabulary: string[] = [];
     try {
@@ -265,7 +273,7 @@ serve(async (req) => {
     if (Array.isArray(parsed)) customVocabulary = [...new Set(parsed.map(String).map((term) => term.trim()).filter(Boolean))].slice(0, 1000);
     } catch { /* invalid optional vocabulary is ignored */ }
 
-    console.log(`[transcribe-gemini] req=${requestId} user=${userId} model=${model} lang=${lang} personal=${!!personalKey} size=${file.size}`);
+    console.log(`[transcribe-gemini] req=${requestId} user=${userId} model=${model} lang=${lang} personal=${!!personalKey} noFallback=${noFallback} size=${file.size}`);
 
     const audioB64 = await fileToBase64(file);
 
@@ -289,6 +297,19 @@ serve(async (req) => {
         console.warn(`[transcribe-gemini] req=${requestId} personal key failed status=${personalStatus} exhausted=${exhausted}: ${(e as Error).message}`);
         fallbackReason = exhausted ? "personal_exhausted" : (e as Error).message;
       }
+    }
+
+    if (!text && noFallback) {
+      // 401/403 = מפתח פסול או חסום, לא מכסה: לא מסמנים אותו כ"נגמר להיום", אלא מדווחים כשגיאה
+      const quotaExhausted = fallbackReason === "personal_exhausted" && personalStatus !== 401 && personalStatus !== 403;
+      return new Response(
+        JSON.stringify({
+          error: quotaExhausted ? "Free quota exhausted" : "Gemini transcription failed (free-only, no fallback)",
+          requestId, stage: "personal", model, provider: "personal", personalStatus, personalError: fallbackReason,
+          quotaExhausted,
+        }),
+        { status: quotaExhausted ? 429 : 502, headers: jsonHeaders },
+      );
     }
 
     if (!text) {

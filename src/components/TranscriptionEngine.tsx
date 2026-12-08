@@ -27,6 +27,8 @@ import { toast } from "@/hooks/use-toast";
 import { getApiKey } from "@/lib/keyCrypto";
 import { ApiKeyUsagePanel } from "@/components/ApiKeyUsagePanel";
 import { GeminiModelSelect, GEMINI_TRANSCRIPTION_MODELS, loadGeminiModel } from "@/components/GeminiModelSelect";
+import { GeminiFreeEngineOption, useGeminiFreeAvailability } from "@/components/transcription/GeminiFreeEngineOption";
+import { GEMINI_3_FLASH_ENGINE } from "@/lib/transcriptionModels";
 import { GeminiHealthCheck } from "@/components/GeminiHealthCheck";
 import { GeminiBadge } from "@/components/GeminiBadge";
 import { GeminiUsageDialog } from "@/components/GeminiUsageDialog";
@@ -260,6 +262,9 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
     window.dispatchEvent(new Event('gemini-transcription-model-changed'));
   }, []);
 
+  const geminiFreeAvailability = useGeminiFreeAvailability();
+  const geminiFreeSelected = geminiModel === GEMINI_3_FLASH_ENGINE.value;
+
   const groqUsageColorClass = groqMaxUsagePct > 80
     ? "text-red-600"
     : groqMaxUsagePct > 50
@@ -449,17 +454,24 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
                   {label}
                   {id === 'gemini' && <GeminiBadge size={11} />}
                 </span>
-                <span className="text-[9px] text-muted-foreground mt-0.5 leading-tight">{sub}</span>
+                <span className="text-[9px] text-muted-foreground mt-0.5 leading-tight">
+                  {id === 'gemini' && geminiFreeSelected ? `${GEMINI_3_FLASH_ENGINE.label} · חינם` : sub}
+                </span>
                 {id === 'gemini' && selected === 'gemini' && (
                   <div
                     className="mt-2 w-full"
                     onClick={(e) => e.preventDefault()}
                     onMouseDown={(e) => e.stopPropagation()}
                   >
+                    <GeminiFreeEngineOption
+                      selected={geminiFreeSelected}
+                      onSelect={() => handleGeminiModelChange(GEMINI_3_FLASH_ENGINE.value)}
+                    />
                     <GeminiModelSelect
                       value={geminiModel}
                       onChange={handleGeminiModelChange}
                       models={GEMINI_TRANSCRIPTION_MODELS}
+                      disabledValues={geminiFreeAvailability === 'no-key' && !geminiFreeSelected ? [GEMINI_3_FLASH_ENGINE.value] : undefined}
                       compact
                       className="w-full h-7 text-[10px]"
                     />

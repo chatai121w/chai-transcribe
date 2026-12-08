@@ -7,7 +7,7 @@
  * משתנה כאן — זה חישוב לתצוגה בלבד.
  */
 import { safeTranscriptString } from './transcriptDisplay';
-import { allTranscriptionModels } from './transcriptionModels';
+import { allTranscriptionModels, GEMINI_3_FLASH_ENGINE } from './transcriptionModels';
 
 /** הגרסה צריכה רק את שני השדות האלה, ולכן אין תלות ברכיב שמגדיר אותה. */
 interface VersionEngineFields {
@@ -123,6 +123,9 @@ const FIXED_LABELS: Record<string, { key: string; label: string }> = {
 };
 
 const PROVIDERS: Array<{ pattern: RegExp; key: string; label: string }> = [
+  // גמיני 3 המהיר (מסלול חינמי, 08.12.2026) נבדל משאר גרסאות גמיני: הוא נמדד בנפרד (90.7% בשיעור
+  // ההלכה) ומשווים אותו לבד. חייב להופיע לפני הדפוס הכללי של גמיני.
+  { pattern: /^gemini\s*\(\s*(?:google\/)?gemini-3-flash\b/, key: "gemini-3-flash", label: GEMINI_3_FLASH_ENGINE.label },
   { pattern: /^groq\b/, key: "groq", label: "גרוק" },
   { pattern: /^openai\b/, key: "openai", label: "אופן איי איי" },
   { pattern: /^google\b/, key: "google", label: "גוגל" },

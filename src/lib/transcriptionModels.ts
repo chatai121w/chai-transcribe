@@ -68,6 +68,46 @@ export const TRANSCRIPTION_MODELS: TranscriptionModel[] = [
   },
 ];
 
+/**
+ * מנוע תמלול בענן: גמיני 3 המהיר, במסלול החינמי בלבד (08.12.2026).
+ *
+ * אינו ברשימת המנועים המקומיים (השרת המקומי אינו מריץ אותו); הוא אפשרות בכרטיס של גמיני
+ * בבורר המנועים. נמדד ב-08.12.2026 על שיעור ההלכה (זילברמן, המבחן הנקי): 90.7% כשהוא לבד —
+ * המנוע לבד הטוב ביותר שנמדד על השיעור הזה. במסלול החינמי גוגל מגבילה ל-20 בקשות ביום,
+ * וכל קטע של עד 8 דקות הוא בקשה אחת; כשהמכסה נגמרת התמלול נעצר (לא עובר לתשלום).
+ */
+export interface CloudTranscriptionEngine {
+  /** המזהה שנשלח לגוגל. */
+  model: string;
+  /** הערך בבורר הגרסאות של גמיני (עם הקידומת). */
+  value: string;
+  label: string;
+  /** הערה קצרה על המחיר והמגבלה. */
+  note: string;
+  /** הדיוק שנמדד, במילים פשוטות. */
+  accuracyHint: string;
+  /** רק מפתח חינמי; בלי מעבר לתשלום ובלי מסלול גיבוי. */
+  freeOnly: true;
+}
+
+export const GEMINI_3_FLASH_ENGINE: CloudTranscriptionEngine = {
+  model: "gemini-3-flash-preview",
+  value: "google/gemini-3-flash-preview",
+  label: "גמיני 3 המהיר",
+  note: "חינם עד 20 בקשות ביום; כשהמכסה נגמרת התמלול נעצר",
+  accuracyHint: "90.7% בשיעור ההלכה (מנוע לבד)",
+  freeOnly: true,
+};
+
+/** כל מנועי הענן שרצים רק במסלול החינמי. */
+export const FREE_ONLY_CLOUD_ENGINES: CloudTranscriptionEngine[] = [GEMINI_3_FLASH_ENGINE];
+
+/** האם הגרסה שנבחרה לתמלול בגמיני היא מנוע "חינם בלבד" (עם הקידומת או בלעדיה). */
+export function isFreeOnlyCloudModel(model: string | null | undefined): boolean {
+  const bare = (model || "").trim().replace(/^google\//, "").toLowerCase();
+  return FREE_ONLY_CLOUD_ENGINES.some((engine) => engine.model === bare);
+}
+
 /** שורה מרשימת המנועים שאומנו, כפי שהשרת מחזיר אותה. */
 export interface TrainedModelRow {
   model_id?: string;

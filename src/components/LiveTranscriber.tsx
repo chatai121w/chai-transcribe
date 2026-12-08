@@ -654,10 +654,25 @@ export const LiveTranscriber = ({ onTranscriptComplete, serverConnected }: LiveT
       form.append("file", audioBlob, "live-final.webm");
       form.append("model", model);
       form.append("language", sourceLanguage);
-      if (personalKey) form.append("apiKey", personalKey);
-      const { data, error } = await supabase.functions.invoke("transcribe-gemini", { body: form });
-      if (error) throw error;
-      noteGeminiTranscriptionResult(personalKey, data);
+      const freeOnly = await import("@/lib/geminiFreeTranscription");
+      let data: { text?: string; provider?: string; model?: string; usage?: Record<string, unknown> | null; fallbackReason?: string | null } | null;
+      if (freeOnly.isFreeOnlyCloudModel(model)) {
+        // גמיני 3 המהיר: מפתח חינמי בלבד, בלי גיבוי בתשלום (08.12.2026)
+        freeOnly.prepareFreeGeminiForm(form);
+        data = await freeOnly.sendSegmentWithFreeKey(async (key) => {
+          form.set("apiKey", key);
+          const reply = await supabase.functions.invoke("transcribe-gemini", { body: form });
+          const context = (reply.error as { context?: Response } | null)?.context;
+          const body = context && typeof context.json === "function" ? await context.clone().json().catch(() => null) : null;
+          return reply.error ? { error: { ...(body || {}), message: reply.error.message } } : { data: reply.data };
+        });
+      } else {
+        if (personalKey) form.append("apiKey", personalKey);
+        const reply = await supabase.functions.invoke("transcribe-gemini", { body: form });
+        if (reply.error) throw reply.error;
+        data = reply.data;
+        noteGeminiTranscriptionResult(personalKey, data);
+      }
       const text = String(data?.text || "").trim();
       if (!text) throw new Error("לא התקבל תמלול מ-Gemini");
       toast({ title: "תמלול Gemini הושלם", description: `${text.split(/\s+/).length} מילים` });
