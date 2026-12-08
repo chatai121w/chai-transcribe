@@ -13,6 +13,8 @@
  *    can catch PersonalGeminiExhaustedError and fall back to Lovable Gateway.
  */
 
+import { estimateGeminiCostUsd } from "./geminiPricing";
+
 const LS_KEY = "gemini_api_key";
 const LS_ENABLED = "use_personal_gemini";
 const LS_MODEL = "personal_gemini_model";
@@ -220,65 +222,250 @@ function waitForGeminiRetry(delayMs: number, signal?: AbortSignal): Promise<void
   });
 }
 
-// ── שני מפתחות: חינמי ובתשלום (08.12.2026) ─────────────────────────
-// המפתח החינמי הוא המפתח הישן (נשמר גם בענן). המפתח בתשלום נשמר רק בדפדפן הזה.
-// כל מי שקורא ל-getPersonalGeminiKey מקבל את המפתח הפעיל — כך כל האתר עובר למפתח בתשלום בבחירה אחת.
-const LS_PAID_KEY = "gemini_api_key_paid";
-const LS_ACTIVE_SLOT = "gemini_active_key_slot"; // "free" | "paid"
+// ── כמה מפתחות: חינמי, בתשלום ועוד; תקרה חודשית ומעבר אוטומטי (08.12.2026) ──────────
+// כל מפתח ברשימה הוא חינמי או בתשלום. משתמשים במפתח הראשון ברשימה שאינו "נגמר" (מכסה / חסימה)
+// ושלא הגיע לתקרה החודשית שלו. כשמפתח נגמר — עוברים לבא אחריו בלי לעצור את העבודה.
+// התקרה היא הערכה לפי מוני היחידות שגוגל מחזירה ולפי המחירון (geminiPricing): היא סופרת רק שימוש
+// שעבר דרך האתר הזה, בדפדפן הזה. כשמפתח בתשלום מגיע לתקרה הוא מושבת עד שהמשתמש מאשר עוד.
+const LS_KEYS = "gemini_keys_v2";
+const LS_KEY_STATE = "gemini_keys_state_v2";
+const LS_PAID_KEY = "gemini_api_key_paid"; // השדה של אתמול — להעברה בלבד
 const LS_MODEL_CACHE = "personal_gemini_model_list"; // רשימת המנועים שהמפתח רואה, מגוגל
+export const DEFAULT_PAID_CAP_USD = 10;
 
-export type GeminiKeySlot = "free" | "paid";
+export type GeminiKeyKind = "free" | "paid";
+export interface GeminiKeyEntry {
+  id: string;
+  label: string;
+  key: string;
+  kind: GeminiKeyKind;
+  /** תקרה חודשית בדולרים. null = בלי תקרה (מפתח חינמי). */
+  monthlyCapUsd: number | null;
+}
+interface GeminiKeyState { until?: number; month?: string; usd?: number; extraUsd?: number; notified?: string }
+
+const monthNow = () => new Date().toISOString().slice(0, 7);
+const newKeyId = () => Math.random().toString(36).slice(2, 10);
+
+function readJson<T>(name: string, fallback: T): T {
+  try { const raw = localStorage.getItem(name); return raw ? JSON.parse(raw) as T : fallback; } catch { return fallback; }
+}
+function writeJson(name: string, value: unknown) {
+  try { localStorage.setItem(name, JSON.stringify(value)); } catch { /* noop */ }
+}
+function announceKeysChanged() {
+  try { window.dispatchEvent(new CustomEvent("personal-gemini-keys")); } catch { /* noop */ }
+}
+
+/** כל המפתחות לפי סדר השימוש. המפתח הראשי (שנשמר גם בענן) מצטרף לבד אם הוא חדש. */
+export function getGeminiKeys(): GeminiKeyEntry[] {
+  let list = readJson<GeminiKeyEntry[] | null>(LS_KEYS, null);
+  let changed = false;
+  if (!Array.isArray(list)) {
+    list = [];
+    const paid = (readRaw(LS_PAID_KEY)).trim();
+    if (paid) list.push({ id: newKeyId(), label: "בתשלום", key: paid, kind: "paid", monthlyCapUsd: DEFAULT_PAID_CAP_USD });
+    changed = true;
+  }
+  list = list.filter((e) => e && typeof e.key === "string" && e.key.trim());
+  const main = readRaw(LS_KEY).trim();
+  if (main && !list.some((e) => e.key === main)) {
+    // מפתח שהגיע מהענן או מהשדה הראשי: נכנס כחינמי, בראש הרשימה
+    list.unshift({ id: newKeyId(), label: "חינמי", key: main, kind: "free", monthlyCapUsd: null });
+    changed = true;
+  }
+  if (changed) writeJson(LS_KEYS, list);
+  return list;
+}
+
+function readRaw(name: string): string {
+  try { return localStorage.getItem(name) || ""; } catch { return ""; }
+}
+
+export function saveGeminiKeys(list: GeminiKeyEntry[]) {
+  const before = JSON.stringify(getGeminiKeys().map((e) => e.key));
+  const clean = list
+    .filter((e) => e.key.trim())
+    .map((e) => ({ ...e, key: e.key.trim(), label: e.label.trim() || (e.kind === "paid" ? "בתשלום" : "חינמי") }));
+  writeJson(LS_KEYS, clean);
+  if (JSON.stringify(clean.map((e) => e.key)) !== before) {
+    try { localStorage.removeItem(LS_MODEL_CACHE); } catch { /* noop */ }
+  }
+  announceKeysChanged();
+}
+
+export function addGeminiKey(entry: { key: string; label?: string; kind: GeminiKeyKind; monthlyCapUsd?: number | null }): GeminiKeyEntry | null {
+  const key = entry.key.trim();
+  if (!key) return null;
+  const list = getGeminiKeys();
+  if (list.some((e) => e.key === key)) return null;
+  const added: GeminiKeyEntry = {
+    id: newKeyId(),
+    key,
+    kind: entry.kind,
+    label: (entry.label || "").trim() || (entry.kind === "paid" ? "בתשלום" : "חינמי"),
+    monthlyCapUsd: entry.kind === "paid" ? (entry.monthlyCapUsd ?? DEFAULT_PAID_CAP_USD) : null,
+  };
+  saveGeminiKeys([...list, added]);
+  return added;
+}
+
+export function removeGeminiKey(id: string) {
+  const list = getGeminiKeys();
+  const gone = list.find((e) => e.id === id);
+  if (gone && gone.key === readRaw(LS_KEY).trim()) {
+    try { localStorage.removeItem(LS_KEY); } catch { /* noop */ }
+  }
+  saveGeminiKeys(list.filter((e) => e.id !== id));
+}
+
+export function moveGeminiKey(id: string, delta: -1 | 1) {
+  const list = getGeminiKeys();
+  const i = list.findIndex((e) => e.id === id);
+  const j = i + delta;
+  if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]];
+  saveGeminiKeys(list);
+}
+
+export function updateGeminiKey(id: string, patch: Partial<Pick<GeminiKeyEntry, "label" | "kind" | "monthlyCapUsd">>) {
+  saveGeminiKeys(getGeminiKeys().map((e) => (e.id === id ? { ...e, ...patch } : e)));
+}
+
+function readKeyState(): Record<string, GeminiKeyState> { return readJson(LS_KEY_STATE, {} as Record<string, GeminiKeyState>); }
+function stateOf(id: string): GeminiKeyState {
+  const st = readKeyState()[id] || {};
+  if (st.month !== monthNow()) return { until: st.until, month: monthNow(), usd: 0, extraUsd: 0 };
+  return st;
+}
+function writeStateOf(id: string, st: GeminiKeyState) {
+  const all = readKeyState();
+  all[id] = st;
+  writeJson(LS_KEY_STATE, all);
+}
+
+export interface GeminiKeyStatus {
+  usable: boolean;
+  reason: "ok" | "exhausted" | "capped";
+  until: number | null;
+  spentUsd: number;
+  capUsd: number | null;
+}
+
+export function getGeminiKeyStatus(entry: GeminiKeyEntry): GeminiKeyStatus {
+  const st = stateOf(entry.id);
+  const spentUsd = st.usd || 0;
+  const capUsd = entry.kind === "paid" && entry.monthlyCapUsd != null ? entry.monthlyCapUsd + (st.extraUsd || 0) : null;
+  if (st.until && Date.now() < st.until) return { usable: false, reason: "exhausted", until: st.until, spentUsd, capUsd };
+  if (capUsd != null && spentUsd >= capUsd) return { usable: false, reason: "capped", until: null, spentUsd, capUsd };
+  return { usable: true, reason: "ok", until: null, spentUsd, capUsd };
+}
+
+/** המפתח הראשון ברשימה שאפשר להשתמש בו עכשיו. null = כולם נגמרו או הגיעו לתקרה. */
+export function pickGeminiKey(): GeminiKeyEntry | null {
+  const list = getGeminiKeys();
+  for (const entry of list) {
+    const status = getGeminiKeyStatus(entry);
+    if (status.usable) return entry;
+    if (status.reason === "capped") notifyCapReached(entry, status);
+  }
+  return null;
+}
+
+function notifyCapReached(entry: GeminiKeyEntry, status: GeminiKeyStatus) {
+  const st = stateOf(entry.id);
+  if (st.notified === monthNow()) return;
+  writeStateOf(entry.id, { ...st, notified: monthNow() });
+  try {
+    window.dispatchEvent(new CustomEvent("personal-gemini-cap", { detail: { id: entry.id, label: entry.label } }));
+  } catch { /* noop */ }
+  import("sonner").then(({ toast }) => {
+    toast.warning(`המפתח "${entry.label}" הגיע לתקרה החודשית (${(status.capUsd ?? 0).toFixed(2)}$) ונעצר`, {
+      description: "השימוש בו ממשיך רק באישור שלך. אפשר גם לשנות את התקרה בהגדרות.",
+      duration: 30_000,
+      action: { label: "אשר עוד 5$ החודש", onClick: () => approveExtraGeminiSpend(entry.id, 5) },
+    });
+  }).catch(() => { /* בלי הודעה — ההגדרות עדיין מראות את המצב */ });
+}
+
+/** אישור הוצאה נוספת למפתח החודש (מעל התקרה). */
+export function approveExtraGeminiSpend(id: string, usd: number) {
+  const st = stateOf(id);
+  writeStateOf(id, { ...st, extraUsd: (st.extraUsd || 0) + Math.max(0, usd), notified: undefined });
+  announceKeysChanged();
+}
+
+/** סימון מפתח כ"נגמר" לזמן מה. מכסה יומית — עד חצות לפי שעון גוגל (קליפורניה), בערך 08:00 אצלנו בחורף. */
+export function markGeminiKeyExhausted(id: string, minutes = 60, perDay = false) {
+  let until = Date.now() + minutes * 60_000;
+  if (perDay) {
+    const d = new Date();
+    const reset = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 8, 0, 0);
+    until = reset > Date.now() ? reset : reset + 24 * 3600_000;
+  }
+  writeStateOf(id, { ...stateOf(id), until });
+  announceKeysChanged();
+}
+
+/** רישום עלות של קריאה על המפתח שבוצעה בו (לפי המחרוזת שלו). */
+export function recordGeminiKeySpend(key: string, model: string, promptTokens: number, completionTokens: number, modality: "text" | "audio" = "text") {
+  const entry = getGeminiKeys().find((e) => e.key === key);
+  if (!entry) return;
+  const usd = estimateGeminiCostUsd(model, promptTokens, completionTokens, modality);
+  const st = stateOf(entry.id);
+  writeStateOf(entry.id, { ...st, usd: (st.usd || 0) + (entry.kind === "paid" ? usd : 0) });
+  announceKeysChanged();
+}
+
+/** אחרי מקטע תמלול דרך הפונקציה בענן: רישום עלות, וסימון המפתח כ"נגמר" אם הפונקציה עברה לגיבוי בגללו. */
+export function noteGeminiTranscriptionResult(
+  key: string,
+  data: { provider?: string; model?: string; usage?: Record<string, unknown> | null; fallbackReason?: string | null } | null | undefined,
+) {
+  if (!key || !data) return;
+  if (data.provider === "personal") {
+    const usage = normalizeGeminiUsage(data.usage || null);
+    recordGeminiKeySpend(key, String(data.model || ""), usage.promptTokens, usage.completionTokens, "audio");
+    return;
+  }
+  if (/personal_exhausted/.test(String(data.fallbackReason || ""))) {
+    const entry = getGeminiKeys().find((e) => e.key === key);
+    if (entry) markGeminiKeyExhausted(entry.id, 60);
+  }
+}
 
 export function getFreeGeminiKey(): string {
-  try { return (localStorage.getItem(LS_KEY) || "").trim(); } catch { return ""; }
+  return getGeminiKeys().find((e) => e.kind === "free")?.key || "";
 }
 
 export function getPaidGeminiKey(): string {
-  try { return (localStorage.getItem(LS_PAID_KEY) || "").trim(); } catch { return ""; }
+  return getGeminiKeys().find((e) => e.kind === "paid")?.key || "";
 }
 
-export function setPaidGeminiKey(key: string) {
-  try {
-    const changed = key.trim() !== getPaidGeminiKey();
-    if (key.trim()) localStorage.setItem(LS_PAID_KEY, key.trim());
-    else localStorage.removeItem(LS_PAID_KEY);
-    if (changed) localStorage.removeItem(LS_MODEL_CACHE);
-  } catch { /* noop */ }
-}
-
-/** איזה מפתח פעיל. ברירת מחדל: בתשלום אם קיים, אחרת החינמי. */
-export function getActiveGeminiKeySlot(): GeminiKeySlot {
-  try {
-    const stored = localStorage.getItem(LS_ACTIVE_SLOT);
-    if (stored === "free" || stored === "paid") return stored;
-  } catch { /* noop */ }
-  return getPaidGeminiKey() ? "paid" : "free";
-}
-
-export function setActiveGeminiKeySlot(slot: GeminiKeySlot) {
-  try {
-    localStorage.setItem(LS_ACTIVE_SLOT, slot);
-    localStorage.removeItem(LS_MODEL_CACHE);
-    localStorage.removeItem(LS_EXHAUSTED_UNTIL);
-  } catch { /* noop */ }
-}
-
-/** המפתח הפעיל. אם המפתח שנבחר ריק — המפתח השני, כדי שלא יישאר האתר בלי מפתח. */
+/** המפתח שישמש עכשיו (הראשון ברשימה שלא נגמר ולא הגיע לתקרה). ריק = אין מפתח זמין. */
 export function getPersonalGeminiKey(): string {
-  const free = getFreeGeminiKey();
-  const paid = getPaidGeminiKey();
-  return getActiveGeminiKeySlot() === "paid" ? (paid || free) : (free || paid);
+  return pickGeminiKey()?.key || "";
 }
 
-/** שומר את המפתח החינמי (המפתח הישן; זה מה שנטען מהענן). */
+/** האם הוגדר מפתח כלשהו (גם אם כולם נגמרו כרגע). */
+export function hasAnyGeminiKey(): boolean {
+  return getGeminiKeys().length > 0;
+}
+
+/** שומר את המפתח הראשי (השדה העליון בהגדרות, שנשמר גם בענן). מפתח שכבר ברשימה לא נוסף שוב. */
 export function setPersonalGeminiKey(key: string) {
+  const clean = key.trim();
+  const before = readRaw(LS_KEY).trim();
   try {
-    // הרשימה נמחקת רק כשהמפתח באמת השתנה: ההגדרות שומרות מחדש את המפתח מהענן בכל כניסה
-    const changed = key.trim() !== getFreeGeminiKey();
-    if (key.trim()) localStorage.setItem(LS_KEY, key.trim());
+    if (clean) localStorage.setItem(LS_KEY, clean);
     else localStorage.removeItem(LS_KEY);
-    if (changed) localStorage.removeItem(LS_MODEL_CACHE);
   } catch { /* noop */ }
+  if (clean === before) { getGeminiKeys(); return; }
+  const list = getGeminiKeys().filter((e) => !(before && e.key === before && e.kind === "free" && e.key !== clean));
+  if (clean && !list.some((e) => e.key === clean)) {
+    list.unshift({ id: newKeyId(), label: "חינמי", key: clean, kind: "free", monthlyCapUsd: null });
+  }
+  saveGeminiKeys(list);
 }
 
 // ── כל המנועים שהמפתח רואה ───────────────────────────────────────
@@ -330,11 +517,8 @@ export function mergeWithPersonalModels<T extends { value: string; label: string
 export function isPersonalGeminiEnabled(): boolean {
   try {
     if (localStorage.getItem(LS_ENABLED) !== "1") return false;
-    if (!getPersonalGeminiKey()) return false;
-    // Respect cooldown after we hit a quota error
-    const until = parseInt(localStorage.getItem(LS_EXHAUSTED_UNTIL) || "0", 10);
-    if (until && Date.now() < until) return false;
-    return true;
+    // יש מפתח זמין: לא נגמר ולא הגיע לתקרה (ההמתנה נשמרת לכל מפתח בנפרד)
+    return !!pickGeminiKey();
   } catch { return false; }
 }
 
@@ -367,10 +551,10 @@ export function setPersonalGeminiFallbackEnabled(enabled: boolean) {
 
 /** Mark the personal key as exhausted (cooldown 1 hour). */
 export function markPersonalGeminiExhausted(minutes = 60) {
-  try {
-    localStorage.setItem(LS_EXHAUSTED_UNTIL, String(Date.now() + minutes * 60_000));
-    window.dispatchEvent(new CustomEvent("personal-gemini-exhausted"));
-  } catch { /* noop */ }
+  // מסמן את המפתח שבשימוש עכשיו; אם יש מפתח נוסף — הוא ישמש מהקריאה הבאה
+  const current = pickGeminiKey();
+  if (current) markGeminiKeyExhausted(current.id, minutes);
+  try { window.dispatchEvent(new CustomEvent("personal-gemini-exhausted")); } catch { /* noop */ }
 }
 
 /** Map an internal model id to Google's REST model name (and auto-upgrade blocked names). */
@@ -392,8 +576,13 @@ export async function callPersonalGemini(params: {
   signal?: AbortSignal;
 }): Promise<string> {
 
-  const key = getPersonalGeminiKey();
-  if (!key) throw new PersonalGeminiExhaustedError("לא נמצא מפתח Gemini פרטי");
+  const entry = pickGeminiKey();
+  if (!entry) {
+    throw new PersonalGeminiExhaustedError(hasAnyGeminiKey()
+      ? "כל מפתחות Gemini נגמרו כרגע או הגיעו לתקרה החודשית"
+      : "לא נמצא מפתח Gemini פרטי");
+  }
+  const key = entry.key;
 
   const model = normalizeGeminiModel(params.model);
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
@@ -449,7 +638,10 @@ export async function callPersonalGemini(params: {
     // Quota / auth → mark exhausted so callers fall back and future calls skip us
     if (res.status === 429 || res.status === 403 || res.status === 401 ||
         /quota|exhausted|billing|RESOURCE_EXHAUSTED/i.test(errText)) {
-      markPersonalGeminiExhausted(60);
+      // המפתח הזה נגמר: מסמנים אותו ומנסים מיד את המפתח הבא ברשימה, אם יש
+      markGeminiKeyExhausted(entry.id, 60, /per ?day|PerDay/i.test(errText));
+      if (pickGeminiKey()) return callPersonalGemini(params);
+      try { window.dispatchEvent(new CustomEvent("personal-gemini-exhausted")); } catch { /* noop */ }
       throw new PersonalGeminiExhaustedError(
         `Gemini האישי מוצה (${res.status}). עוברים ל-Lovable AI.`,
         res.status,
@@ -470,6 +662,7 @@ export async function callPersonalGemini(params: {
   const promptTok = usage?.promptTokenCount ?? 0;
   const completionTok = usage?.candidatesTokenCount ?? Math.max(0, (usage?.totalTokenCount ?? 0) - promptTok);
   recordPersonalGeminiUsage(model, promptTok, completionTok, params.surface ?? "other");
+  recordGeminiKeySpend(key, model, promptTok, Math.max(completionTok, (usage?.totalTokenCount ?? 0) - promptTok));
 
   return text.trim();
 }

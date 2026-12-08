@@ -108,28 +108,74 @@ describe("Gemini usage route separation", () => {
   });
 });
 
-describe("שני מפתחות: חינמי ובתשלום", () => {
-  it("בלי מפתח בתשלום — המפתח החינמי פעיל, כמו קודם", async () => {
+describe("כמה מפתחות: תקרה חודשית ומעבר אוטומטי", () => {
+  it("המפתח הישן (הראשי) נכנס לרשימה כחינמי, ומשמש כמו קודם", async () => {
     const m = await import("./personalGemini");
     store.gemini_api_key = "AIza-free";
-    expect(m.getActiveGeminiKeySlot()).toBe("free");
+    expect(m.getGeminiKeys().map((e) => [e.kind, e.key])).toEqual([["free", "AIza-free"]]);
     expect(m.getPersonalGeminiKey()).toBe("AIza-free");
   });
 
-  it("מפתח בתשלום שנשמר הופך לפעיל, ואפשר לחזור לחינמי", async () => {
+  it("מפתח בתשלום מאתמול עובר לרשימה עם תקרה של 10 דולר, בלי כפילות כשהוא גם המפתח הראשי", async () => {
     const m = await import("./personalGemini");
-    store.gemini_api_key = "AIza-free";
-    m.setPaidGeminiKey("AIza-paid");
-    expect(m.getPersonalGeminiKey()).toBe("AIza-paid");
-    m.setActiveGeminiKeySlot("free");
-    expect(m.getPersonalGeminiKey()).toBe("AIza-free");
-  });
-
-  it("אם המפתח שנבחר ריק — משתמשים במפתח השני ולא נשארים בלי מפתח", async () => {
-    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-paid";
     store.gemini_api_key_paid = "AIza-paid";
-    m.setActiveGeminiKeySlot("free");
+    const keys = m.getGeminiKeys();
+    expect(keys).toHaveLength(1);
+    expect(keys[0].kind).toBe("paid");
+    expect(keys[0].monthlyCapUsd).toBe(10);
+  });
+
+  it("כשהמפתח הראשון נגמר — עוברים לבא אחריו", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    m.addGeminiKey({ key: "AIza-paid", kind: "paid" });
+    expect(m.getPersonalGeminiKey()).toBe("AIza-free");
+    m.markGeminiKeyExhausted(m.getGeminiKeys()[0].id, 60);
     expect(m.getPersonalGeminiKey()).toBe("AIza-paid");
+  });
+
+  it("מפתח בתשלום נעצר בתקרה, וממשיך רק אחרי אישור", async () => {
+    const m = await import("./personalGemini");
+    vi.stubGlobal("window", { dispatchEvent: vi.fn(), addEventListener: vi.fn() });
+    const paid = m.addGeminiKey({ key: "AIza-paid", kind: "paid", monthlyCapUsd: 1 })!;
+    // מיליון יחידות קלט בגמיני 4 "פחמן" = 4 דולר — מעל התקרה של דולר אחד
+    m.recordGeminiKeySpend("AIza-paid", "gemini-4-carbon", 1_000_000, 0);
+    expect(m.getGeminiKeyStatus(paid).reason).toBe("capped");
+    expect(m.getPersonalGeminiKey()).toBe("");
+    m.approveExtraGeminiSpend(paid.id, 5);
+    expect(m.getPersonalGeminiKey()).toBe("AIza-paid");
+  });
+
+  it("מפתח חינמי לא נספר לתקרה ולא נעצר בה", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    m.recordGeminiKeySpend("AIza-free", "gemini-4-carbon", 10_000_000, 0);
+    expect(m.getGeminiKeyStatus(m.getGeminiKeys()[0]).reason).toBe("ok");
+  });
+
+  it("מקטע תמלול שעבר לגיבוי כי המפתח נגמר — מסמן אותו, והבא בתור נבחר", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    m.addGeminiKey({ key: "AIza-paid", kind: "paid" });
+    m.noteGeminiTranscriptionResult("AIza-free", { provider: "lovable", fallbackReason: "personal_exhausted" });
+    expect(m.getPersonalGeminiKey()).toBe("AIza-paid");
+  });
+
+  it("קריאה לגוגל שנחסמה במכסה עוברת לבד למפתח הבא", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    m.addGeminiKey({ key: "AIza-paid", kind: "paid" });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Quota exceeded per day" } }), { status: 429 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        candidates: [{ content: { parts: [{ text: "תשובה" }] } }],
+        usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+      }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(m.callPersonalGemini({ userPrompt: "שלום", model: "gemini-3.8-flash" })).resolves.toBe("תשובה");
+    expect(String(fetchMock.mock.calls[0][0])).toContain("AIza-free");
+    expect(String(fetchMock.mock.calls[1][0])).toContain("AIza-paid");
   });
 
   it("רשימת המנועים מגוגל: רק מנועי טקסט של גמיני, ומצטרפת לבורר בלי כפילויות", async () => {

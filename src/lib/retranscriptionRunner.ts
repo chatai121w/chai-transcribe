@@ -1,7 +1,7 @@
 import type { RunReport } from "@/lib/runReport";
 import { supabase } from "@/integrations/supabase/client";
 import { extractAudioSegments } from "@/lib/audioSegment";
-import { getPersonalGeminiKey, getPersonalGeminiModel } from "@/lib/personalGemini";
+import { getPersonalGeminiKey, getPersonalGeminiModel, hasAnyGeminiKey, noteGeminiTranscriptionResult } from "@/lib/personalGemini";
 import { recoverGeminiKeyFromCloud } from "@/lib/cloudKeyFallback";
 import {
   getProviderApiKeyPool,
@@ -93,7 +93,8 @@ function invokeMultipart(
 }
 
 async function runGemini(options: RunCloudOptions): Promise<RetranscriptionResult> {
-  const personalKey = getPersonalGeminiKey() || await recoverGeminiKeyFromCloud();
+  // מפתח מהענן רק אם אין שום מפתח בדפדפן — אחרת היה עוקף מפתח שנגמר או הגיע לתקרה
+  let personalKey = getPersonalGeminiKey() || (hasAnyGeminiKey() ? "" : await recoverGeminiKeyFromCloud());
   const model = (options.model || localStorage.getItem("gemini_transcription_model") || getPersonalGeminiModel() || "gemini-2.5-flash").replace(/^google\//, "");
   const { segments } = await extractAudioSegments(options.file, 8 * 60);
   const completed: string[] = [];
@@ -111,10 +112,12 @@ async function runGemini(options: RunCloudOptions): Promise<RetranscriptionResul
     if (options.customVocabulary?.length) {
       form.append("customVocabulary", JSON.stringify(options.customVocabulary.slice(0, 1000)));
     }
+    if (index > 0) personalKey = getPersonalGeminiKey(); // מעבר אוטומטי כשמפתח נגמר או הגיע לתקרה
     if (personalKey) form.append("apiKey", personalKey);
     const data = await invokeMultipart("transcribe-gemini", form, options.signal, (uploadProgress) => {
       options.onProgress?.(Math.min(99, Math.round(((index + uploadProgress / 100) / segments.length) * 100)), `Gemini: מקטע ${index + 1} מתוך ${segments.length}`);
     });
+    noteGeminiTranscriptionResult(personalKey, data);
     if (!data.text) throw new Error(`לא התקבל תמלול מ-Gemini למקטע ${index + 1}`);
     completed.push(String(data.text).trim());
     provider = data.provider || provider;

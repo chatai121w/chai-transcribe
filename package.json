@@ -118,6 +118,8 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@lovable.dev/vite-plugin-dev-server-bridge": "^1.0.2",
+    "@lovable.dev/vite-plugin-hmr-gate": "^1.8.3",
     "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "^2.10.1",
     "@testing-library/dom": "^10.4.2",
