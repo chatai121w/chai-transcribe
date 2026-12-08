@@ -38,6 +38,8 @@ import {
   FlaskConical,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useTestingCenterLink } from "@/hooks/useTestingCenterLink";
+import { ClipboardCheck, ExternalLink } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
@@ -97,6 +99,7 @@ const AppSidebar = () => {
   const { isAuthenticated, user, logout, isLoading, isAdmin } = useAuth();
   const { folders: cloudFolders } = useCloudFolders();
   const navigate = useNavigate();
+  const testingCenterLink = useTestingCenterLink();
   const location = useLocation();
   const sidebarRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -380,6 +383,23 @@ const AppSidebar = () => {
                 <span className="flex-1 text-right">{item.label}</span>
               </button>
             ))}
+
+            {/* מרכז הבדיקות: רק כשהשרת שבמחשב פועל (הנתונים נשארים במחשב; האתר רק מקשר) */}
+            {testingCenterLink && (
+              <a
+                href={testingCenterLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="testing-center-link"
+                title="המבחנים, ההשוואות ומעבדת ההנחיות — רצים בשרת שבמחשב שלך"
+                onClick={() => { if (!isPinned) setIsOpen(false); }}
+                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors w-full text-muted-foreground hover:text-foreground hover:bg-muted"
+              >
+                <ClipboardCheck className="w-5 h-5 shrink-0 text-blue-900" />
+                <span className="flex-1 text-right">מרכז הבדיקות</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
+              </a>
+            )}
 
             {/* Admin-only: Voice Command */}
             {isAdmin && (
