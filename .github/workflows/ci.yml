@@ -58,6 +58,22 @@ jobs:
       - name: Server and scripts tests
         run: python -m pytest -q -p no:cacheprovider server scripts
 
+  functions:
+    # הפונקציות בענן (supabase/functions) רצות ב-Deno: בדיקת טיפוסים ובדיקות
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Type-check the OpenAI transcription functions
+        run: deno check supabase/functions/_shared/openaiTranscription.ts supabase/functions/transcribe-openai/index.ts supabase/functions/process-transcription/index.ts
+
+      - name: Functions tests
+        run: deno test supabase/functions
+
   e2e:
     # כלי בדיקות הדפדפן (1.59) אינו תומך עדיין ב-26.04, שהיא עכשיו ברירת המחדל
     runs-on: ubuntu-24.04

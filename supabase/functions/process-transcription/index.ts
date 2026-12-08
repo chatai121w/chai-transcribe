@@ -1,6 +1,11 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import {
+  postOpenAiTranscription,
+  readOpenAiTranscriptionText,
+  type OpenAiTranscriptionOptions,
+} from "../_shared/openaiTranscription.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -227,17 +232,10 @@ async function transcribeBlob(
     if (pool.length === 0) throw new Error('OPENAI_API_KEY not configured. Please add your OpenAI API key in Settings.');
 
     const { result, usedKey } = await runWithPool(pool, { provider: 'openai', chunkLabel }, async (apiKey) => {
-      const fd = new FormData();
-      fd.append('file', blob, safeFileName);
-      fd.append('model', 'whisper-1');
-      if (language && language !== 'auto') fd.append('language', language);
-      fd.append('response_format', 'text');
-
-      const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}` },
-        body: fd,
-      });
+      // whisper-1 כמו היום. אחרי הכיבוי (26.02.2027) עוברים לבד ל-gpt-transcribe.
+      const options: OpenAiTranscriptionOptions = { language, legacyResponseFormat: 'text' };
+      const attempt = await postOpenAiTranscription(fetch, apiKey, blob, safeFileName, options, true);
+      const response = attempt.response;
 
       if (!response.ok) {
         const errorText = await response.text();
@@ -248,7 +246,7 @@ async function transcribeBlob(
         }
         throw err;
       }
-      return await response.text();
+      return await readOpenAiTranscriptionText(attempt, options);
     });
     return { text: result, usedKey, provider: 'openai' };
   } else if (engine === 'deepgram') {

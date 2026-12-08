@@ -5,6 +5,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { toast } from '@/hooks/use-toast';
 import { diarizeInBrowser, type DiarizationProgress } from '@/utils/browserDiarization';
 import { db, isDbAvailable } from '@/lib/localDb';
+import { OPENAI_RETIRED_FOR_TIMESTAMPS_MESSAGE, postOpenAiTranscription } from '@/lib/openaiTranscription';
 
 /* eslint-disable react-refresh/only-export-components */
 
@@ -457,20 +458,16 @@ export function DiarizationQueueProvider({ children }: { children: React.ReactNo
       } else if (mode === 'openai') {
         if (!config.cloudApiKey?.trim()) throw new Error("נדרש מפתח API של OpenAI");
         updateJob(jobId, { progress: 10, progressStage: 'שולח ל-OpenAI...' });
-        const formData = new FormData();
-        formData.append("file", file);
-        formData.append("model", "whisper-1");
-        formData.append("language", "he");
-        formData.append("response_format", "verbose_json");
-        formData.append("timestamp_granularities[]", "segment");
-        formData.append("timestamp_granularities[]", "word");
         const startTime = Date.now();
-        const resp = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${config.cloudApiKey.trim()}` },
-          body: formData,
-          signal: abortController.signal,
-        });
+        // זיהוי דוברים חייב חותמות זמן, ורק whisper-1 מחזיר אותן: אין מעבר אוטומטי ל-gpt-transcribe.
+        const attempt = await postOpenAiTranscription(
+          (url, init) => fetch(url, init), config.cloudApiKey.trim(), file, file.name || "audio",
+          { language: "he", legacyResponseFormat: "verbose_json", timestampGranularities: ["segment", "word"] },
+          false,
+          abortController.signal,
+        );
+        const resp = attempt.response;
+        if (attempt.legacyRetired) throw new Error(OPENAI_RETIRED_FOR_TIMESTAMPS_MESSAGE);
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({ error: "OpenAI error" }));
           throw new Error(err.error?.message || `HTTP ${resp.status}`);

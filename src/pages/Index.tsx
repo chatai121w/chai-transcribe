@@ -953,6 +953,9 @@ const Index = () => {
       }
 
       setProviderActiveKey('openai', keyPool, usedIndex);
+      if (typeof data.notice === 'string' && data.notice) {
+        toast({ title: 'OpenAI', description: data.notice });
+      }
       if (usedIndex !== safeStartIndex) {
         toast({
           title: `בוצעה החלפת מפתח ${providerLabel.openai}`,
