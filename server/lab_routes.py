@@ -52,6 +52,9 @@ VIEWS = {
     "queue": ("תור בדיקה", ["lab-queue.js"]),
     "phone": ("בדיקה בטלפון", ["lab-queue.js"]),
     "scores": ("איזה מנוע צדק", ["lab-scores.js"]),
+    "eleven": ("בדיקת אילבן-לאבס", ["lab-eleven.js"]),
+    "flip": ("ניסוי היפוך עם גמיני", ["lab-flip.js"]),
+    "keys": ("מפתחות גוגל", ["lab-keys.js"]),
 }
 QUIZ_PAGE = os.path.join(STATIC, "quiz.html")
 
@@ -249,6 +252,29 @@ def create_blueprint(allowed, private_allowed=None):
     def scores_page():
         return page("scores")
 
+    @bp.route("/lab/eleven/")
+    def eleven_page():
+        return page("eleven")
+
+    @bp.route("/lab/flip/")
+    def flip_page():
+        return page("flip")
+
+    @bp.route("/lab/keys/")
+    def keys_page():
+        return page("keys")
+
+    # מאגר מפתחות גוגל החינמיים (scripts/lab/gemini_keys.py): הוספה לסוף הרשימה, בלי לדרוס; רק מהמחשב הזה
+    @bp.route("/lab/api/keys")
+    def keys_status():
+        import gemini_keys
+        return safe(lambda: {"keys": gemini_keys.status()})
+
+    @bp.route("/lab/api/keys/add", methods=["POST"])
+    def keys_add():
+        import gemini_keys
+        return safe(gemini_keys.add_key, request.get_json(silent=True) or {})
+
     @bp.route("/lab/static/<path:filename>")
     def static_file(filename):
         resp = send_from_directory(STATIC, filename, max_age=0)
@@ -314,6 +340,48 @@ def create_blueprint(allowed, private_allowed=None):
     def api_scores():
         import scoreboard
         return safe(scoreboard.scoreboard)
+
+    # בדיקת אילבן-לאבס (scripts/lab/elevenlabs_test.py). רק מהמחשב הזה (השומר שלמעלה); המפתח לא חוזר לעולם.
+    @bp.route("/lab/api/eleven/status")
+    def eleven_status():
+        import elevenlabs_test
+        return safe(elevenlabs_test.status)
+
+    @bp.route("/lab/api/eleven/job")
+    def eleven_job():
+        import elevenlabs_test
+        return safe(elevenlabs_test.job)
+
+    @bp.route("/lab/api/eleven/key", methods=["POST"])
+    def eleven_key():
+        import elevenlabs_test
+        return safe(elevenlabs_test.save_key, request.get_json(silent=True) or {})
+
+    # ניסוי היפוך התפקידים עם גמיני כמתקן (scripts/lab/gemini_flip_test.py). המפתח רק בזיכרון, לזמן ההרצה.
+    @bp.route("/lab/api/flip/status")
+    def flip_status():
+        import gemini_flip_test
+        return safe(gemini_flip_test.status)
+
+    @bp.route("/lab/api/flip/job")
+    def flip_job():
+        import gemini_flip_test
+        return safe(gemini_flip_test.job)
+
+    @bp.route("/lab/api/flip/key", methods=["POST"])
+    def flip_key():
+        import gemini_flip_test
+        return safe(gemini_flip_test.save_key, request.get_json(silent=True) or {})
+
+    @bp.route("/lab/api/flip/start", methods=["POST"])
+    def flip_start():
+        import gemini_flip_test
+        return safe(gemini_flip_test.start, request.get_json(silent=True) or {})
+
+    @bp.route("/lab/api/eleven/run", methods=["POST"])
+    def eleven_run():
+        import elevenlabs_test
+        return safe(elevenlabs_test.start, request.get_json(silent=True) or {})
 
     # ------------------------------------------------------------ נתונים: השוואה חיצונית ותיקוני סרגל
     @bp.route("/lab/api/ext/item")

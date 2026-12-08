@@ -175,6 +175,8 @@ def main() -> int:
                         help="לכל שיעור: שולח את שם המסכת והדף (daf_hint), והשרת עצמו בונה את הרמז — כמו באתר")
     parser.add_argument("--daf-hints", action="store_true",
                         help="לכל שיעור: שמות החכמים השכיחים בדף שלו כרשימת מילים מועדפות (scripts/daf_hints.py)")
+    parser.add_argument("--daf-terms", type=int, default=0,
+                        help="ניסוי 08.12.2026: שמות החכמים ועוד מילים אופייניות לדף, עד המספר הזה (scripts/daf_hints.py)")
     parser.add_argument("--engine", choices=("server", "qwen"), default="server",
                         help="server: דרך שרת התמלול (ברירת מחדל). qwen: מנוע ניסיוני שנטען ישירות")
     parser.add_argument("--batch", type=int, default=4, help="גודל מנה למנוע הניסיוני")
@@ -196,6 +198,8 @@ def main() -> int:
         fields["רמזי דף"] = "מילים מועדפות"
     if args.daf_hint_server:
         fields["רמז דף לשרת"] = "כן"
+    if args.daf_terms:
+        fields["מונחי דף"] = str(args.daf_terms)
     for item in args.field:
         key, _, value = item.partition("=")
         fields[key] = value
@@ -235,6 +239,11 @@ def main() -> int:
         if args.daf_hints and item.get("daf"):
             from daf_hints import hotwords_for_daf
             hints = hotwords_for_daf(item["daf"])
+            if hints:
+                lesson_fields["hotwords"] = hints
+        if args.daf_terms and item.get("daf"):
+            from daf_hints import terms_hotwords
+            hints = terms_hotwords(item["daf"], args.daf_terms)
             if hints:
                 lesson_fields["hotwords"] = hints
         result = transcribe(audio, lesson_fields)
