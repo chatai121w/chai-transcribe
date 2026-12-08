@@ -31,7 +31,8 @@ def main() -> int:
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
     lessons = [x["קובץ"][:-4] for x in json.load(io.open(os.path.join(BASE, "מקור.json"), encoding="utf-8"))["שיעורים"]]
     for lesson in lessons:
-        folder = os.path.join(BASE, lesson)
+        # ישירות בתוך benchmark_private: השרת מגיש דף שמיעה (/listen/<שם>/) רק מתיקייה ברמה הזו
+        folder = os.path.join(HERE, "benchmark_private", "clean-gemara-" + lesson)
         os.makedirs(folder, exist_ok=True)
         audio = os.path.join(folder, "audio.mp3")
         if not os.path.exists(audio):
