@@ -1,0 +1,195 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>מרכז הבדיקות · דף הדגמה של העיצוב</title>
+<!-- דף הדגמה של מערכת העיצוב האחת (08.12.2026). הנתונים: תמונת מצב מהמאגר (benchmark_private/lab/registry.jsonl)
+     שהוטמעה בדף בזמן הבנייה — הדף לא קורא קבצים מהמחשב. -->
+<link rel="stylesheet" href="lab-theme.css">
+<script src="lab-theme.js"></script>
+</head>
+<body class="lab">
+<header class="lab-top">
+ <div class="lab-top-in">
+  <h1 class="lab-brand"><span class="lab-logo"><span data-ic="flask"></span></span>מרכז הבדיקות<span class="lab-wide lab-muted" style="font-weight:400;font-size:14px">· תמלול שיעורים</span></h1>
+  <nav class="lab-tabs" role="tablist" aria-label="אזורי מרכז הבדיקות">
+   <button class="lab-tab" role="tab" id="t-home" aria-controls="p-home" aria-selected="true"><span data-ic="home"></span>ראשי</button>
+   <button class="lab-tab" role="tab" id="t-tests" aria-controls="p-tests" aria-selected="false" tabindex="-1"><span data-ic="chart"></span>מבחנים</button>
+   <button class="lab-tab" role="tab" id="t-prompts" aria-controls="p-prompts" aria-selected="false" tabindex="-1"><span data-ic="note"></span>הנחיות</button>
+   <button class="lab-tab" role="tab" id="t-history" aria-controls="p-history" aria-selected="false" tabindex="-1"><span data-ic="history"></span>היסטוריה<span class="lab-count" id="histcount"></span></button>
+  </nav>
+  <span class="lab-grow"></span>
+  <div class="lab-actions">
+   <button class="lab-pill" type="button" title="מועמד חדש: טקסט של מנוע, תיקון או שירות חיצוני"><span data-ic="plus"></span>מועמד חדש</button>
+   <span class="lab-sep" aria-hidden="true"></span>
+   <button class="lab-ibtn" type="button" id="lookbtn"><span data-ic="sliders"></span></button>
+  </div>
+ </div>
+</header>
+
+<main class="lab-main">
+ <!-- ראשי -->
+ <section role="tabpanel" id="p-home" aria-labelledby="t-home">
+  <h2 class="lab-h1">השיאים של כל הזמנים</h2>
+  <p class="lab-lead">לכל מבחן: מי מחזיק בשיא בכל מסלול. מדידה בסיכון לחפיפה מוצגת, אבל לא מחזיקה בשיא.
+   הנתונים כאן הם תמונת מצב מהמאגר, לבדיקת העיצוב בלבד.</p>
+  <div class="lab-cards" id="records"></div>
+  <h2 class="lab-h2"><span data-ic="spark"></span>רכיבים</h2>
+  <div class="lab-cards">
+   <div class="lab-card">
+    <h3><span data-ic="info"></span>תוויות</h3>
+    <div class="lab-row" id="badges" style="margin-top:8px"></div>
+   </div>
+   <div class="lab-card">
+    <h3><span data-ic="ear"></span>התקדמות ההכרעות בשמיעה</h3>
+    <div class="lab-sub">שיעור הרב דהאן · ערכין דף כ</div>
+    <div style="margin-top:12px" id="prog1"></div>
+    <div style="margin-top:10px" id="prog2"></div>
+   </div>
+   <div class="lab-card">
+    <h3><span data-ic="text"></span>הטקסט שקוראים</h3>
+    <div class="lab-read" style="margin-top:6px">אמר רבא: הלכה כרבי יהודה בזה ובזה. ותנו רבנן, מנחה של עשרונים.</div>
+    <div class="lab-row" style="margin-top:10px">
+     <button class="lab-ibtn" type="button" aria-label="השמע"><span data-ic="play"></span></button>
+     <button class="lab-ibtn lg" type="button" aria-label="השמע (גדול)"><span data-ic="play"></span></button>
+     <button class="lab-pill sm" type="button"><span data-ic="copy"></span>העתק</button>
+     <span class="lab-seg" role="group" aria-label="תצוגה"><button type="button" aria-pressed="true">לוח</button><button type="button" aria-pressed="false">כרטיסים</button></span>
+    </div>
+   </div>
+  </div>
+ </section>
+
+ <!-- מבחנים -->
+ <section role="tabpanel" id="p-tests" aria-labelledby="t-tests" hidden>
+  <h2 class="lab-h1">שיעור זילברמן · לוח המועמדים</h2>
+  <p class="lab-lead">34 הדקות הראשונות. נספרות רק מילים ידועות: מילים שכל המנועים כתבו זהה, ומקומות שהוכרעו בשמיעה.
+   מהטוב לגרוע. ההפרש והרעש — מול השיא באותו מסלול.</p>
+  <div class="lab-row" style="margin-bottom:12px">
+   <span class="lab-seg" role="group" aria-label="מסלול" id="trackseg">
+    <button type="button" data-track="" aria-pressed="true">הכול</button>
+    <button type="button" data-track="מנוע לבדו" aria-pressed="false">מנוע לבדו</button>
+    <button type="button" data-track="מנוע + תיקון" aria-pressed="false">מנוע + תיקון</button>
+   </span>
+   <span class="lab-grow"></span>
+   <div class="lab-note" style="padding:6px 12px"><span data-ic="info"></span><span>אחוז הצלחה = מילים נכונות מתוך המילים הידועות (גבוה = טוב)</span></div>
+  </div>
+  <div class="lab-tablewrap">
+   <table class="lab-table" id="board">
+    <thead><tr><th scope="col">#</th><th scope="col">מועמד</th><th scope="col">סוג</th><th scope="col" class="num">נכונות</th>
+     <th scope="col" class="num">אחוז הצלחה</th><th scope="col" class="num">מול השיא</th><th scope="col">פסיקה בזמנה</th><th scope="col" class="num">עלות</th></tr></thead>
+    <tbody></tbody>
+   </table>
+  </div>
+ </section>
+
+ <!-- הנחיות -->
+ <section role="tabpanel" id="p-prompts" aria-labelledby="t-prompts" hidden>
+  <h2 class="lab-h1">גרסאות הנחיה</h2>
+  <p class="lab-lead">כל גרסת הנחיה היא מועמד מסוג "מנוע + תיקון". (דוגמה לעיצוב בלבד.)</p>
+  <div class="lab-cards" id="prompts"></div>
+ </section>
+
+ <!-- היסטוריה -->
+ <section role="tabpanel" id="p-history" aria-labelledby="t-history" hidden>
+  <h2 class="lab-h1">היסטוריה · שיעור זילברמן</h2>
+  <p class="lab-lead">כל מדידה לפי הזמן, ונשפטת מול השיא שהיה לפניה — לא מול המדידה הקודמת.</p>
+  <div class="lab-tablewrap">
+   <table class="lab-table" id="history">
+    <thead><tr><th scope="col">מתי</th><th scope="col">מועמד</th><th scope="col">מסלול</th><th scope="col" class="num">אחוז הצלחה</th><th scope="col">פסיקה</th><th scope="col">השיא שהיה לפניה</th></tr></thead>
+    <tbody></tbody>
+   </table>
+  </div>
+ </section>
+</main>
+
+<script>
+const DATA = {"records": [{"set": "daf-yomi", "title": "11 השיעורים", "unit": "מילים", "items": 11, "n": 562, "engine": {"c": "אימון-night-20261206-12k", "k": 43839, "t": 50169, "p": 87.38}, "correction": {"c": "תיקון-שלושה-עדים", "k": 47095, "t": 50169, "p": 93.87}}, {"set": "daf-yomi-unseen", "title": "27 שיעורים שהמנוע לא ראה", "unit": "מילים", "items": 27, "n": 450, "engine": {"c": "שרת-מאומן-שלישי", "k": 4390, "t": 5100, "p": 86.08}, "correction": {"c": "תיקון-עד-יחיד-חדשים", "k": 4571, "t": 5100, "p": 89.63}}, {"set": "daf-yomi-test24", "title": "המבחן הגדול", "unit": "מילים", "items": 23, "n": 184, "engine": {"c": "אימון-night-20261206-12k", "k": 60441, "t": 70194, "p": 86.11}, "correction": null}, {"set": "plain-30", "title": "עברית רגילה · 30 קטעים", "unit": "מילים", "items": 30, "n": 756, "engine": {"c": "לפני-השלמה-בתמלול-רגיל", "k": 439, "t": 593, "p": 74.03}, "correction": null}, {"set": "zilberman", "title": "שיעור זילברמן", "unit": "מילים ידועות", "items": 1, "n": 22, "engine": {"c": "מילאי", "k": 2371, "t": 2552, "p": 92.91}, "correction": {"c": "מאומן-ועוד-פייבל", "k": 2404, "t": 2552, "p": 94.2}}, {"set": "clean-gemara", "title": "5 שיעורי גמרא נקיים", "unit": "מקומות שהוכרעו", "items": 1, "n": 4, "engine": {"c": "מאומן-שלישי", "k": 9, "t": 25, "p": 36.0}, "correction": null}], "board": [{"c": "פייבל-פעמיים", "kind": "correction", "track": "מנוע + תיקון", "k": 2405, "t": 2552, "p": 94.24, "rec": false, "ov": false, "v": "בתוך הרעש", "d": 1, "n": 33, "cost": 0.7717, "at": "2026-12-05"}, {"c": "מאומן-ועוד-פייבל", "kind": "correction", "track": "מנוע + תיקון", "k": 2404, "t": 2552, "p": 94.2, "rec": true, "ov": false, "v": "מדידה ראשונה", "d": 0, "n": 33, "cost": 0.7983, "at": "2026-12-05"}, {"c": "מאומן-שני-ועוד-פייבל-שוב", "kind": "correction", "track": "מנוע + תיקון", "k": 2386, "t": 2552, "p": 93.5, "rec": false, "ov": false, "v": "בתוך הרעש", "d": -18, "n": 34, "cost": 0.7599, "at": "2026-12-06"}, {"c": "מאומן-ועוד-אופוס", "kind": "correction", "track": "מנוע + תיקון", "k": 2374, "t": 2552, "p": 93.03, "rec": false, "ov": false, "v": "בתוך הרעש", "d": -30, "n": 34, "cost": 0.3854, "at": "2026-12-05"}, {"c": "מאומן-שני-ועוד-פייבל-סימון", "kind": "correction", "track": "מנוע + תיקון", "k": 2374, "t": 2552, "p": 93.03, "rec": false, "ov": false, "v": "בתוך הרעש", "d": -30, "n": 34, "cost": null, "at": "2026-12-07"}, {"c": "מילאי", "kind": "external", "track": "מנוע לבדו", "k": 2371, "t": 2552, "p": 92.91, "rec": true, "ov": false, "v": "שיא חדש", "d": 0, "n": 36, "cost": null, "at": "2026-12-05"}, {"c": "מאומן-שלישי-ועוד-פייבל", "kind": "correction", "track": "מנוע + תיקון", "k": 2355, "t": 2552, "p": 92.28, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -49, "n": 35, "cost": 0.758, "at": "2026-12-06"}, {"c": "גוגל-גמיני-3-מהיר", "kind": "external", "track": "מנוע לבדו", "k": 2315, "t": 2552, "p": 90.71, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -56, "n": 38, "cost": null, "at": "2026-12-08"}, {"c": "גוגל-גמיני-4-מימן", "kind": "external", "track": "מנוע לבדו", "k": 2303, "t": 2552, "p": 90.24, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -68, "n": 39, "cost": null, "at": "2026-12-08"}, {"c": "מאומן-שני · מהתיקייה הישנה", "kind": "engine", "track": "מנוע לבדו", "k": 2217, "t": 2552, "p": 86.87, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -154, "n": 42, "cost": null, "at": "2026-12-05"}, {"c": "פורטל-גדול", "kind": "engine", "track": "מנוע לבדו", "k": 2216, "t": 2552, "p": 86.83, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -155, "n": 42, "cost": null, "at": "2026-12-07"}, {"c": "מאומן-שני", "kind": "engine", "track": "מנוע לבדו", "k": 2215, "t": 2552, "p": 86.79, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -156, "n": 42, "cost": null, "at": "2026-12-06"}, {"c": "מאומן-הלכה", "kind": "engine", "track": "מנוע לבדו", "k": 2206, "t": 2552, "p": 86.44, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -165, "n": 43, "cost": null, "at": "2026-12-07"}, {"c": "פורטל-מהיר", "kind": "engine", "track": "מנוע לבדו", "k": 2201, "t": 2552, "p": 86.25, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -170, "n": 43, "cost": null, "at": "2026-12-07"}, {"c": "מאומן-ראשון · מהתיקייה הישנה", "kind": "engine", "track": "מנוע לבדו", "k": 2199, "t": 2552, "p": 86.17, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -172, "n": 43, "cost": null, "at": "2026-12-05"}, {"c": "מאומן-ראשון", "kind": "engine", "track": "מנוע לבדו", "k": 2197, "t": 2552, "p": 86.09, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -174, "n": 43, "cost": null, "at": "2026-12-06"}, {"c": "מאומן-שלישי", "kind": "engine", "track": "מנוע לבדו", "k": 2192, "t": 2552, "p": 85.89, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -179, "n": 43, "cost": null, "at": "2026-12-06"}, {"c": "גוגל-גמיני-3.8-מהיר", "kind": "external", "track": "מנוע לבדו", "k": 2185, "t": 2552, "p": 85.62, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -186, "n": 43, "cost": null, "at": "2026-12-08"}, {"c": "לוובל (הוגש 2026-12-08 16:55:37)", "kind": "external", "track": "מנוע לבדו", "k": 2172, "t": 2552, "p": 85.11, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -199, "n": 44, "cost": null, "at": "2026-12-08"}, {"c": "מדויק-רגיל", "kind": "engine", "track": "מנוע לבדו", "k": 2170, "t": 2552, "p": 85.03, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -201, "n": 44, "cost": null, "at": "2026-12-05"}, {"c": "מהיר-רגיל", "kind": "engine", "track": "מנוע לבדו", "k": 2170, "t": 2552, "p": 85.03, "rec": false, "ov": false, "v": "מדידה ראשונה", "d": -201, "n": 44, "cost": null, "at": "2026-12-05"}, {"c": "גרוק-ויספר-גדול", "kind": "external", "track": "מנוע לבדו", "k": 1464, "t": 2552, "p": 57.37, "rec": false, "ov": false, "v": "מתחת לשיא", "d": -907, "n": 61, "cost": null, "at": "2026-12-07"}], "history": [{"at": "2026-12-05 18:49", "c": "מהיר-רגיל", "track": "מנוע לבדו", "k": 2170, "t": 2552, "p": 85.03, "v": "מדידה ראשונה", "h": null}, {"at": "2026-12-05 18:57", "c": "מילאי", "track": "מנוע לבדו", "k": 2371, "t": 2552, "p": 92.91, "v": "שיא חדש", "h": "מהיר-רגיל"}, {"at": "2026-12-05 19:02", "c": "מדויק-רגיל", "track": "מנוע לבדו", "k": 2170, "t": 2552, "p": 85.03, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-05 19:03", "c": "מאומן-ראשון · מהתיקייה הישנה", "track": "מנוע לבדו", "k": 2199, "t": 2552, "p": 86.17, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-05 19:05", "c": "מאומן-שני · מהתיקייה הישנה", "track": "מנוע לבדו", "k": 2217, "t": 2552, "p": 86.87, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-05 19:15", "c": "מאומן-ועוד-פייבל", "track": "מנוע + תיקון", "k": 2404, "t": 2552, "p": 94.2, "v": "מדידה ראשונה", "h": null}, {"at": "2026-12-05 19:18", "c": "מאומן-ועוד-אופוס", "track": "מנוע + תיקון", "k": 2374, "t": 2552, "p": 93.03, "v": "בתוך הרעש", "h": "מאומן-ועוד-פייבל"}, {"at": "2026-12-05 21:57", "c": "פייבל-פעמיים", "track": "מנוע + תיקון", "k": 2405, "t": 2552, "p": 94.24, "v": "בתוך הרעש", "h": "מאומן-ועוד-פייבל"}, {"at": "2026-12-06 15:44", "c": "מאומן-ראשון", "track": "מנוע לבדו", "k": 2197, "t": 2552, "p": 86.09, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-06 15:45", "c": "מאומן-שני", "track": "מנוע לבדו", "k": 2215, "t": 2552, "p": 86.79, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-06 15:47", "c": "מאומן-שלישי", "track": "מנוע לבדו", "k": 2192, "t": 2552, "p": 85.89, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-06 15:48", "c": "מאומן-שלישי-ועוד-פייבל", "track": "מנוע + תיקון", "k": 2355, "t": 2552, "p": 92.28, "v": "מתחת לשיא", "h": "מאומן-ועוד-פייבל"}, {"at": "2026-12-06 15:51", "c": "מאומן-שני-ועוד-פייבל-שוב", "track": "מנוע + תיקון", "k": 2386, "t": 2552, "p": 93.5, "v": "בתוך הרעש", "h": "מאומן-ועוד-פייבל"}, {"at": "2026-12-07 01:48", "c": "מאומן-שני-ועוד-פייבל-סימון", "track": "מנוע + תיקון", "k": 2374, "t": 2552, "p": 93.03, "v": "בתוך הרעש", "h": "מאומן-ועוד-פייבל"}, {"at": "2026-12-07 09:55", "c": "מאומן-הלכה", "track": "מנוע לבדו", "k": 2206, "t": 2552, "p": 86.44, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-07 12:00", "c": "גרוק-ויספר-גדול", "track": "מנוע לבדו", "k": 1464, "t": 2552, "p": 57.37, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-07 14:18", "c": "פורטל-מהיר", "track": "מנוע לבדו", "k": 2201, "t": 2552, "p": 86.25, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-07 17:20", "c": "פורטל-גדול", "track": "מנוע לבדו", "k": 2216, "t": 2552, "p": 86.83, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-08 14:26", "c": "גוגל-גמיני-3-מהיר", "track": "מנוע לבדו", "k": 2315, "t": 2552, "p": 90.71, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-08 14:26", "c": "גוגל-גמיני-3.8-מהיר", "track": "מנוע לבדו", "k": 2185, "t": 2552, "p": 85.62, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-08 14:26", "c": "גוגל-גמיני-4-מימן", "track": "מנוע לבדו", "k": 2303, "t": 2552, "p": 90.24, "v": "מתחת לשיא", "h": "מילאי"}, {"at": "2026-12-08 16:55", "c": "לוובל (הוגש 2026-12-08 16:55:37)", "track": "מנוע לבדו", "k": 2172, "t": 2552, "p": 85.11, "v": "מתחת לשיא", "h": "מילאי"}]};
+const U = LabUI;
+U.hydrateIcons();
+U.mountSettings(document.getElementById("lookbtn"));
+const KIND = { engine: "המנוע שלנו", correction: "מנוע + תיקון", external: "שירות חיצוני", combo: "שילוב" };
+const num = n => Number(n).toLocaleString("he-IL");
+function verdictBadge(v) {
+  if (v === "שיא חדש" || v === "מדידה ראשונה") return `<span class="lab-badge record">${U.icon("trophy")}${v}</span>`;
+  if (v === "מתחת לשיא") return U.badge("below");
+  if (v === "בתוך הרעש" || v === "שווה לשיא") return U.badge("noise", v);
+  return `<span class="lab-badge">${U.esc(v)}</span>`;
+}
+
+/* ראשי: כרטיסי שיאים */
+document.getElementById("records").innerHTML = DATA.records.map(r => {
+  const line = (x, label) => x ? `<div style="margin-top:10px"><div class="lab-sub">${label}</div>
+     <div class="lab-stat">${U.percent(x.p)} <small>${num(x.k)} מתוך ${num(x.t)}</small></div>
+     <div class="lab-sub"><b>${U.esc(x.c)}</b></div></div>` : `<div style="margin-top:10px" class="lab-sub">${label}: אין עדיין</div>`;
+  return `<article class="lab-card clickable" tabindex="0">
+    <h3>${U.icon("trophy")}${U.esc(r.title)}</h3>
+    <div class="lab-sub">${r.items} הקלטות · ${num(r.n)} מועמדים במאגר · נספרות: ${U.esc(r.unit)}</div>
+    ${line(r.engine, "מנוע לבדו")}${r.correction ? line(r.correction, "מנוע + תיקון") : ""}</article>`;
+}).join("");
+document.getElementById("badges").innerHTML = [U.badge("sure"), U.badge("overlap"), U.badge("record"), U.badge("noise"), U.badge("below"),
+  `<span class="lab-badge kind">${U.icon("layers")}שילוב</span>`].join("");
+document.getElementById("prog1").innerHTML = U.progress(25, 100, "מקומות שהוכרעו");
+document.getElementById("prog2").innerHTML = U.progress(83, 100, "מקומות שהוכרעו").replace("lab-progress", "lab-progress ok");
+
+/* מבחנים: הלוח */
+let track = "";
+function drawBoard() {
+  const rows = DATA.board.filter(r => !track || r.track === track);
+  document.querySelector("#board tbody").innerHTML = rows.map((r, i) => {
+    const d = r.d == null ? "" : `<span class="lab-delta lab-ltr ${r.d > 0 ? "up" : r.d < 0 ? "down" : ""}">${r.d > 0 ? "+" : ""}${r.d}</span>
+      <span class="lab-muted" style="font-size:12.5px"> (רעש ${r.n})</span>`;
+    return `<tr class="${r.rec ? "is-record" : ""} ${r.ov ? "is-overlap" : ""}">
+      <td class="rank">${i + 1}</td>
+      <td><span class="lab-name">${U.esc(r.c)}</span> ${r.rec ? U.badge("record") : ""} ${r.ov ? U.badge("overlap") : ""}
+        <span class="lab-meta">${U.esc(r.track)} · ${r.at}</span></td>
+      <td><span class="lab-badge kind">${KIND[r.kind] || r.kind}</span></td>
+      <td class="num">${num(r.k)} / ${num(r.t)}</td>
+      <td class="num"><b>${U.percent(r.p)}</b><span class="lab-bar" aria-hidden="true"><i style="width:${Math.max(0, (r.p - 80) * 5)}%"></i></span></td>
+      <td class="num">${d}</td>
+      <td>${verdictBadge(r.v)}</td>
+      <td class="num">${r.cost ? "$" + r.cost.toFixed(2) : "—"}</td></tr>`;
+  }).join("");
+}
+document.getElementById("trackseg").addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  track = b.dataset.track;
+  document.querySelectorAll("#trackseg button").forEach(x => x.setAttribute("aria-pressed", x === b));
+  drawBoard();
+});
+drawBoard();
+
+/* הנחיות */
+document.getElementById("prompts").innerHTML = DATA.board.filter(r => r.kind === "correction").slice(0, 6).map(r => `
+  <article class="lab-card ${r.rec ? "is-record" : ""}">
+   <h3>${U.icon("note")}${U.esc(r.c)}</h3>
+   <div class="lab-sub">${r.at}${r.cost ? " · $" + r.cost.toFixed(2) : ""}</div>
+   <div class="lab-stat">${U.percent(r.p)} <small>${num(r.k)} מתוך ${num(r.t)}</small></div>
+   <div class="lab-row">${r.rec ? U.badge("record") : verdictBadge(r.v)}${U.badge("sure", "ודאי · בלי חפיפה")}</div>
+  </article>`).join("");
+
+/* היסטוריה */
+document.getElementById("histcount").textContent = DATA.history.length;
+document.querySelector("#history tbody").innerHTML = DATA.history.map(h => `<tr>
+  <td class="lab-num">${h.at}</td><td class="lab-name">${U.esc(h.c)}</td><td>${U.esc(h.track)}</td>
+  <td class="num">${U.percent(h.p)} <span class="lab-muted">(${num(h.k)})</span></td><td>${verdictBadge(h.v)}</td><td>${h.h ? U.esc(h.h) : "—"}</td></tr>`).join("");
+
+/* לשוניות: לחיצה וחצים (מימין לשמאל: חץ שמאלה = הבאה) */
+const tabs = [...document.querySelectorAll('.lab-tabs [role="tab"]')];
+function selectTab(t, focus) {
+  tabs.forEach(x => {
+    const on = x === t;
+    x.setAttribute("aria-selected", on); x.tabIndex = on ? 0 : -1;
+    document.getElementById(x.getAttribute("aria-controls")).hidden = !on;
+  });
+  if (focus) t.focus();
+  try { sessionStorage.setItem("lab-demo-tab", t.id); } catch (e) {}
+}
+tabs.forEach(t => {
+  t.addEventListener("click", () => selectTab(t));
+  t.addEventListener("keydown", e => {
+    const i = tabs.indexOf(t);
+    if (e.key === "ArrowLeft") { selectTab(tabs[(i + 1) % tabs.length], true); e.preventDefault(); }
+    if (e.key === "ArrowRight") { selectTab(tabs[(i - 1 + tabs.length) % tabs.length], true); e.preventDefault(); }
+  });
+});
+try { const saved = sessionStorage.getItem("lab-demo-tab"); if (saved) selectTab(document.getElementById(saved)); } catch (e) {}
+</script>
+</body></html>

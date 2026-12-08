@@ -1,0 +1,237 @@
+/* ======================================================================
+   מערכת העיצוב האחת של מרכז הבדיקות (08.12.2026)
+   נלקחה מדף ההשוואה בשמיעה (scripts/listen_compare_page.html): אותן ערכות צבעים, אותם כפתורי סמלים
+   (עיגול לבן, טבעת כחולה כהה, סמל זהוב), אותם גופנים. כל דף בכלי הבדיקות טוען את הקובץ הזה ואת
+   lab-theme.js, וקורא LabUI.applyLook() — והמראה שהמשתמש בחר חל בכל הדפים.
+
+   הגופנים מהרשת נטענים מגוגל (lab-theme.js מוסיף את הקישור):
+   https://fonts.googleapis.com/css2?family=Assistant:wght@400;600;700&family=Frank+Ruhl+Libre:wght@500;700&family=Heebo:wght@400;600;700&family=Rubik:wght@400;600&family=Alef:wght@400;700&family=Noto+Serif+Hebrew:wght@500;700&family=Noto+Sans+Hebrew:wght@400;600&family=David+Libre:wght@500;700&family=Varela+Round&family=IBM+Plex+Sans+Hebrew:wght@400;600&display=swap
+
+   משתנים:
+     --uifont / --optfont        גופן הכפתורים והתפריטים / גופן הטקסט שקוראים
+     --optsize / --lh            גודל הטקסט שקוראים / מרווח בין שורות
+     --bg --card --fg --muted     רקע, כרטיס, טקסט, טקסט משני
+     --accent --accent2 --onaccent    הצבע המודגש, גוון שני, טקסט על הצבע המודגש
+     --ok --okbg  --warnbg --warnfg  --badbg --badfg   הצלחה / אזהרה / בעיה
+     --line --mark --shadow --opt --opthover
+     --ibg --iring --iglyph --ihalo   כפתור סמל: רקע העיגול, הטבעת, הסמל, ההילה במעבר עכבר
+     --gold --goldbg              השיא
+   ====================================================================== */
+
+/* ---------- ברירת המחדל: שמנת בהיר (paper) ---------- */
+:root{--uifont:"Assistant";--optfont:"Frank Ruhl Libre";--optsize:18px;--lh:1.6;--pagew:1400px;
+ --bg:#f7f3ea;--card:#fffdf7;--fg:#1f2433;--muted:#6e6a60;--accent:#1f2a44;--accent2:#34446b;--onaccent:#fff;
+ --ok:#1f7a3a;--okbg:#e8f4ea;--line:#e5dccb;--mark:#fbe7a6;--markdone:#d9f0de;--shadow:0 10px 30px rgba(40,35,20,.08);
+ --opt:#fff;--opthover:#fbf5e6;--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a;--ihalo:rgba(176,138,42,.22);
+ --win:rgba(31,42,68,.16);--warnbg:#fff4d6;--warnfg:#7a5200;--badbg:#ffe3e0;--badfg:#8a1c12;
+ --gold:#b08a2a;--goldbg:#fbf1d3;--radius:14px;--radius-sm:9px;color-scheme:light}
+
+/* ---------- לילה (night) — גם בסיס לכל ערכה כהה ---------- */
+:root[data-theme="dark"]{--bg:#17150f;--card:#211e17;--fg:#ece6d8;--muted:#a39a88;--accent:#e0a63a;--accent2:#f0bd5a;--onaccent:#1a140a;
+ --ok:#4fae6c;--okbg:#1d3324;--line:#3a352a;--mark:#4a3d15;--markdone:#1f3a26;--shadow:0 10px 30px rgba(0,0,0,.4);
+ --opt:#26221a;--opthover:#2f2a1f;--ibg:#2a251c;--iring:#cfa852;--iglyph:#e6bf62;--ihalo:rgba(230,191,98,.2);
+ --win:rgba(230,191,98,.2);--warnbg:#3a3012;--warnfg:#f0d68a;--badbg:#3d1a16;--badfg:#ffb4a8;
+ --gold:#e6bf62;--goldbg:#3a3012;color-scheme:dark}
+
+/* ---------- 13 הערכות העיקריות ---------- */
+:root[data-palette="white"]{--bg:#f5f6f8;--card:#fff;--fg:#1b1f2a;--muted:#667085;--accent:#1f2a44;--accent2:#34446b;--onaccent:#fff;--ok:#1d7a46;--okbg:#e9f6ee;--line:#e3e6ec;--mark:#fdf0b5;--markdone:#dff3e6;--opt:#fff;--opthover:#f4f6fb;--shadow:0 10px 30px rgba(20,30,60,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="parchment"]{--bg:#ece0c4;--card:#f7efdb;--fg:#2e2416;--muted:#75664c;--accent:#5a3a10;--accent2:#7a5018;--onaccent:#fff;--ok:#3d6b2a;--okbg:#e2ebcd;--line:#d6c397;--mark:#efcf78;--markdone:#d9e6c2;--opt:#fbf5e4;--opthover:#f3e6c4;--shadow:0 10px 30px rgba(80,55,15,.12);--ibg:#fdf8ea;--iring:#3a2a12;--iglyph:#9a6f1c;--ihalo:rgba(154,111,28,.25);--win:rgba(90,58,16,.18);--gold:#9a6f1c;--goldbg:#f3e2b4}
+:root[data-palette="navy"]{--bg:#0d1526;--card:#142038;--fg:#e9edf5;--muted:#9aa6bf;--accent:#d4af5a;--accent2:#e3c47a;--onaccent:#10182b;--ok:#3f9e66;--okbg:#143224;--line:#27365a;--mark:#4a3f1c;--markdone:#163a28;--opt:#182644;--opthover:#1e2e52;--shadow:0 10px 30px rgba(0,0,0,.45);--ibg:#1a2746;--iring:#c9a548;--iglyph:#e2c16a;--ihalo:rgba(226,193,106,.22);--win:rgba(226,193,106,.22);--warnbg:#3a3012;--warnfg:#f0d68a;--badbg:#3d1a16;--badfg:#ffb4a8;--gold:#e2c16a;--goldbg:#2e2a18;color-scheme:dark}
+:root[data-palette="ivory"]{--bg:#f8f5ee;--card:#fffefa;--fg:#22201b;--muted:#6f6857;--accent:#1f2a44;--accent2:#34446b;--onaccent:#fff;--ok:#1d7a46;--okbg:#e8f4ea;--line:#e8e0cf;--mark:#fae7a5;--markdone:#e8f4ea;--opt:#fffefa;--opthover:#f8f1e2;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="pearl"]{--bg:#f3f4f6;--card:#fcfcfd;--fg:#1d2230;--muted:#6b7280;--accent:#1f2a44;--accent2:#34446b;--onaccent:#fff;--ok:#1d7a46;--okbg:#e7f5ec;--line:#e2e5ea;--mark:#fdeeb3;--markdone:#e7f5ec;--opt:#fcfcfd;--opthover:#f2f4f8;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="sand"]{--bg:#f4ecdf;--card:#fbf7f0;--fg:#2b2419;--muted:#7a6c55;--accent:#6b4a1e;--accent2:#85602a;--onaccent:#fff;--ok:#3d6b2a;--okbg:#e3ecd0;--line:#e4d6bd;--mark:#f3d98a;--markdone:#e3ecd0;--opt:#fbf7f0;--opthover:#f5ecdb;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="stone"]{--bg:#f1ece3;--card:#faf8f3;--fg:#2a2620;--muted:#6f675a;--accent:#4a3f2c;--accent2:#62553c;--onaccent:#fff;--ok:#3d6b2a;--okbg:#e3ecd3;--line:#e0d7c6;--mark:#f1db94;--markdone:#e3ecd3;--opt:#faf8f3;--opthover:#f3eee4;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="mint"]{--bg:#eef6f2;--card:#fbfefc;--fg:#1c2a24;--muted:#5f7369;--accent:#1f5a4a;--accent2:#2c7562;--onaccent:#fff;--ok:#1d7a46;--okbg:#e2f3e8;--line:#d6e7df;--mark:#f6ecb0;--markdone:#e2f3e8;--opt:#fbfefc;--opthover:#eef7f2;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="sky"]{--bg:#eef5fb;--card:#fcfeff;--fg:#1a2533;--muted:#5d6e80;--accent:#1f4f7a;--accent2:#2d6698;--onaccent:#fff;--ok:#1d7a46;--okbg:#e4f4ec;--line:#d5e3f0;--mark:#fdeeb0;--markdone:#e4f4ec;--opt:#fcfeff;--opthover:#eef5fc;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="lavender"]{--bg:#f3f1f8;--card:#fdfcff;--fg:#221e2e;--muted:#6b6580;--accent:#3d3466;--accent2:#52478a;--onaccent:#fff;--ok:#2a7a4a;--okbg:#e6f3ea;--line:#e2ddef;--mark:#fbeaa9;--markdone:#e6f3ea;--opt:#fdfcff;--opthover:#f4f1fb;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+:root[data-palette="blush"]{--bg:#f9f1f1;--card:#fffbfb;--fg:#2a1f22;--muted:#7a6266;--accent:#6e2f45;--accent2:#8a3d59;--onaccent:#fff;--ok:#2a7a4a;--okbg:#e8f3ea;--line:#eedadc;--mark:#fbe3a8;--markdone:#e8f3ea;--opt:#fffbfb;--opthover:#fbf1f2;--shadow:0 10px 30px rgba(30,30,40,.07);--ibg:#fff;--iring:#1f2a44;--iglyph:#b08a2a}
+/* paper = ברירת המחדל שלמעלה; night = data-theme="dark" בלי ערכה נוספת */
+
+/* ---------- ערכות נוספות ---------- */
+:root[data-palette="blue"]{--bg:#eef3f8;--card:#fbfdff;--fg:#1b2633;--muted:#61707f;--accent:#2b6a8f;--accent2:#3f86ad;--ok:#22795a;--okbg:#e4f4ee;--line:#d7e2ec;--mark:#d8ecff;--markdone:#dff3ea;--opt:#fff;--opthover:#eef6fd;--shadow:0 10px 30px rgba(20,50,80,.08)}
+:root[data-palette="green"]{--bg:#eef3ec;--card:#fbfdf9;--fg:#1f2a1f;--muted:#66735f;--accent:#4b7a32;--accent2:#5f9343;--ok:#2a7a3f;--okbg:#e6f4e8;--line:#dbe4d5;--mark:#f2ecb0;--markdone:#dcefdc;--opt:#fff;--opthover:#f2f8ee;--shadow:0 10px 30px rgba(30,60,20,.08)}
+:root[data-palette="contrast"]{--bg:#fff;--card:#fff;--fg:#000;--muted:#333;--accent:#0040c0;--accent2:#0050f0;--ok:#006b2b;--okbg:#d9f7e3;--line:#000;--mark:#ffe100;--markdone:#c9f2d6;--opt:#fff;--opthover:#eef3ff;--shadow:none;--ibg:#fff;--iring:#000;--iglyph:#7a5600;--gold:#7a5600;--goldbg:#fff3c4}
+:root[data-palette="site"]{--bg:#f3efe7;--card:#faf7f1;--fg:#111c33;--muted:#5d6475;--accent:#0f1d3f;--accent2:#1d3a7a;--ok:#1f7a3a;--okbg:#e7f4ea;--line:#d9c9a3;--mark:#f6e3a8;--markdone:#dff0e2;--opt:#fffdf8;--opthover:#f7efdc;--shadow:0 1px 2px rgba(15,29,63,.08)}
+:root[data-palette="sitenight"]{--bg:#080d18;--card:#0d1526;--fg:#f3efe6;--muted:#9aa3b5;--accent:#2a5bc0;--accent2:#3a6fd8;--ok:#4cc27a;--okbg:#12301f;--line:#22304a;--mark:#3a3216;--markdone:#16301f;--opt:#101a2e;--opthover:#16213a;--shadow:none;--onaccent:#fff;--ibg:#101a2e;--iring:#c9a548;--iglyph:#e2c16a;--ihalo:rgba(226,193,106,.22);--win:rgba(226,193,106,.22);--warnbg:#3a3012;--warnfg:#f0d68a;--badbg:#3d1a16;--badfg:#ffb4a8;--gold:#e2c16a;--goldbg:#2e2a18;color-scheme:dark}
+
+/* ---------- בסיס ---------- */
+.lab *{box-sizing:border-box}
+body.lab{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 var(--uifont),"Assistant","Segoe UI",system-ui,Arial,sans-serif;
+ -webkit-font-smoothing:antialiased}
+.lab button,.lab select,.lab input,.lab textarea{font:inherit;color:inherit}
+.lab :focus-visible{outline:3px solid var(--iglyph);outline-offset:2px;border-radius:6px}
+.lab a{color:var(--accent2)}
+.lab .lab-num{font-variant-numeric:tabular-nums}
+.lab .lab-muted{color:var(--muted)}
+.lab .lab-ltr{direction:ltr;unicode-bidi:isolate}
+.lab-sr{position:absolute!important;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.lab-read{font-family:var(--optfont),"Frank Ruhl Libre",serif;font-size:var(--optsize);line-height:var(--lh)}
+
+/* ---------- סמלים: קו דק אחיד ---------- */
+.lab .i{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;vertical-align:-4px}
+.lab .i .f{fill:currentColor;stroke:none}
+
+/* ---------- הפס העליון ---------- */
+.lab-top{position:sticky;top:0;z-index:20;background:var(--card);border-bottom:1px solid var(--line);box-shadow:0 2px 10px rgba(0,0,0,.04)}
+.lab-top-in{max-width:var(--pagew);margin:0 auto;display:flex;align-items:center;gap:10px 16px;padding:8px 20px;min-height:60px;flex-wrap:wrap}
+.lab-brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;white-space:nowrap;margin:0}
+.lab-brand .lab-logo{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:var(--onaccent)}
+.lab-brand .lab-logo .i{width:20px;height:20px;color:var(--onaccent)}
+.lab-top .lab-grow{flex:1 1 0;min-width:0}
+.lab-actions{display:inline-flex;align-items:center;gap:8px}
+.lab-sep{width:1px;height:26px;background:var(--line);flex:none}
+
+/* ---------- לשוניות ---------- */
+.lab-tabs{display:inline-flex;align-items:center;gap:4px;padding:4px;border-radius:999px;background:var(--bg);border:1px solid var(--line)}
+.lab-tab{display:inline-flex;align-items:center;gap:7px;height:36px;padding:0 16px;border:0;border-radius:999px;background:transparent;
+ color:var(--muted);font-weight:600;font-size:15px;cursor:pointer;white-space:nowrap;transition:background .15s,color .15s}
+.lab-tab .i{color:var(--iglyph)}
+.lab-tab:hover{color:var(--fg);background:var(--opthover)}
+.lab-tab[aria-selected="true"]{background:var(--accent);color:var(--onaccent)}
+.lab-tab[aria-selected="true"] .i{color:var(--onaccent)}
+.lab-tab .lab-count{font-size:12px;min-width:20px;padding:0 6px;border-radius:999px;background:var(--line);color:var(--fg);text-align:center}
+.lab-tab[aria-selected="true"] .lab-count{background:rgba(255,255,255,.22);color:var(--onaccent)}
+[role="tabpanel"][hidden]{display:none}
+
+/* ---------- כפתור סמל: עיגול לבן, טבעת כחולה כהה, סמל זהוב ---------- */
+.lab-ibtn{flex:none;display:inline-grid;place-items:center;width:38px;height:38px;padding:0;border-radius:50%;background:var(--ibg);
+ border:1.5px solid var(--iring);color:var(--iglyph);cursor:pointer;transition:box-shadow .15s,transform .15s}
+.lab-ibtn:hover,.lab-ibtn[aria-expanded="true"]{box-shadow:0 0 0 4px var(--ihalo)}
+.lab-ibtn:active{transform:scale(.95)}
+.lab-ibtn .i{color:var(--iglyph)}
+.lab-ibtn.lg{width:44px;height:44px}.lab-ibtn.lg .i{width:21px;height:21px}
+.lab-ibtn.sm{width:30px;height:30px}.lab-ibtn.sm .i{width:15px;height:15px}
+
+/* ---------- כפתורים מעוגלים (גלולה) ---------- */
+.lab-pill{flex:none;display:inline-flex;align-items:center;gap:7px;height:38px;padding:0 16px;border-radius:999px;background:var(--ibg);
+ border:1.5px solid var(--iring);color:var(--fg);font-weight:600;font-size:15px;white-space:nowrap;cursor:pointer;text-decoration:none;
+ font-variant-numeric:tabular-nums;transition:box-shadow .15s}
+.lab-pill .i{color:var(--iglyph)}
+.lab-pill:hover:not(:disabled),.lab-pill[aria-expanded="true"]{box-shadow:0 0 0 4px var(--ihalo)}
+.lab-pill:disabled{opacity:.5;cursor:default;border-color:var(--line)}
+.lab-pill.primary,.lab-pill.on,.lab-pill[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+.lab-pill.primary .i,.lab-pill.on .i,.lab-pill[aria-pressed="true"] .i{color:var(--onaccent)}
+.lab-pill.ok{background:var(--ok);border-color:var(--ok);color:#fff}
+.lab-pill.ok .i{color:#fff}
+.lab-pill.sm{height:30px;padding:0 11px;font-size:13.5px}
+.lab-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);cursor:pointer}
+.lab-btn:hover{border-color:var(--accent2);background:var(--opthover)}
+.lab-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+
+/* בחירה מקטעית */
+.lab-seg{display:inline-flex;border:1.5px solid var(--iring);border-radius:999px;overflow:hidden;background:var(--ibg)}
+.lab-seg button{border:0;background:transparent;height:34px;padding:0 14px;cursor:pointer;white-space:nowrap;font-size:14px;font-weight:600;color:var(--fg)}
+.lab-seg button+button{border-inline-start:1px solid var(--line)}
+.lab-seg button[aria-pressed="true"]{background:var(--accent);color:var(--onaccent)}
+
+/* ---------- פריסת הדף ---------- */
+.lab-main{max-width:var(--pagew);margin:0 auto;padding:22px 20px 80px}
+.lab-h1{font-size:26px;margin:0 0 4px}
+.lab-h2{font-size:19px;margin:28px 0 10px;display:flex;align-items:center;gap:8px}
+.lab-h2 .i{color:var(--iglyph)}
+.lab-lead{color:var(--muted);margin:0 0 18px;max-width:80ch}
+.lab-row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+
+/* ---------- כרטיסים ---------- */
+.lab-cards{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+.lab-card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:16px 18px;min-width:0}
+.lab-card h3{margin:0 0 4px;font-size:16px;display:flex;align-items:center;gap:8px}
+.lab-card h3 .i{color:var(--iglyph)}
+.lab-card .lab-sub{color:var(--muted);font-size:13.5px}
+.lab-stat{font-size:32px;font-weight:700;line-height:1.15;margin:8px 0 2px;font-variant-numeric:tabular-nums}
+.lab-stat small{font-size:15px;font-weight:600;color:var(--muted)}
+.lab-card.is-record{border-color:var(--gold);box-shadow:0 0 0 2px var(--ihalo),var(--shadow)}
+.lab-card.clickable{cursor:pointer;transition:transform .12s,box-shadow .12s}
+.lab-card.clickable:hover{transform:translateY(-2px);box-shadow:0 0 0 3px var(--ihalo),var(--shadow)}
+
+/* ---------- טבלאות ולוחות ---------- */
+.lab-tablewrap{overflow:auto;border:1px solid var(--line);border-radius:var(--radius);background:var(--card);box-shadow:var(--shadow)}
+table.lab-table{border-collapse:collapse;width:100%;font-size:15px}
+.lab-table th,.lab-table td{padding:9px 12px;text-align:start;border-bottom:1px solid var(--line);vertical-align:middle}
+.lab-table thead th{position:sticky;top:0;background:var(--bg);color:var(--muted);font-weight:600;font-size:13px;white-space:nowrap;z-index:1}
+.lab-table tbody tr:hover{background:var(--opthover)}
+.lab-table tbody tr:last-child td{border-bottom:0}
+.lab-table td.num,.lab-table th.num{text-align:end;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lab-table td.rank{width:44px;color:var(--muted);font-variant-numeric:tabular-nums;text-align:center}
+.lab-table tr.is-record{background:var(--goldbg)}
+.lab-table tr.is-record td:first-child{box-shadow:inset -4px 0 0 var(--gold)}
+.lab-table tr.is-overlap td{color:var(--muted)}
+.lab-table .lab-name{font-weight:600}
+.lab-table .lab-meta{display:block;font-size:12.5px;color:var(--muted);font-weight:400}
+.lab-bar{display:inline-block;width:110px;height:8px;border-radius:99px;background:var(--line);overflow:hidden;vertical-align:middle;margin-inline-start:8px}
+.lab-bar>i{display:block;height:100%;background:linear-gradient(90deg,var(--accent2),var(--accent));border-radius:99px}
+.lab-delta{direction:ltr;unicode-bidi:isolate}
+.lab-delta.up{color:var(--ok);font-weight:700}.lab-delta.down{color:var(--badfg);font-weight:700}
+
+/* ---------- תוויות ---------- */
+.lab-badge{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:1px 10px;font-size:12.5px;font-weight:600;
+ border:1px solid var(--line);background:var(--card);color:var(--muted);white-space:nowrap;line-height:1.7}
+.lab-badge .i{width:14px;height:14px;vertical-align:-2px}
+.lab-badge.sure{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
+.lab-badge.overlap{background:var(--warnbg);border-color:#d99a00;color:var(--warnfg)}
+.lab-badge.record{background:var(--goldbg);border-color:var(--gold);color:var(--fg)}
+.lab-badge.record .i{color:var(--gold)}
+.lab-badge.below{background:var(--badbg);border-color:#c0392b;color:var(--badfg)}
+.lab-badge.noise{background:var(--bg);color:var(--fg)}
+.lab-badge.kind{background:var(--bg);color:var(--fg)}
+
+/* ---------- התקדמות ---------- */
+.lab-progress{display:flex;align-items:center;gap:10px}
+.lab-progress .lab-track{flex:1;height:10px;border-radius:99px;background:var(--line);overflow:hidden;min-width:80px}
+.lab-progress .lab-track>i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--accent2),var(--accent));transition:width .4s}
+.lab-progress.ok .lab-track>i{background:var(--ok)}
+.lab-progress b{font-variant-numeric:tabular-nums;min-width:48px;text-align:center}
+.lab-ring{width:64px;height:64px;flex:none}
+.lab-ring circle{fill:none;stroke-width:7}
+.lab-ring .bg{stroke:var(--line)}.lab-ring .fg{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset .5s}
+.lab-ring text{font:700 15px var(--uifont),"Assistant",sans-serif;fill:var(--fg)}
+
+/* ---------- הודעות ---------- */
+.lab-note{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-radius:12px;background:var(--bg);border:1px solid var(--line);font-size:14.5px}
+.lab-note>.i{margin-top:3px;color:var(--iglyph)}
+.lab-note.warn{background:var(--warnbg);border-color:#d99a00;color:var(--warnfg)}
+.lab-note.warn>.i{color:var(--warnfg)}
+
+/* ---------- חלוניות קטנות ---------- */
+.lab-pop{position:fixed;z-index:40;width:min(480px,94vw);max-height:min(82vh,760px);overflow:auto;background:var(--card);color:var(--fg);
+ border:1px solid var(--line);border-radius:16px;box-shadow:0 16px 44px rgba(0,0,0,.22);padding:14px 16px 16px}
+.lab-pop[hidden]{display:none}
+.lab-pop h2{margin:0 0 2px;font-size:18px;display:flex;align-items:center;gap:8px}
+.lab-pop h2 .i{color:var(--iglyph)}
+.lab-pop h4{margin:16px 0 8px;font-size:14px;color:var(--muted);font-weight:600}
+.lab-pop .lab-poptabs{display:flex;gap:4px;margin:10px 0 4px;padding:4px;border-radius:999px;background:var(--bg);border:1px solid var(--line)}
+.lab-pop .lab-poptabs .lab-tab{flex:1;justify-content:center;height:32px;font-size:14px}
+.lab-themes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.lab-tcard{display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:8px;border:2px solid var(--line);border-radius:12px;
+ background:var(--opt);text-align:start;font-size:13.5px;cursor:pointer;color:var(--fg)}
+.lab-tcard:hover{border-color:var(--accent2)}
+.lab-tcard[aria-pressed="true"]{border-color:var(--iglyph);box-shadow:0 0 0 2px var(--ihalo)}
+.lab-tprev{height:38px;border-radius:8px;border:1px solid rgba(0,0,0,.12);display:flex;align-items:center;gap:6px;padding:0 8px}
+.lab-tprev i{display:block;height:8px;border-radius:99px}
+.lab-tprev s{width:18px;height:18px;border-radius:50%;flex:none;text-decoration:none}
+.lab-fonts{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.lab-fbtn{border:2px solid var(--line);border-radius:12px;padding:6px 10px;background:var(--opt);cursor:pointer;text-align:start;line-height:1.3;color:var(--fg)}
+.lab-fbtn:hover{border-color:var(--accent2)}
+.lab-fbtn[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.lab-fbtn span{display:block;font-size:18px}
+.lab-fbtn small{display:block;color:var(--muted);font:12px var(--uifont),"Assistant",sans-serif}
+.lab-chips{display:flex;flex-wrap:wrap;gap:6px}
+.lab-chips button{border:1.5px solid var(--line);border-radius:999px;padding:4px 13px;font-size:14px;background:var(--card);cursor:pointer;color:var(--fg)}
+.lab-chips button:hover{border-color:var(--accent2)}
+.lab-chips button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+.lab-slide{display:flex;align-items:center;gap:10px}
+.lab-slide input[type=range]{flex:1;accent-color:var(--iglyph)}
+.lab-slide b{min-width:44px;text-align:center;font-size:17px;font-variant-numeric:tabular-nums}
+.lab-step{width:32px;height:32px;padding:0;border-radius:50%;background:var(--ibg);border:1.5px solid var(--iring);color:var(--iglyph);
+ font-size:19px;font-weight:700;line-height:1;cursor:pointer;display:inline-grid;place-items:center}
+.lab-step:hover{box-shadow:0 0 0 3px var(--ihalo)}
+.lab-preview{margin-top:10px;padding:10px 12px;border:1px dashed var(--line);border-radius:12px;background:var(--bg)}
+.lab-popfoot{display:flex;justify-content:space-between;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.lab-pop details summary{cursor:pointer;color:var(--muted);font-size:13.5px;margin-top:10px}
+
+/* ---------- מסכים צרים (1000–1400 פיקסלים) ---------- */
+@media (max-width:1280px){.lab-top-in{padding:8px 14px}.lab-main{padding:18px 14px 70px}.lab-tab{padding:0 12px}}
+@media (max-width:1100px){.lab-brand .lab-wide,.lab-tab .lab-wide{display:none}.lab-cards{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
+ .lab-bar{width:70px}}
+@media (max-width:900px){.lab-tabs{order:5;width:100%;overflow:auto}}
+@media (prefers-reduced-motion:reduce){.lab *{transition:none!important;animation:none!important}}
