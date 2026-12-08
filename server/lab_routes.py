@@ -51,6 +51,7 @@ VIEWS = {
     "history": ("היסטוריה", ["lab-history.js"]),
     "queue": ("תור בדיקה", ["lab-queue.js"]),
     "phone": ("בדיקה בטלפון", ["lab-queue.js"]),
+    "scores": ("איזה מנוע צדק", ["lab-scores.js"]),
 }
 QUIZ_PAGE = os.path.join(STATIC, "quiz.html")
 
@@ -244,6 +245,10 @@ def create_blueprint(allowed, private_allowed=None):
     def phone_page():
         return page("phone")
 
+    @bp.route("/lab/scores/")
+    def scores_page():
+        return page("scores")
+
     @bp.route("/lab/static/<path:filename>")
     def static_file(filename):
         resp = send_from_directory(STATIC, filename, max_age=0)
@@ -304,6 +309,11 @@ def create_blueprint(allowed, private_allowed=None):
     @bp.route("/lab/api/history")
     def api_history():
         return safe(hub.history)
+
+    @bp.route("/lab/api/scores")
+    def api_scores():
+        import scoreboard
+        return safe(scoreboard.scoreboard)
 
     # ------------------------------------------------------------ נתונים: השוואה חיצונית ותיקוני סרגל
     @bp.route("/lab/api/ext/item")
