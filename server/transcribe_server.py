@@ -4529,9 +4529,18 @@ def ai_enhance_status():
         })
 
 
+LOAD_MODEL_QUEUE_WAIT_SECONDS = 30   # כמו החימום: בחירת מנוע לא מחכה עשר דקות מאחורי שיעור ארוך
+
+
 @app.route("/load-model", methods=["POST"])
+@gpu_exclusive("טעינת מנוע", timeout=LOAD_MODEL_QUEUE_WAIT_SECONDS)
 def load_model_endpoint():
-    """Pre-load a model into GPU memory (unloads others first to free VRAM)."""
+    """Pre-load a model into GPU memory (unloads others first to free VRAM).
+
+    בתור של כרטיס המסך (08.12.2026): בעבר הכתובת הזאת פינתה מנועים וטענה מנוע חדש באמצע
+    תמלול שרץ. התמלול המשיך להחזיק את המנוע שלו, ולכן שני מנועים ישבו בזיכרון הכרטיס יחד.
+    על כרטיס של מחשב נייד זה מפיל את השרת (ראה מפת הכשלים, ממצא 9).
+    """
     data = request.get_json() or {}
     model_id = data.get("model") or _request_default_model("he")
     resolved = MODEL_REGISTRY.get(model_id, model_id)
