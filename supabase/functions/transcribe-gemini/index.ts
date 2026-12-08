@@ -20,6 +20,9 @@ const ALLOWED_MODELS = new Set([
   "gemini-1.5-pro",
 ]);
 const DEFAULT_MODEL = "gemini-flash-latest";
+// עם מפתח אישי מותר כל מנוע של גמיני שהמפתח רואה (08.12.2026): המשתמש משלם לגוגל ישירות, וגוגל מוסיפה
+// מנועים חדשים (3.7, 3.8, גמיני 4) מהר יותר משאפשר לעדכן רשימה. בלי מפתח אישי — רק הרשימה הסגורה.
+const PERSONAL_MODEL_RE = /^gemini-[a-z0-9][a-z0-9.-]{0,60}$/i;
 
 // Google blocked gemini-2.5-* for new personal-API users → map to the -latest alias for the personal path.
 function resolvePersonalModel(m: string): string {
@@ -253,7 +256,7 @@ serve(async (req) => {
     }
     const personalKey = (form.get("apiKey") as string | null)?.trim() || "";
     const modelRaw = ((form.get("model") as string | null) || DEFAULT_MODEL).replace(/^google\//, "");
-    const model = ALLOWED_MODELS.has(modelRaw) ? modelRaw : DEFAULT_MODEL;
+    const model = ALLOWED_MODELS.has(modelRaw) || (personalKey && PERSONAL_MODEL_RE.test(modelRaw)) ? modelRaw : DEFAULT_MODEL;
     const lang = (form.get("language") as string | null) || "he";
     const mimeType = file.type || "audio/mpeg";
     let customVocabulary: string[] = [];
@@ -290,8 +293,9 @@ serve(async (req) => {
 
     if (!text) {
       try {
-        const gatewayModel = model === "gemini-3.5-transcribe" ? DEFAULT_MODEL : model;
-        if (gatewayModel !== model) fallbackReason = fallbackReason || "gemini-3.5-transcribe requires a working personal API key";
+        // מסלול הגיבוי מכיר רק את הרשימה הסגורה; מנוע שנבחר במפתח אישי בלבד עובר לברירת המחדל
+        const gatewayModel = model === "gemini-3.5-transcribe" || !ALLOWED_MODELS.has(model) ? DEFAULT_MODEL : model;
+        if (gatewayModel !== model) fallbackReason = fallbackReason || `${model} requires a working personal API key`;
         const r = await callLovableGemini({ model: gatewayModel, mimeType, audioB64, lang });
         text = r.text; usage = r.usage; provider = "lovable"; usedModel = gatewayModel;
       } catch (e) {

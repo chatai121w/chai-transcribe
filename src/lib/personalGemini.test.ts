@@ -107,3 +107,55 @@ describe("Gemini usage route separation", () => {
     expect(lovable.byModel["gemini-pro-latest"]).toBeUndefined();
   });
 });
+
+describe("שני מפתחות: חינמי ובתשלום", () => {
+  it("בלי מפתח בתשלום — המפתח החינמי פעיל, כמו קודם", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    expect(m.getActiveGeminiKeySlot()).toBe("free");
+    expect(m.getPersonalGeminiKey()).toBe("AIza-free");
+  });
+
+  it("מפתח בתשלום שנשמר הופך לפעיל, ואפשר לחזור לחינמי", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    m.setPaidGeminiKey("AIza-paid");
+    expect(m.getPersonalGeminiKey()).toBe("AIza-paid");
+    m.setActiveGeminiKeySlot("free");
+    expect(m.getPersonalGeminiKey()).toBe("AIza-free");
+  });
+
+  it("אם המפתח שנבחר ריק — משתמשים במפתח השני ולא נשארים בלי מפתח", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key_paid = "AIza-paid";
+    m.setActiveGeminiKeySlot("free");
+    expect(m.getPersonalGeminiKey()).toBe("AIza-paid");
+  });
+
+  it("רשימת המנועים מגוגל: רק מנועי טקסט של גמיני, ומצטרפת לבורר בלי כפילויות", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({ models: [
+      { name: "models/gemini-3.8-flash", displayName: "Gemini 3.8 Flash", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-2.5-flash", displayName: "Gemini 2.5 Flash", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/gemini-2.5-flash-preview-tts", displayName: "TTS", supportedGenerationMethods: ["generateContent"] },
+      { name: "models/text-embedding-004", displayName: "Embedding", supportedGenerationMethods: ["embedContent"] },
+    ] }), { status: 200 })));
+    const list = await m.fetchPersonalGeminiModels();
+    expect(list.map((x) => x.id)).toEqual(["gemini-3.8-flash", "gemini-2.5-flash"]);
+    const merged = m.mergeWithPersonalModels([{ value: "google/gemini-2.5-flash", label: "קיים" }], "google/");
+    expect(merged.map((x) => x.value)).toEqual(["google/gemini-2.5-flash", "google/gemini-3.8-flash"]);
+  });
+});
+
+describe("רשימת המנועים לא נמחקת בשמירה חוזרת של אותו מפתח", () => {
+  it("שמירה של אותו מפתח משאירה את הרשימה; מפתח אחר מוחק אותה", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    store.personal_gemini_model_list = JSON.stringify({ at: 1, models: [{ id: "gemini-3.8-flash", label: "3.8" }] });
+    m.setPersonalGeminiKey("AIza-free");
+    expect(m.getCachedPersonalGeminiModels()).toHaveLength(1);
+    m.setPersonalGeminiKey("AIza-other");
+    expect(m.getCachedPersonalGeminiModels()).toHaveLength(0);
+  });
+});

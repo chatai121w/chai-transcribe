@@ -27,6 +27,7 @@ import { applyTranscriptionKnowledgeWithAi } from "@/lib/transcriptionKnowledge"
 import { logKnowledgeTrace } from "@/lib/pipelineAudit";
 
 
+import { mergeWithPersonalModels } from "@/lib/personalGemini";
 const GEMINI_MODELS = [
   { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash" },
   { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
@@ -440,7 +441,7 @@ export function RetranscribeDialog({
           </div>
 
           {engine === "local-server" && <div className="space-y-2"><Label htmlFor="retranscription-cuda-model">מודל CUDA</Label><Select value={cudaModel} onValueChange={setCudaModel} disabled={running}><SelectTrigger id="retranscription-cuda-model" aria-label="מודל CUDA לתמלול נוסף"><SelectValue /></SelectTrigger><SelectContent dir="rtl">{CUDA_MODELS.map((model) => <SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>)}</SelectContent></Select></div>}
-          {engine === "gemini" && <div className="space-y-2"><Label htmlFor="retranscription-gemini-model">מודל Gemini</Label><Select value={geminiModel} onValueChange={setGeminiModel} disabled={running}><SelectTrigger id="retranscription-gemini-model" aria-label="מודל Gemini לתמלול נוסף"><SelectValue /></SelectTrigger><SelectContent dir="rtl">{GEMINI_MODELS.map((model) => <SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>)}</SelectContent></Select></div>}
+          {engine === "gemini" && <div className="space-y-2"><Label htmlFor="retranscription-gemini-model">מודל Gemini</Label><Select value={geminiModel} onValueChange={setGeminiModel} disabled={running}><SelectTrigger id="retranscription-gemini-model" aria-label="מודל Gemini לתמלול נוסף"><SelectValue /></SelectTrigger><SelectContent dir="rtl">{mergeWithPersonalModels(GEMINI_MODELS).map((model) => <SelectItem key={model.value} value={model.value}>{model.label}</SelectItem>)}</SelectContent></Select></div>}
 
           {(running || completed) && (
             <div className="space-y-2 rounded-md border p-3" aria-live="polite" data-testid="retranscription-progress">

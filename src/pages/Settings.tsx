@@ -31,6 +31,15 @@ import {
   setPersonalGeminiFallbackEnabled,
   PERSONAL_GEMINI_MODELS,
   callPersonalGemini,
+  getPaidGeminiKey,
+  getFreeGeminiKey,
+  setPaidGeminiKey,
+  getActiveGeminiKeySlot,
+  setActiveGeminiKeySlot,
+  getCachedPersonalGeminiModels,
+  fetchPersonalGeminiModels,
+  type GeminiKeySlot,
+  type ListedGeminiModel,
   getPersonalGeminiUsage,
   resetPersonalGeminiUsage,
   getLovableGatewayUsage,
@@ -72,6 +81,22 @@ const Settings = () => {
   const [showHuggingface, setShowHuggingface] = useState(false);
   const [geminiKey, setGeminiKey] = useState("");
   const [showGemini, setShowGemini] = useState(false);
+  // מפתח שני, בתשלום — נשמר רק בדפדפן הזה (08.12.2026)
+  const [paidGeminiKey, setPaidGeminiKeyState] = useState(() => getPaidGeminiKey());
+  const [showPaidGemini, setShowPaidGemini] = useState(false);
+  const [geminiSlot, setGeminiSlot] = useState<GeminiKeySlot>(() => getActiveGeminiKeySlot());
+  const [geminiModelList, setGeminiModelList] = useState<ListedGeminiModel[]>(() => getCachedPersonalGeminiModels());
+  const [geminiListStatus, setGeminiListStatus] = useState<string>("");
+  const loadGeminiModelList = async () => {
+    setGeminiListStatus("טוען...");
+    try {
+      const list = await fetchPersonalGeminiModels();
+      setGeminiModelList(list);
+      setGeminiListStatus(`נמצאו ${list.length} מנועים`);
+    } catch (e) {
+      setGeminiListStatus(e instanceof Error ? e.message : String(e));
+    }
+  };
   const [usePersonalGemini, setUsePersonalGeminiState] = useState(false);
   const [geminiModel, setGeminiModelState] = useState("gemini-2.5-flash");
   const [geminiFallback, setGeminiFallbackState] = useState(true);
@@ -128,7 +153,11 @@ const Settings = () => {
     setUserIdentifier(identifier);
 
     // Load personal Gemini prefs (localStorage first, cloud overrides in loadKeysFromCloud)
-    setGeminiKey(getPersonalGeminiKey());
+    setGeminiKey(getFreeGeminiKey()); // השדה הזה הוא של המפתח החינמי, גם כשהפעיל הוא בתשלום
+    // רשימת כל המנועים שהמפתח רואה נטענת לבד, אם עוד לא נטענה
+    if (getPersonalGeminiKey() && getCachedPersonalGeminiModels().length === 0) {
+      fetchPersonalGeminiModels().then(setGeminiModelList).catch(() => { /* הכפתור "טען" נשאר לניסיון ידני */ });
+    }
     setUsePersonalGeminiState(isPersonalGeminiEnabled());
     setGeminiModelState(getPersonalGeminiModel());
     setGeminiFallbackState(isPersonalGeminiFallbackEnabled());
@@ -543,7 +572,7 @@ const Settings = () => {
                   checked={usePersonalGemini}
                   onCheckedChange={(v) => {
                     setUsePersonalGeminiState(v);
-                    setPersonalGeminiEnabled(v && !!geminiKey.trim());
+                    setPersonalGeminiEnabled(v && !!(geminiKey.trim() || getPaidGeminiKey()));
                   }}
                 />
               </div>
@@ -589,15 +618,90 @@ const Settings = () => {
                 </p>
               </div>
 
+              {/* מפתח בתשלום — בנוסף לחינמי */}
+              <div className="space-y-2 rounded-md border border-border/60 bg-background p-3">
+                <Label htmlFor="gemini-paid">מפתח גוגל בתשלום (לא חובה)</Label>
+                <div className="relative">
+                  <Input
+                    id="gemini-paid"
+                    type={showPaidGemini ? "text" : "password"}
+                    placeholder="הדבק כאן את המפתח מהפרויקט שבו מחובר חיוב"
+                    value={paidGeminiKey}
+                    onChange={(e) => setPaidGeminiKeyState(e.target.value)}
+                    dir="ltr"
+                    className="pr-10"
+                    autoComplete="off"
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="absolute left-0 top-0 h-full px-3 hover:bg-transparent"
+                    onClick={() => setShowPaidGemini(!showPaidGemini)}
+                  >
+                    {showPaidGemini ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </Button>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={async () => {
+                      setPaidGeminiKey(paidGeminiKey);
+                      if (paidGeminiKey.trim()) {
+                        setActiveGeminiKeySlot("paid");
+                        setGeminiSlot("paid");
+                        toast.success("המפתח בתשלום נשמר בדפדפן הזה, והוא המפתח הפעיל");
+                        await loadGeminiModelList();
+                      } else {
+                        setActiveGeminiKeySlot("free");
+                        setGeminiSlot("free");
+                        toast.success("המפתח בתשלום נמחק מהדפדפן");
+                      }
+                    }}
+                  >
+                    💾 שמור מפתח בתשלום
+                  </Button>
+                </div>
+                <div className="flex items-center gap-4 text-sm" role="radiogroup" aria-label="איזה מפתח פעיל">
+                  <span className="text-muted-foreground">המפתח הפעיל:</span>
+                  {(["free", "paid"] as const).map((slot) => (
+                    <label key={slot} className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="gemini-slot"
+                        checked={geminiSlot === slot}
+                        disabled={slot === "paid" ? !getPaidGeminiKey() : !geminiKey.trim()}
+                        onChange={() => { setActiveGeminiKeySlot(slot); setGeminiSlot(slot); setGeminiModelList([]); setGeminiListStatus(""); }}
+                      />
+                      {slot === "free" ? "חינמי" : "בתשלום"}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  במפתח בתשלום גוגל לא משתמשת בהקלטות לשיפור המוצרים שלה, ונפתחים המנועים החזקים (פרו, גמיני 4).
+                  המפתח בתשלום נשמר רק במחשב הזה, לא בענן.
+                </p>
+              </div>
+
               {/* Model selector */}
               <div className="space-y-2">
-                <Label>מודל Gemini לשימוש</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label>מודל Gemini לשימוש</Label>
+                  <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={loadGeminiModelList}>
+                    טען את כל המנועים שהמפתח רואה
+                  </Button>
+                </div>
+                {geminiListStatus && <p className="text-xs text-muted-foreground">{geminiListStatus}</p>}
                 <Select value={geminiModel} onValueChange={setGeminiModelState}>
                   <SelectTrigger className="w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {PERSONAL_GEMINI_MODELS.map((m) => (
+                    {[...PERSONAL_GEMINI_MODELS, ...geminiModelList
+                      .filter((x) => !PERSONAL_GEMINI_MODELS.some((m) => m.id === x.id))
+                      .map((x) => ({ id: x.id, label: x.label, note: x.id }))].map((m) => (
                       <SelectItem key={m.id} value={m.id}>
                         <span className="inline-flex items-center gap-1.5">
                           <GeminiBadge personal size={11} />
@@ -631,14 +735,14 @@ const Settings = () => {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={geminiTestStatus === 'testing' || !geminiKey.trim()}
+                  disabled={geminiTestStatus === 'testing' || !(geminiKey.trim() || getPaidGeminiKey())}
                   onClick={async () => {
                     const key = geminiKey.trim();
-                    if (!key) { toast.error("הזן מפתח קודם"); return; }
+                    if (!key && !getPaidGeminiKey()) { toast.error("הזן מפתח קודם"); return; }
                     setGeminiTestStatus('testing');
                     setGeminiTestMsg("");
-                    // Save key first so callPersonalGemini can read it
-                    setPersonalGeminiKey(key);
+                    // Save key first so callPersonalGemini can read it (הבדיקה רצה על המפתח הפעיל)
+                    if (key) setPersonalGeminiKey(key);
                     setPersonalGeminiModel(geminiModel);
                     try {
                       const out = await callPersonalGemini({
@@ -657,7 +761,7 @@ const Settings = () => {
                     }
                   }}
                 >
-                  {geminiTestStatus === 'testing' ? "בודק..." : "בדוק חיבור"}
+                  {geminiTestStatus === 'testing' ? "בודק..." : `בדוק חיבור (מפתח ${geminiSlot === "paid" ? "בתשלום" : "חינמי"})`}
                 </Button>
                 {geminiTestStatus === 'ok' && (
                   <span className="text-xs text-green-600 font-medium">{geminiTestMsg}</span>
