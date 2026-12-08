@@ -314,6 +314,23 @@ select#order{height:34px;border-radius:999px;padding:0 10px}
 .extra button,.fextra .chip{display:inline-flex;align-items:center;gap:0}
 table.grid [data-play]{width:34px;height:34px;padding:0;border-radius:50%;background:var(--ibg);border:1.5px solid var(--iring);display:inline-grid;place-items:center}
 table.grid [data-play] .i{margin:0}
+/* מי כתב כל שורה (08.12.2026): תווית קטנה ליד השורה, וסמל פרטים מלאים */
+.wtag{flex:none;align-self:center;display:inline-flex;align-items:center;gap:5px;max-width:260px;padding:1px 4px 1px 9px;border:1px solid var(--line);border-radius:999px;background:var(--card);font:600 12px/1.6 var(--uifont),"Assistant",sans-serif;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wtag .wn{overflow:hidden;text-overflow:ellipsis}
+.winfo{flex:none;display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--ibg);border:1.3px solid var(--iring);color:var(--iglyph);cursor:pointer}
+.winfo .i{width:13px;height:13px;margin:0!important}
+.winfo:hover{box-shadow:0 0 0 3px var(--ihalo)}
+label.opt .who{display:inline-flex;align-items:center;gap:5px}
+#winfopop{position:fixed;z-index:60;width:min(380px,92vw);max-height:70vh;overflow:auto;background:var(--card);color:var(--fg);border:1.5px solid var(--iring);border-radius:14px;box-shadow:0 12px 34px rgba(0,0,0,.18);padding:12px 14px;font:14px/1.55 var(--uifont),"Assistant",sans-serif}
+#winfopop h4{margin:0 0 2px;font-size:16px;display:flex;align-items:center;gap:6px}
+#winfopop .wsub{color:var(--muted);font-size:12.5px;margin-bottom:6px}
+#winfopop .weng+.weng{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+#winfopop dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:4px 0 0}
+#winfopop dt{color:var(--muted)} #winfopop dd{margin:0;font-weight:600;min-width:0;overflow-wrap:anywhere}
+#winfopop code{font:12px ui-monospace,Consolas,monospace;color:var(--muted);direction:ltr;unicode-bidi:isolate}
+#winfopop .wclose{float:left;width:26px;height:26px;padding:0;border-radius:50%;background:var(--ibg);border:1.3px solid var(--iring);color:var(--iglyph);display:inline-grid;place-items:center}
+/* גודל הטקסט שנבחר חל בכל התצוגות, לא רק במיקוד */
+label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-height:var(--lh)}
 </style></head><body>
 <header>
 <div class="hrow">
@@ -364,6 +381,7 @@ table.grid [data-play] .i{margin:0}
 <p class="num">מילים שכל הנוסחים כתבו זהה אינן מסומנות — שם כולם נספרים כצודקים.</p></details>
 <div id="list"></div></main>
 <aside id="look" hidden></aside>
+<div id="winfopop" hidden role="dialog" aria-label="פרטי המנוע"></div>
 <div id="wpop" hidden></div>
 <div id="sheet" hidden><div class="inner" id="sheetBody"></div></div>
 <div class="pop" id="spdpop" hidden role="dialog" aria-label="מהירות ההשמעה"><h4>מהירות ההשמעה</h4>
@@ -563,6 +581,66 @@ function acts(text, before = "", after = "") {
   const t = esc(text), full = esc([before, text, after].filter(Boolean).join(" "));
   return `<span class="acts"><span class="ic" role="button" data-copytext="${full}" title="העתק את השורה">${I("copy")}</span><span class="ic" role="button" data-edittext="${t}" data-before="${esc(before)}" data-after="${esc(after)}" title="העבר את השורה לשדה 'אחר' ותקן רק מה שצריך">${I("edit")}</span></span>`;
 }
+/* ---------- מי כתב כל שורה: תווית קצרה + סמל פרטים מלאים (08.12.2026) ---------- */
+const ENGINE_INFO = DATA.engine_info || {};
+const MODEL_NAMES = [
+  [/^lora:night-(\d{4})(\d{2})(\d{2})/, m => `המנוע המאומן שלנו (אימון מ־${m[3]}.${m[2]}.${m[1]})`],
+  [/^lora:/, () => "המנוע המאומן שלנו"],
+  [/portal-daf-yomi\/.*turbo/i, () => "המנוע המהיר של פורטל הדף היומי"],
+  [/portal-daf-yomi/i, () => "המנוע הגדול של פורטל הדף היומי"],
+  [/ivrit-ai\/.*turbo/i, () => "המנוע המהיר של עברית־בינה"],
+  [/ivrit-ai\//i, () => "המנוע המדויק של עברית־בינה"],
+  [/gemini/i, () => "גמיני של גוגל"],
+  [/yoob/i, () => "יוב"],
+  [/groq|whisper-large-v3$/i, () => "המנוע הכללי (גרסה 3 הגדולה)"],
+];
+function modelName(id) { for (const [re, f] of MODEL_NAMES) { const m = String(id).match(re); if (m) return f(m); } return ""; }
+function whoShort(who) { return who.length > 2 && who.length === DATA.names.length ? "כל המנועים" : who.join(" · "); }
+function whoTag(spotId, i, who, cls = "wtag") {
+  return `<span class="${cls}" title="${esc(who.join(", "))}"><span class="wn">${esc(whoShort(who))}</span><span class="winfo" role="button" data-winfo="${spotId}:${i}" title="פרטים מלאים: איזה מנוע, באיזה פורמט ובאילו הגדרות">${I("info")}</span></span>`;
+}
+function secs(s) { s = Math.round(+s); return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} דקות` : `${s} שניות`; }
+function engineCard(name) {
+  const x = ENGINE_INFO[name] || {}, rows = [];
+  const add = (k, v) => { if (v !== undefined && v !== null && v !== "") rows.push(`<dt>${k}</dt><dd>${v}</dd>`); };
+  if (x.model) add("מנוע", `${esc(modelName(x.model) || "מנוע לא מוכר")}<br><code>${esc(x.model)}</code>`);
+  if (x.engine && !x.model) add("מנוע", esc(x.engine));
+  add("קובץ", x.file ? `${esc(x.format || "")}<br><code>${esc(x.file)}</code>` : "לא נמצא קובץ בתיקיית השיעור");
+  add("זמני מילים", x.timed === undefined ? "" : x.timed ? "יש — אפשר לקפוץ למילה בהקלטה" : "אין");
+  add("מילים", x.words ? x.words.toLocaleString("he-IL") : "");
+  add("רץ על", x.device ? ({ cuda: "כרטיס המסך", cpu: "המעבד" }[x.device] || esc(x.device)) : "");
+  add("דיוק החישוב", x.compute_type ? ({ int8_float16: "חסכוני (8 סיביות, עם 16 בחישוב)", float16: "מלא (16 סיביות)", int8: "חסכוני (8 סיביות)", float32: "מלא (32 סיביות)" }[x.compute_type] || esc(x.compute_type)) : "");
+  add("חיפוש", x.beam_size ? (x.beam_size === 1 ? "מהיר (אפשרות אחת בכל צעד)" : `רחב (${x.beam_size} אפשרויות בכל צעד)`) : "");
+  add("מצב מהיר", x.fast_mode === undefined ? "" : x.fast_mode ? "כן" : "לא");
+  add("אורך ההקלטה", x.duration ? secs(x.duration) : "");
+  add("זמן התמלול", x.processing_time ? secs(x.processing_time) + (x.duration ? ` (פי ${Math.round(x.duration / x.processing_time)} מהר מההקלטה)` : "") : "");
+  add("תומלל בתאריך", x.saved ? esc(x.saved) : "");
+  const agree = DATA.names.filter(n => n !== name).map(n => {
+    const p = (DATA.pairwise || {})[[name, n].sort().join("|")] ?? (DATA.pairwise || {})[`${name}|${n}`] ?? (DATA.pairwise || {})[`${n}|${name}`];
+    return p == null ? "" : `${esc(n)}: ${p}%`;
+  }).filter(Boolean).join(" · ");
+  add("מסכים עם", agree);
+  const roles = [name === DATA.base ? "הנוסח הבסיסי (בטקסט הסופי, במקומות שלא הוכרעו)" : "", name === DATA.main ? "נוסח הזמנים הראשי" : ""].filter(Boolean).join(" · ");
+  return `<div class="weng"><h4>${I("layers")} ${esc(name)}</h4>${roles ? `<div class="wsub">${roles}</div>` : ""}<dl>${rows.join("")}</dl></div>`;
+}
+function openWinfo(anchor) {
+  const [sid, vi] = anchor.dataset.winfo.split(":").map(Number), spot = byId[sid], v = spot && spot.variants[vi]; if (!v) return;
+  const pop = document.getElementById("winfopop");
+  pop.innerHTML = `<button class="wclose" data-wclose title="סגור">${I("x")}</button>
+    <div class="wsub">מקום ${sid + 1} · הנוסח: <b>${v.text ? esc(v.text) : "(לא נאמר)"}</b><br>${v.who.length > 1 ? `${v.who.length} מנועים כתבו בדיוק את זה` : "רק מנוע אחד כתב את זה"}</div>
+    ${v.who.map(engineCard).join("")}`;
+  pop.hidden = false;
+  const r = anchor.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(innerWidth - w - 8, r.left - w / 2)) + "px";
+  pop.style.top = (r.bottom + h + 12 < innerHeight ? r.bottom + 6 : Math.max(8, r.top - h - 6)) + "px";
+}
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-winfo]");
+  if (a) { e.stopPropagation(); e.preventDefault(); openWinfo(a); return; }
+  const pop = document.getElementById("winfopop");
+  if (!pop.hidden && (e.target.closest("[data-wclose]") || !e.target.closest("#winfopop"))) { pop.hidden = true; if (e.target.closest("[data-wclose]")) { e.stopPropagation(); e.preventDefault(); } }
+}, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape") document.getElementById("winfopop").hidden = true; });
 /* ---------- מהמעבדה (05.12.2026): סוג שגיאה, הערת בודק, אישור לאימון, הכרעה מרוכזת ---------- */
 const ERROR_TYPES = [["asr-word", "שגיאת זיהוי"], ["torah-term", "מונח תורני"], ["aramaic", "ארמית"], ["name", "שם תנא/אמורא"],
   ["punctuation", "פיסוק"], ["segmentation", "חלוקה"], ["editorial", "עריכת ניסוח"], ["other", "אחר"]];
@@ -959,7 +1037,7 @@ function cardHtml(spot) {
   const mv = variantOf(spot, SHOW);
   h += `<div class="ctxline"><div class="ctx">${wh(tail(mc[0], ctxB), spot, "לפני")} <b class="hl">…</b> ${wh(head(mc[1], ctxA), spot, "אחרי")}</div>${acts(mv ? mv.text : "", tail(mc[0], ctxB), head(mc[1], ctxA))}</div><div class="opts">`;
   spot.variants.forEach((v, i) => {
-    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "<i>(כלום — המילים לא נאמרו)</i>"}</span><span class="who">${v.who.join(" · ")}</span>${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA))}</label>`;
+    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "<i>(כלום — המילים לא נאמרו)</i>"}</span>${whoTag(spot.id, i, v.who, "who")}${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA))}</label>`;
   });
   return h + "</div>" + extraControls(spot);
 }
@@ -1071,8 +1149,8 @@ function openSheet(spot) {
 
 /* ---------- מיקוד: החלטה אחת בכל פעם ---------- */
 let rate = 1; try { rate = +(localStorage.getItem(PREF + ":rate") || 1); } catch (e) {}
-let fSpot = null, fHistory = [], fBlind = true, fRate = 1, fSession = 0, fStarted = Date.now(), fRestShown = 0;
-try { fBlind = localStorage.getItem(PREF + ":blind") !== "0"; } catch (e) {}
+let fSpot = null, fHistory = [], fBlind = false, fRate = 1, fSession = 0, fStarted = Date.now(), fRestShown = 0;
+try { fBlind = localStorage.getItem(PREF + ":blind2") === "1"; } catch (e) {}   // מ־08.12.2026 השמות מוצגים כברירת מחדל (בקשת המשתמש)
 function shuffledVariants(spot) {
   const list = spot.variants.map((v, i) => ({ v, i }));
   if (!fBlind) return list;
@@ -1094,7 +1172,7 @@ function focusHtml(spot) {
   let h = `<div class="fcard entering" id="fcard"><div class="fhead">${ring(done, goal)}<div class="fmeta">
     <div class="big">${rand ? `מדגם הוגן: ${done} מתוך ${goal}` : `הוכרעו ${done} מתוך ${total}`}</div>
     <div class="small">מקום ${spot.id + 1} · דקה ${mmss(spot.start)} · נשארו בערך ${minutes} דקות עבודה</div></div>
-    <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "מסתיר שמות"}</button></div>
+    <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "הסתר שמות"}</button></div>
     <div class="fplay"><button class="playbig" id="fplay" title="השמע / עצור (רווח)">${I("play")}</button>
     <div class="clipbar" title="החלק הירוק — המילים להכרעה; לחיצה עליו משמיעה רק אותן"><i id="fbar"></i><em class="zone" data-zone style="${zoneStyle(spot)}"></em></div><span id="fhint" class="small" hidden>לחץ על כפתור ההשמעה או על רווח כדי לשמוע</span>
 
@@ -1107,7 +1185,7 @@ function focusHtml(spot) {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
     h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
       <span class="c">${wh(tail(c[0], ctxB), spot, "לפני: " + v.who[0])}</span> <b>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "∅ (לא נאמר)"}</b> <span class="c">${wh(head(c[1], ctxA), spot, "אחרי: " + v.who[0])}</span>
-      ${fBlind ? "" : `<span class="fwho">${v.who.join(" · ")}</span>`}</span>${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
+      </span>${fBlind ? "" : whoTag(spot.id, i, v.who)}${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
   const mm = saved[spot.id] === "unclear" && !!meta.mismatch[spot.id];
@@ -1132,7 +1210,7 @@ function showFocus(spot, push = true) {
     setCtx(ctxB + (k === "b+" ? step : k === "b-" ? -step : 0), ctxA + (k === "a+" ? step : k === "a-" ? -step : 0));
     showFocus(spot, false);
   });
-  document.getElementById("fnames").onclick = () => { fBlind = !fBlind; try { localStorage.setItem(PREF + ":blind", fBlind ? "1" : "0"); } catch (e) {} showFocus(spot, false); };
+  document.getElementById("fnames").onclick = () => { fBlind = !fBlind; try { localStorage.setItem(PREF + ":blind2", fBlind ? "1" : "0"); } catch (e) {} showFocus(spot, false); };
   document.getElementById("funclear").onclick = () => focusChoose("unclear");
   document.getElementById("fmismatch").onclick = () => focusChoose("unclear", null, null, true);
   document.getElementById("fskip").onclick = () => showFocus(nextFocus());
@@ -1275,7 +1353,6 @@ const FONTS_TEXT = [
   ["Hadassah Friedlaender", "הדסה", "ספרותי, אלגנטי", "local"],
   ["Guttman Vilna", "גוטמן וילנא", "כמו בגמרא וילנא", "local"],
   ["Guttman Frank", "גוטמן פרנק", "ספר קודש", "local"],
-  ["Guttman Frnew", "גוטמן פרנק חדש", "ספר קודש, מעודכן", "local"],
   ["Guttman Haim", "גוטמן חיים", "ספרי, מעוגל", "local"],
   ["Guttman Mantova", "גוטמן מנטובה", "דפוס ישן", "local"],
   ["Guttman Hatzvi", "גוטמן הצבי", "בולט", "local"],
@@ -1327,12 +1404,13 @@ const PALETTES = [
 ];
 const DARK_PALETTES = ["night", "sitenight", "navy"];
 const HLS = [["yellow", "צהוב"], ["green", "ירוק"], ["blue", "כחול"], ["pink", "ורוד"], ["underline", "קו תחתון"]];
-const LOOK_DEFAULT = { text: "Frank Ruhl Libre", ui: "Assistant", size: 20, lh: 1.6, palette: "", hl: "yellow", width: 860, skin: "ours" };
+const LOOK_DEFAULT = { text: "Frank Ruhl Libre", ui: "Assistant", size: 20, lh: 1.6, palette: "", hl: "yellow", width: 860, skin: "ours", zoom: 1 };
 let look = { ...LOOK_DEFAULT }; try { look = { ...LOOK_DEFAULT, ...JSON.parse(localStorage.getItem(PREF + ":look") || "{}") }; } catch (e) {}
 function applyLook() {
   const r = document.documentElement, st = r.style;
   st.setProperty("--optfont", `"${look.text}"`); st.setProperty("--uifont", `"${look.ui}"`);
   st.setProperty("--optsize", look.size + "px"); st.setProperty("--lh", look.lh); st.setProperty("--cardw", look.width + "px");
+  document.body.style.zoom = look.zoom && look.zoom !== 1 ? look.zoom : "";   // גודל כל הדף: כפתורים, תפריטים וטקסט יחד
   const pal = look.palette || (matchMedia("(prefers-color-scheme: dark)").matches ? "night" : "paper");
   r.dataset.theme = DARK_PALETTES.includes(pal) ? "dark" : "light";
   r.dataset.skin = look.skin === "lab" ? "lab" : "ours";
@@ -1347,7 +1425,10 @@ function lookPanel() {
   <h3>גופן הנוסחים (הטקסט שמכריעים עליו) — ${FONTS_TEXT.length} גופנים</h3>
   ${FONT_GROUPS.map(([g, title]) => `<div class="num" style="margin:10px 0 6px">${title}</div><div class="lgrid">${btns(FONTS_TEXT.filter(f => f[3] === g), "text", ([f, n, d], on) =>
     `<button class="lbtn ${on ? "on" : ""}" data-k="text" data-v="${f}" style="font-family:'${f}'"><span style="font-size:19px">${n} — אמר רבא</span><small>${d}</small></button>`)}</div>`).join("")}
-  <h3>גודל הטקסט: <b id="lsizev">${look.size}</b></h3><input type="range" min="16" max="30" step="1" value="${look.size}" data-k="size">
+  <h3>גודל הטקסט שמכריעים עליו: <b id="lsizev">${look.size}</b></h3>
+  <div style="display:flex;align-items:center;gap:10px"><button class="stepb" data-sz="-1" title="קטן יותר">−</button><input type="range" min="14" max="34" step="1" value="${look.size}" data-k="size" style="flex:1"><button class="stepb" data-sz="1" title="גדול יותר">+</button></div>
+  <h3>גודל כל הדף (כפתורים, תפריטים וטקסט יחד)</h3><div class="lgrid">${[[0.9, "קטן"], [1, "רגיל"], [1.1, "גדול"], [1.25, "גדול מאוד"], [1.4, "ענק"]].map(([v, n]) =>
+    `<button class="lbtn ${(look.zoom || 1) === v ? "on" : ""}" data-k="zoom" data-v="${v}">${n}</button>`).join("")}</div>
   <h3>מרווח בין שורות</h3><div class="lgrid">${[[1.35, "צפוף"], [1.6, "רגיל"], [1.9, "מרווח"], [2.2, "מרווח מאוד"]].map(([v, n]) =>
     `<button class="lbtn ${look.lh === v ? "on" : ""}" data-k="lh" data-v="${v}">${n}</button>`).join("")}</div>
   <h3>צבעים</h3><div class="lgrid">${PALETTES.map(([k, n, c]) =>
@@ -1365,12 +1446,13 @@ function openLook() {
   const box = document.getElementById("look"); box.innerHTML = lookPanel(); box.hidden = false;
   box.querySelectorAll(".lbtn").forEach(b => b.onclick = () => {
     const k = b.dataset.k, v = b.dataset.v;
-    look[k] = ["lh", "width"].includes(k) ? +v : v;
+    look[k] = ["lh", "width", "zoom"].includes(k) ? +v : v;
     if (k === "palette" && (v === "site" || v === "sitenight")) look.skin = "lab";
     applyLook(); openLook();
   });
   const range = box.querySelector("input[type=range]");
   range.oninput = () => { look.size = +range.value; document.getElementById("lsizev").textContent = look.size; applyLook(); };
+  box.querySelectorAll("[data-sz]").forEach(b => b.onclick = () => { look.size = Math.max(14, Math.min(34, look.size + +b.dataset.sz)); range.value = look.size; document.getElementById("lsizev").textContent = look.size; applyLook(); });
   document.getElementById("lreset").onclick = () => { look = { ...LOOK_DEFAULT }; applyLook(); openLook(); };
   document.getElementById("lclose").onclick = () => { box.hidden = true; };
 }
