@@ -27,13 +27,14 @@
   /* ---------- איפה אנחנו ---------- */
   const PATH = location.pathname.split("/").filter(Boolean).map(decodeURIComponent);
   const HERE = { set: VIEW === "set" ? PATH[2] : VIEW === "item" ? PATH[2] : null, item: VIEW === "item" ? PATH[3] : null };
-  const SECTION = { home: "home", sets: "sets", set: "sets", item: "sets", prompts: "prompts", history: "history", queue: "queue", phone: "phone" }[VIEW];
+  const SECTION = { home: "home", sets: "sets", set: "sets", item: "sets", prompts: "prompts", history: "history", queue: "queue", phone: "phone", scores: "scores" }[VIEW];
   const LINKS = [
     ["home", "/lab/", "home", "ראשי"],
     ["sets", "/lab/sets/", "chart", "מבחנים"],
     ["queue", "/lab/queue/", "list", "תור בדיקה"],
     ["prompts", "/lab/prompts/", "note", "הנחיות"],
     ["phone", "/lab/phone/", "phone", "בדיקה בטלפון"],
+    ["scores", "/lab/scores/", "trophy", "איזה מנוע צדק"],
     ["history", "/lab/history/", "history", "היסטוריה"],
   ];
 
@@ -223,7 +224,7 @@
     <span class="lab-grow"></span>
     <div class="lab-actions" id="topactions"></div></div>`;
   document.getElementById("drawerbtn").addEventListener("click", () => openDrawer(!root.classList.contains("lab-drawer-open")));
-  const TITLES = { home: "ראשי", sets: "מבחנים", prompts: "מעבדת ההנחיות", history: "היסטוריה", queue: "תור בדיקה", phone: "בדיקה בטלפון" };
+  const TITLES = { home: "ראשי", sets: "מבחנים", prompts: "מעבדת ההנחיות", history: "היסטוריה", queue: "תור בדיקה", phone: "בדיקה בטלפון", scores: "איזה מנוע צדק" };
   function setCrumbs(parts) {
     const all = [["מרכז הבדיקות", VIEW === "home" ? null : "/lab/"], ...parts];
     document.getElementById("crumbs").innerHTML = all.map(([t, href], i) => (href && i < all.length - 1 ? `<a href="${href}">${esc(t)}</a>` : `<span${i === all.length - 1 ? ' aria-current="page"' : ""}>${esc(t)}</span>`))
