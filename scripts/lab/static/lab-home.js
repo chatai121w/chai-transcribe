@@ -1,80 +1,99 @@
-/* הדף הראשי של מרכז הבדיקות (08.12.2026): השיאים של כל מבחן, מה מחכה לשמיעה, ניסויים אחרונים, הוצאה היום. */
+/* הדף הראשי של מרכז הבדיקות (08.12.2026; לוח בקרה — 09.12.2026):
+   השיאים של כל מבחן · מה מחכה לך (תור הבדיקה, שמיעה, תיקוני הסרגל) · ניסויים אחרונים · הוצאה היום · בדיקה בטלפון.
+   הלוח מצויר מיד מהעותק האחרון ששמור בדפדפן, ומתעדכן כשהנתונים הטריים מגיעים (Lab.cached). */
 (function () {
   "use strict";
   const { esc, pct, num, enc } = Lab;
   const main = document.getElementById("main");
   const TRACKS = ["מנוע לבדו", "מנוע + תיקון"];
+  const SHORT = { "מנוע לבדו": "מנוע לבדו", "מנוע + תיקון": "עם תיקון" };
 
-  function rec(r, label, ov) {
-    if (!r) return `<div class="lab-rec ${ov ? "ov" : ""}"><span class="lab-muted">${esc(label)}</span><span class="lab-muted">אין עדיין</span></div>`;
-    return `<div class="lab-rec ${ov ? "ov" : ""}"><span class="lab-muted">${esc(label)}</span><b class="p">${pct(r.percent)}</b>
-      <span class="lab-small">${num(r.correct)} מתוך ${num(r.words)}</span><span class="lab-muted">${esc(r.name)}</span></div>`;
-  }
   function setCard(s) {
-    if (s.error) return `<div class="lab-card"><h3>${Lab.icon("chart")}${esc(s.title)}</h3><div class="lab-err">${esc(s.error)}</div></div>`;
-    const link = `/lab/sets/${enc(s.page_set || s.set)}/`;
-    const src = s.source === "live" ? `נספר עכשיו מול הסרגל הנוכחי (גרסה ${num(s.ruler_version)})` : "מהמאגר של מרכז הבדיקות";
-    return `<a class="lab-card clickable" href="${link}" style="text-decoration:none;color:inherit">
-      <h3>${Lab.icon("trophy")}${esc(s.title)}</h3>
+    if (s.error) return `<div class="lab-card dash"><h3>${Lab.icon("chart")}${esc(s.title)}</h3><div class="lab-err">${esc(s.error)}</div></div>`;
+    const href = s.set === "zilberman" ? "/lab/item/zilberman/lesson/" : `/lab/sets/${enc(s.page_set || s.set)}/`;
+    const src = s.source === "live" ? `מול הסרגל הנוכחי (גרסה ${num(s.ruler_version)})` : "מהמאגר";
+    return `<a class="lab-card dash clickable" href="${href}">
+      <div class="lab-card-h"><h3>${Lab.icon("trophy")}${esc(s.title)}</h3></div>
       <div class="lab-sub">${num(s.items)} הקלטות${s.words ? ` · ${num(s.words)} ${esc(s.unit)}` : ""} · ${src}</div>
-      ${TRACKS.map(t => { const x = (s.tracks || {})[t] || {};
-        const same = x.clean && x.with_overlap && x.clean.name === x.with_overlap.name;
-        return `<div style="margin-top:10px"><div class="lab-small" style="font-weight:600">${esc(t)}</div>
-          <div class="lab-two" style="margin-top:4px">${rec(x.clean, "שיא נקי")}${same ? `<div class="lab-rec ov"><span class="lab-muted">כולל בסיכון לחפיפה</span><span class="lab-small">אותו שיא</span></div>`
-            : rec(x.with_overlap, "כולל בסיכון לחפיפה", true)}</div></div>`; }).join("")}</a>`;
+      <div>${TRACKS.map(t => { const x = (s.tracks || {})[t] || {}, c = x.clean, o = x.with_overlap;
+        const ov = o && (!c || o.name !== c.name) ? `<span class="ov" title="${esc(o.name)}">כולל מנועים בסיכון לחפיפה: <span class="lab-num">${pct(o.percent)}</span> · ${esc(o.name)}</span>` : "";
+        return `<div class="lab-recrow"><span class="t">${SHORT[t]}</span>${c ? `<b>${pct(c.percent)}</b><span class="n" title="${esc(c.name)} · ${num(c.correct)} מתוך ${num(c.words)}">${esc(c.name)}</span>`
+          : `<span class="n">אין עדיין</span>`}${ov}</div>`; }).join("")}</div></a>`;
   }
 
-  async function start() {
-    const d = await Lab.api("/lab/api/home");
+  function waiting(d) {
+    const q = d.queue || { total: 0, items: [] };
     const listen = d.listen.filter(p => p.total);
-    const open = listen.filter(p => p.decided < p.total);
-    const sp = d.spend;
-    main.innerHTML = `<h1 class="lab-h1">השיאים של כל הזמנים</h1>
-      <p class="lab-lead">לכל מבחן, בכל מסלול: השיא הנקי, ולצידו (בקו מקווקו) השיא כשסופרים גם מנועים ושירותים שאולי התאמנו על ההקלטות.
-        רק השיא הנקי נחשב. מבחנים שונים לא מושווים זה לזה.</p>
-      <div class="lab-cards" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))">${d.sets.map(setCard).join("")}</div>
-
-      <h2 class="lab-h2">${Lab.icon("ear")}מה מחכה לך</h2>
-      <a class="lab-card clickable" href="/lab/quiz/" style="display:block;text-decoration:none;color:inherit;margin-bottom:16px">
-        <h3>${Lab.icon("list")}בדיקה מהירה — גם בטלפון</h3>
-        <div class="lab-sub">שאלה אחת בכל פעם, מהמקום החשוד ביותר: שומעים ובוחרים בכפתור גדול מה נאמר. כל תשובה נשמרת מיד במחשב,
-          באותם קבצים של דף ההקלטה ודף השמיעה.</div>
-        <div class="lab-small" id="phoneurl" style="margin-top:8px"></div></a>
-      <div class="lab-grid2"><div class="lab-card"><h3>${Lab.icon("ear")}הכרעות בשמיעה</h3>
-        <div class="lab-sub">כמה מקומות הוכרעו מתוך כל המקומות בכל דף שמיעה. ${num(open.length)} דפים עוד לא הושלמו.</div>
-        <ul class="lab-list" style="margin-top:10px">${listen.map(p => `<li><div class="lab-head" style="margin:0"><div class="lab-grow">
-            <a href="${esc(p.url)}"><b>${esc(p.title)}</b></a>${p.review ? ` ${Lab.badge("kind", "בדיקה מהעורך")}` : ""}
-            <div class="lab-muted lab-small">${num(p.decided)} מתוך ${num(p.total)}${p.unclear ? ` · ${num(p.unclear)} לא ברורים` : ""}${p.saved_at ? ` · ${esc(Lab.date(p.saved_at))}` : ""}</div></div>
-            ${p.item ? `<a class="lab-pill sm" href="/lab/item/${enc(p.item.set)}/${enc(p.item.item)}/">${Lab.icon("chart")}לדף ההקלטה</a>` : ""}</div>
-            <div style="margin-top:6px">${Lab.progress(p.decided, p.total, "הכרעות בשמיעה: " + p.title)}</div></li>`).join("")}</ul></div>
-      <div class="lab-card"><h3>${Lab.icon("scale")}תיקוני הסרגל</h3>
-        <div class="lab-sub">החלטות על מקומות שבהם הסרגל עצמו טעה. "ודאי" — שמעת ואין ספק; "סביר" — עוד כדאי לשמוע שוב.</div>
-        ${d.corrections.length ? `<ul class="lab-list" style="margin-top:10px">${d.corrections.map(c => `<li><div class="lab-head" style="margin:0"><div class="lab-grow">
-            <a href="${esc(c.url)}#decide"><b>${esc(c.title)}</b></a><div class="lab-muted lab-small">גרסת הסרגל ${num(c.version)} · ${num(c.total)} החלטות
-            (${num(c.changed)} שינו מילים, ${num(c.confirmed)} אישרו את הסרגל${c.excluded ? `, ${num(c.excluded)} לא ברורים` : ""})</div></div>
-            ${Lab.badge("sure", num(c.certain) + " ודאיים")} ${Lab.badge("noise", num(c.likely) + " סבירים")}</div></li>`).join("")}</ul>`
-          : `<p class="lab-empty">עדיין אין תיקוני סרגל.</p>`}</div></div>
-
-      <div class="lab-grid2" style="margin-top:16px"><div class="lab-card"><h3>${Lab.icon("history")}ניסויים אחרונים</h3>
-        <ul class="lab-list" style="margin-top:8px">${d.lessons.map(l => `<li><div class="lab-head" style="margin:0"><div class="lab-grow"><b>${esc(l.label)}</b>
-          <div class="lab-muted lab-small">${esc(Lab.date(l.stamp))}</div></div>${Lab.verdictBadge(l.verdict)}</div>
-          ${l.lesson ? `<div class="lab-small" style="margin-top:4px">${esc(l.lesson.length > 220 ? l.lesson.slice(0, 220) + "…" : l.lesson)}</div>` : ""}</li>`).join("")}</ul>
-        <p><a href="/lab/history/#lessons">לכל יומן הלקחים</a></p></div>
-      <div class="lab-card"><h3>${Lab.icon("dollar")}הוצאה על קלוד היום</h3>
-        <div class="lab-stat">${sp.spent_today.toFixed(2)} <small>דולר מתוך תקרה של ${sp.cap.toFixed(2)}</small></div>
-        ${Lab.progress(sp.spent_today, sp.cap, "הוצאה היום מתוך התקרה")}
-        <div class="lab-sub" style="margin-top:8px">יומן ההוצאות של מעבדת ההנחיות. הרצה עולה בערך ${sp.estimate.average.toFixed(2)} דולר
-          (היקרה ביותר: ${sp.estimate.max.toFixed(2)}).</div>
-        ${sp.entries.length ? `<ul class="lab-list" style="margin-top:8px">${sp.entries.map(e => `<li class="lab-small">${esc(e.time)} · ${esc(e.label)} · ${Number(e.dollars || 0).toFixed(2)} דולר</li>`).join("")}</ul>`
-          : `<p class="lab-empty">לא הוצא כסף היום.</p>`}
-        <p><a class="lab-pill" href="/lab/prompts/">${Lab.icon("note")}למעבדת ההנחיות</a></p></div></div>`;
+    const listenLeft = listen.reduce((a, p) => a + (p.total - p.decided), 0);
+    const corr = d.corrections.reduce((a, c) => a + (c.likely || 0), 0);
+    const top = (q.items || []).filter(r => r.total).sort((a, b) => b.total - a.total).slice(0, 5);
+    return `<div class="lab-card dash">
+      <div class="lab-card-h"><h3>${Lab.icon("ear")}מה מחכה לך</h3><a class="lab-more-link" href="/lab/queue/">לכל תור הבדיקה</a></div>
+      <div class="lab-kpis">
+        <a class="lab-kpi" href="/lab/queue/"><b>${q.building ? "…" : num(q.total)}</b><span>מקומות בתור הבדיקה</span></a>
+        <a class="lab-kpi" href="#listen-list"><b>${num(listenLeft)}</b><span>עוד לא הוכרעו בשמיעה</span></a>
+        <a class="lab-kpi" href="#corr-list"><b>${num(corr)}</b><span>תיקוני סרגל "סבירים" לשמוע שוב</span></a></div>
+      <div class="lab-row" style="margin-top:4px"><a class="lab-pill primary sm" href="/lab/quiz/">${Lab.icon("play")}בדיקה מהירה — מהחשוד ביותר</a>
+        <a class="lab-pill sm" href="/lab/phone/">${Lab.icon("phone")}בטלפון</a></div>
+      ${top.length ? `<h4 class="lab-mini-h">הכי הרבה בתור</h4><ul class="lab-rows">${top.map(r => `<li><div class="grow">
+          <a href="/lab/item/${enc(r.set)}/${enc(r.item)}/#queue">${esc(r.title)}</a><div class="sub">${esc(r.set_title)}</div></div>
+          <span class="lab-ncount hot">${num(r.total)}</span>
+          <a class="lab-pill sm" href="/lab/quiz/${enc(r.set)}/${enc(r.item)}/">${Lab.icon("play")}לבדוק</a></li>`).join("")}</ul>` : ""}
+      <h4 class="lab-mini-h" id="listen-list">הכרעות בשמיעה</h4>
+      <ul class="lab-rows">${listen.map(p => `<li><div class="grow">
+          <a href="${p.item ? `/lab/item/${enc(p.item.set)}/${enc(p.item.item)}/#listen` : esc(p.url)}">${esc(p.title)}</a>
+          <div class="sub">${num(p.decided)} מתוך ${num(p.total)}${p.unclear ? ` · ${num(p.unclear)} לא ברורים` : ""}${p.saved_at ? ` · ${esc(Lab.date(p.saved_at))}` : ""}${p.review ? " · בדיקה מהעורך" : ""}</div></div>
+          ${Lab.progress(p.decided, p.total, "הכרעות בשמיעה: " + p.title)}</li>`).join("") || `<li class="lab-empty">אין דפי שמיעה.</li>`}</ul>
+      <h4 class="lab-mini-h" id="corr-list">תיקוני הסרגל</h4>
+      ${d.corrections.length ? `<ul class="lab-rows">${d.corrections.map(c => `<li><div class="grow">
+          <a href="/lab/item/${enc(c.set)}/${enc(c.item)}/#decide">${esc(c.title)}</a>
+          <div class="sub">גרסת הסרגל ${num(c.version)} · ${num(c.total)} החלטות (${num(c.changed)} שינו מילים, ${num(c.confirmed)} אישרו את הסרגל${c.excluded ? `, ${num(c.excluded)} לא ברורים` : ""})</div></div>
+          ${Lab.badge("sure", num(c.certain) + " ודאיים")} ${Lab.badge("noise", num(c.likely) + " סבירים")}</li>`).join("")}</ul>`
+        : `<p class="lab-empty">עדיין אין תיקוני סרגל.</p>`}</div>`;
   }
-  start().then(async () => {
+
+  function spendCard(sp) {
+    return `<a class="lab-card dash clickable" href="/lab/prompts/">
+      <div class="lab-card-h"><h3>${Lab.icon("dollar")}הוצאה על קלוד היום</h3><span class="lab-more-link">למעבדת ההנחיות</span></div>
+      <div class="lab-stat">${sp.spent_today.toFixed(2)} <small>דולר מתוך ${sp.cap.toFixed(2)}</small></div>
+      ${Lab.progress(sp.spent_today, sp.cap, "הוצאה היום מתוך התקרה")}
+      <div class="lab-sub">הרצה עולה בערך ${sp.estimate.average.toFixed(2)} דולר (היקרה ביותר: ${sp.estimate.max.toFixed(2)}).</div>
+      ${sp.entries.length ? `<ul class="lab-rows">${sp.entries.slice(-4).map(e => `<li class="lab-small"><div class="grow">${esc(e.label)}<div class="sub">${esc(e.time)}</div></div>
+        <b class="lab-num">${Number(e.dollars || 0).toFixed(2)}</b></li>`).join("")}</ul>` : `<p class="lab-empty" style="padding:4px 0">לא הוצא כסף היום.</p>`}</a>`;
+  }
+  function phoneCard() {
+    return `<a class="lab-card dash clickable" href="/lab/phone/">
+      <div class="lab-card-h"><h3>${Lab.icon("phone")}בדיקה בטלפון</h3><span class="lab-more-link">לכתובת</span></div>
+      <div class="lab-sub">שאלה אחת בכל פעם, עם השמעה וכפתורים גדולים. כל תשובה נשמרת מיד במחשב, באותם קבצים של דף ההקלטה.</div>
+      <div class="lab-small" id="phoneurl"></div></a>`;
+  }
+  function lessonsCard(lessons) {
+    return `<div class="lab-card dash" style="margin-top:16px">
+      <div class="lab-card-h"><h3>${Lab.icon("history")}ניסויים אחרונים</h3><a class="lab-more-link" href="/lab/history/#lessons">לכל יומן הלקחים</a></div>
+      <ul class="lab-rows">${lessons.map(l => `<li><div class="grow"><b>${esc(l.label)}</b>
+          <div class="sub">${esc(Lab.date(l.stamp))}${l.lesson ? " · " + esc(l.lesson.length > 180 ? l.lesson.slice(0, 180) + "…" : l.lesson) : ""}</div></div>
+          ${Lab.verdictBadge(l.verdict)}</li>`).join("") || `<li class="lab-empty">אין עדיין ניסויים.</li>`}</ul></div>`;
+  }
+
+  function paint(d, stale) {
+    main.innerHTML = `<div class="lab-head" style="align-items:baseline"><div class="lab-grow"><h1 class="lab-h1">ראשי</h1>
+        <p class="lab-lead" style="margin:0 0 16px">השיא הנקי של כל מבחן בכל מסלול (בלי מנועים ושירותים שאולי התאמנו על ההקלטות).
+        מבחנים שונים לא מושווים זה לזה.</p></div><span class="lab-fresh" id="fresh">${stale ? "מתעדכן…" : ""}</span></div>
+      <div class="lab-dash">${d.sets.map(setCard).join("")}</div>
+      <div class="lab-dash2">${waiting(d)}<div class="lab-stack">${spendCard(d.spend)}${phoneCard()}</div></div>
+      ${lessonsCard(d.lessons)}`;
+    paintPhone();
+  }
+  let PHONE;
+  function paintPhone() {
     const el = document.getElementById("phoneurl");
-    try {
-      const w = await Lab.api("/lab/api/quiz/where");
-      el.innerHTML = w.phone ? `בטלפון (רק ברשת הפרטית): <b class="lab-ltr">${esc(w.phone)}</b>`
-        : "בטלפון: המחשב לא מחובר עכשיו לרשת הפרטית, ולכן הבדיקה זמינה רק כאן.";
-    } catch (e) { /* לא חיוני */ }
-  }).catch(Lab.fail);
+    if (!el || PHONE === undefined) return;
+    el.innerHTML = PHONE ? `ברשת הפרטית: <b class="lab-ltr">${esc(PHONE)}</b>` : "המחשב לא מחובר עכשיו לרשת הפרטית — הבדיקה זמינה רק כאן.";
+  }
+  Lab.onNav(n => { PHONE = n.phone; paintPhone(); });
+
+  let shown = false;
+  Lab.cached("/lab/api/home", (d, stale) => { shown = true; paint(d, stale); })
+    .then(() => { const f = document.getElementById("fresh"); if (f) f.textContent = ""; })
+    .catch(e => { if (!shown) Lab.fail(e); else { const f = document.getElementById("fresh"); if (f) f.textContent = "לא התעדכן: " + e.message; } });
 })();

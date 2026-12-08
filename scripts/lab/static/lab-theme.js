@@ -72,6 +72,13 @@
     book: '<path d="M4.5 5a2 2 0 0 1 2-2h13v16h-13a2 2 0 0 0-2 2z"/><path d="M4.5 19V5"/>',
     eye: '<path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.8"/>',
     dollar: '<path d="M12 3.5v17"/><path d="M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.7 4.5 3.2 4.5 1.5 4.5 3.3-2 3-4.5 3-4.5-1.3-4.5-3"/>',
+    // נוספו למעטפת עם סרגל הצד (09.12.2026)
+    phone: '<rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/>',
+    menu: '<path d="M4.5 7h15M4.5 12h15M4.5 17h15"/>',
+    rail: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M14.5 4.5v15"/>',
+    down: '<path d="M6 9.5l6 6 6-6"/>',
+    external: '<path d="M13.5 4.5h6v6"/><path d="M19.5 4.5l-8 8"/><path d="M17.5 14v4.5a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 18.5V8A1.5 1.5 0 0 1 6 6.5h4.5"/>',
+    folder: '<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>',
   };
   function icon(name, cls) {
     return `<svg class="i${cls ? " " + cls : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false">${ICONS[name] || ""}</svg>`;
@@ -195,6 +202,8 @@
     if (document.getElementById("lab-google-fonts")) return;
     const pre = document.createElement("link"); pre.rel = "preconnect"; pre.href = "https://fonts.googleapis.com";
     const link = document.createElement("link"); link.rel = "stylesheet"; link.href = GOOGLE_FONTS; link.id = "lab-google-fonts";
+    // לא חוסם את הדף בזמן שהגופנים יורדים מהרשת (בפעם הראשונה זה כמעט שנייה): נטען כ"הדפסה" ומופעל כשהגיע
+    link.media = "print"; link.onload = () => { link.media = "all"; };
     document.head.append(pre, link);
   }
   function applyLook(patch) {
@@ -278,7 +287,10 @@
     let left = (r.left + r.width / 2) / z - w / 2;
     left = Math.max(8, Math.min(vw / z - w - 8, left));
     popEl.style.left = left + "px";
-    popEl.style.top = Math.max(8, r.bottom / z + 8) + "px";
+    // אין מקום מתחת לכפתור (למשל כפתור ההגדרות בתחתית סרגל הצד) — החלונית נפתחת מעליו
+    const vh = document.documentElement.clientHeight, h = popEl.offsetHeight;
+    const below = r.bottom / z + 8, above = r.top / z - 8 - h;
+    popEl.style.top = (below + h > vh / z - 8 && above >= 8 ? above : Math.max(8, Math.min(below, vh / z - h - 8))) + "px";
   }
   function onPopClick(e) {
     const t = e.target.closest("button,input");

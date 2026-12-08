@@ -7,6 +7,11 @@
                                        השוואה לפי בחירה, פרטים
     /lab/prompts/                      מעבדת ההנחיות (ניסוי בזילברמן, אישור בהקלטה אחרת)
     /lab/history/                      יומן המדידות ויומן הלקחים
+    /lab/queue/  /lab/phone/            תור הבדיקה בכל ההקלטות; הבדיקה בטלפון (09.12.2026)
+
+מעטפת אחת לכל הדפים (09.12.2026): סרגל צד קבוע מימין (/lab/api/nav — כל המבחנים וההקלטות, עם שיא, שמיעה ותור),
+פס עליון דק עם מיקום ופעולות. החישובים הכבדים (לוחות, הדף הראשי, נתוני ההקלטה) נשמרים בזיכרון עם חותמת של
+הקבצים שהם נבנים מהם (scripts/lab/hub.py: memo, item_stamp), ומתחממים ברקע כשהשרת עולה.
     /lab/static/...                    מערכת העיצוב (scripts/lab/static)
 
 אין כאן ספירה. נקודות הנתונים קוראות לאותן פונקציות שהשרתים הישנים השתמשו בהן:
@@ -44,6 +49,8 @@ VIEWS = {
     "item": ("הקלטה", ["lab-player.js", "lab-item.js"]),
     "prompts": ("הנחיות", ["lab-prompts.js"]),
     "history": ("היסטוריה", ["lab-history.js"]),
+    "queue": ("תור בדיקה", ["lab-queue.js"]),
+    "phone": ("בדיקה בטלפון", ["lab-queue.js"]),
 }
 QUIZ_PAGE = os.path.join(STATIC, "quiz.html")
 
@@ -138,6 +145,30 @@ def render_shell(view: str) -> str:
     return html.replace("__VIEW__", view).replace("__TITLE__", title).replace("<!--__SCRIPTS__-->", tags)
 
 
+def warm_up(delay: float = 4.0) -> None:
+    """מחמם ברקע את החישובים הכבדים (הדף הראשי, סרגל הצד, הלוח ונתוני שיעור זילברמן), כדי שהכניסה הראשונה
+    למרכז הבדיקות אחרי הפעלת השרת תהיה מהירה. קריאה בלבד — לא כותב שום קובץ."""
+    import threading
+    import time
+
+    def run():
+        time.sleep(delay)
+        try:
+            import check_queue
+            import ext_api
+            import hub
+            for fn in (hub.home, hub.nav, lambda: hub.board("zilberman", "lesson"),
+                       lambda: ext_api.item_payload_cached("zilberman", "lesson"),
+                       lambda: hub.item_meta("zilberman", "lesson"), check_queue.overview):
+                try:
+                    fn()
+                except Exception:  # noqa: BLE001 — חימום בלבד
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+    threading.Thread(target=run, name="lab-warm", daemon=True).start()
+
+
 def create_blueprint(allowed, private_allowed=None):
     """allowed(request): מהמחשב הזה. private_allowed(request): מהרשת הפרטית — רק לנתיבי הבדיקה בטלפון."""
     from flask import Blueprint, Response, g, jsonify, request, send_file, send_from_directory
@@ -205,6 +236,14 @@ def create_blueprint(allowed, private_allowed=None):
     def history_page():
         return page("history")
 
+    @bp.route("/lab/queue/")
+    def queue_page():
+        return page("queue")
+
+    @bp.route("/lab/phone/")
+    def phone_page():
+        return page("phone")
+
     @bp.route("/lab/static/<path:filename>")
     def static_file(filename):
         resp = send_from_directory(STATIC, filename, max_age=0)
@@ -233,6 +272,10 @@ def create_blueprint(allowed, private_allowed=None):
     def api_home():
         return safe(hub.home)
 
+    @bp.route("/lab/api/nav")
+    def api_nav():
+        return safe(hub.nav)
+
     @bp.route("/lab/api/sets")
     def api_sets():
         import external_compare as ec
@@ -250,10 +293,8 @@ def create_blueprint(allowed, private_allowed=None):
     @bp.route("/lab/api/item/<set_id>/<item_id>")
     def api_item(set_id, item_id):
         def meta(s, i):
-            d = hub.item_meta(s, i)
-            for f in d["listen"]:
-                f.pop("path", None)
-            return d
+            d = hub.item_meta(s, i)                # מהזיכרון — לא משנים אותו, רק עותק בלי נתיבי הקבצים
+            return {**d, "listen": [{k: v for k, v in f.items() if k != "path"} for f in d["listen"]]}
         return safe(meta, set_id, item_id)
 
     @bp.route("/lab/api/board/<set_id>/<item_id>")
@@ -267,7 +308,7 @@ def create_blueprint(allowed, private_allowed=None):
     # ------------------------------------------------------------ נתונים: השוואה חיצונית ותיקוני סרגל
     @bp.route("/lab/api/ext/item")
     def ext_item():
-        return safe(ext_api.item_payload, request.args.get("set", ""), request.args.get("item", ""))
+        return safe(ext_api.item_payload_cached, request.args.get("set", ""), request.args.get("item", ""))
 
     @bp.route("/lab/api/ext/ref")
     def ext_ref():
@@ -377,12 +418,7 @@ def create_blueprint(allowed, private_allowed=None):
     @bp.route("/lab/api/quiz/where")
     def api_quiz_where():
         """הכתובת של הבדיקה בטלפון ברשת הפרטית (אם המחשב מחובר אליה ומגיש בה את האתר)."""
-        try:
-            import assistant_phone
-            base = assistant_phone.secure_base()
-        except Exception:  # noqa: BLE001
-            base = None
-        return jsonify({"phone": f"{base}/whisper/lab/quiz/" if base else None, "local": "/lab/quiz/"})
+        return jsonify({"phone": hub.phone_url(), "local": "/lab/quiz/"})
 
     @bp.route("/lab/api/quiz/sync/<set_id>/<item_id>")
     def api_quiz_sync(set_id, item_id):
@@ -410,7 +446,12 @@ def create_blueprint(allowed, private_allowed=None):
     return bp
 
 
-def register_lab_routes(app, allowed, private_allowed=None) -> None:
+def register_lab_routes(app, allowed, private_allowed=None, warm=None) -> None:
     """נרשם בשרת הראשי בדיוק כמו דפי השמיעה: allowed(request) — רק מהמחשב הזה.
-    private_allowed(request) — מהרשת הפרטית, ורק לבדיקה בטלפון (ברירת מחדל: private_network_ok)."""
+    private_allowed(request) — מהרשת הפרטית, ורק לבדיקה בטלפון (ברירת מחדל: private_network_ok).
+    warm — לחמם ברקע את החישובים הכבדים (ברירת מחדל: כן, חוץ מבזמן הבדיקות האוטומטיות)."""
     app.register_blueprint(create_blueprint(allowed, private_allowed))
+    if warm is None:
+        warm = "pytest" not in sys.modules
+    if warm:
+        warm_up()

@@ -63,6 +63,112 @@ def _ec():
     return external_compare
 
 
+# ====================================================================== זיכרון לחישובים הכבדים (09.12.2026)
+# הלוחות, הדף הראשי ונתוני ההקלטה נספרים פעם אחת ונשמרים בזיכרון, עם "חותמת" של הקבצים שהם נבנים מהם
+# (זמן שינוי וגודל). כל הכרעה, תיקון סרגל, שמירה בדף השמיעה, הגשה חדשה או רישום במאגר משנים את החותמת —
+# והחישוב הבא נעשה מחדש. החותמת זולה (רק קריאת תאריכי קבצים), ולכן נבדקת בכל בקשה.
+_MEMO: dict = {}
+_MEMO_LOCK = threading.Lock()
+_KEY_LOCKS: dict = {}
+MEMO_STATS = {"hit": 0, "miss": 0}
+
+
+def memo(key, stamp, compute):
+    """הערך מהזיכרון אם החותמת לא השתנתה; אחרת מחשב (פעם אחת גם כשכמה בקשות מגיעות יחד) ושומר."""
+    with _MEMO_LOCK:
+        hit = _MEMO.get(key)
+        if hit is not None and hit[0] == stamp:
+            MEMO_STATS["hit"] += 1
+            return hit[1]
+        lock = _KEY_LOCKS.setdefault(key, threading.Lock())
+    with lock:
+        with _MEMO_LOCK:
+            hit = _MEMO.get(key)
+            if hit is not None and hit[0] == stamp:
+                MEMO_STATS["hit"] += 1
+                return hit[1]
+        value = compute()
+        with _MEMO_LOCK:
+            _MEMO[key] = (stamp, value)
+            MEMO_STATS["miss"] += 1
+        return value
+
+
+def memo_peek(key, stamp):
+    """הערך מהזיכרון רק אם הוא עדכני — בלי לחשב."""
+    with _MEMO_LOCK:
+        hit = _MEMO.get(key)
+        return hit[1] if hit is not None and hit[0] == stamp else None
+
+
+def memo_clear() -> None:
+    with _MEMO_LOCK:
+        _MEMO.clear()
+
+
+def files_stamp(*patterns) -> tuple:
+    out = []
+    for pat in patterns:
+        for p in sorted(glob.glob(pat)):
+            try:
+                st = os.stat(p)
+            except OSError:
+                continue
+            out.append((p, st.st_mtime_ns, st.st_size))
+    return tuple(out)
+
+
+_LDIG: dict = {}
+
+
+def _state_digest(path: str):
+    """תוכן ההכרעות השמורות בלי שעת השמירה: דף השמיעה שומר מחדש (רק את השעה) בכל פתיחה, וזה לא אמור לבטל
+    את הלוחות שבזיכרון. הקובץ נקרא רק כשזמן השינוי או הגודל שלו השתנו."""
+    import hashlib
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    key = (st.st_mtime_ns, st.st_size)
+    hit = _LDIG.get(path)
+    if hit and hit[0] == key:
+        return hit[1]
+    data = _json(path, None)
+    if isinstance(data, dict):
+        data = {k: v for k, v in data.items() if k != "saved_at"}
+    digest = hashlib.sha1(json.dumps(data, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    _LDIG[path] = (key, digest)
+    return digest
+
+
+def listen_stamp() -> tuple:
+    """כל דפי השמיעה: ההכרעות השמורות (לפי התוכן, בלי שעת השמירה) ונתוני ההשוואה."""
+    mids = (("*",), ("reviews", "*"))
+    states = sorted(p for mid in mids for p in glob.glob(os.path.join(BP, *mid, LISTEN_STATE)))
+    return (tuple((p, _state_digest(p)) for p in states),
+            files_stamp(*(os.path.join(BP, *mid, "השוואה.json") for mid in mids)))
+
+
+def corr_stamp(set_id: str | None = None) -> tuple:
+    """תיקוני הסרגל, ההיסטוריה ויומן ההכרעות (בתיקייה הנוכחית של התיקונים — גם תיקייה זמנית בבדיקות)."""
+    import reference_corrections as rcorr
+    return (rcorr.ROOT, files_stamp(os.path.join(rcorr.ROOT, set_id or "*", "*", "*")))
+
+
+def registry_stamp() -> tuple:
+    return files_stamp(reg.REGISTRY_PATH)
+
+
+def item_stamp(set_id: str, item_id: str) -> tuple:
+    """כל מה שהלוח והנתונים של הקלטה נבנים ממנו."""
+    ec = _ec()
+    data = None
+    if set_id in ec.SETS:
+        item_id = ec.resolve_item(set_id, item_id)
+        data = (ec._data_stamp(set_id, item_id), ec.ref_version(set_id, item_id))
+    return (set_id, item_id, data, corr_stamp(set_id), listen_stamp(), registry_stamp())
+
+
 def _json(path, default=None):
     try:
         with io.open(path, encoding="utf-8") as fh:
@@ -108,8 +214,18 @@ def ec_board(set_id: str, item_id: str) -> dict:
     ec = _ec()
     item_id = ec.resolve_item(set_id, item_id)
     import decisions
-    b = decisions.cached_board(set_id, item_id) or ec.board(set_id, item_id)   # אותו לוח בדיוק, אם כבר נספר ברקע
-    status = decisions.fast_view(decisions.base_scorer(set_id, item_id), set_id, item_id)
+    b = decisions.cached_board(set_id, item_id)        # אותו לוח בדיוק, אם כבר נספר ברקע
+    if b is not None:
+        sc = decisions.base_scorer(set_id, item_id)
+    else:
+        # כמו ec.board (=_board_from(Scorer)), אבל ה-Scorer נבנה פעם אחת ומשמש גם לתצוגת התיקונים וגם כסרגל
+        # המקורי להחלטה הראשונה — בדיוק כמו ext_api.item_payload. חוסך בנייה שנייה (כשנייה) בכניסה הראשונה.
+        stamp = ec._data_stamp(set_id, item_id)
+        sc = ec.Scorer(set_id, item_id)
+        b = ec._board_from(sc)
+        with decisions._BASE_LOCK:
+            decisions._BASE[(set_id, item_id)] = (stamp, sc)
+    status = decisions.fast_view(sc, set_id, item_id)
     return {"source": "live", "set": set_id, "item": item_id, "words": b["words"], "unit": ec.SETS[set_id]["unit"],
             "holders": b["holders"], "rows": judged_rows(b["rows"], b["holders"]),
             "ruler": {"version": ec.ref_version(set_id, item_id), "counts": status.get("counts") or {}},
@@ -153,8 +269,17 @@ def registry_board(set_id: str, item_id: str) -> dict:
 def board(set_id: str, item_id: str) -> dict:
     ec = _ec()
     if set_id in ec.SETS:
-        return ec_board(set_id, item_id)
-    return registry_board(set_id, item_id)
+        item_id = ec.resolve_item(set_id, item_id)
+        return memo(("board", set_id, item_id), item_stamp(set_id, item_id), lambda: ec_board(set_id, item_id))
+    return memo(("board", set_id, item_id), item_stamp(set_id, item_id), lambda: registry_board(set_id, item_id))
+
+
+def board_peek(set_id: str, item_id: str) -> dict | None:
+    """הלוח אם כבר נספר מול המצב הנוכחי — בלי לספור (לסרגל הצד)."""
+    try:
+        return memo_peek(("board", set_id, _ec().resolve_item(set_id, item_id)), item_stamp(set_id, item_id))
+    except KeyError:
+        return None
 
 
 # ====================================================================== מבחנים והקלטות
@@ -186,7 +311,14 @@ def set_payload(set_id: str) -> dict:
 
 
 def item_meta(set_id: str, item_id: str) -> dict:
-    """פרטי ההקלטה לראש הדף ולשונית "פרטים"."""
+    """פרטי ההקלטה לראש הדף ולשונית "פרטים" (מהזיכרון, כל עוד הנתונים ודפי השמיעה לא השתנו)."""
+    ec = _ec()
+    if set_id in ec.SETS:
+        item_id = ec.resolve_item(set_id, item_id)
+    return memo(("meta", set_id, item_id), item_stamp(set_id, item_id), lambda: _item_meta(set_id, item_id))
+
+
+def _item_meta(set_id: str, item_id: str) -> dict:
     ec = _ec()
     if set_id in ec.SETS:
         item_id = ec.resolve_item(set_id, item_id)
@@ -238,6 +370,10 @@ def item_of_folder(name: str) -> tuple[str, str] | None:
     return None
 
 
+WORDS_HE = {"lesson": "שיעור", "milai": "מילאי", "shapira": "שפירא", "compare": "השוואה", "ui": "ממשק", "test": "בדיקה",
+            "listen": "שמיעה", "zilberman": "זילברמן", "review": "בדיקה"}
+
+
 def listen_progress(folder: str) -> dict:
     name = os.path.basename(folder)
     data = _json(os.path.join(folder, "השוואה.json"), {}) or {}
@@ -257,6 +393,11 @@ def listen_progress(folder: str) -> dict:
             pass
     elif (data.get("editor") or {}).get("title"):
         title = data["editor"]["title"]
+    elif name.startswith("zilberman"):            # שם התיקייה באנגלית — כותרת בעברית לתצוגה
+        tail = name[len("zilberman"):].strip("-_")
+        title = "שיעור זילברמן" + (f" · השוואה מ-{tail[:2]}.{tail[2:]}" if len(tail) == 4 and tail.isdigit() else "")
+    if not any("֐" <= ch <= "׿" for ch in title):  # עדיין בלי עברית — תרגום מילים מוכרות בשם התיקייה
+        title = " ".join(WORDS_HE.get(w.lower(), w) for w in title.replace("_", "-").split("-") if w)
     return {"name": name, "title": title, "path": folder, "decided": decided, "unclear": unclear,
             "bulk": len(bulk & ids), "total": len(spots), "saved_at": saved.get("saved_at"),
             "url": f"/listen/{name}/", "review": os.path.basename(os.path.dirname(folder)) == "reviews",
@@ -298,12 +439,17 @@ def _holder_card(h: dict | None, words: int | None = None) -> dict | None:
 
 def set_records(set_id: str) -> dict:
     """השיא בכל מסלול: נקי (בלי בסיכון לחפיפה) ועם בסיכון לחפיפה — בנפרד, עם תווית."""
+    stamp = item_stamp(set_id, LIVE_SETS[set_id]) if set_id in LIVE_SETS else (set_id, registry_stamp())
+    return memo(("records", set_id), stamp, lambda: _set_records(set_id))
+
+
+def _set_records(set_id: str) -> dict:
     out = {"set": set_id, "title": set_title(set_id), "unit": reg.SETS.get(set_id, {}).get("unit", "מילים"),
            "tracks": {}, "source": "registry", "page_set": EC_OF_SET.get(set_id)}
     if set_id in LIVE_SETS:
         ec = _ec()
         item = LIVE_SETS[set_id]
-        b = ec.board(set_id, item)
+        b = board(set_id, item)                # אותו לוח בדיוק כמו בדף ההקלטה (ומאותו זיכרון)
         for tr in (rj.ENGINE_TRACK, rj.CORRECTION_TRACK):
             pool = sorted([r for r in b["rows"] if r["track"] == tr], key=lambda r: r.get("stamp") or 0)
             clean = rj.record_holder([r for r in pool if not r["overlap"]])
@@ -325,6 +471,11 @@ def set_records(set_id: str) -> dict:
 
 
 def spend() -> dict:
+    import prompt_lab as lab
+    return memo(("spend",), (lab._today(), files_stamp(lab.LEDGER)), _spend)
+
+
+def _spend() -> dict:
     import prompt_lab as lab
     today = lab._today()
     entries = [e for e in lab.read_ledger()["entries"] if e.get("date") == today]
@@ -363,7 +514,120 @@ def home() -> dict:
     lessons = read_lessons()
     return {"sets": sets, "listen": [{k: v for k, v in p.items() if k != "path"} for p in listen_all()],
             "corrections": corrections_summary(), "lessons": [lesson_row(e) for e in lessons[-8:]][::-1],
-            "spend": spend()}
+            "spend": spend(), "queue": queue_summary()}
+
+
+# ====================================================================== סרגל הצד: כל המבחנים וההקלטות (09.12.2026)
+def queue_peek() -> list[dict]:
+    """כמו check_queue.overview, אבל בלי להתחיל ספירה ברקע: רק תורים שכבר נספרו (השאר — building).
+    הדף הראשי וסרגל הצד לא מפעילים את הספירה הכבדה; היא מתחילה בדף התור, בבדיקה בטלפון, או בחימום של השרת."""
+    import check_queue as cq
+    ec = _ec()
+    out = []
+    for set_id in cq.SUPPORTED:
+        for it in ec.list_items(set_id):
+            row = {"set": set_id, "item": it["id"], "title": it["title"], "set_title": ec.SETS[set_id]["title"]}
+            try:
+                stamp = cq._stamp(set_id, it["id"])
+            except Exception as err:  # noqa: BLE001
+                out.append({**row, "counts": {"a": 0, "b": 0, "c": 0}, "total": 0, "error": str(err)})
+                continue
+            with cq._CACHE_LOCK:
+                hit = cq._CACHE.get((set_id, it["id"]))
+            if hit and hit[0] == stamp:
+                out.append({**row, "counts": hit[1]["counts"], "total": hit[1]["total"], "timed": hit[1]["timed"]})
+            else:
+                out.append({**row, "counts": {"a": 0, "b": 0, "c": 0}, "total": 0, "building": True})
+    return out
+
+
+def queue_summary() -> dict:
+    """תור הבדיקה בכל ההקלטות: כמה מקומות מחכים בכל אחת (מה שעוד לא נספר — building)."""
+    try:
+        rows = queue_peek()
+    except Exception as err:  # noqa: BLE001 — התור לא מפיל את הדף
+        return {"total": 0, "items": [], "building": False, "error": str(err)}
+    return {"total": sum(r.get("total") or 0 for r in rows), "building": any(r.get("building") for r in rows),
+            "items": rows}
+
+
+_PHONE = {"at": 0.0, "url": None}
+
+
+def phone_url() -> str | None:
+    """הכתובת של הבדיקה בטלפון ברשת הפרטית (נשמרת לדקה — הבדיקה פונה לשירות הרשת)."""
+    import time
+    if time.time() - _PHONE["at"] > 60:
+        try:
+            import assistant_phone
+            base = assistant_phone.secure_base()
+        except Exception:  # noqa: BLE001
+            base = None
+        _PHONE.update(at=time.time(), url=f"{base}/whisper/lab/quiz/" if base else None)
+    return _PHONE["url"]
+
+
+REG_OF_EC = {v: k for k, v in EC_OF_SET.items()}
+
+
+def _best_record(set_id: str, item_id: str) -> dict | None:
+    """השיא הנקי של הקלטה, לתווית הקטנה בסרגל הצד: "מנוע + תיקון" אם יש, אחרת "מנוע לבדו"."""
+    holders = None
+    if set_id in LIVE_SETS:
+        b = board_peek(set_id, item_id)
+        if b:
+            holders = b["holders"]
+    if holders is None:
+        r, rset = registry(), REG_OF_EC.get(set_id, set_id)
+        holders = {}
+        for tr in (rj.ENGINE_TRACK, rj.CORRECTION_TRACK):
+            try:
+                h = r.record(rset, item_id, tr)
+            except Exception:  # noqa: BLE001
+                h = None
+            if h:
+                holders[tr] = {"percent": h["score"]["percent"], "name": h["candidate"]}
+    for tr in (rj.CORRECTION_TRACK, rj.ENGINE_TRACK):
+        h = holders.get(tr)
+        if h and h.get("percent") is not None:
+            return {"percent": h["percent"], "track": tr, "name": h.get("name")}
+    return None
+
+
+def nav() -> dict:
+    """עץ המבחנים וההקלטות לסרגל הצד, עם שיא, התקדמות בשמיעה ותור בדיקה לכל הקלטה."""
+    ec = _ec()
+    listen = {}
+    for p in listen_all():
+        if p["item"]:
+            key = (p["item"]["set"], p["item"]["item"])
+            d, t = listen.get(key, (0, 0))
+            listen[key] = (d + p["decided"], t + p["total"])
+    q = queue_summary()
+    qmap = {(r["set"], r["item"]): r for r in q["items"]}
+
+    def entry(set_id, item_id, title):
+        d = listen.get((set_id, item_id))
+        qr = qmap.get((set_id, item_id))
+        return {"id": item_id, "title": title, "href": f"/lab/item/{set_id}/{item_id}/",
+                "record": _best_record(set_id, item_id),
+                "listen": {"decided": d[0], "total": d[1]} if d and d[1] else None,
+                "queue": qr.get("total") if qr and not qr.get("building") else None}
+
+    sets = []
+    for sid, meta in ec.SETS.items():
+        try:
+            items = [entry(sid, it["id"], it["title"]) for it in ec.list_items(sid)]
+        except Exception as err:  # noqa: BLE001 — מבחן אחד לא מפיל את הסרגל
+            items, meta = [], {**meta, "error": str(err)}
+        sets.append({"set": sid, "title": meta["title"], "href": f"/lab/sets/{sid}/", "items": items})
+    for sid in reg.SETS:
+        if sid in EC_OF_SET:
+            continue
+        items = [entry(sid, i, i) for i in registry().items_of(sid)]
+        sets.append({"set": sid, "title": set_title(sid), "href": f"/lab/sets/{sid}/", "items": items})
+    return {"sets": sets, "queue": {"total": q["total"], "building": q["building"]}, "phone": phone_url(),
+            "quiz": "/lab/quiz/"}
 
 
 # ====================================================================== היסטוריה

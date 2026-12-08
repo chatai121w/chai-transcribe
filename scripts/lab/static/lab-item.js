@@ -1,7 +1,10 @@
 /* ======================================================================
    דף ההקלטה של מרכז הבדיקות (08.12.2026): /lab/item/<מבחן>/<הקלטה>/
 
-   לשוניות: שמיעה והכרעה · דירוג · הכרעות על הסרגל · הוספת נוסח · השוואה לפי בחירה · פרטים.
+   לשוניות (09.12.2026, לפי סדר התועלת): דירוג (ברירת מחדל) · השוואה לפי בחירה · תור בדיקה · הכרעות על הסרגל ·
+   שמיעה והכרעה (דף השמיעה עצמו, בתוך הלשונית) · הוספת נוסח · פרטים. הלשונית בכתובת (#שם), והאחרונה נזכרת לכל הקלטה.
+   מהירות: שלוש הבקשות (פרטים, לוח, נתוני ההשוואה) יוצאות יחד כבר בטעינת הקובץ; הכותרת מצוירת מיד מסרגל הצד,
+   וכל לשונית מציגה שלד עד שהנתונים שלה מגיעים.
    החלקים של ההשוואה החיצונית ותיקוני הסרגל הועברו מהדף הישן (scripts/external_compare_server.py,
    פתחה 3125) כמעט מילה במילה — אותן פעולות, אותם קיצורי מקשים — ופונים לאותן פונקציות בשרת דרך
    /lab/api/ext/... (scripts/lab/ext_api.py). הלוח: /lab/api/board/... (external_compare.board).
@@ -22,36 +25,96 @@
   const api = (path, body) => Lab.api(path, body);
   let META = null, SHOW_TAB = null, BOARD_DIRTY = true;
 
+  /* ---------- כל הבקשות יוצאות יחד, מיד ---------- */
+  const quiet = p => { p.catch(() => {}); return p; };
+  const PRE = {
+    meta: quiet(api(`/lab/api/item/${enc(SID)}/${enc(IID)}`)),
+    board: quiet(api(`/lab/api/board/${enc(SID)}/${enc(IID)}`)),
+    ext: null,
+  };
+
   /* =================================================================== מבנה הדף */
+  function crumbsFor(setTitle, title) {
+    Lab.setCrumbs([["מבחנים", "/lab/sets/"], [setTitle || "", `/lab/sets/${enc(SID)}/`], [title || ""]]);
+  }
+  /** כותרת ושלד — מיד, מתוך סרגל הצד (העותק השמור), עוד לפני שהנתונים מגיעים */
+  function paintSkeleton() {
+    const n = Lab.navItem(SID, IID) || {};
+    crumbsFor(n.set_title, n.title);
+    main.innerHTML = `<div class="xc"><div class="lab-ihead"><div class="lab-grow"><h1>${n.title ? esc(n.title) : `<span class="lab-skel" style="width:260px;height:22px"></span>`}</h1>
+      <div class="lab-ichips"><span class="lab-ichip"><span class="lab-skel"></span></span><span class="lab-ichip"><span class="lab-skel"></span></span></div></div></div>
+      <div class="lab-itabs"></div>${Lab.skeleton("table", 6)}</div>`;
+  }
   async function start() {
-    META = await api(`/lab/api/item/${enc(SID)}/${enc(IID)}`);
+    paintSkeleton();
+    META = await PRE.meta;
+    if (META.has_page) PRE.ext = quiet(api(`${API}item?set=${enc(SID)}&item=${enc(IID)}`));
     document.title = "מרכז הבדיקות · " + META.title;
+    crumbsFor(META.set_title, META.title);
     const tabs = META.has_page
-      ? [["listen", "ear", "שמיעה והכרעה"], ...(QUEUE_SETS.includes(SID) ? [["queue", "list", "תור בדיקה"]] : []),
-         ["rank", "chart", "דירוג"], ["decide", "scale", "הכרעות על הסרגל"],
-         ["add", "upload", "הוספת נוסח"], ["multi", "layers", "השוואה לפי בחירה"], ["details", "info", "פרטים"]]
+      ? [["rank", "chart", "דירוג"], ["multi", "layers", "השוואה לפי בחירה"],
+         ...(QUEUE_SETS.includes(SID) ? [["queue", "list", "תור בדיקה"]] : []),
+         ["decide", "scale", "הכרעות על הסרגל"], ...((META.listen || []).length ? [["listen", "ear", "שמיעה והכרעה"]] : []),
+         ["add", "upload", "הוספת נוסח"], ["details", "info", "פרטים"]]
       : [["rank", "chart", "דירוג"], ["details", "info", "פרטים"]];
     main.innerHTML = `<div class="xc">
-      ${Lab.crumbs([["מבחנים", "/lab/sets/"], [META.set_title, `/lab/sets/${enc(SID)}/`], [META.title]])}
       ${DRY ? `<div class="dry">מצב ניסיון: ההשוואות וההחלטות בדף הזה לא יישמרו ולא יירשמו ביומן.</div>` : ""}
-      <div class="lab-head"><div class="lab-grow"><h1 class="lab-h1">${esc(META.title)}</h1>
-        <div class="lab-muted">${esc(META.set_title)}${META.about ? " · " + esc(META.about) : ""}</div></div>
-        ${META.has_page ? `<span class="lab-row" id="undoredo"><span id="savestate" class="lab-muted lab-small" aria-live="polite"></span>
-          <button class="lab-ibtn" type="button" id="undobtn" title="בטל (Ctrl+Z)" aria-label="בטל את ההכרעה האחרונה (Ctrl+Z)" disabled>${Lab.icon("undo")}</button>
-          <button class="lab-ibtn" type="button" id="redobtn" title="בצע שוב (Ctrl+Y)" aria-label="בצע שוב (Ctrl+Y)" disabled><span class="flipx">${Lab.icon("undo")}</span></button></span>` : ""}
-        ${META.audio ? `<a class="lab-pill" href="${AUDIO}?download=1">${I("download")}הורדת השמע</a>` : ""}</div>
-      <nav class="lab-subtabs" role="tablist" aria-label="חלקי דף ההקלטה">${tabs.map(([k, ic, t]) =>
+      <div class="lab-ihead"><div class="lab-grow"><h1>${esc(META.title)}</h1>
+        <div class="lab-ichips" id="ichips">${chipsHtml()}</div></div></div>
+      <nav class="lab-itabs" role="tablist" aria-label="חלקי דף ההקלטה">${tabs.map(([k, ic, t]) =>
         `<button class="lab-tab" role="tab" type="button" id="t-${k}" data-tab="${k}" aria-controls="p-${k}" aria-selected="false">${Lab.icon(ic)}${t}</button>`).join("")}</nav>
       ${META.has_page && META.audio ? `<div class="lab-pbar-host" id="pbarhost"></div>` : ""}
       ${tabs.map(([k]) => `<section role="tabpanel" id="p-${k}" aria-labelledby="t-${k}" hidden></section>`).join("")}</div>`;
+    Lab.actions.innerHTML = `${META.has_page ? `<span class="lab-row" id="undoredo"><span id="savestate" class="lab-muted lab-small" aria-live="polite"></span>
+        <button class="lab-ibtn" type="button" id="undobtn" title="בטל (Ctrl+Z)" aria-label="בטל את ההכרעה האחרונה (Ctrl+Z)" disabled>${Lab.icon("undo")}</button>
+        <button class="lab-ibtn" type="button" id="redobtn" title="בצע שוב (Ctrl+Y)" aria-label="בצע שוב (Ctrl+Y)" disabled><span class="flipx">${Lab.icon("undo")}</span></button></span>` : ""}
+      ${META.audio ? `<a class="lab-pill" href="${AUDIO}?download=1">${I("download")}הורדת השמע</a>` : ""}`;
     if (META.has_page) {
+      ["decide", "add", "multi"].forEach(k => { const p = document.getElementById("p-" + k); if (p) p.innerHTML = Lab.skeleton("lines", 8); });
       renderListen();
-      await itemExt();
+      if (META.audio) {
+        PLAYER = LabPlayer.create({ src: AUDIO, mount: document.getElementById("pbarhost") });
+        PLAYER.onChange(() => { if (ITEM) rerenderAll(); });
+      }
     }
+    document.getElementById("p-rank").innerHTML = Lab.skeleton("table", 8);
     renderDetails();
-    SHOW_TAB = Lab.tabs(main, key => { if (key === "rank" && BOARD_DIRTY) loadBoard(); if (key === "queue") loadQueueTab(); if (VIEWMODE === "focus") ensureFocus(); });
-    if (META.has_page) startSync();
+    const xc = main.querySelector(".xc");
+    SHOW_TAB = Lab.tabs(main, key => {
+      xc.dataset.tab = key;
+      if (key === "rank" && BOARD_DIRTY) loadBoard();
+      if (key === "queue") loadQueueTab();
+      if (key === "listen") showListen(); else pauseListen();
+      if (VIEWMODE === "focus") ensureFocus();
+    }, { remember: SID + "/" + IID, fallback: "rank", noRestore: ["listen"] });
+    if (!BOARD) loadBoard();                         // גם כשנפתחה לשונית אחרת — לתוויות שבראש הדף
+    if (META.has_page) {
+      itemExt().catch(e => ["decide", "add", "multi"].forEach(k => { const p = document.getElementById("p-" + k);
+        if (p) p.innerHTML = `<div class="lab-note warn">${Lab.icon("warn")}<div>${esc(e.message)}</div></div>`; }));
+      startSync();
+    }
   }
+
+  /* ---------- התוויות בראש הדף: שיא, שמיעה, גרסת הסרגל, חפיפה ---------- */
+  function chipsHtml() {
+    const out = [];
+    const b = BOARD;
+    if (b) {
+      const h = b.holders["מנוע + תיקון"] || b.holders["מנוע לבדו"];
+      const tr = b.holders["מנוע + תיקון"] ? "מנוע + תיקון" : "מנוע לבדו";
+      out.push(h ? `<span class="lab-ichip rec" title="${esc(h.name)}">${Lab.icon("trophy")}השיא (${esc(tr)}) <b>${pct(h.percent)}</b></span>`
+        : `<span class="lab-ichip">${Lab.icon("trophy")}אין עדיין שיא</span>`);
+    } else out.push(`<span class="lab-ichip"><span class="lab-skel"></span></span>`);
+    const L = (META.listen || []).reduce((a, p) => [a[0] + p.decided, a[1] + p.total], [0, 0]);
+    if (L[1]) out.push(`<span class="lab-ichip">${Lab.icon("ear")}הוכרעו בשמיעה <b>${num(L[0])}/${num(L[1])}</b></span>`);
+    if (b && b.source === "live") out.push(`<span class="lab-ichip">${Lab.icon("scale")}גרסת הסרגל <b>${num(b.ruler.version)}</b></span>`);
+    else if (b && b.ruler && b.ruler.version) out.push(`<span class="lab-ichip">${Lab.icon("scale")}הטקסט הנכון <b class="lab-ltr">${esc(b.ruler.version)}</b></span>`);
+    if (META.overlap) out.push(`<span class="lab-ichip warn" title="${esc(META.overlap_why || "")}">${Lab.icon("warn")}בסיכון לחפיפה</span>`);
+    else if (META.overlap === false) out.push(`<span class="lab-ichip" title="${esc(META.overlap_why || "")}">${Lab.icon("shield")}נקי מחפיפה</span>`);
+    out.push(`<span class="lab-ichip">${esc(META.set_title)}</span>`);
+    return out.join("");
+  }
+  function paintChips() { const el = document.getElementById("ichips"); if (el) el.innerHTML = chipsHtml(); }
 
   /* =================================================================== תור בדיקה (09.12.2026)
      המקומות לפי חשד — אותו תור שהבדיקה בטלפון עוברת עליו (/lab/quiz/). ההכרעות נשמרות באותם קבצים. */
@@ -116,32 +179,58 @@
     if (rank && !rank.hidden) loadBoard();
     const qp = document.getElementById("p-queue");
     if (qp && !qp.hidden) loadQueueTab();
+    try { META = { ...META, listen: (await api(`/lab/api/item/${enc(SID)}/${enc(IID)}`)).listen }; paintChips(); listenInfo(); } catch (e) { /* לא חיוני */ }
     saveState("עודכן מהבדיקה בטלפון / מחלון אחר");
   }
 
-  /* =================================================================== שמיעה והכרעה */
+  /* =================================================================== שמיעה והכרעה
+     דף השמיעה עצמו, בתוך הלשונית (מסגרת בגובה המסך). נטען רק בפעם הראשונה שפותחים את הלשונית.
+     ההכרעות שם נשמרות במחשב מעצמן, והסנכרון של הדף הזה מושך אותן לכאן תוך כמה שניות. */
+  let LISTEN_AT = 0;
   function renderListen() {
     const box = document.getElementById("p-listen");
+    if (!box) return;
     const rows = META.listen || [];
-    box.innerHTML = `<p class="lab-lead">דף השמיעה של ההקלטה נשאר כמו שהוא: שומעים כל מקום שבו המנועים שונים זה מזה, ומכריעים מה נאמר.
-      ההכרעות נשמרות במחשב מעצמן. הדף נפתח באותה לשונית, ויש בו קישור חזרה לכאן.</p>
-      ${rows.length ? `<ul class="lab-list">${rows.map(p => `<li><div class="lab-head"><div class="lab-grow"><b>${esc(p.title)}</b>
-          <div class="lab-muted lab-small">${num(p.decided)} מתוך ${num(p.total)} מקומות הוכרעו${p.unclear ? ` · ${num(p.unclear)} לא ברורים` : ""}
-          ${p.saved_at ? ` · נשמר לאחרונה ${esc(Lab.date(p.saved_at))}` : ""}</div></div>
-          <a class="lab-pill primary" href="${esc(p.url)}">${Lab.icon("ear")}פתיחת דף השמיעה</a></div>
-          <div style="margin-top:8px">${Lab.progress(p.decided, p.total, "הכרעות בשמיעה")}</div></li>`).join("")}</ul>`
-        : `<p class="lab-empty">אין דף שמיעה להקלטה הזאת. הטקסט הנכון שלה נבדק מראש, ולכן אין בה מקומות להכרעה בשמיעה.
-           אפשר לתקן את הסרגל בלשונית "הכרעות על הסרגל".</p>`}`;
+    box.innerHTML = `<div class="lab-listen-bar">
+        ${rows.length > 1 ? `<span class="lab-seg" role="group" aria-label="דף שמיעה">${rows.map((p, i) =>
+          `<button type="button" data-lpage="${i}" aria-pressed="${i === LISTEN_AT}">${esc(p.title)}</button>`).join("")}</span>` : ""}
+        <div class="lab-grow" id="listeninfo"></div>
+        <a class="lab-pill sm" id="listennew" href="${esc(rows[LISTEN_AT].url)}" target="_blank" rel="noopener">${Lab.icon("external")}פתיחה בלשונית חדשה</a></div>
+      <iframe class="lab-listen-frame" id="listenframe" title="דף השמיעה" loading="lazy"></iframe>`;
+    box.querySelectorAll("[data-lpage]").forEach(b => b.onclick = () => { LISTEN_AT = +b.dataset.lpage; renderListen(); showListen(); });
+    listenInfo();
+  }
+  function listenInfo() {
+    const el = document.getElementById("listeninfo"), p = (META.listen || [])[LISTEN_AT];
+    if (!el || !p) return;
+    el.innerHTML = `<div class="lab-row" style="gap:12px"><b>${esc(p.title)}</b><span class="lab-muted lab-small">${num(p.decided)} מתוך ${num(p.total)} מקומות הוכרעו${p.unclear ? ` · ${num(p.unclear)} לא ברורים` : ""}</span>
+      <span style="width:160px">${Lab.progress(p.decided, p.total, "הכרעות בשמיעה")}</span></div>`;
+  }
+  /** יוצאים מהלשונית — ההשמעה בדף השמיעה נעצרת (אותו אתר, אז אפשר לגשת לנגן שבתוך המסגרת) */
+  function pauseListen() {
+    const f = document.getElementById("listenframe");
+    try { if (f && f.contentDocument) f.contentDocument.querySelectorAll("audio, video").forEach(a => a.pause()); } catch (e) { /* */ }
+  }
+  function showListen() {
+    const f = document.getElementById("listenframe"), p = (META.listen || [])[LISTEN_AT];
+    if (f && p && f.dataset.src !== p.url) { f.dataset.src = p.url; f.src = p.url; }
   }
 
   /* =================================================================== דירוג */
   const CAT_ORDER = ["ours", "correction", "prompt-lab", "external-before", "external-submitted"];
   let BOARD = null, BOARD_FILTER = "all", BOARD_OVERLAP = true;
-  async function loadBoard() {
+  let BOARD_LOADING = null;
+  function loadBoard() {
+    if (!BOARD_LOADING) BOARD_LOADING = loadBoardNow().finally(() => { BOARD_LOADING = null; });
+    return BOARD_LOADING;
+  }
+  async function loadBoardNow() {
     const box = document.getElementById("p-rank");
-    if (!BOARD) box.innerHTML = `<p class="lab-muted">סופר את כל הנוסחים מול הסרגל הנוכחי…</p>`;
-    try { BOARD = await api(`/lab/api/board/${enc(SID)}/${enc(IID)}`); BOARD_DIRTY = false; renderBoard(); }
-    catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+    if (!BOARD) box.innerHTML = Lab.skeleton("table", 8);
+    try {
+      const first = PRE.board; PRE.board = null;
+      BOARD = await (first || api(`/lab/api/board/${enc(SID)}/${enc(IID)}`)); BOARD_DIRTY = false; renderBoard(); paintChips();
+    } catch (e) { box.innerHTML = `<div class="lab-note warn">${Lab.icon("warn")}<div>${esc(e.message)}</div></div>`; }
   }
   function recordCard(track, h) {
     return `<div class="lab-card is-record"><h3>${Lab.icon("trophy")}השיא · ${esc(track)}</h3>
@@ -1046,7 +1135,8 @@
       <td><button class="lite" data-h="${esc(h.file)}">הצג</button></td></tr>`).join("")}</table>`;
   }
   async function itemExt() {
-    const d = await api(`${API}item?set=${enc(SID)}&item=${enc(IID)}`);
+    const d = await (PRE.ext || api(`${API}item?set=${enc(SID)}&item=${enc(IID)}`));
+    PRE.ext = null;
     ITEM = d;
     document.getElementById("p-decide").innerHTML = `${autoBox()}
       <div class="lab-card" id="refcard"><h3 style="margin-top:0">${I("scale")}הסרגל של ההקלטה</h3>
@@ -1081,10 +1171,6 @@
     SERVER_CORR = REF.corrections || [];
     renderRef();
     loadLog();
-    if (META.audio) {
-      PLAYER = LabPlayer.create({ src: AUDIO, mount: document.getElementById("pbarhost") });
-      PLAYER.onChange(() => rerenderAll());
-    }
     wireViewBar(main); applyView();
     document.getElementById("undobtn").onclick = doUndo;
     document.getElementById("redobtn").onclick = doRedo;
