@@ -954,6 +954,11 @@ MODEL_REGISTRY = {
     #      kabbalah fine-tune ............ removed — 92/112, lost on LK as well
     "ivrit-ai/whisper-large-v3-turbo-ct2": "ivrit-ai/whisper-large-v3-turbo-ct2",
     "ivrit-ai/whisper-large-v3-ct2": "ivrit-ai/whisper-large-v3-ct2",
+    # ── פורטל הדף היומי, המנוע הגדול (08.12.2026, לבקשת המשתמש): כאפשרות לשיעורי גמרא, לא ברירת מחדל.
+    #    נמדד 07–08.12: 11 השיעורים 91.79% והמבחן הגדול 91.05% (מעל 87.38%/86.11% שלנו — אבל אלה מהמאגר
+    #    שהוא אומן עליו, בסיכון לחפיפה); זילברמן 86.83% (כמו שלנו); עברית רגילה מתחת לשיא. נעול באתר המודלים
+    #    מאחורי אישור תנאים (המשתמש אישר); נמצא במחסן המודלים במחשב. ההכרעה: מבחן הגמרא הנקי (שיעורים מהשבוע).
+    "portal-daf-yomi/whisper-large-v3-ct2": "portal-daf-yomi/whisper-large-v3-ct2",
     # ── yeshivish-ct2 removed 24.10.2026 after measurement. It was a local
     #    conversion of a Torah-lecture fine-tune, and the hypothesis was that
     #    lecture-domain tuning would beat the general model on lecture audio.

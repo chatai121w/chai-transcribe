@@ -35,6 +35,14 @@ export const TRANSCRIPTION_MODELS: TranscriptionModel[] = [
     language: "he",
   },
   {
+    // נוסף 08.12.2026: אומן על שיעורי פורטל הדף היומי. חזק במבחני הגמרא שלנו (91.8%), שבאים מהמאגר שלו;
+    // במבחנים הנקיים — כמו המנועים הרגילים. לכן אפשרות לשיעורי גמרא, ולא ברירת מחדל.
+    value: "portal-daf-yomi/whisper-large-v3-ct2",
+    label: "פורטל הדף היומי — גדול",
+    hint: "לשיעורי גמרא, איטי יותר — עברית",
+    language: "he",
+  },
+  {
     value: "ivrit-ai/yi-whisper-large-v3-turbo-ct2",
     label: "Ivrit.ai יידיש Turbo",
     hint: "מהיר — יידיש",

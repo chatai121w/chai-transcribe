@@ -9,6 +9,7 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/h
 import type { FolderNode } from '@/hooks/useFolderTree';
 import type { CloudTranscript } from '@/hooks/useCloudTranscripts';
 import { cn } from '@/lib/utils';
+import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
 
 const NATIVE_DRAG_START_EVENT = 'fm-native-drag-start';
 const NATIVE_DRAG_TARGET_EVENT = 'fm-native-drag-target';
@@ -313,7 +314,8 @@ const TranscriptCard = ({ t, isSel, isCut, onClick, onOpenTranscript, onDelete, 
         {isAudio ? <FileAudio className="w-6 h-6 text-yellow-700 shrink-0" /> : <FileText className="w-6 h-6 text-muted-foreground shrink-0" />}
         <div className="flex-1 min-w-0">
           <EditableTranscriptTitle t={t} onRename={onRename} />
-          <div className="text-xs text-muted-foreground truncate">
+          <div className="text-xs text-muted-foreground truncate flex items-center gap-1">
+            <TranscriptInfoButton transcript={t} className="h-5 w-5" />
             {new Date(t.updated_at).toLocaleDateString('he-IL')} · {t.engine || 'תמלול'}
             {t.tags?.length > 0 && ` · ${t.tags.length} תגיות`}
           </div>
