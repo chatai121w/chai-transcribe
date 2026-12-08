@@ -33,6 +33,12 @@ from __future__ import annotations
 from typing import Any
 
 DEFAULT_MARGIN_SEC = 1.0   # פחות משנייה בסוף חלון יכולה להיות סתם נשימה
+# במנות, ברירת המחדל של הספרייה היא פענוח בלי חותמות זמן (without_timestamps=True): כל קטע יוצא
+# קטע אחד מתחילתו ועד סופו, ואי אפשר לדעת איפה הטקסט נגמר. שם בודקים צפיפות: קטע של 10 שניות
+# ומעלה שיצאו ממנו פחות ממילה לשנייה. דיבור עברי רגיל: 2 עד 3 מילים לשנייה (נמדד: 2.6).
+SPARSE_MIN_SEC = 10.0
+SPARSE_WORDS_PER_SEC = 1.0
+NORMAL_WORDS_PER_SEC = 2.6
 
 
 class SkipMonitor:
@@ -58,6 +64,7 @@ class SkipMonitor:
         self._sampling_rate: int | None = None
         self._restore_original = None
         self.events: list[dict] = []
+        self.chunks: list[dict] = []        # במנות: לכל קטע, כמה שניות וכמה מילים יצאו ממנו
 
     # ── עטיפה ─────────────────────────────────────────────────────────────
     def __enter__(self) -> "SkipMonitor":
@@ -69,6 +76,8 @@ class SkipMonitor:
                                                   segment_size=segment_size, segment_duration=segment_duration,
                                                   seek=seek)
             monitor._observe(segments, seek, new_seek, single, time_offset, segment_size, segment_duration)
+            if monitor.batched:
+                monitor._observe_density(tokenizer, tokens, time_offset, segment_duration)
             return segments, new_seek, single
 
         self.model._split_segments_by_timestamps = wrapped
@@ -110,6 +119,23 @@ class SkipMonitor:
         self._raw.append({"kind": kind,
                           "start": round(kept_until, 2), "end": round(window_end, 2)})
 
+    def _observe_density(self, tokenizer, tokens, time_offset, segment_duration) -> None:
+        """במנות: קטע ארוך שיצאו ממנו מעט מאוד מילים. כך נראה משפט שלם שנעלם כשאין חותמות זמן."""
+        if segment_duration < SPARSE_MIN_SEC:
+            return
+        text_tokens = [token for token in tokens if token < getattr(tokenizer, "eot", float("inf"))]
+        try:
+            words = len(tokenizer.decode(text_tokens).split())
+        except Exception:
+            return
+        self.chunks.append({"start": round(time_offset, 2), "seconds": round(segment_duration, 2), "words": words})
+        if words / segment_duration < SPARSE_WORDS_PER_SEC:
+            # הערכה של מה שאבד: אורך הקטע פחות הזמן שהמילים שיצאו תופסות בקצב רגיל
+            lost = max(0.0, segment_duration - words / NORMAL_WORDS_PER_SEC)
+            self._raw.append({"kind": "batched_sparse_chunk", "start": round(time_offset, 2),
+                              "end": round(time_offset + segment_duration, 2), "words": words,
+                              "lost_estimate": round(lost, 2)})
+
     def _to_original_time(self) -> list[dict]:
         if not self._speech_chunks or not self._sampling_rate:
             return [dict(event, speech_only=False) for event in self._raw]
@@ -117,12 +143,14 @@ class SkipMonitor:
         time_map = SpeechTimestampsMap(self._speech_chunks, self._sampling_rate)
         out = []
         for event in self._raw:
-            out.append({"kind": event["kind"], "speech_only": True,
-                        "seconds": round(event["end"] - event["start"], 2),
+            out.append({**{key: value for key, value in event.items() if key not in ("start", "end")},
+                        "speech_only": True,
+                        "seconds": event.get("lost_estimate", round(event["end"] - event["start"], 2)),
                         "start": time_map.get_original_time(event["start"]),
                         "end": time_map.get_original_time(event["end"], is_end=True)})
         return out
 
     def dropped_seconds(self) -> float:
         """כמה שניות דולגו בסך הכול. כשגלאי הדיבור דולק, אלה שניות של דיבור."""
-        return round(sum(event.get("seconds", event["end"] - event["start"]) for event in self.events), 2)
+        return round(sum(event.get("seconds", event.get("lost_estimate", event["end"] - event["start"]))
+                         for event in self.events), 2)

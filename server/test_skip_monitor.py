@@ -102,3 +102,26 @@ def test_batched_mode_counts_every_chunk_whose_text_ends_early():
             model._split_segments_by_timestamps(tokenizer=None, tokens=[], time_offset=offset,
                                                 segment_size=WINDOW, segment_duration=30.0, seek=0)
     assert [(e["kind"], e["start"], e["end"]) for e in monitor.events] == [("batched_chunk_tail", 20.0, 30.0)]
+
+
+class FakeTokenizer:
+    eot = 50257
+
+    def decode(self, tokens):
+        return " ".join(f"מילה{token}" for token in tokens)
+
+
+def test_batched_without_timestamps_catches_a_chunk_that_came_out_almost_empty():
+    """בלי חותמות זמן (ברירת המחדל במנות) כל קטע יוצא קטע אחד עד הסוף, ואת המשפט שנעלם רואים רק
+    בצפיפות: 30 שניות של דיבור ו-8 מילים. נמדד בהקלטה ארוכה: משפטים שלמים נעלמו כך."""
+    full = ([{"start": 0.0, "end": 30.0}], 0, False)
+    model = FakeModel([full, ([{"start": 30.0, "end": 60.0}], 0, False)])
+    with SkipMonitor(model, transcribe_module=fake_module([]), batched=True) as monitor:
+        for offset, words in ((0.0, 8), (30.0, 70)):
+            model._split_segments_by_timestamps(tokenizer=FakeTokenizer(), tokens=list(range(words)) + [50257],
+                                                time_offset=offset, segment_size=WINDOW, segment_duration=30.0, seek=0)
+    kinds = [event["kind"] for event in monitor.events]
+    assert kinds == ["batched_sparse_chunk"]                      # רק הקטע הדליל; הצפוף תקין
+    assert monitor.events[0]["words"] == 8
+    assert abs(monitor.dropped_seconds() - (30.0 - 8 / 2.6)) < 0.01
+    assert [chunk["words"] for chunk in monitor.chunks] == [8, 70]
