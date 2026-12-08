@@ -25,18 +25,20 @@ import {
 import {
   clipBlob, fetchConflicts, fetchMockItems, fetchOpenItems, mockAllowed, NotReady, prefetchClips, sendAnswer,
 } from "@/lib/review/source";
-import { clipPrune, idbOutbox, kvGet, kvSet } from "@/lib/review/storage";
+import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
+import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
 import type { ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
 import "./review/review.css";
 
 const PREF_KEY = "review-prefs";
 const SNAP_KEY = "items-snapshot";
 const NOTES_KEY = "conflict-notes";
-const PREFETCH = 30;
 const SPEEDS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
 const BOOSTS = [1, 2, 3, 4, 6];
 const REPEATS: [number, string][] = [[1, "פעם אחת"], [2, "פעמיים"], [3, "שלוש"], [0, "בלי סוף"]];
 const THEMES: [string, string, string][] = [["paper", "שמנת", "#f7f3ea"], ["white", "לבן", "#ffffff"], ["navy", "כחול כהה", "#0d1526"], ["night", "לילה", "#17150f"]];
+/** צבע הפס העליון בכל ערכה (כדי שפסי המערכת של הטלפון יהיו באותו צבע), והאם היא כהה. */
+const THEME_BAR: Record<string, [string, boolean]> = { paper: ["#fffdf7", false], white: ["#ffffff", false], navy: ["#142038", true], night: ["#211e17", true] };
 const TIER_NAME: Record<Tier, string> = { a: "חשד חזק", b: "עוד לא הוכרע", c: "חשד חלש" };
 const TIER_LETTER: Record<Tier, string> = { a: "א", b: "ב", c: "ג" };
 
@@ -48,7 +50,8 @@ const DEF: Prefs = { theme: "paper", size: 18, rate: 1, boost: 1, clarity: false
   textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "" };
 
 function loadPrefs(): Prefs {
-  try { return { ...DEF, ...(JSON.parse(localStorage.getItem(PREF_KEY) || "{}") as Partial<Prefs>) }; } catch { return { ...DEF }; }
+  const base = { ...DEF, theme: reviewPlatform().defaultTheme ?? DEF.theme };
+  try { return { ...base, ...(JSON.parse(localStorage.getItem(PREF_KEY) || "{}") as Partial<Prefs>) }; } catch { return base; }
 }
 const mmss = (t: number | null | undefined) => (t == null ? "—" : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`);
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
@@ -58,6 +61,7 @@ type Auth = "checking" | "in" | "out";
 
 export default function Review() {
   const navigate = useNavigate();
+  const plat = useMemo(reviewPlatform, []);
   const params = useMemo(() => new URLSearchParams(window.location.search), []);
   const MOCK = params.get("mock") === "1" && mockAllowed();
   const DRY = MOCK || params.get("dry") === "1";
@@ -84,7 +88,7 @@ export default function Review() {
   const [, setTick] = useState(0);
   const [clipState, setClipState] = useState<"none" | "loading" | "ready" | "missing">("none");
 
-  const outbox = useMemo(() => new Outbox(idbOutbox, sendAnswer), []);
+  const outbox = useMemo(() => new Outbox(plat.outboxStore, sendAnswer), [plat]);
   const playerRef = useRef<ReviewPlayer | null>(null);
   const clipUrl = useRef<string | null>(null);
   const unlocked = useRef(false);
@@ -151,7 +155,8 @@ export default function Review() {
     const list = await outbox.pending();
     setPending(list.length);
     setPendingIds(list.filter(o => o.kind !== "undo").map(o => o.item_id));
-  }, [outbox]);
+    plat.onPending?.(list.length);
+  }, [outbox, plat]);
 
   const flush = useCallback(async () => {
     if (DRY) return;
@@ -185,14 +190,16 @@ export default function Review() {
       await kvSet(SNAP_KEY, fresh);
       fetchConflicts().then(n => { setNotes(n); void kvSet(NOTES_KEY, n); }).catch(() => undefined);
       // קטעים של מקומות שכבר לא בתור — נמחקים מהטלפון
-      void clipPrune(new Set(fresh.map(i => i.clip_path).filter(Boolean) as string[]));
+      void clipPrune(new Set(fresh.map(i => i.clip_path).filter(Boolean) as string[]))
+        // הקטעים של המקומות הראשונים בתור — כבר עכשיו, כדי שהבדיקה תעבוד גם אם החיבור ייפול
+        .then(() => prefetchClips(fresh.slice(0, plat.prefetch).map(i => i.clip_path).filter(Boolean) as string[]));
     } catch (e) {
       if (e instanceof NotReady) setCloudState("notready");
       else { setCloudState("error"); if (!quiet) say("אין חיבור לענן — עובדים עם מה שכבר בטלפון", true, 4000); }
     } finally {
       setLoaded(true);
     }
-  }, [MOCK, say]);
+  }, [MOCK, say, plat]);
 
   useEffect(() => {
     if (auth !== "in") return;
@@ -222,15 +229,15 @@ export default function Review() {
 
   const cur = currentItem(q);
 
-  // ------------------------------------------------------------ הורדה מראש של 30 הקטעים הבאים
+  // ------------------------------------------------------------ הורדה מראש של הקטעים הבאים (באתר 30, באפליקציה 50)
   useEffect(() => {
     if (MOCK || !online || screen !== "question") return;
-    const ids = [q.current, ...q.order].filter(Boolean).slice(0, PREFETCH) as string[];
+    const ids = [q.current, ...q.order].filter(Boolean).slice(0, plat.prefetch) as string[];
     const paths = ids.map(id => q.byId[id]?.clip_path).filter(Boolean) as string[];
     let stop = false;
     void prefetchClips(paths, () => stop);
     return () => { stop = true; };
-  }, [MOCK, online, screen, q.current, q.order, q.byId]);
+  }, [MOCK, online, screen, q.current, q.order, q.byId, plat]);
 
   // ------------------------------------------------------------ השמעה
   const windowFor = useCallback((it: ReviewItem) => playWindow(
@@ -338,6 +345,57 @@ export default function Review() {
     say("התשובה בוטלה");
   };
 
+  // ------------------------------------------------------------ באפליקציה לטלפון: פסי המערכת, מסך דולק, מסך הנעילה, כפתור החזרה
+  useEffect(() => {
+    const [bar, dark] = THEME_BAR[prefs.theme] ?? THEME_BAR.paper;
+    plat.onTheme?.(prefs.theme, bar, dark);
+  }, [plat, prefs.theme]);
+
+  const answering = auth === "in" && screen === "question";
+  useEffect(() => {
+    plat.onAnswering?.(answering);
+  }, [plat, answering]);
+  useEffect(() => () => { plat.onAnswering?.(false); plat.media?.clear(); }, [plat]);
+
+  // פקדי ההשמעה במסך הנעילה: מתעדכנים רק כשמשהו באמת השתנה (הדף מצטייר הרבה בזמן השמעה)
+  const mediaKey = useRef("");
+  const playingNow = !!playerRef.current?.playing;
+  useEffect(() => {
+    const m = plat.media;
+    if (!m) return;
+    if (!answering || !cur) {
+      if (mediaKey.current) { mediaKey.current = ""; m.clear(); }
+      return;
+    }
+    const info = { title: cur.item_title || "בדיקת תמלולים", text: cur.place ? `"${cur.place}"` : "מקום לבדיקה", playing: playingNow };
+    const key = JSON.stringify(info);
+    if (key === mediaKey.current) return;
+    mediaKey.current = key;
+    m.update(info);
+  }, [plat, answering, cur, playingNow]);
+
+  const onMedia = useRef<(a: MediaAction) => void>(() => undefined);
+  onMedia.current = (a) => {
+    const pl = playerRef.current;
+    if (!pl || !answering) return;
+    unlocked.current = true;
+    if (a === "replay" || !pl.window) void play();
+    else if (a === "pause") { if (pl.playing) pl.toggle(); }
+    else if (a === "play") { if (!pl.playing) pl.toggle(); }
+    else pl.toggle();
+  };
+  useEffect(() => plat.media?.onAction(a => onMedia.current(a)), [plat]);
+
+  const onBack = useRef<() => boolean>(() => false);
+  onBack.current = () => {
+    if (sheet) { setSheet(null); return true; }
+    if (typing) { setTyping(false); return true; }
+    if (expanded) { setExpanded(false); return true; }
+    if (auth === "in" && screen !== "home") { playerRef.current?.stop(); setScreen("home"); setRecording(null); return true; }
+    return false;
+  };
+  useEffect(() => plat.onBack?.(() => onBack.current()), [plat]);
+
   // ------------------------------------------------------------ מקלדת (כשפותחים במחשב)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -390,6 +448,7 @@ export default function Review() {
 
   const body = () => {
     if (auth === "checking") return <div className="rv-card rv-muted"><Loader2 className="i" /> בודק התחברות…</div>;
+    if (auth === "out" && plat.LoginView) return <plat.LoginView />;
     if (auth === "out") return (
       <div className="rv-card">
         <h1 className="rv-h1" style={{ marginTop: 0 }}>צריך להתחבר</h1>
@@ -431,13 +490,14 @@ export default function Review() {
             </button>
           ))}
         </div>
-        <button className="rv-btn ghost" type="button" style={{ marginTop: 16, width: "100%" }} onClick={() => navigate("/")}>
-          <ChevronRight className="i" />חזרה לאתר</button>
+        {!plat.inApp && <button className="rv-btn ghost" type="button" style={{ marginTop: 16, width: "100%" }} onClick={() => navigate("/")}>
+          <ChevronRight className="i" />חזרה לאתר</button>}
         {notes.length > 0 && <div className="rv-notes">
           <h3 className="rv-small rv-muted" style={{ margin: "10px 2px 0" }}>הערות מהמחשב</h3>
           {notes.slice(0, 8).map(n => <div key={n.answer_id} className="rv-note"><AlertTriangle className="i" style={{ width: 16, height: 16, verticalAlign: -3 }} />{" "}
             <b>{n.place || "מקום"}</b> — {n.note}</div>)}
         </div>}
+        {plat.HomeExtra && <plat.HomeExtra items={items.length} loaded={loaded} cloudState={cloudState} online={online} />}
       </div>
     );
   };
@@ -483,6 +543,11 @@ export default function Review() {
     </div>
   );
 
+  /*
+    מסך השאלה מתוכנן קודם כול לטלפון (08.12.2026): מלמעלה למטה — ההתקדמות (בפס העליון), כרטיס ההשמעה,
+    המשפט, ובתחתית, ליד האגודל — הנוסחים לבחירה ופס הפעולות (הקלד / לא ברור / דלג / בטל).
+    בטלפון שוכב: ההשמעה והמשפט מימין, הנוסחים משמאל.
+  */
   const question = () => {
     if (!cur) return null;
     const b = cur.context_before.slice(Math.max(0, cur.context_before.length - prefs.textB)).join(" ");
@@ -490,62 +555,53 @@ export default function Review() {
     const { shown, hidden } = visibleReadings(cur.readings, expanded);
     const room = marginsInClip({ t0: cur.t0, t1: cur.t1, clip_t0: cur.clip_t0, clip_t1: cur.clip_t1, hasClip: !cur.audio_url });
     return (
-      <div className="rv-q" key={cur.id}>
-        <div className="rv-why">
-          <span className={`rv-tier ${cur.tier}`}>{TIER_LETTER[cur.tier]} · {TIER_NAME[cur.tier]}</span>
-          <span>{cur.why}</span>
-        </div>
-        <div className="rv-card rv-sent">
-          {b && <span className="ctx">{b} </span>}
-          <mark className={cur.place ? "" : "empty"}>{cur.place || " "}</mark>
-          {a && <span className="ctx"> {a}</span>}
-          <div className="rv-when">
-            <span><Clock className="i" style={{ width: 14, height: 14, verticalAlign: -2 }} /> {mmss(cur.t0)}{cur.t1 != null ? "–" + mmss(cur.t1) : ""}</span>
-            <span>{cur.kind === "listen" ? "מודגש: הנוסח הראשי" : "מודגש: מה שבטקסט הנכון עכשיו"}</span>
+      <div className="rv-q rv-qs" key={cur.id}>
+        <div className="rv-qa">
+          {audioCard(room)}
+          <div className="rv-why">
+            <span className={`rv-tier ${cur.tier}`}>{TIER_LETTER[cur.tier]} · {TIER_NAME[cur.tier]}</span>
+            <span>{cur.why}</span>
           </div>
-        </div>
-        {clipState === "missing" && <div className="rv-note">{cur.t0 == null ? "אין זמן למקום הזה, ולכן אין קטע שמע." : "קטע השמע לא הורד עדיין (צריך חיבור פעם אחת)."}</div>}
-        <div className="rv-row" style={{ marginTop: 10 }}>
-          <button className="rv-btn ghost" type="button" disabled={prefs.audioB + extra.b >= room.before}
-            onClick={() => setExtra(x => ({ ...x, b: x.b + 1 }))}><Plus className="i" />עוד לפני</button>
-          <button className="rv-btn ghost" type="button" disabled={prefs.audioA + extra.a >= room.after}
-            onClick={() => setExtra(x => ({ ...x, a: x.a + 1 }))}><Plus className="i" />עוד אחרי</button>
-        </div>
-        <div className="rv-answers" role="group" aria-label="מה נאמר?">
-          {shown.map((r, i) => (
-            <button key={i} type="button" className={`rv-ans ${r.text ? "" : "empty"} ${hit === i ? "hit" : ""}`} onClick={() => void answer("pick", r.text, r, i)}>
-              <span className="n" aria-hidden="true">{i + 1}</span>
-              <span className="t"><b>{r.text || "(כלום — המילים לא נאמרו)"}</b><small>{readingLine(r)}</small></span>
-              {r.is_ref ? <span className="tag">בטקסט הנכון</span> : r.is_main ? <span className="tag">בנוסח הראשי</span> : null}
-            </button>
-          ))}
-          {hidden > 0 && <button className="rv-btn ghost" type="button" onClick={() => setExpanded(true)}><Plus className="i" />עוד {hidden} נוסחים</button>}
-        </div>
-        <button className="rv-cert" type="button" aria-pressed={prefs.certain} onClick={() => setPrefs({ certain: !prefs.certain })}>
-          <span><b>ודאי</b> <span className="rv-muted rv-small">— שמעתי ואין ספק</span></span><span className="sw" aria-hidden="true" />
-        </button>
-        <div className="rv-row">
-          <button className="rv-btn" type="button" onClick={() => { setTyping(true); setTyped(cur.place || ""); }}><Pencil className="i" />אחר — הקלד</button>
-          <button className="rv-btn" type="button" onClick={() => void answer("unclear", null)}><Ban className="i" />לא ברור</button>
-          <button className="rv-btn" type="button" onClick={skip}><SkipForward className="i" />דלג</button>
-        </div>
-        {typing && <div className="rv-type">
-          <label htmlFor="rv-typein" className="rv-small rv-muted">מה נאמר במקום המודגש? (רק המקום עצמו)</label>
-          <input id="rv-typein" type="text" dir="rtl" autoComplete="off" autoFocus value={typed} onChange={e => setTyped(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter" && typed.trim()) void answer("typed", typed.trim()); if (e.key === "Escape") setTyping(false); }} />
-          <div className="rv-row" style={{ marginTop: 0 }}>
-            <button className="rv-btn primary" type="button" disabled={!typed.trim()} onClick={() => void answer("typed", typed.trim())}><Check className="i" />שמור</button>
-            <button className="rv-btn" type="button" onClick={() => setTyping(false)}>ביטול</button>
+          <div className="rv-card rv-sent">
+            {b && <span className="ctx">{b} </span>}
+            <mark className={cur.place ? "" : "empty"}>{cur.place || " "}</mark>
+            {a && <span className="ctx"> {a}</span>}
+            <div className="rv-when">
+              <span><Clock className="i" style={{ width: 14, height: 14, verticalAlign: -2 }} /> {mmss(cur.t0)}{cur.t1 != null ? "–" + mmss(cur.t1) : ""}</span>
+              <span>{cur.kind === "listen" ? "מודגש: הנוסח הראשי" : "מודגש: מה שבטקסט הנכון עכשיו"}</span>
+            </div>
           </div>
-        </div>}
+          {clipState === "missing" && <div className="rv-note">{cur.t0 == null ? "אין זמן למקום הזה, ולכן אין קטע שמע." : "קטע השמע לא הורד עדיין (צריך חיבור פעם אחת)."}</div>}
+        </div>
+        <div className="rv-pick">
+          <div className="rv-answers" role="group" aria-label="מה נאמר?">
+            {shown.map((r, i) => (
+              <button key={i} type="button" className={`rv-ans ${r.text ? "" : "empty"} ${hit === i ? "hit" : ""}`} onClick={() => void answer("pick", r.text, r, i)}>
+                <span className="n" aria-hidden="true">{i + 1}</span>
+                <span className="t"><b>{r.text || "(כלום — המילים לא נאמרו)"}</b><small>{readingLine(r)}</small></span>
+                {r.is_ref ? <span className="tag">בטקסט הנכון</span> : r.is_main ? <span className="tag">בנוסח הראשי</span> : null}
+              </button>
+            ))}
+            {hidden > 0 && <button className="rv-btn ghost" type="button" onClick={() => setExpanded(true)}><Plus className="i" />עוד {hidden} נוסחים</button>}
+          </div>
+          {typing && <div className="rv-type">
+            <label htmlFor="rv-typein" className="rv-small rv-muted">מה נאמר במקום המודגש? (רק המקום עצמו)</label>
+            <input id="rv-typein" type="text" dir="rtl" autoComplete="off" autoFocus value={typed} onChange={e => setTyped(e.target.value)}
+              onKeyDown={e => { if (e.key === "Enter" && typed.trim()) void answer("typed", typed.trim()); if (e.key === "Escape") setTyping(false); }} />
+            <div className="rv-row" style={{ marginTop: 0 }}>
+              <button className="rv-btn primary" type="button" disabled={!typed.trim()} onClick={() => void answer("typed", typed.trim())}><Check className="i" />שמור</button>
+              <button className="rv-btn" type="button" onClick={() => setTyping(false)}>ביטול</button>
+            </div>
+          </div>}
+        </div>
       </div>
     );
   };
 
-  // ------------------------------------------------------------ פקדי ההשמעה למטה
+  // ------------------------------------------------------------ כרטיס ההשמעה (למעלה, מעל המשפט)
   const p = playerRef.current;
-  const dock = () => {
-    if (screen !== "question" || !cur || !p) return null;
+  const audioCard = (room: { before: number; after: number }) => {
+    if (!cur || !p) return null;
     const w = p.window ?? (windowFor(cur) as [number, number] | null);
     const now = p.audio.currentTime;
     const f = w ? clamp((now - w[0]) / Math.max(0.01, w[1] - w[0]), 0, 1) : 0;
@@ -556,27 +612,46 @@ export default function Review() {
       if (w) p.seekInWindow(w[0] + fr * (w[1] - w[0]));
     };
     return (
-      <footer className="rv-dock">
-        <div className="rv-dock-in">
-          <div className="rv-seek" role="slider" aria-label="המקום בהשמעה" aria-valuenow={Math.round(f * 100)} tabIndex={0}
+      <section className="rv-card rv-audio" aria-label="השמעה">
+        <div className="rv-ctrl">
+          <button className={`rv-chip ${p.settings.rate !== 1 ? "on" : ""}`} type="button" aria-label="מהירות: 0.8 או רגיל"
+            onClick={() => { const r = p.settings.rate === 1 ? 0.8 : 1; p.setRate(r); setPrefs({ rate: r }); }}>×{Math.round(p.settings.rate * 100) / 100}</button>
+          <button className="rv-ib" type="button" aria-label="השמע שוב מההתחלה" onClick={() => void play()}><RotateCcw className="i" /></button>
+          <button className="rv-ib big" type="button" aria-label="השמע או עצור" onClick={() => { unlocked.current = true; if (!p.window) void play(); else p.toggle(); }}>
+            {clipState === "loading" ? <Loader2 className="i" /> : p.playing ? <Pause className="i" /> : <Play className="i" />}</button>
+          <button className="rv-ib" type="button" aria-label="חזרה בלי סוף על המקום" aria-pressed={p.isLooping}
+            onClick={() => { const on = !p.isLooping; p.setLoop(on); if (on && !p.playing) void play(); }}><Repeat className="i" /></button>
+          <button className="rv-ib" type="button" aria-label="הגדרות השמעה" onClick={() => setSheet("audio")}><Volume2 className="i" /></button>
+        </div>
+        <div className="rv-seekrow">
+          <button type="button" className="rv-more" disabled={prefs.audioB + extra.b >= room.before}
+            onClick={() => setExtra(x => ({ ...x, b: x.b + 1 }))}><Plus className="i" />עוד לפני</button>
+          <div className="rv-seek" role="slider" aria-label="המקום בהשמעה" aria-valuenow={Math.round(f * 100)}
+            aria-valuetext={`${mmss(base + now)} מתוך ${w ? mmss(base + w[1]) : "0:00"}`} tabIndex={0}
             onPointerDown={e => { if (!p.window) return; e.currentTarget.setPointerCapture(e.pointerId); seekAt(e); }}>
             <div className="bar"><i style={{ width: `${f * 100}%` }} /></div>
             <span className="knob" style={{ insetInlineStart: `${f * 100}%` }} />
           </div>
-          <div className="rv-times"><span>{mmss(base + now)}</span><span>{w ? mmss(base + w[1]) : "0:00"}</span></div>
-          <div className="rv-ctrl">
-            <button className="rv-ib" type="button" aria-label="בטל את התשובה האחרונה" disabled={!q.history.length} onClick={() => void undo()}><Undo2 className="i" /></button>
-            <button className={`rv-chip ${p.settings.rate !== 1 ? "on" : ""}`} type="button" aria-label="מהירות: 0.8 או רגיל"
-              onClick={() => { const r = p.settings.rate === 1 ? 0.8 : 1; p.setRate(r); setPrefs({ rate: r }); }}>×{Math.round(p.settings.rate * 100) / 100}</button>
-            <div className="mid">
-              <button className="rv-ib" type="button" aria-label="השמע שוב מההתחלה" onClick={() => void play()}><RotateCcw className="i" /></button>
-              <button className="rv-ib big" type="button" aria-label="השמע או עצור" onClick={() => { unlocked.current = true; if (!p.window) void play(); else p.toggle(); }}>
-                {clipState === "loading" ? <Loader2 className="i" /> : p.playing ? <Pause className="i" /> : <Play className="i" />}</button>
-              <button className="rv-ib" type="button" aria-label="חזרה בלי סוף על המקום" aria-pressed={p.isLooping}
-                onClick={() => { const on = !p.isLooping; p.setLoop(on); if (on && !p.playing) void play(); }}><Repeat className="i" /></button>
-            </div>
-            <button className="rv-ib" type="button" aria-label="הגדרות השמעה" onClick={() => setSheet("audio")}><Volume2 className="i" /></button>
-          </div>
+          <button type="button" className="rv-more" disabled={prefs.audioA + extra.a >= room.after}
+            onClick={() => setExtra(x => ({ ...x, a: x.a + 1 }))}><Plus className="i" />עוד אחרי</button>
+        </div>
+      </section>
+    );
+  };
+
+  // ------------------------------------------------------------ פס הפעולות למטה, ליד האגודל
+  const dock = () => {
+    if (screen !== "question" || !cur || auth !== "in") return null;
+    return (
+      <footer className="rv-dock">
+        <div className="rv-dock-in rv-bar">
+          <button type="button" className="cert" aria-pressed={prefs.certain} aria-label="ודאי — שמעתי ואין ספק"
+            onClick={() => { setPrefs({ certain: !prefs.certain }); say(prefs.certain ? "ודאי כבוי" : "ודאי: התשובות יסומנו \"שמעתי ואין ספק\"", false, 1800); }}>
+            <CheckCircle2 className="i" /><span>ודאי</span></button>
+          <button type="button" onClick={() => { setTyping(true); setTyped(cur.place || ""); }}><Pencil className="i" /><span>הקלד</span></button>
+          <button type="button" onClick={() => void answer("unclear", null)}><Ban className="i" /><span>לא ברור</span></button>
+          <button type="button" onClick={skip}><SkipForward className="i" /><span>דלג</span></button>
+          <button type="button" disabled={!q.history.length} onClick={() => void undo()}><Undo2 className="i" /><span>בטל</span></button>
         </div>
       </footer>
     );
@@ -630,7 +705,7 @@ export default function Review() {
   };
 
   return (
-    <div ref={rootRef} className="rv" dir="rtl" lang="he" data-rv-theme={prefs.theme} style={{ ["--rv-size" as string]: `${prefs.size}px` }} data-testid="review-app"
+    <div ref={rootRef} className="rv" dir="rtl" lang="he" data-rv-theme={prefs.theme} data-rv-screen={auth === "in" ? screen : "login"} style={{ ["--rv-size" as string]: `${prefs.size}px` }} data-testid="review-app"
       data-review-recording={recording ? recordingKey({ set_id: recording.split("/")[0], item_id: recording.split("/")[1] }) : ""}>
       {top}
       <main className="rv-main" aria-live="polite">{body()}</main>
