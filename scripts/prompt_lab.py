@@ -276,6 +276,22 @@ def safe_label(label: str) -> str:
     return label or "הנחיה"
 
 
+_RESCORE: dict = {}
+
+
+def ruler_stamp():
+    """חותמת הסרגל הנוכחי: משתנה בכל פעם שקובץ תיקוני הסרגל משתנה."""
+    import reference_corrections
+    return reference_corrections.stamp_for_folder(OLD_DIR)
+
+
+def _current_score(folder: str) -> dict:
+    key = (folder, ruler_stamp(), os.path.getmtime(os.path.join(folder, "output.txt")))
+    if key not in _RESCORE:
+        _RESCORE[key] = score_text(io.open(os.path.join(folder, "output.txt"), encoding="utf-8").read())
+    return _RESCORE[key]
+
+
 def list_runs() -> list[dict]:
     """כל ההרצות של המעבדה מהישנה לחדשה, כל אחת נשפטת מול השיא שהיה לפניה."""
     rows = []
@@ -283,10 +299,14 @@ def list_runs() -> list[dict]:
         if not os.path.isdir(folder):
             continue
         meta = _read_json(os.path.join(folder, "meta.json"), {})
-        score = _read_json(os.path.join(folder, "score.json"))
-        if not score or not os.path.exists(os.path.join(folder, "output.txt")):
+        saved = _read_json(os.path.join(folder, "score.json"))
+        if not saved or not os.path.exists(os.path.join(folder, "output.txt")):
             continue
+        # 08.12.2026: כל הרצה נספרת מחדש מול הסרגל הנוכחי (כולל תיקוני הסרגל של המשתמש), אחרת הלוח
+        # מערבב ציונים מסרגל ישן וחדש. הציון מזמן ההרצה נשמר ב-score_at_run להיסטוריה.
+        score = _current_score(folder)
         rows.append({"id": os.path.basename(folder), "folder": folder, "meta": meta, "score": score,
+                     "score_at_run": saved,
                      "track": TRACK, "correct": score["correct"], "words": score["known"]})
     judged = record_judge.judge_against_record(rows)
     for row in judged:

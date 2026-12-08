@@ -36,12 +36,15 @@ JOB = {"running": False, "phase": "", "step": 0, "total": 0, "started": None, "r
        "lesson": None, "finished": None, "label": None}
 LOCK = threading.Lock()
 _ENGINE_ALONE: dict | None = None
+_ENGINE_STAMP = object()
 
 
 def engine_alone() -> dict:
-    """המנוע לבד (מאומן-שני עד 34 דקות), באותה ספירה בדיוק."""
-    global _ENGINE_ALONE
-    if _ENGINE_ALONE is None:
+    """המנוע לבד (מאומן-שני עד 34 דקות), באותה ספירה בדיוק — ונספר מחדש כשהסרגל משתנה."""
+    global _ENGINE_ALONE, _ENGINE_STAMP
+    stamp = lab.ruler_stamp()
+    if _ENGINE_ALONE is None or stamp != _ENGINE_STAMP:
+        _ENGINE_STAMP = stamp
         from listen_compare import load_versions
         import relisten_rerun as rr
         words = load_versions(lab.OLD_DIR, lab.UNTIL)[0][lab.DEFAULT_BASE]
