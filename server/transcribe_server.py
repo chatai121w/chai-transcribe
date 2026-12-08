@@ -580,7 +580,25 @@ def _estimate_dynamic_range(input_path: str) -> float:
 _AFFTDN_MIN_DYNAMIC_RANGE_DB = 14.0
 
 
-def _normalize_audio(input_path: str) -> str:
+# נרמול דינמי (08.12.2026): מרים כל קטע לפי עוצמתו שלו, ולא את כל ההקלטה במקדם אחד.
+# נמדד בענן על הקלטה ארוכה של 60 משפטים בעוצמות שונות (FLEURS, במנות): בלי נרמול 54.2%,
+# עם loudnorm הקיים 54.1%, עם הנרמול הדינמי 78.9% — ומשפטים שלמים שנעלמו (368 מילים)
+# חזרו, בלי עלייה במילים מיותרות (25 ← 29). מופעל רק במפורש: normalize=dynamic.
+DYNAMIC_NORMALIZE_CHAIN = "dynaudnorm=f=150:g=15:p=0.9:m=100"
+LOUDNORM_CHAIN = "highpass=f=80,lowpass=f=8000,loudnorm=I=-16:TP=-1.5:LRA=11"
+
+
+def _normalize_mode(raw) -> str | None:
+    """ערך השדה normalize בבקשה: "1" ← loudnorm (כמו תמיד), "dynamic" ← נרמול דינמי, אחר ← כלום."""
+    value = str(raw or "").strip().lower()
+    if value in ("1", "true", "yes", "loudnorm"):
+        return "loudnorm"
+    if value == "dynamic":
+        return "dynamic"
+    return None
+
+
+def _normalize_audio(input_path: str, mode: str = "loudnorm") -> str:
     """Pre-process audio for best Whisper accuracy:
       1. Highpass 80Hz  — removes low-frequency rumble (HVAC, traffic)
       2. Lowpass 8kHz   — removes high-freq noise above speech range
@@ -595,7 +613,7 @@ def _normalize_audio(input_path: str) -> str:
     if not _check_ffmpeg():
         return input_path
     import subprocess
-    af_chain = "highpass=f=80,lowpass=f=8000,loudnorm=I=-16:TP=-1.5:LRA=11"
+    af_chain = DYNAMIC_NORMALIZE_CHAIN if mode == "dynamic" else LOUDNORM_CHAIN
 
     # Always output as .wav — Whisper reads it natively with no extra decode step
     output_path = input_path + "_norm.wav"
@@ -2091,6 +2109,10 @@ def transcribe_stream():
     background = (request.form.get("background", "0") or "0").strip().lower() in ("1", "true", "yes")
     # השלמת דיבור שהתמלול דילג עליו — דולק תמיד, אלא אם ביקשו במפורש לכבות
     repair_missing = (request.form.get("repair_missing_speech", "1") or "1").strip().lower() not in ("0", "false", "no")
+    # נרמול עוצמה לפני התמלול — כבוי כברירת מחדל, כמו ב-/transcribe. normalize=dynamic מפעיל את
+    # הנרמול הדינמי, כדי שאפשר יהיה למדוד אותו על השיעורים (--field normalize=dynamic).
+    normalize_mode = _normalize_mode(request.form.get("normalize"))
+    normalized = {"path": None}
 
     suffix = _safe_suffix(audio_filename)
     known_duration = session_duration or _probe_audio_duration(tmp_path)
@@ -2199,6 +2221,12 @@ def transcribe_stream():
             yield f"data: {json.dumps({'type': 'preprocessing', 'message': 'Preparing audio and VAD', 'duration': round(known_duration, 2), 'estimated_rtf': estimated_rtf})}\n\n"
 
             transcribe_path = trimmed_path if trimmed_path else tmp_path
+            if normalize_mode:
+                norm_path = _normalize_audio(transcribe_path, normalize_mode)
+                if norm_path != transcribe_path:
+                    normalized["path"] = norm_path
+                    transcribe_path = norm_path
+                _log.info(f"[{request_id}] Normalized audio ({normalize_mode}): {'yes' if normalized['path'] else 'failed, using original'}")
             actual_file_size = os.path.getsize(transcribe_path)
             beam_size = int(beam_size_req) if beam_size_req and beam_size_req.isdigit() and 1 <= int(beam_size_req) <= 5 else None
             condition_on_prev = not no_condition_prev
@@ -2458,7 +2486,7 @@ def transcribe_stream():
             _transcribe_lock.release()
 
             # ── Cleanup temp files ──
-            cleanup_paths = [trimmed_path]
+            cleanup_paths = [trimmed_path, normalized["path"]]
             if owns_tmp_path:
                 cleanup_paths.append(tmp_path)
             for path in cleanup_paths:

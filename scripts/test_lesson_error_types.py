@@ -32,11 +32,19 @@ class ClassifyTest(unittest.TestCase):
             with self.subTest(reference=reference):
                 self.assertNotIn(self.kind(reference, hypothesis), t.SPELLING_KINDS)
 
-    def test_known_limit_of_the_shared_spelling_rule(self):
-        """same_word (hebrew_spelling.py, הכלל המשותף של המערכת) מאחד "אליעזר" עם "אלעזר", שהם שני
-        שמות שונים. זו מגבלה ידועה, ולא תוקנה כאן: הכלל משותף לחלקים אחרים במערכת. הבדיקה הזאת
-        תיכשל ביום שהכלל יתוקן, כדי שיעדכנו גם את המסמך (docs/סרגל-שני-כתיב-מול-שמיעה.md)."""
-        self.assertEqual(self.kind("אליעזר", "אלעזר"), t.MATRES)
+    def test_words_the_shared_rule_merges_are_not_spelling_here(self):
+        """same_word (hebrew_spelling.py) מאחד את כל אלה. הכלי עבר ב-08.12.2026 לרשימה סגורה מהתלמוד,
+        ולכן הם נספרים כשמיעה: שני שמות, ו החיבור, זמן, תואר, א שנמחקה."""
+        for reference, hypothesis in (("אליעזר", "אלעזר"), ("חכמים", "וחכמים"), ("עושה", "עשה"),
+                                      ("נותן", "נתן"), ("דרבי", "דרב"), ("שאינה", "שנה")):
+            with self.subTest(reference=reference):
+                self.assertNotEqual(self.kind(reference, hypothesis), t.MATRES)
+
+    def test_talmud_spelling_pairs_the_shared_rule_misses(self):
+        """אפילו/אפלו הוא הזוג הנפוץ בתלמוד (3,477 מופעים), ו-same_word מפספס אותו."""
+        for reference, hypothesis in (("אפילו", "אפלו"), ("חייב", "חיב"), ("איכא", "אכא")):
+            with self.subTest(reference=reference):
+                self.assertEqual(self.kind(reference, hypothesis), t.MATRES)
 
     def test_abbreviations_and_numbers(self):
         self.assertEqual(self.kind("לג", "33"), t.ABBREVIATION)
@@ -164,3 +172,48 @@ class RunDirectoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MissingWordsTest(unittest.TestCase):
+    """מילים חסרות: חורים מול מילים בודדות, ומאיפה הן נעלמו (נוסף 08.12.2026)."""
+
+    def test_runs_of_missing_words_are_measured_by_length(self):
+        reference = normalise("א ב ג ד ה ו ז ח ט י כ ל מ נ ס ע")
+        hypothesis = normalise("א ג ד ה ט י כ ל מ נ ס ע")   # חסרות: ב (בודדת), ו ז ח (רצף של 3)
+        kinds, _ = t.word_kinds(reference, hypothesis)
+        profile = t.missing_profile(reference, kinds)
+        self.assertEqual(profile["missing"], 4)
+        self.assertEqual(profile["runs"]["1"], {"runs": 1, "words": 1})
+        self.assertEqual(profile["runs"]["2-3"], {"runs": 1, "words": 3})
+        self.assertEqual(profile["runs"]["11+"], {"runs": 0, "words": 0})
+
+    def test_origin_separates_engine_losses_from_correction_deletions(self):
+        reference = normalise("אמר רבי יוחנן הלכה כרבי מאיר בשבת ובחול")
+        engine = normalise("אמר רבי יוחנן הלכה כרבי בשבת ובחול")        # המנוע איבד "מאיר"
+        final = normalise("אמר יוחנן הלכה כרבי בשבת ובחול")             # התיקון מחק גם "רבי"
+        origin = t.missing_origin(reference, engine, final)
+        self.assertEqual(origin["engine_missing"], 1)
+        self.assertEqual(origin["removed_by_correction"], 1)
+        self.assertEqual(origin["removed_examples"], ["רבי"])
+
+    def test_origin_counts_words_the_correction_restored(self):
+        reference = normalise("אמר רבי יוחנן הלכה")
+        origin = t.missing_origin(reference, normalise("אמר יוחנן הלכה"), reference)
+        self.assertEqual(origin["restored_by_correction"], 1)
+        self.assertEqual(origin["engine_missing"] + origin["removed_by_correction"], 0)
+
+    def test_run_directory_reports_origin_with_an_engine_run(self):
+        with tempfile.TemporaryDirectory() as root:
+            set_dir, run_dir, engine_dir = (os.path.join(root, name) for name in ("set", "run", "engine"))
+            for folder in (set_dir, run_dir, engine_dir):
+                os.makedirs(folder)
+            json.dump([{"lesson": "a"}], io.open(os.path.join(set_dir, "index.json"), "w", encoding="utf-8"))
+            io.open(os.path.join(set_dir, "a.txt"), "w", encoding="utf-8").write("אמר רבי יוחנן הלכה כרבי מאיר")
+            json.dump({"text": "אמר יוחנן הלכה כרבי"}, io.open(os.path.join(run_dir, "a.json"), "w", encoding="utf-8"))
+            json.dump({"text": "אמר רבי יוחנן הלכה כרבי"}, io.open(os.path.join(engine_dir, "a.json"), "w", encoding="utf-8"))
+            result = t.run_directory(run_dir, set_dir, engine_run_dir=engine_dir)
+            self.assertEqual(result["missing_origin"]["engine_missing"], 1)
+            self.assertEqual(result["missing_origin"]["removed_by_correction"], 1)
+            text = t.report(result)
+            self.assertIn("מאיפה נעלמו המילים החסרות", text)
+            self.assertIn("בודדות או חורים", text)

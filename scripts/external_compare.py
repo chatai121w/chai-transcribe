@@ -282,7 +282,11 @@ def resolve_item(set_id: str, item_id: str) -> str:
     """מאמת שההקלטה קיימת (גם כנגד ניסיון לצאת מהתיקייה) ומחזיר את המזהה הקנוני."""
     if set_id not in SETS:
         raise KeyError("אין מבחן כזה")
-    ids = [x["id"] for x in list_items(set_id)]
+    try:
+        ids = [x["id"] for x in list_items(set_id)]
+    except FileNotFoundError:
+        # בלי נתוני המבחן במחשב הזה (למשל בגיטהאב) אין שום הקלטה, ולכן גם לא ההקלטה המבוקשת
+        ids = []
     if item_id in ids:
         return item_id
     if set_id == "clean-gemara" and "clean-gemara-" + item_id in ids:

@@ -10,7 +10,10 @@
   ולכן רץ רק במחשב עם כרטיס מסך.
 - הכלי הזה עובד על מדידות שיעורים שכבר שמורות, בלי מנוע ובלי תמלול מחדש. הוא מוסיף את הסוגים
   שחשובים בשיעורי גמרא: ראשי תיבות ומספרים, הדבקה ופיצול, אות אשכנזית ותחילית.
-- לזיהוי כתיב הוא משתמש בכלל הקיים והבדוק, hebrew_spelling.same_word, ולא בכלל חדש.
+- לזיהוי כתיב הוא משתמש ברשימה סגורה של 9,626 זוגות מהתלמוד (talmud_spelling.py), ולא בכלל.
+  עד 08.12.2026 הוא השתמש בכלל המשותף hebrew_spelling.same_word. בבדיקה על כל התלמוד, 39 מתוך 50
+  המיזוגים הנפוצים של same_word שאינם ברשימה הם מילים שונות (חכמים/וחכמים, עשה/עושה, דרבי/דרב),
+  ולכן הוא היה מסתיר טעויות שמיעה כ"כתיב".
 
 מה הוא לא עושה
 --------------
@@ -18,15 +21,17 @@
   הורידה עד 1.4 נקודות.
 - **לא מחליף את הסרגל הרגיל.** הרגיל נשאר הקובע, עם השיאים שלו.
 - **"הסרגל ההוגן"** (נכון + כתיב) הוא מדד שלישי, עם שיא משלו. הוא לא מושווה לעולם למספר בסרגל אחר.
-- **כללים ולא רשימות מילים.** רשימה שנבנית מתוך המבחן הייתה מתאימה את עצמה אליו.
+- **הרשימה לא נבנתה מתוך המבחן,** אלא מהתלמוד המנוקד של דיקטה, שאינו קשור לשיעורים. רשימה שנבנית
+  מתוך המבחן הייתה מתאימה את עצמה אליו.
 
 מגבלות ידועות
 -------------
 - **הסיווג הולך לפי אותו יישור של הסרגל הרגיל,** ולכן מספר המילים הנכונות זהה לו בדיוק. כששני
   יישורים עולים אותו דבר, הסרגל לפעמים מזווג "מילה חסרה" ו"מילה מיותרת" כהחלפה, והכלי יסווג
   אותה כ"החלפה אחרת". הסך הכולל נכון; החלוקה בין הסוגים היא קירוב.
-- **same_word מאחד "אליעזר" עם "אלעזר",** שהם שני שמות שונים. זה הכלל המשותף של המערכת, ולא שיניתי
-  אותו כאן. יש לו בדיקה שתיכשל ביום שיתקנו אותו.
+- **הרשימה שמרנית:** היא מכסה כמחצית מהבדלי הכתיב בתלמוד. הבדל שאינו ברשימה נספר כשמיעה, ולכן
+  הסרגל ההוגן הוא חסם תחתון. כך הוא לא מחמיא לעצמו.
+- **same_word לא שונה,** כי טביעת האצבע של המדידות כוללת אותו. הוא עדיין מאחד אליעזר/אלעזר.
 
 שימוש
 -----
@@ -48,7 +53,8 @@ import sys
 from rapidfuzz.distance import Levenshtein
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server"))
-from hebrew_spelling import same_word  # noqa: E402  הכלל הבדוק לכתיב מלא וחסר
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from talmud_spelling import same_spelling  # noqa: E402  רשימה סגורה של זוגות כתיב מהתלמוד
 
 # ─── הסוגים, לפי הסדר שבו הם נבדקים ──────────────────────────────────────────
 MATRES = "matres"                 # מלא מול חסר
@@ -105,8 +111,8 @@ def classify(reference: str, hypothesis: str) -> str:
     """הסוג של החלפה אחת: מילה שנאמרה (reference) ומה שנכתב במקומה (hypothesis)."""
     if reference == hypothesis:
         raise ValueError("זו לא שגיאה: המילים זהות")
-    # מלא מול חסר: הכלל הבדוק של המערכת (דוחה "הוא"/"היא" ו"תקופות"/"תוקפות")
-    if same_word(reference, hypothesis):
+    # מלא מול חסר: רק זוג מהרשימה הסגורה (דוחה אמר/אומר, חכמים/וחכמים, אליעזר/אלעזר)
+    if same_spelling(reference, hypothesis):
         return MATRES
     # מספר: ספרות מול גימטריה ("33" מול "לג"). אחד הצדדים חייב להיות ספרות,
     # אחרת כל שתי מילים קצרות עם אותו ערך היו נחשבות מספר.
@@ -210,6 +216,70 @@ def breakdown(reference: list[str], hypothesis: list[str], examples: int = 10) -
 
 
 # ─── ציטוט מול הסבר ─────────────────────────────────────────────────────────
+# ─── מילים חסרות: חורים או מילים בודדות, ומאיפה הן נעלמו ───────────────────────
+# נוסף 08.12.2026: במחשב נמצא ש-31.5% מהשגיאות שנשארו בשיא (מנוע + תיקון) הן מילים חסרות.
+# שתי שאלות קובעות מה עושים איתן:
+# 1. האם הן באות ברצפים ארוכים (חור: המנוע דילג על קטע, ואז עוזרים הגלאי וההשלמה של
+#    speech_holes.py), או בודדות (מילה קצרה שנבלעה, ואז עוזרים פענוח או עד נוסף)?
+# 2. האם המנוע איבד אותן, או שהתיקון מחק מילה שהמנוע כתב נכון?
+MISSING_RUN_BUCKETS = ((1, 1), (2, 3), (4, 10), (11, None))
+
+
+def _bucket_name(low: int, high: int | None) -> str:
+    return f"{low}" if high == low else (f"{low}+" if high is None else f"{low}-{high}")
+
+
+def missing_profile(reference: list[str], kinds: list[str], top: int = 20) -> dict:
+    """רצפים של מילים חסרות לפי אורך, והמילים שחסרות הכי הרבה פעמים."""
+    runs: list[int] = []
+    length = 0
+    for kind in kinds + [CORRECT]:
+        if kind == MISSING:
+            length += 1
+        elif length:
+            runs.append(length)
+            length = 0
+    buckets = {}
+    for low, high in MISSING_RUN_BUCKETS:
+        inside = [run for run in runs if run >= low and (high is None or run <= high)]
+        buckets[_bucket_name(low, high)] = {"runs": len(inside), "words": sum(inside)}
+    frequent: dict[str, int] = {}
+    for word, kind in zip(reference, kinds):
+        if kind == MISSING:
+            frequent[word] = frequent.get(word, 0) + 1
+    ranked = sorted(frequent.items(), key=lambda item: (-item[1], item[0]))[:top]
+    return {"missing": sum(runs), "runs": buckets, "words": [[word, count] for word, count in ranked]}
+
+
+ORIGINS = ("engine_missing", "engine_wrong", "removed_by_correction", "restored_by_correction")
+
+
+def missing_origin(reference: list[str], engine: list[str], final: list[str]) -> dict:
+    """לכל מילה שחסרה בתמלול הסופי: האם המנוע כבר איבד אותה, או שהתיקון מחק אותה.
+
+    engine_missing: חסרה כבר אצל המנוע. engine_wrong: המנוע כתב משהו אחר, והתיקון מחק.
+    removed_by_correction: המנוע כתב אותה נכון, והתיקון מחק. restored_by_correction: חסרה אצל
+    המנוע, והתיקון החזיר אותה נכון (לא נספרת בחסרות, אבל מראה מה התיקון כן מצליח).
+    """
+    engine_kinds, _ = word_kinds(reference, engine)
+    final_kinds, _ = word_kinds(reference, final)
+    out = {origin: 0 for origin in ORIGINS}
+    removed: list[str] = []
+    for word, before, after in zip(reference, engine_kinds, final_kinds):
+        if after == MISSING:
+            if before == MISSING:
+                out["engine_missing"] += 1
+            elif before == CORRECT:
+                out["removed_by_correction"] += 1
+                removed.append(word)
+            else:
+                out["engine_wrong"] += 1
+        elif after == CORRECT and before == MISSING:
+            out["restored_by_correction"] += 1
+    out["removed_examples"] = removed[:20]
+    return out
+
+
 QUOTE_NGRAM = 5     # רצף של 5 מילים זהות לנוסח הדף נחשב ציטוט (כמו בפרויקט GIRSA ובמנגנון של ספריא)
 
 
@@ -282,6 +352,25 @@ def report(result: dict) -> str:
             lines.append(f"  {labels[zone]:<12} {values['words']:>7,} מילים · רגיל {100 * values['correct'] / n:6.2f}%"
                          f" · הוגן {100 * (values['correct'] + values['spelling']) / n:6.2f}%"
                          f" · אות אשכנזית {values['ashkenazi']:,}")
+    profile = result.get("missing_profile")
+    if profile:
+        missing = sum(values["words"] for values in profile["runs"].values())
+        lines += ["", f"מילים חסרות ({missing:,}): בודדות או חורים?"]
+        for name, values in profile["runs"].items():
+            lines.append(f"  רצף של {name:<5} מילים: {values['runs']:>6,} פעמים · {values['words']:>6,} מילים"
+                         f" ({100 * values['words'] / max(missing, 1):.1f}%)")
+        if profile["words"]:
+            lines.append("  חסרות הכי הרבה: " + ", ".join(f"{word} ({count})" for word, count in profile["words"][:15]))
+    origin = result.get("missing_origin")
+    if origin:
+        lost = origin["engine_missing"] + origin["engine_wrong"] + origin["removed_by_correction"]
+        lines += ["", "מאיפה נעלמו המילים החסרות (מול מדידת המנוע לבד):",
+                  f"  חסרה כבר אצל המנוע:           {origin['engine_missing']:>6,} ({100 * origin['engine_missing'] / max(lost, 1):.1f}%)",
+                  f"  המנוע כתב אחרת, והתיקון מחק:   {origin['engine_wrong']:>6,} ({100 * origin['engine_wrong'] / max(lost, 1):.1f}%)",
+                  f"  המנוע כתב נכון, והתיקון מחק:   {origin['removed_by_correction']:>6,} ({100 * origin['removed_by_correction'] / max(lost, 1):.1f}%)",
+                  f"  (חסרה אצל המנוע, והתיקון החזיר: {origin['restored_by_correction']:,})"]
+        if origin["removed_examples"]:
+            lines.append("  דוגמאות למילים שהתיקון מחק: " + ", ".join(origin["removed_examples"][:15]))
     if result.get("lessons"):
         lines += ["", "לפי שיעור (מהחלש לחזק, בסרגל הרגיל):"]
         for row in sorted(result["lessons"], key=lambda r: r["correct"] / max(r["words"], 1)):
@@ -291,10 +380,13 @@ def report(result: dict) -> str:
     return "\n".join(lines)
 
 
-def run_directory(run_dir: str, set_dir: str, examples: int = 10, source_dir: str | None = None) -> dict:
+def run_directory(run_dir: str, set_dir: str, examples: int = 10, source_dir: str | None = None,
+                  engine_run_dir: str | None = None) -> dict:
     """פירוק של מדידה שמורה, באותו מבנה שלוח המצב קורא.
 
     source_dir: תיקייה עם <שיעור>.txt של נוסח הדף. אם יש, הדוח מפצל גם בין ציטוט להסבר.
+    engine_run_dir: מדידה של המנוע לבד על אותם שיעורים. אם יש, הדוח אומר על כל מילה שחסרה
+    בתמלול הסופי אם המנוע איבד אותה או שהתיקון מחק אותה.
     """
     here = os.path.dirname(os.path.abspath(__file__))
     if here not in sys.path:
@@ -304,12 +396,31 @@ def run_directory(run_dir: str, set_dir: str, examples: int = 10, source_dir: st
     results, per_lesson = [], []
     zone_total = {zone: {"words": 0, "correct": 0, "spelling": 0, "ashkenazi": 0} for zone in ("quote", "explanation")}
     zones_found = False
+    runs_total = {_bucket_name(low, high): {"runs": 0, "words": 0} for low, high in MISSING_RUN_BUCKETS}
+    missing_words: dict[str, int] = {}
+    origin_total = {origin: 0 for origin in ORIGINS}
+    removed_examples: list[str] = []
+    origin_found = False
     for item in index:
         saved = json.load(io.open(os.path.join(run_dir, item["lesson"] + ".json"), encoding="utf-8"))
         reference = normalise(io.open(os.path.join(set_dir, item["lesson"] + ".txt"), encoding="utf-8").read())
         hypothesis = normalise(saved.get("text", ""))
         result = breakdown(reference, hypothesis, examples)
         results.append(result)
+        profile = missing_profile(reference, word_kinds(reference, hypothesis)[0], top=10**6)
+        for name, values in profile["runs"].items():
+            runs_total[name]["runs"] += values["runs"]
+            runs_total[name]["words"] += values["words"]
+        for word, count in profile["words"]:
+            missing_words[word] = missing_words.get(word, 0) + count
+        engine_path = os.path.join(engine_run_dir, item["lesson"] + ".json") if engine_run_dir else None
+        if engine_path and os.path.isfile(engine_path):
+            origin_found = True
+            engine = normalise(json.load(io.open(engine_path, encoding="utf-8")).get("text", ""))
+            origin = missing_origin(reference, engine, hypothesis)
+            for key in ORIGINS:
+                origin_total[key] += origin[key]
+            removed_examples += origin["removed_examples"][: max(0, 20 - len(removed_examples))]
         per_lesson.append({"lesson": item["lesson"], "words": result["words"], "correct": result["correct"],
                            "fair_correct": result["fair_correct"]})
         source_path = os.path.join(source_dir, item["lesson"] + ".txt") if source_dir else None
@@ -321,6 +432,10 @@ def run_directory(run_dir: str, set_dir: str, examples: int = 10, source_dir: st
                     zone_total[zone][key] += value
     total = merge(results, examples)
     total["lessons"] = per_lesson
+    ranked = sorted(missing_words.items(), key=lambda item: (-item[1], item[0]))[:20]
+    total["missing_profile"] = {"runs": runs_total, "words": [[word, count] for word, count in ranked]}
+    if origin_found:
+        total["missing_origin"] = {**origin_total, "removed_examples": removed_examples}
     if zones_found:
         total["zones"] = zone_total
     return total
@@ -334,8 +449,9 @@ def main(argv=None) -> int:
     parser.add_argument("--examples", type=int, default=10, help="כמה דוגמאות לשמור מכל סוג")
     parser.add_argument("--json", help="לשמור את התוצאה המלאה לקובץ")
     parser.add_argument("--source", help="תיקייה עם <שיעור>.txt של נוסח הדף: מפצל גם בין ציטוט להסבר")
+    parser.add_argument("--engine-run", help="מדידה של המנוע לבד על אותם שיעורים: מאיפה נעלמו המילים החסרות")
     args = parser.parse_args(argv)
-    result = run_directory(args.run, args.set, args.examples, args.source)
+    result = run_directory(args.run, args.set, args.examples, args.source, args.engine_run)
     print(report(result))
     if args.json:
         with io.open(args.json, "w", encoding="utf-8") as handle:
