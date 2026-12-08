@@ -8,9 +8,12 @@
 אחר כך מריץ את הדירוג הרגיל מול הטקסט שהמשתמש אישר בשמיעה: relisten_rerun.py --known-only.
 
     python scripts/gemini_zilberman_score.py
+    python scripts/gemini_zilberman_score.py --parts 4     (רק 4 הקטעים הראשונים, 19.2 דקות — לכל המנועים
+                                                           ובאותו חלון, כי ליוב בחשבון החינמי אין יותר)
 """
 from __future__ import annotations
 
+import argparse
 import io
 import json
 import os
@@ -40,6 +43,7 @@ LABELS = {
     "raw-gemini-3.1-pro-preview": "גוגל-גמיני-3.1-פרו",
     "raw-gemini-4-neon": "גוגל-גמיני-4-ניאון",
     "raw-gemini-3.5-transcribe": "גוגל-תמלול-ייעודי-3.5",
+    "raw-yoob-pro": "יוב-פרו",
 }
 # המנוע הייעודי מתומחר לפי זמן (5 דולר לאלף דקות, לפי מחירון ניתוח עצמאי) ולא לפי יחידות
 TRANSCRIBE_PER_HOUR = 0.30
@@ -47,7 +51,13 @@ TRANSCRIBE_PER_HOUR = 0.30
 
 def main() -> int:
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--parts", type=int, default=0, help="רק N הקטעים הראשונים (0 = כל השיעור)")
+    args = parser.parse_args()
     plan = json.load(io.open(os.path.join(BASE, "parts", "plan.json"), encoding="utf-8"))["zilberman"]
+    if args.parts:
+        plan = plan[:args.parts]
+    suffix = f"-{args.parts}-קטעים" if args.parts else ""
     hours = plan[-1]["end"] / 3600
     print(f"שיעור זילברמן: {len(plan)} קטעים, {hours * 60:.1f} דקות\n")
     print(f"{'מנוע':26} {'דולר לשיעור':>12} {'דולר לשעה':>10} {'שניות לקטע':>11}")
@@ -61,11 +71,14 @@ def main() -> int:
             parts.append(json.load(io.open(path, encoding="utf-8")))
         if not parts:
             continue
+        label = label + suffix
         with io.open(os.path.join(ZIL, label + ".txt"), "w", encoding="utf-8") as handle:
             handle.write(" ".join((p.get("text") or "").strip() for p in parts))
         model = parts[0].get("model") or ""
         if raw.endswith("3.5-transcribe"):
             dollars = TRANSCRIBE_PER_HOUR * hours
+        elif raw.endswith("yoob-pro"):
+            dollars = 0.30 * hours      # יוב: כ-30 סנט לשעת שמע במסלול בתשלום (המדידה עצמה בחשבון החינמי)
         else:
             audio_in, out = PRICES.get(model, (3.00, 15.00))
             dollars = 0.0
@@ -80,7 +93,8 @@ def main() -> int:
     print()
     return subprocess.call([sys.executable, os.path.join(HERE, "scripts", "relisten_rerun.py"),
                             "--old", os.path.join(HERE, "benchmark_private", "zilberman"),
-                            "--new", ZIL, "--known-only"])
+                            "--new", ZIL, "--known-only"]
+                           + (["--until", str(plan[-1]["end"])] if args.parts else []))
 
 
 if __name__ == "__main__":

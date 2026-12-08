@@ -28,7 +28,7 @@ import requests
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASE = os.path.join(HERE, "benchmark_private", "gemini35")
-AUDIO = os.path.join(BASE, "parts")
+AUDIO = os.path.join(BASE, os.environ.get("G35_AUDIO", "parts"))   # תיקיית הקטעים, יחסית ל-gemini35
 PROMPT = ("אתה מתמלל מקצועי. תמלל את קובץ האודיו המצורף במדויק, מילה במילה. The spoken language is Hebrew. "
           "Transcribe only in that language.\nהחזר אך ורק את הטקסט המתומלל, ללא הקדמות, הסברים, כותרות או סימני ציטוט.")
 # דולר למיליון יחידות: (קלט שמע, פלט כולל חשיבה). מנוע שאינו כאן: הערכה זהירה.
@@ -72,6 +72,10 @@ def spend_total() -> float:
 def via_google(key: str, model: str, data: bytes) -> dict:
     body = {"contents": [{"role": "user", "parts": [{"text": PROMPT}, {"inline_data": {"mime_type": "audio/mp3",
              "data": base64.b64encode(data).decode()}}]}], "generationConfig": {"temperature": 0.1}}
+    # G35_THINKING=low: חשיבה נמוכה. בלי זה גמיני 3 "חשב" לפעמים כ-63 אלף יחידות על קטע של 30 שניות (08.12.2026)
+    thinking = os.environ.get("G35_THINKING", "").strip()
+    if thinking:
+        body["generationConfig"]["thinkingConfig"] = {"thinkingLevel": thinking}
     for attempt in range(5):
         started = time.time()
         try:
