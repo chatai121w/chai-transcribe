@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""סוגי השגיאות בתמלולי שיעורים שכבר שמורים: כמה הן כתיב, וכמה הן טעויות שמיעה.
+
+למה זה קיים, ומה ההבדל מהכלים הקיימים
+--------------------------------------
+- הסרגל הרגיל סופר כל הבדל כשגיאה, גם "קרבן" מול "קורבן", שבה המנוע שמע נכון.
+- הסרגל המקל (lenient_ruler.py) מתעלם מ-ו' ו-י', אבל נותן מספר אחד, ומאחד גם "אמר" עם "אומר".
+- error_breakdown.py (מאוקטובר) מפרק לחמש קבוצות, אבל רק בעברית רגילה. הוא מריץ את המנוע בעצמו,
+  ולכן רץ רק במחשב עם כרטיס מסך.
+- הכלי הזה עובד על מדידות שיעורים שכבר שמורות, בלי מנוע ובלי תמלול מחדש. הוא מוסיף את הסוגים
+  שחשובים בשיעורי גמרא: ראשי תיבות ומספרים, הדבקה ופיצול, אות אשכנזית ותחילית.
+- לזיהוי כתיב הוא משתמש בכלל הקיים והבדוק, hebrew_spelling.same_word, ולא בכלל חדש.
+
+מה הוא לא עושה
+--------------
+- **לא משנה שום תמלול.** הוא רק סופר. המחקר על ערבית (NADI 2026) מצא שהמרת הפלט לכתיב אחיד
+  הורידה עד 1.4 נקודות.
+- **לא מחליף את הסרגל הרגיל.** הרגיל נשאר הקובע, עם השיאים שלו.
+- **"הסרגל ההוגן"** (נכון + כתיב) הוא מדד שלישי, עם שיא משלו. הוא לא מושווה לעולם למספר בסרגל אחר.
+- **כללים ולא רשימות מילים.** רשימה שנבנית מתוך המבחן הייתה מתאימה את עצמה אליו.
+
+מגבלות ידועות
+-------------
+- **הסיווג הולך לפי אותו יישור של הסרגל הרגיל,** ולכן מספר המילים הנכונות זהה לו בדיוק. כששני
+  יישורים עולים אותו דבר, הסרגל לפעמים מזווג "מילה חסרה" ו"מילה מיותרת" כהחלפה, והכלי יסווג
+  אותה כ"החלפה אחרת". הסך הכולל נכון; החלוקה בין הסוגים היא קירוב.
+- **same_word מאחד "אליעזר" עם "אלעזר",** שהם שני שמות שונים. זה הכלל המשותף של המערכת, ולא שיניתי
+  אותו כאן. יש לו בדיקה שתיכשל ביום שיתקנו אותו.
+
+שימוש
+-----
+    python scripts/lesson_error_types.py --run <תיקיית מדידה> --set <תיקיית המבחן>
+    python scripts/lesson_error_types.py --run ... --set ... --json פירוק.json --examples 20
+
+התיקיות באותו מבנה שלוח המצב קורא: בתיקיית המבחן index.json ו-<שיעור>.txt,
+ובתיקיית המדידה <שיעור>.json עם השדה text.
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import sys
+
+from rapidfuzz.distance import Levenshtein
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "server"))
+from hebrew_spelling import same_word  # noqa: E402  הכלל הבדוק לכתיב מלא וחסר
+
+# ─── הסוגים, לפי הסדר שבו הם נבדקים ──────────────────────────────────────────
+MATRES = "matres"                 # מלא מול חסר
+ABBREVIATION = "abbreviation"     # ראשי תיבות ומספרים
+JOINING = "joining"               # הדבקה או פיצול של מילים
+ASHKENAZI = "ashkenazi"           # אות שמתחלפת בהגייה אשכנזית
+PREFIX = "prefix"                 # תחילית (ו, ה, ב, ל, מ, ש, כ) חסרה או מיותרת
+OTHER = "other"                   # כל החלפה אחרת: שמיעה
+MISSING = "missing"               # מילה שנאמרה ולא נכתבה
+EXTRA = "extra"                   # מילה שנכתבה ולא נאמרה (לא נספרת במילים הנכונות)
+
+LABELS = {
+    MATRES: "מלא מול חסר",
+    ABBREVIATION: "ראשי תיבות ומספרים",
+    JOINING: "הדבקה או פיצול",
+    ASHKENAZI: "אות אשכנזית",
+    PREFIX: "תחילית",
+    OTHER: "החלפה אחרת",
+    MISSING: "מילה חסרה",
+    EXTRA: "מילה מיותרת",
+}
+
+#: הסוגים שבהם המנוע שמע נכון, והשוני הוא רק בכתיב. רק הם נכנסים ל"סרגל ההוגן".
+SPELLING_KINDS = (MATRES, ABBREVIATION, JOINING)
+
+PREFIX_LETTERS = "והבלמשכ"
+
+#: אותיות שמתחלפות בהגייה אשכנזית, בקבוצות. כל קבוצה מתקפלת לאות אחת.
+#: ת רפויה = s (ס, וגם ת/ט), ח/כ/ק, א/ע (שתיהן לא נשמעות).
+_ASHKENAZI_GROUPS = ("תסט", "כחק", "אע")
+_ASHKENAZI_FOLD = {letter: group[0] for group in _ASHKENAZI_GROUPS for letter in group}
+
+_GEMATRIA = {"א": 1, "ב": 2, "ג": 3, "ד": 4, "ה": 5, "ו": 6, "ז": 7, "ח": 8, "ט": 9, "י": 10,
+             "כ": 20, "ל": 30, "מ": 40, "נ": 50, "ס": 60, "ע": 70, "פ": 80, "צ": 90, "ק": 100,
+             "ר": 200, "ש": 300, "ת": 400}
+
+
+def _ashkenazi_fold(word: str) -> str:
+    """כל אות בקבוצה אשכנזית הופכת לאות הראשונה בקבוצה. ו' ו-י' לא נוגעים:
+    "הוא" מול "היא" אינה החלפת אות, והיא נשארת טעות שמיעה."""
+    return "".join(_ASHKENAZI_FOLD.get(letter, letter) for letter in word)
+
+
+def _number_value(word: str) -> int | None:
+    """הערך המספרי: ספרות, או גימטריה של עד ארבע אותיות. None אם זו לא מספר."""
+    if word.isdigit():
+        return int(word)
+    if 1 <= len(word) <= 4 and all(letter in _GEMATRIA for letter in word):
+        return sum(_GEMATRIA[letter] for letter in word)
+    return None
+
+
+def classify(reference: str, hypothesis: str) -> str:
+    """הסוג של החלפה אחת: מילה שנאמרה (reference) ומה שנכתב במקומה (hypothesis)."""
+    if reference == hypothesis:
+        raise ValueError("זו לא שגיאה: המילים זהות")
+    # מלא מול חסר: הכלל הבדוק של המערכת (דוחה "הוא"/"היא" ו"תקופות"/"תוקפות")
+    if same_word(reference, hypothesis):
+        return MATRES
+    # מספר: ספרות מול גימטריה ("33" מול "לג"). אחד הצדדים חייב להיות ספרות,
+    # אחרת כל שתי מילים קצרות עם אותו ערך היו נחשבות מספר.
+    if reference.isdigit() != hypothesis.isdigit():
+        value_r, value_h = _number_value(reference), _number_value(hypothesis)
+        if value_r is not None and value_r == value_h:
+            return ABBREVIATION
+    # ראשי תיבות: אחרי הנרמול "ע"ב" הוא "ע" ו-"ב". אות אחת שהיא האות הראשונה של מילה ארוכה.
+    short, long_ = sorted((reference, hypothesis), key=len)
+    if len(short) == 1 and len(long_) >= 3 and long_[0] == short:
+        return ABBREVIATION
+    # תחילית: אותה מילה עם או בלי אות אחת בהתחלה
+    for a, b in ((reference, hypothesis), (hypothesis, reference)):
+        if len(a) == len(b) + 1 and a[0] in PREFIX_LETTERS and a[1:] == b and len(b) >= 2:
+            return PREFIX
+    # אות אשכנזית: זהות אחרי איחוד ת/ס/ט, כ/ח/ק, א/ע, באורך זהה
+    if len(reference) >= 3 and _ashkenazi_fold(reference) == _ashkenazi_fold(hypothesis):
+        return ASHKENAZI
+    return OTHER
+
+
+def _region(reference: list[str], hypothesis: list[str], add) -> None:
+    """אזור שבו המילים לא תואמות. מזווג מילה מול מילה, ומזהה הדבקה ופיצול."""
+    i = j = 0
+    while i < len(reference) and j < len(hypothesis):
+        r, h = reference[i], hypothesis[j]
+        if j + 1 < len(hypothesis) and r == h + hypothesis[j + 1]:             # מילה אחת נכתבה כשתיים
+            add(JOINING, r, h + " " + hypothesis[j + 1])
+            i, j = i + 1, j + 2
+        elif i + 1 < len(reference) and r + reference[i + 1] == h:            # שתי מילים נכתבו כאחת
+            add(JOINING, r, h)
+            add(JOINING, reference[i + 1], h)
+            i, j = i + 2, j + 1
+        else:
+            add(classify(r, h), r, h)
+            i, j = i + 1, j + 1
+    for r in reference[i:]:
+        add(MISSING, r, "")
+    for h in hypothesis[j:]:
+        add(EXTRA, "", h)
+
+
+def breakdown(reference: list[str], hypothesis: list[str], examples: int = 10) -> dict:
+    """פירוק השגיאות של תמלול אחד, על אותו יישור מילה מול מילה כמו הסרגל הרגיל.
+
+    הקלט כבר מנורמל למילים (regression_check.normalise).
+    """
+    counts = {kind: 0 for kind in LABELS}
+    samples = {kind: [] for kind in LABELS}
+    correct = 0
+
+    def add(kind, r, h):
+        counts[kind] += 1
+        if len(samples[kind]) < examples:
+            samples[kind].append([r, h])
+
+    pending_r, pending_h = [], []
+    for tag, r0, r1, h0, h1 in Levenshtein.opcodes(reference, hypothesis):
+        if tag == "equal":
+            if pending_r or pending_h:
+                _region(pending_r, pending_h, add)
+                pending_r, pending_h = [], []
+            correct += r1 - r0
+        else:
+            pending_r += reference[r0:r1]
+            pending_h += hypothesis[h0:h1]
+    if pending_r or pending_h:
+        _region(pending_r, pending_h, add)
+
+    words = len(reference)
+    spelling = sum(counts[kind] for kind in SPELLING_KINDS)
+    return {
+        "words": words,
+        "correct": correct,
+        "spelling": spelling,
+        "fair_correct": correct + spelling,
+        "counts": counts,
+        "examples": samples,
+    }
+
+
+def merge(results: list[dict], examples: int = 10) -> dict:
+    """סיכום של כמה שיעורים."""
+    total = {"words": 0, "correct": 0, "spelling": 0, "fair_correct": 0,
+             "counts": {kind: 0 for kind in LABELS}, "examples": {kind: [] for kind in LABELS}}
+    for result in results:
+        for key in ("words", "correct", "spelling", "fair_correct"):
+            total[key] += result[key]
+        for kind in LABELS:
+            total["counts"][kind] += result["counts"][kind]
+            room = examples - len(total["examples"][kind])
+            total["examples"][kind] += result["examples"][kind][:max(0, room)]
+    return total
+
+
+def report(result: dict) -> str:
+    """הדוח לקריאה: אחוזי הצלחה (גבוה = טוב), והשגיאות לפי סוג."""
+    words = result["words"] or 1
+    errors = words - result["correct"]
+    lines = [
+        f"מילים: {result['words']:,}",
+        f"הסרגל הרגיל (הקובע): {100 * result['correct'] / words:.2f}%  ({result['correct']:,} נכונות)",
+        f"הסרגל ההוגן (נכון + כתיב בלבד): {100 * result['fair_correct'] / words:.2f}%",
+        f"שגיאות במילים שנאמרו: {errors:,}, מהן כתיב בלבד {result['spelling']:,}"
+        f" ({100 * result['spelling'] / max(errors, 1):.1f}%)",
+        "",
+        "לפי סוג:",
+    ]
+    for kind, label in LABELS.items():
+        count = result["counts"][kind]
+        share = "" if kind == EXTRA else f" ({100 * count / max(errors, 1):.1f}% מהשגיאות)"
+        hearing = "כתיב" if kind in SPELLING_KINDS else ("לא נספר" if kind == EXTRA else "שמיעה")
+        lines.append(f"  {label:<22} {count:>6,}{share}  [{hearing}]")
+        for r, h in result["examples"][kind][:5]:
+            lines.append(f"      נאמר: {r or '—'}  ·  נכתב: {h or '—'}")
+    return "\n".join(lines)
+
+
+def run_directory(run_dir: str, set_dir: str, examples: int = 10) -> dict:
+    """פירוק של מדידה שמורה, באותו מבנה שלוח המצב קורא."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    from regression_check import normalise
+    index = json.load(io.open(os.path.join(set_dir, "index.json"), encoding="utf-8"))
+    results = []
+    for item in index:
+        saved = json.load(io.open(os.path.join(run_dir, item["lesson"] + ".json"), encoding="utf-8"))
+        reference = io.open(os.path.join(set_dir, item["lesson"] + ".txt"), encoding="utf-8").read()
+        results.append(breakdown(normalise(reference), normalise(saved.get("text", "")), examples))
+    return merge(results, examples)
+
+
+def main(argv=None) -> int:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description="פירוק שגיאות לפי סוג: כתיב מול שמיעה")
+    parser.add_argument("--run", required=True, help="תיקיית המדידה (<שיעור>.json)")
+    parser.add_argument("--set", required=True, help="תיקיית המבחן (index.json ו-<שיעור>.txt)")
+    parser.add_argument("--examples", type=int, default=10, help="כמה דוגמאות לשמור מכל סוג")
+    parser.add_argument("--json", help="לשמור את התוצאה המלאה לקובץ")
+    args = parser.parse_args(argv)
+    result = run_directory(args.run, args.set, args.examples)
+    print(report(result))
+    if args.json:
+        with io.open(args.json, "w", encoding="utf-8") as handle:
+            json.dump(result, handle, ensure_ascii=False, indent=1)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
