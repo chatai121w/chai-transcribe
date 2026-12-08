@@ -19,6 +19,7 @@
 import io
 import json
 import os
+import contextlib
 import shutil
 import tempfile
 import unittest
@@ -256,6 +257,46 @@ def make_wav(seconds: float = 1.0, rate: int = 16000) -> bytes:
         handle.setframerate(rate)
         handle.writeframes(b"\x00\x01" * int(rate * seconds))
     return buffer.getvalue()
+
+
+def _open_paths() -> set:
+    """הקבצים שהתהליך מחזיק פתוחים כרגע (לינוקס)."""
+    found = set()
+    fd_dir = "/proc/self/fd"
+    for fd in os.listdir(fd_dir):
+        try:
+            found.add(os.path.realpath(os.readlink(os.path.join(fd_dir, fd))))
+        except OSError:
+            pass
+    return found
+
+
+@contextlib.contextmanager
+def windows_like_deletes():
+    """מחיקה של קובץ פתוח נכשלת, כמו בחלונות. בלינוקס היא מצליחה, ולכן תקלה כזו לא נראית בבדיקות רגילות.
+
+    os.unlink על קובץ פתוח זורק PermissionError; shutil.rmtree על תיקייה שיש בה קובץ פתוח
+    משאיר את התיקייה (עם ignore_errors, כמו שהשרת קורא לו).
+    """
+    if not os.path.isdir("/proc/self/fd"):
+        raise unittest.SkipTest("הדמיית חלונות דורשת /proc")
+    real_unlink, real_rmtree = os.unlink, shutil.rmtree
+
+    def unlink(path, *args, **kwargs):
+        if not kwargs.get("dir_fd") and os.path.realpath(path) in _open_paths():
+            raise PermissionError(32, "The process cannot access the file because it is being used", path)
+        return real_unlink(path, *args, **kwargs)
+
+    def rmtree(path, ignore_errors=False, *args, **kwargs):
+        folder = os.path.realpath(path)
+        if any(item.startswith(folder + os.sep) for item in _open_paths()):
+            if ignore_errors:
+                return None
+            raise PermissionError(32, "The process cannot access the file because it is being used", path)
+        return real_rmtree(path, ignore_errors, *args, **kwargs)
+
+    with patch.object(os, "unlink", unlink), patch.object(shutil, "rmtree", rmtree):
+        yield
 
 
 class _TempFolderCase(_ServerCase):
@@ -526,6 +567,148 @@ class TranscribeRouteTest(_TempFolderCase):
         self.assertEqual(response.status_code, 200)
         reload.assert_called_once()
         self.assertEqual(response.get_json()["text"], "שלום עולם ושוב")
+
+
+class WindowsLikeCleanupTest(_TempFolderCase):
+    """קבצים שהשרת שולח נמחקים גם כשמחיקה של קובץ פתוח נכשלת (חלונות).
+
+    בעבר המחיקה רצה כשהקובץ עדיין פתוח לשליחה: בחלונות היא נכשלה בשקט, וכל המרה, חיתוך,
+    מיזוג או הורדה השאירו קובץ בתיקיית הזמניים לתמיד.
+    """
+
+    def setUp(self):
+        super().setUp()
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("אין ffmpeg")
+        self._windows = windows_like_deletes()
+        self._windows.__enter__()
+        self.addCleanup(self._windows.__exit__, None, None, None)
+
+    def assert_nothing_left(self, response):
+        self.assertEqual(response.status_code, 200, response.data[:300])
+        _ = response.data
+        response.close()
+        self.assertEqual(self.leftovers(), [], "קובץ נשאר בתיקיית הזמניים")
+
+    def test_cut(self):
+        data = {"file": (io.BytesIO(make_wav(2.0)), "a.wav"), "segments": json.dumps([{"startSec": 0, "endSec": 1}])}
+        self.assert_nothing_left(self.client.post("/cut-audio", data=data, content_type="multipart/form-data"))
+
+    def test_merge(self):
+        data = {"files": [(io.BytesIO(make_wav(1.0)), "a.wav"), (io.BytesIO(make_wav(1.0)), "b.wav")]}
+        self.assert_nothing_left(self.client.post("/merge-audio", data=data, content_type="multipart/form-data"))
+
+    def test_convert(self):
+        data = {"file": (io.BytesIO(make_wav(1.0)), "a.wav"), "output_format": "mp3"}
+        self.assert_nothing_left(self.client.post("/convert-mp3", data=data, content_type="multipart/form-data"))
+
+    def test_enhance(self):
+        data = {"file": (io.BytesIO(make_wav(1.0)), "a.wav"), "output_format": "mp3", "preset": "clean"}
+        self.assert_nothing_left(self.client.post("/enhance-audio", data=data, content_type="multipart/form-data"))
+
+    def test_streamed_convert_then_download(self):
+        data = {"file": (io.BytesIO(make_wav(1.0)), "a.wav"), "output_format": "mp3"}
+        stream = self.client.post("/convert-mp3", data=data, content_type="multipart/form-data",
+                                  headers={"Accept": "text/event-stream"})
+        events = [json.loads(line[5:]) for line in stream.get_data(as_text=True).splitlines() if line.startswith("data:")]
+        stream.close()
+        download_id = events[-1]["download_id"]
+        self.assert_nothing_left(self.client.get(f"/convert-mp3/download/{download_id}"))
+
+
+class ConvertAndEnhanceTest(_TempFolderCase):
+    """‎/convert-mp3‎ ו-‎/enhance-audio‎: בדיקת הקלט, תוצאה אמיתית, וכישלון בלי שאריות."""
+
+    def post(self, path, name="שיעור.wav", payload=None, headers=None, **form):
+        data = {"file": (io.BytesIO(payload if payload is not None else make_wav(1.0)), name), **form}
+        with patch.object(server, "_check_ffmpeg", return_value=True):
+            return self.client.post(path, data=data, content_type="multipart/form-data", headers=headers or {})
+
+    def test_bad_requests_are_refused_before_any_work(self):
+        cases = [
+            ("/convert-mp3", {"name": "a.exe"}, 415),
+            ("/convert-mp3", {"output_format": "flac"}, 415),
+            ("/convert-mp3", {"output_quality": "ultra"}, 415),
+            ("/enhance-audio", {"name": "a.exe"}, 415),
+            ("/enhance-audio", {"output_format": "wav"}, 415),
+            ("/enhance-audio", {"preset": "magic"}, 415),
+        ]
+        for path, form, status in cases:
+            with self.subTest(path=path, form=form):
+                self.assertEqual(self.post(path, **form).status_code, status)
+        for path in ("/convert-mp3", "/enhance-audio"):
+            with patch.object(server, "_check_ffmpeg", return_value=True):
+                self.assertEqual(self.client.post(path, data={}).status_code, 400)
+            with patch.object(server, "_check_ffmpeg", return_value=False):
+                self.assertEqual(self.client.post(path, data={}).status_code, 503)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_convert_returns_each_format_with_the_original_name(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("אין ffmpeg")
+        for output_format, quality, mimetype, suffix in (("mp3", "recommended", "audio/mpeg", ".mp3"),
+                                                         ("mp3", "maximum", "audio/mpeg", ".mp3"),
+                                                         ("opus", "high", None, ".opus"),
+                                                         ("aac", "high", None, ".m4a")):
+            with self.subTest(output_format=output_format, quality=quality):
+                response = self.post("/convert-mp3", output_format=output_format, output_quality=quality)
+                self.assertEqual(response.status_code, 200, response.data[:300])
+                if mimetype:
+                    self.assertEqual(response.mimetype, mimetype)
+                self.assertIn(suffix, response.headers.get("Content-Disposition", ""))
+                self.assertGreater(len(response.data), 500)
+                response.close()
+        self.assertEqual(self.leftovers(), [])
+
+    def test_streamed_convert_reports_progress_and_downloads_once(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("אין ffmpeg")
+        stream = self.post("/convert-mp3", payload=make_wav(3.0), headers={"Accept": "text/event-stream"})
+        self.assertEqual(stream.mimetype, "text/event-stream")
+        events = [json.loads(line[5:]) for line in stream.get_data(as_text=True).splitlines() if line.startswith("data:")]
+        stream.close()
+        last = events[-1]
+        self.assertTrue(last.get("done"), events)
+        self.assertEqual(last["progress"], 100)
+        self.assertEqual([item for item in self.leftovers()], [Path(server._staged_files[last["download_id"]]["path"]).name],
+                         "קובץ ההעלאה נשאר; רק התוצאה המוכנה להורדה אמורה להישאר")
+        download = self.client.get(f"/convert-mp3/download/{last['download_id']}")
+        self.assertEqual(download.status_code, 200)
+        self.assertGreater(len(download.data), 500)
+        download.close()
+        self.assertEqual(self.leftovers(), [])
+        self.assertEqual(self.client.get(f"/convert-mp3/download/{last['download_id']}").status_code, 404)
+
+    def test_a_failed_conversion_leaves_nothing(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("אין ffmpeg")
+        direct = self.post("/convert-mp3", payload=b"not audio")
+        self.assertEqual(direct.status_code, 500)
+        stream = self.post("/convert-mp3", payload=b"not audio", headers={"Accept": "text/event-stream"})
+        events = [json.loads(line[5:]) for line in stream.get_data(as_text=True).splitlines() if line.startswith("data:")]
+        stream.close()
+        self.assertIn("error", events[-1])
+        self.assertEqual(self.leftovers(), [])
+
+    def test_every_classic_enhance_preset_works_and_cleans_up(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("אין ffmpeg")
+        for preset in sorted(server._ENHANCE_PRESET_FILTERS):
+            with self.subTest(preset=preset):
+                response = self.post("/enhance-audio", payload=make_wav(1.5), preset=preset)
+                self.assertEqual(response.status_code, 200, response.data[:300])
+                self.assertIn(".enhanced.mp3", response.headers.get("Content-Disposition", ""))
+                response.close()
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_failed_ai_enhance_leaves_nothing(self):
+        preset = sorted(server._AI_ENHANCE_PRESETS)[0]
+        fake = SimpleNamespace(run_ai_enhance=lambda *args: (_ for _ in ()).throw(RuntimeError("model missing")))
+        with patch.dict("sys.modules", {"ai_enhance": fake}):
+            response = self.post("/enhance-audio", preset=preset)
+        self.assertEqual(response.status_code, 500)
+        self.assertIn("AI enhancement failed", response.get_json()["error"])
+        self.assertEqual(self.leftovers(), [])
 
 
 if __name__ == "__main__":
