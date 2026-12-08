@@ -1,4 +1,4 @@
-import { expect, injectAuthSession, mockSupabase, test } from './helpers';
+import { expect, injectAuthSession, mockSupabase, SUPABASE_HOST, test } from './helpers';
 
 function silentWav(durationSeconds = 2, sampleRate = 16_000): Buffer {
   const samples = Math.floor(durationSeconds * sampleRate);
@@ -421,7 +421,7 @@ test.describe('Unified transcription lab', () => {
 
   test('loads a saved Gold recording and its verified text for a repeated experiment', async ({ page }) => {
     const now = new Date().toISOString();
-    await page.unroute('**/pycryoyipkymaqorgpjy.supabase.co/rest/v1/**');
+    await page.unroute(`**/${SUPABASE_HOST}/rest/v1/**`);
     await mockSupabase(page, {
       transcripts: [{
         id: 'gold-source-1',

@@ -1,17 +1,17 @@
 import { expect, test } from '@playwright/test';
-import { mockSupabase } from './helpers';
+import { mockSupabase, SUPABASE_AUTH_STORAGE_KEY } from './helpers';
 
 test.describe('מנועי תרגום מקומיים', () => {
   test.beforeEach(async ({ page }) => {
     await mockSupabase(page);
-    await page.addInitScript(() => {
-      localStorage.setItem('sb-pycryoyipkymaqorgpjy-auth-token', JSON.stringify({
+    await page.addInitScript((storageKey) => {
+      localStorage.setItem(storageKey, JSON.stringify({
         access_token: 'mock-access-token',
         refresh_token: 'mock-refresh-token',
         expires_at: Math.floor(Date.now() / 1000) + 3600,
         user: { id: 'test-user-00000000-0000-0000-0000-000000000001', email: 'test@example.com' },
       }));
-    });
+    }, SUPABASE_AUTH_STORAGE_KEY);
   });
 
   test('מציג חיבור, הורדות ומודל Ollama מותקן בבורר', async ({ page }) => {
@@ -102,15 +102,15 @@ test.describe('מנועי תרגום מקומיים', () => {
 test.describe('תרגום בענן', () => {
   test.beforeEach(async ({ page }) => {
     await mockSupabase(page);
-    await page.addInitScript(() => {
+    await page.addInitScript((storageKey) => {
       localStorage.setItem('hebrew_only_output_enabled', 'true');
-      localStorage.setItem('sb-pycryoyipkymaqorgpjy-auth-token', JSON.stringify({
+      localStorage.setItem(storageKey, JSON.stringify({
         access_token: 'mock-access-token',
         refresh_token: 'mock-refresh-token',
         expires_at: Math.floor(Date.now() / 1000) + 3600,
         user: { id: 'test-user-00000000-0000-0000-0000-000000000001', email: 'test@example.com' },
       }));
-    });
+    }, SUPABASE_AUTH_STORAGE_KEY);
   });
 
   test('בחירת אנגלית גוברת על מצב עברית בלבד ומציגה התקדמות לפי מקטעים', async ({ page }) => {
