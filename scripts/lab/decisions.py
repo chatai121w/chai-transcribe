@@ -31,7 +31,8 @@ import reference_corrections as rcorr  # noqa: E402
 
 LOG = "יומן-הכרעות.jsonl"
 SHOW = 50
-ACTION_HE = {"decide": "הכרעה", "certain": "ודאות", "undo": "ביטול", "redo": "ביצוע שוב"}
+ACTION_HE = {"decide": "הכרעה", "certain": "ודאות", "undo": "ביטול", "redo": "ביצוע שוב", "listen": "שמיעה"}
+VIA_HE = {"phone": "נענה בטלפון", "desktop": "נענה בבדיקה המהירה"}
 
 
 def log_path(set_id: str, item_id: str) -> str:
@@ -105,7 +106,8 @@ def log_view(set_id: str, item_id: str) -> dict:
     """50 השורות האחרונות (החדשה ראשונה) וערימות הביטול."""
     item_id = ec.resolve_item(set_id, item_id)
     rows = read_log(set_id, item_id)
-    return {"entries": [dict(r, action_he=ACTION_HE.get(r.get("action"), r.get("action"))) for r in rows[-SHOW:]][::-1],
+    return {"entries": [dict(r, action_he=ACTION_HE.get(r.get("action"), r.get("action")), via_he=VIA_HE.get(r.get("via"), ""))
+                        for r in rows[-SHOW:]][::-1],
             "total": len(rows), **stack_info(set_id, item_id, rows)}
 
 
@@ -255,6 +257,29 @@ def rescore_status(set_id: str, item_id: str) -> dict:
     return out
 
 
+def prime_board(set_id: str, item_id: str) -> None:
+    """מוודא שיש בזיכרון לוח של הגרסה הנוכחית — כדי שהלוח "לפני" של שינוי שבא מבחוץ לקובץ התיקונים (הכרעה בשמיעה
+    מתור הבדיקה) יהיה נכון. אם כבר יש, או שספירה רצה — לא עושה כלום."""
+    item_id = ec.resolve_item(set_id, item_id)
+    if cached_board(set_id, item_id) is not None:
+        return
+    version = ec.ref_version(set_id, item_id)
+    b = ec.board(set_id, item_id)
+    with _JOBS_LOCK:
+        job = _JOBS.setdefault((set_id, item_id), {"ready_version": None, "board": None, "last": None, "running": False,
+                                                   "error": None, "timer": None, "pending": None})
+        if not job["pending"] and not job["running"]:
+            job.update(ready_version=version, board=b)
+
+
+def forget_board(set_id: str, item_id: str) -> None:
+    """הסרגל השתנה בלי שגרסת התיקונים עלתה (הכרעה בדף השמיעה) — הלוח שבזיכרון כבר לא נכון."""
+    with _JOBS_LOCK:
+        job = _JOBS.get((set_id, item_id))
+        if job and not job["pending"] and not job["running"]:
+            job.update(ready_version=None, board=None)
+
+
 def cached_board(set_id: str, item_id: str) -> dict | None:
     """הלוח מהספירה ברקע, אם הוא של הגרסה הנוכחית — כדי לא לספור פעמיים."""
     st = rescore_status(set_id, item_id)
@@ -301,7 +326,7 @@ def decide(set_id: str, item_id: str, body: dict) -> dict:
         "item": store, "span": span, "old": (entry or (removed[0] if removed else {})).get("old"),
         "new": entry.get("new") if entry else None, "certain": bool(entry and entry.get("certain")),
         "source": (entry or {}).get("source") or str(body.get("source") or "")[:160],
-        "session": session, "version_before": view["version"], "version_after": res["version"],
+        "via": str(body.get("via") or "")[:20], "session": session, "version_before": view["version"], "version_after": res["version"],
         "added": [entry] if entry else [], "removed": removed})
     return {**res, "entry": entry, "removed": removed, "store_item": store, "version_before": view["version"],
             "rescoring": True, "log": _brief(row), "stack": stack_info(set_id, item_id)}

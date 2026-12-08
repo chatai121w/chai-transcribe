@@ -1,0 +1,159 @@
+/* ======================================================================
+   הבדיקה בטלפון (09.12.2026) — שאלה אחת במסך, כפתורים גדולים לאגודל, אותה מערכת עיצוב (lab-theme.css):
+   אותן ערכות צבעים (שמנת, לבן, כחול כהה, לילה…), טבעת כחולה כהה וסמלים זהובים.
+   סדר המסך: התקדמות ← השמע ← המשפט ← התשובות. פקדי ההשמעה למטה, בהישג האגודל.
+   ====================================================================== */
+html,body.qz{height:100%}
+body.qz{min-height:100dvh;display:flex;flex-direction:column;touch-action:manipulation;-webkit-tap-highlight-color:transparent;
+ font-size:17px;overscroll-behavior-y:contain}
+.qz .i{width:22px;height:22px}
+.qz button{cursor:pointer;touch-action:manipulation}
+.qz input,.qz textarea,.qz select{font-size:17px}   /* 16 ומעלה: הטלפון לא מתקרב לבד כשנוגעים בשדה */
+
+/* ---------- הפס העליון: התקדמות ---------- */
+.qz-top{position:sticky;top:0;z-index:30;background:var(--card);border-bottom:1px solid var(--line);
+ padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 12px) 10px calc(env(safe-area-inset-left) + 12px)}
+.qz-top-row{display:flex;align-items:center;gap:10px;max-width:640px;margin:0 auto}
+.qz-title{flex:1 1 auto;min-width:0}
+.qz-title b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qz-title span{display:block;font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qz-prog{max-width:640px;margin:8px auto 0;display:flex;align-items:center;gap:10px;font-size:14px;color:var(--muted)}
+.qz-prog b{color:var(--fg);font-variant-numeric:tabular-nums}
+.qz-track{flex:1;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.qz-track i{display:block;height:100%;background:linear-gradient(90deg,var(--gold),var(--accent));border-radius:99px;transition:width .35s ease}
+.qz-pend{font-size:12px;color:var(--warnfg);background:var(--warnbg);border-radius:99px;padding:2px 8px;white-space:nowrap}
+
+/* כפתור סמל עגול: עיגול לבן, טבעת כחולה כהה, סמל זהוב (כמו בכל מרכז הבדיקות), 48 פיקסלים לפחות */
+.qz-ib{width:48px;height:48px;flex:none;border-radius:50%;display:grid;place-items:center;border:2px solid var(--iring);
+ background:var(--ibg);color:var(--iglyph);padding:0;transition:transform .12s ease,box-shadow .2s ease}
+.qz-ib:active{transform:scale(.94)}
+.qz-ib[aria-pressed="true"],.qz-ib.on{background:var(--iring);color:var(--onaccent)}
+.qz-ib:disabled{opacity:.35}
+.qz-ib.big{width:64px;height:64px}
+.qz-ib.big .i{width:30px;height:30px}
+
+/* ---------- התוכן ---------- */
+.qz-main{flex:1 1 auto;width:100%;max-width:640px;margin:0 auto;
+ padding:14px calc(env(safe-area-inset-right) + 14px) 18px calc(env(safe-area-inset-left) + 14px)}
+.qz-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:var(--shadow)}
+.qz-muted{color:var(--muted)}
+.qz-small{font-size:13px}
+.qz-q{animation:qzIn .28s ease both}
+.qz-q.out{animation:qzOut .18s ease both}
+@keyframes qzIn{from{opacity:0;transform:translateX(-18px)}to{opacity:1;transform:none}}
+@keyframes qzOut{to{opacity:0;transform:translateX(18px)}}
+@media (prefers-reduced-motion:reduce){.qz-q,.qz-q.out{animation:none}.qz-track i{transition:none}}
+
+.qz-why{display:flex;gap:8px;align-items:flex-start;font-size:13px;color:var(--muted);margin:0 2px 10px}
+.qz-tier{flex:none;font-size:12px;font-weight:700;border-radius:99px;padding:2px 10px;background:var(--goldbg);color:var(--fg);border:1px solid var(--gold)}
+.qz-tier.b{background:var(--okbg);border-color:var(--ok)}
+.qz-tier.c{background:var(--opt);border-color:var(--line)}
+
+/* המשפט, והמקום מודגש */
+.qz-sent{font-family:var(--optfont),"Frank Ruhl Libre",serif;font-size:calc(var(--optsize) + 5px);line-height:1.75;
+ padding:16px 16px 14px;word-break:break-word}
+.qz-sent .ctx{color:var(--muted)}
+.qz-sent mark{background:var(--mark);color:var(--fg);border-radius:8px;padding:1px 6px;box-shadow:0 0 0 2px var(--gold) inset;
+ font-weight:700;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+.qz-sent mark.empty{padding:1px 14px}
+.qz-when{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted);margin-top:8px}
+
+/* התשובות */
+.qz-answers{display:grid;gap:10px;margin-top:14px}
+.qz-ans{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;text-align:right;border-radius:16px;
+ border:2px solid var(--line);background:var(--opt);padding:10px 14px;transition:border-color .15s,background .15s,transform .1s}
+.qz-ans:hover{border-color:var(--iring)}
+.qz-ans:active{transform:scale(.985)}
+.qz-ans .n{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;
+ background:var(--ibg);border:2px solid var(--iring);color:var(--iglyph)}
+.qz-ans .t{flex:1;min-width:0}
+.qz-ans .t b{display:block;font-family:var(--optfont),serif;font-size:calc(var(--optsize) + 3px);line-height:1.4;font-weight:600;word-break:break-word}
+.qz-ans .t small{display:block;font-size:13px;color:var(--muted);margin-top:2px}
+.qz-ans .tag{flex:none;font-size:12px;border-radius:99px;padding:2px 8px;border:1px solid var(--line);color:var(--muted)}
+.qz-ans .tag.ref{border-color:var(--iring);color:var(--fg)}
+.qz-ans.hit{border-color:var(--ok);background:var(--okbg);transform:scale(.985)}
+.qz-ans.empty b{color:var(--muted);font-style:italic}
+
+.qz-row{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.qz-btn{flex:1 1 0;min-height:52px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-weight:600;
+ display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 12px}
+.qz-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
+.qz-btn.ghost{background:transparent}
+.qz-btn:active{transform:scale(.98)}
+.qz-btn:disabled{opacity:.45}
+
+/* "ודאי" — מתג */
+.qz-cert{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;min-height:52px;padding:6px 14px;
+ border-radius:14px;border:2px dashed var(--line);background:transparent;width:100%;text-align:right}
+.qz-cert .sw{width:52px;height:30px;border-radius:99px;background:var(--line);position:relative;flex:none;transition:background .2s}
+.qz-cert .sw::after{content:"";position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;background:#fff;
+ box-shadow:0 1px 3px rgba(0,0,0,.3);transition:right .2s}
+.qz-cert[aria-pressed="true"]{border-style:solid;border-color:var(--ok)}
+.qz-cert[aria-pressed="true"] .sw{background:var(--ok)}
+.qz-cert[aria-pressed="true"] .sw::after{right:25px}
+
+.qz-type{margin-top:12px;display:grid;gap:8px}
+.qz-type input{width:100%;min-height:52px;border-radius:14px;border:2px solid var(--iring);background:var(--opt);padding:8px 12px;
+ font-family:var(--optfont),serif;font-size:calc(var(--optsize) + 2px)}
+
+/* ---------- פקדי ההשמעה למטה ---------- */
+.qz-dock{position:sticky;bottom:0;z-index:30;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(0,0,0,.06);
+ padding:10px calc(env(safe-area-inset-right) + 12px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 12px)}
+.qz-dock-in{max-width:640px;margin:0 auto}
+.qz-seek{position:relative;height:36px;display:flex;align-items:center;touch-action:none;cursor:pointer}
+.qz-seek .bar{position:absolute;inset-inline:0;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.qz-seek .bar i{position:absolute;inset-block:0;inset-inline-start:0;background:var(--accent);border-radius:99px}
+.qz-seek .bar em{position:absolute;inset-block:0;background:var(--mark)}
+.qz-seek b{position:absolute;width:22px;height:22px;border-radius:50%;background:var(--ibg);border:3px solid var(--iring);
+ transform:translateX(50%);inset-inline-start:0}
+.qz-times{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:-4px}
+.qz-ctrl{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px}
+.qz-ctrl .mid{display:flex;align-items:center;gap:14px}
+.qz-chip{min-height:48px;min-width:48px;border-radius:99px;border:2px solid var(--line);background:var(--opt);padding:0 12px;font-weight:700;
+ font-variant-numeric:tabular-nums}
+.qz-chip.on{border-color:var(--iring);background:var(--iring);color:var(--onaccent)}
+
+/* ---------- חלונית תחתונה: הגדרות משניות ---------- */
+.qz-sheet-back{position:fixed;inset:0;z-index:40;background:rgba(10,14,25,.42);animation:qzFade .2s ease both}
+.qz-sheet{position:fixed;inset-inline:0;bottom:0;z-index:41;max-height:82dvh;overflow:auto;background:var(--card);
+ border-radius:22px 22px 0 0;box-shadow:0 -10px 40px rgba(0,0,0,.25);animation:qzUp .24s ease both;
+ padding:8px calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 18px) calc(env(safe-area-inset-left) + 16px)}
+.qz-sheet-in{max-width:640px;margin:0 auto}
+.qz-sheet .grab{width:44px;height:5px;border-radius:99px;background:var(--line);margin:4px auto 10px}
+.qz-sheet h2{font-size:18px;margin:4px 0 10px;display:flex;align-items:center;gap:8px}
+.qz-sheet h3{font-size:14px;color:var(--muted);margin:16px 0 8px;font-weight:600}
+.qz-chips{display:flex;flex-wrap:wrap;gap:8px}
+.qz-chips button{min-height:48px;min-width:56px;border-radius:99px;border:2px solid var(--line);background:var(--opt);padding:0 14px;font-weight:600}
+.qz-chips button[aria-pressed="true"]{border-color:var(--iring);background:var(--iring);color:var(--onaccent)}
+.qz-step{display:flex;align-items:center;gap:10px;min-height:52px}
+.qz-step span{flex:1}
+.qz-step b{min-width:56px;text-align:center;font-variant-numeric:tabular-nums;font-size:18px}
+.qz-step button{width:48px;height:48px;border-radius:50%;border:2px solid var(--iring);background:var(--ibg);color:var(--iglyph);font-size:24px;
+ line-height:1;display:grid;place-items:center}
+.qz-swatch{display:inline-block;width:18px;height:18px;border-radius:50%;border:1px solid rgba(0,0,0,.2);vertical-align:-4px;margin-inline-end:6px}
+@keyframes qzUp{from{transform:translateY(100%)}to{transform:none}}
+@keyframes qzFade{from{opacity:0}to{opacity:1}}
+
+/* ---------- הודעה קצרה ---------- */
+.qz-toast{position:fixed;inset-inline:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);z-index:50;max-width:520px;margin:0 auto;
+ background:var(--accent);color:var(--onaccent);border-radius:14px;padding:12px 16px;box-shadow:0 10px 30px rgba(0,0,0,.25);
+ font-size:15px;animation:qzFade .2s ease both}
+.qz-toast.warn{background:var(--warnbg);color:var(--warnfg);border:1px solid var(--warnfg)}
+
+/* ---------- רשימת ההקלטות ---------- */
+.qz-list{display:grid;gap:12px}
+.qz-rec{display:block;text-decoration:none;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px;
+ box-shadow:var(--shadow);min-height:64px}
+.qz-rec:active{transform:scale(.99)}
+.qz-rec h3{margin:0 0 4px;font-size:17px}
+.qz-counts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.qz-counts span{font-size:13px;border-radius:99px;padding:3px 10px;border:1px solid var(--line);background:var(--opt)}
+.qz-counts span b{font-variant-numeric:tabular-nums}
+.qz-h1{font-size:22px;margin:4px 2px 6px}
+.qz-lead{color:var(--muted);margin:0 2px 14px;font-size:15px}
+.qz-dry{background:var(--warnbg);color:var(--warnfg);border-radius:12px;padding:8px 12px;margin-bottom:10px;font-size:14px}
+.qz-big-start{margin-top:16px;width:100%;min-height:64px;font-size:20px}
+.qz-done{text-align:center;padding:28px 16px}
+.qz-done .i{width:48px;height:48px;color:var(--ok)}
+.qz-note{margin-top:10px;font-size:13px;border-radius:12px;padding:8px 12px;background:var(--warnbg);color:var(--warnfg)}
+.qz [hidden]{display:none!important}

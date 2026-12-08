@@ -29,3 +29,17 @@ export function testingCenterUrl(
     return null;
   }
 }
+
+/**
+ * הבדיקה בטלפון (09.12.2026): כשהאתר נפתח מהרשת הפרטית (שם המחשב ב-.ts.net, למשל מהטלפון) והשרת מועבר דרך
+ * /whisper — הקישור הוא באותה כתובת: /whisper/lab/quiz/. השרת מגיש רק את דף הבדיקה ונקודות הנתונים שלו לרשת
+ * הפרטית; כל שאר מרכז הבדיקות נשאר רק למחשב עצמו. בכל מקרה אחר — אין קישור.
+ */
+export function phoneQuizUrl(
+  serverUrl: string | null | undefined,
+  pageHost: string = typeof window !== "undefined" ? window.location.hostname : "",
+): string | null {
+  if (!serverUrl || !serverUrl.startsWith("/") || serverUrl.startsWith("//")) return null;
+  if (!pageHost.toLowerCase().endsWith(".ts.net")) return null;
+  return `${serverUrl.replace(/\/+$/, "")}/lab/quiz/`;
+}

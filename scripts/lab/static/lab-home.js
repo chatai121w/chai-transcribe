@@ -35,6 +35,11 @@
       <div class="lab-cards" style="grid-template-columns:repeat(auto-fill,minmax(320px,1fr))">${d.sets.map(setCard).join("")}</div>
 
       <h2 class="lab-h2">${Lab.icon("ear")}מה מחכה לך</h2>
+      <a class="lab-card clickable" href="/lab/quiz/" style="display:block;text-decoration:none;color:inherit;margin-bottom:16px">
+        <h3>${Lab.icon("list")}בדיקה מהירה — גם בטלפון</h3>
+        <div class="lab-sub">שאלה אחת בכל פעם, מהמקום החשוד ביותר: שומעים ובוחרים בכפתור גדול מה נאמר. כל תשובה נשמרת מיד במחשב,
+          באותם קבצים של דף ההקלטה ודף השמיעה.</div>
+        <div class="lab-small" id="phoneurl" style="margin-top:8px"></div></a>
       <div class="lab-grid2"><div class="lab-card"><h3>${Lab.icon("ear")}הכרעות בשמיעה</h3>
         <div class="lab-sub">כמה מקומות הוכרעו מתוך כל המקומות בכל דף שמיעה. ${num(open.length)} דפים עוד לא הושלמו.</div>
         <ul class="lab-list" style="margin-top:10px">${listen.map(p => `<li><div class="lab-head" style="margin:0"><div class="lab-grow">
@@ -64,5 +69,12 @@
           : `<p class="lab-empty">לא הוצא כסף היום.</p>`}
         <p><a class="lab-pill" href="/lab/prompts/">${Lab.icon("note")}למעבדת ההנחיות</a></p></div></div>`;
   }
-  start().catch(Lab.fail);
+  start().then(async () => {
+    const el = document.getElementById("phoneurl");
+    try {
+      const w = await Lab.api("/lab/api/quiz/where");
+      el.innerHTML = w.phone ? `בטלפון (רק ברשת הפרטית): <b class="lab-ltr">${esc(w.phone)}</b>`
+        : "בטלפון: המחשב לא מחובר עכשיו לרשת הפרטית, ולכן הבדיקה זמינה רק כאן.";
+    } catch (e) { /* לא חיוני */ }
+  }).catch(Lab.fail);
 })();

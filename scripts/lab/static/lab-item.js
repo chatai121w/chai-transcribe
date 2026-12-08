@@ -27,7 +27,8 @@
     META = await api(`/lab/api/item/${enc(SID)}/${enc(IID)}`);
     document.title = "מרכז הבדיקות · " + META.title;
     const tabs = META.has_page
-      ? [["listen", "ear", "שמיעה והכרעה"], ["rank", "chart", "דירוג"], ["decide", "scale", "הכרעות על הסרגל"],
+      ? [["listen", "ear", "שמיעה והכרעה"], ...(QUEUE_SETS.includes(SID) ? [["queue", "list", "תור בדיקה"]] : []),
+         ["rank", "chart", "דירוג"], ["decide", "scale", "הכרעות על הסרגל"],
          ["add", "upload", "הוספת נוסח"], ["multi", "layers", "השוואה לפי בחירה"], ["details", "info", "פרטים"]]
       : [["rank", "chart", "דירוג"], ["details", "info", "פרטים"]];
     main.innerHTML = `<div class="xc">
@@ -48,7 +49,74 @@
       await itemExt();
     }
     renderDetails();
-    SHOW_TAB = Lab.tabs(main, key => { if (key === "rank" && BOARD_DIRTY) loadBoard(); if (VIEWMODE === "focus") ensureFocus(); });
+    SHOW_TAB = Lab.tabs(main, key => { if (key === "rank" && BOARD_DIRTY) loadBoard(); if (key === "queue") loadQueueTab(); if (VIEWMODE === "focus") ensureFocus(); });
+    if (META.has_page) startSync();
+  }
+
+  /* =================================================================== תור בדיקה (09.12.2026)
+     המקומות לפי חשד — אותו תור שהבדיקה בטלפון עוברת עליו (/lab/quiz/). ההכרעות נשמרות באותם קבצים. */
+  const QUEUE_SETS = ["zilberman", "clean-gemara", "daf-yomi"];
+  const TIER_HE = { a: "חשד חזק", b: "עוד לא הוכרע בשמיעה", c: "חשד חלש" };
+  async function loadQueueTab() {
+    const box = document.getElementById("p-queue");
+    if (!box) return;
+    if (!box.dataset.loaded) box.innerHTML = `<div class="lab-card lab-muted">סופר את התור…</div>`;
+    try {
+      const q = await api(`/lab/api/queue/${enc(SID)}/${enc(IID)}?limit=40`);
+      box.dataset.loaded = "1";
+      const c = q.counts || {};
+      const quiz = `/lab/quiz/${enc(SID)}/${enc(IID)}/${DRY ? "?dry=1" : ""}`;
+      box.innerHTML = `<div class="lab-card"><div class="lab-head"><div class="lab-grow"><h3 style="margin:0">${Lab.icon("list")}תור בדיקה — מהחשוד ביותר</h3>
+          <div class="lab-muted lab-small">המקומות שבהם הכי סביר שהסרגל טועה. שאלה אחת בכל פעם, עם השמעה וכפתורים גדולים — גם בטלפון.
+          הכרעה על מקום בסרגל נשמרת בקובץ התיקונים; הכרעה על מקום שעוד לא הוכרע בשמיעה — בדף השמיעה עצמו. מקום שכבר הוכרע לא מופיע.</div></div>
+          <a class="lab-pill primary" href="${quiz}">${Lab.icon("play")}התחל</a></div>
+        <div class="lab-cards" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));margin-top:12px">
+          ${["a", "b", "c"].map(t => `<div class="lab-card"><div class="lab-muted lab-small">${TIER_HE[t]}</div><div class="lab-stat">${num(c[t] || 0)}</div></div>`).join("")}</div>
+        <p class="lab-muted lab-small">חשד חזק: שני שירותים חיצוניים או יותר, ממשפחות שונות (${esc((q.families || []).join(", "))}), כתבו אותו דבר — ושונה מהסרגל.
+          ${q.stats ? `לא נכנסו: ${num(q.stats.spelling)} הבדלי כתיב בלבד, ${num(q.stats.excluded)} מקומות שכבר הוכרעו.` : ""}</p></div>
+        ${q.items.length ? `<ol class="lab-list" style="margin-top:12px">${q.items.map(x => `<li><div class="lab-head" style="margin:0"><div class="lab-grow">
+            ${Lab.badge(x.tier === "a" ? "record" : x.tier === "b" ? "sure" : "noise", TIER_HE[x.tier])}
+            <b class="lab-read" style="font-size:calc(var(--optsize) - 1px)"> ${esc(x.place || "")}</b>
+            <span class="lab-muted lab-small"> · ${x.t0 != null ? mm(x.t0) : ""}</span>
+            <div class="lab-muted lab-small">${esc(x.why || "")}</div>
+            <div class="lab-small" style="margin-top:4px">${(x.readings || []).slice(0, 5).map(r => `<span class="lab-badge kind">${esc(r.text || "(כלום)")} · ${num(r.count)}</span>`).join(" ")}</div></div>
+            ${x.t0 != null && PLAYER ? `<button class="lab-ibtn" type="button" data-qplay="${x.t0}" data-qend="${x.t1}" aria-label="השמע">${Lab.icon("play")}</button>` : ""}</div></li>`).join("")}</ol>`
+          : `<p class="lab-empty">אין כרגע מקומות בתור.</p>`}`;
+      box.querySelectorAll("[data-qplay]").forEach(b => b.onclick = () => PLAYER.playWindow(+b.dataset.qplay, +b.dataset.qend, { key: "q" + b.dataset.qplay }));
+    } catch (e) { box.innerHTML = `<div class="lab-note warn">${Lab.icon("warn")}<div>${esc(e.message)}</div></div>`; }
+  }
+  const mm = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+
+  /* ---------- סנכרון: תשובות מהטלפון (או מחלון אחר) מופיעות כאן לבד ----------
+     כל כמה שניות, וכשחוזרים לחלון: סימן קטן מהשרת (גרסת התיקונים, אורך היומן, שמירת דף השמיעה).
+     כשהוא משתנה ואין כאן שמירה באמצע — ההכרעות, היומן והתור נמשכים מחדש. */
+  let SYNC = null;
+  function startSync() {
+    const tick = async () => {
+      if (document.hidden) return;
+      try {
+        const s = await api(`/lab/api/quiz/sync/${enc(SID)}/${enc(IID)}`);
+        if (SYNC !== null && s.sync !== SYNC && !PENDING.length) await pullFromServer();
+        SYNC = s.sync;
+      } catch (e) { /* ננסה שוב */ }
+    };
+    tick();
+    setInterval(tick, 8000);
+    window.addEventListener("focus", tick);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  }
+  async function pullFromServer() {
+    if (!ITEM) return;
+    const r = await api(`${API}ref?set=${enc(ITEM.set)}&item=${enc(ITEM.item)}`);
+    SERVER_CORR = r.corrections || [];
+    REF = { ...REF, ...r };
+    recompute(); rerenderAll(); refreshButtons(); loadLog();
+    BOARD_DIRTY = true;
+    const rank = document.getElementById("p-rank");
+    if (rank && !rank.hidden) loadBoard();
+    const qp = document.getElementById("p-queue");
+    if (qp && !qp.hidden) loadQueueTab();
+    saveState("עודכן מהבדיקה בטלפון / מחלון אחר");
   }
 
   /* =================================================================== שמיעה והכרעה */
@@ -656,7 +724,7 @@
       LOG = d.entries || []; if (!PENDING.length) STACK = d; refreshButtons(); renderLog(d.total); }
     catch (e) { /* היומן הוא תצוגה בלבד */ }
   }
-  const LOG_FILTERS = [["all", "הכול"], ["decide", "הכרעות"], ["undo", "ביטולים וביצוע שוב"], ["certain", "ודאות"]];
+  const LOG_FILTERS = [["all", "הכול"], ["decide", "הכרעות"], ["listen", "הכרעות בשמיעה (מהתור)"], ["undo", "ביטולים וביצוע שוב"], ["certain", "ודאות"]];
   function renderLog(total) {
     const box = document.getElementById("logbox");
     if (!box) return;
@@ -667,7 +735,7 @@
         ההחלטות שנעשו לפני שהיומן נוצר אינן כאן.</span></div>
       ${rows.length ? `<ol class="loglist">${rows.map((r, i) => `<li data-log="${i}" tabindex="0" title="הבא אותי לכרטיס">
           <span class="lt">${esc(Lab.date(r.stamp))}</span><b>${esc(r.action_he)}</b>
-          <span>${esc(r.decision_he || "")}</span>
+          <span>${esc(r.decision_he || "")}</span>${r.via_he ? ` <span class="badge navy">${esc(r.via_he)}</span>` : ""}
           ${r.old != null || r.new != null ? `<span class="lo">${esc(r.old || "")}</span> ← <span class="ln">${esc(r.new == null ? "(הוסר)" : r.new || "(נמחק)")}</span>` : ""}
           ${r.certain ? `<span class="badge cert">${SEAL}ודאי</span>` : ""}
           <span class="muted small">גרסה ${num(r.version_before)} ← ${num(r.version_after)}</span></li>`).join("")}</ol>`

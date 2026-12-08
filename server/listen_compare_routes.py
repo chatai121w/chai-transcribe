@@ -20,6 +20,7 @@ import io
 import re
 import json
 import os
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -69,6 +70,98 @@ def write_state(folder: str, state: dict) -> str:
         handle.write(data)
     os.replace(temp, path)
     return state["saved_at"]
+
+
+# ---------------------------------------------------------------- תור הבדיקה והטלפון (09.12.2026)
+# שמירה אחת בכל פעם לכל קובצי ההכרעות: דף השמיעה ותור הבדיקה (גם מהטלפון) כותבים לאותו קובץ.
+STATE_LOCK = threading.RLock()
+QUIZ = "quiz"          # meta.quiz: {מקום: {value, via, certain, at}} — הכרעות שנעשו בתור הבדיקה
+
+
+def keep_quiz_answers(old: dict, new: dict) -> dict:
+    """דף שמיעה שנפתח לפני שענית בטלפון לא יודע על התשובה, ושולח את כל המצב שלו בלעדיה. בלי זה, השמירה
+    האוטומטית שלו (כל שתי שניות) הייתה מוחקת את התשובה. לכן: מקום שנענה בתור הבדיקה, והדף שולח אותו ריק —
+    התשובה נשארת. אם הדף שולח ערך אחר — הדף קובע (שינית את ההכרעה בדף השמיעה), והסימון יורד.
+    ביטול של תשובה כזאת נעשה בטלפון או בלשונית "תור בדיקה" שבדף ההקלטה."""
+    marks = ((old.get("meta") or {}).get(QUIZ) or {})
+    if not marks:
+        return new
+    new = dict(new)
+    dec = dict(new.get("decisions") or {})
+    refs, times = dict(new.get("refs") or {}), dict(new.get("times") or {})
+    meta = dict(new.get("meta") or {})
+    incoming = dict(meta.get(QUIZ) or {})
+    old_dec, old_refs, old_times = old.get("decisions") or {}, old.get("refs") or {}, old.get("times") or {}
+    kept = dict(incoming)
+    for key, mark in marks.items():
+        if key in incoming:
+            continue
+        have = dec.get(key)
+        if have is None:
+            if old_dec.get(key) is None:
+                continue
+            dec[key] = old_dec[key]
+            if key in old_refs:
+                refs[key] = old_refs[key]
+            if key in old_times:
+                times[key] = old_times[key]
+            kept[key] = mark
+        elif have == mark.get("value"):
+            kept[key] = mark
+    meta[QUIZ] = kept
+    new.update(decisions=dec, refs=refs, times=times, meta=meta)
+    return new
+
+
+def _ruler_key(folder: str):
+    """(מבחן, הקלטה) כשההכרעות של התיקייה בונות סרגל שיש עליו תיקונים לפי מקום ברשימת מילים (זילברמן)."""
+    import sys
+    scripts = os.path.join(os.path.dirname(HERE), "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import reference_corrections as rcorr
+    return rcorr.key_for_folder(folder)
+
+
+def save_state(folder: str, state: dict, old: dict | None = None, protect: bool = True, forget: bool = True) -> str:
+    """שמירת הכרעות של תיקייה — הדרך האחת (דף השמיעה ותור הבדיקה):
+    1. תשובות מתור הבדיקה לא נמחקות בידי דף ישן (protect);
+    2. הקובץ נכתב בבטחה (write_state);
+    3. אם ההכרעות בונות סרגל (זילברמן) והסרגל זז — תיקוני הסרגל זזים איתו (reference_corrections.remap),
+       כדי שלא יהפכו ל"לא תואמים"; והלוח שבזיכרון נשכח (forget), כי הוא נספר מול הסרגל הקודם."""
+    with STATE_LOCK:
+        old = read_state(folder) if old is None else old
+        if protect:
+            state = keep_quiz_answers(old, state)
+        key = _ruler_key(folder)
+        before = None
+        if key and old:
+            try:
+                before = _ruler_words(folder, old)
+            except Exception:  # noqa: BLE001 — בלי סרגל לפני אין מה להזיז; השמירה עצמה ממשיכה
+                before = None
+        saved_at = write_state(folder, state)
+        if key and before is not None:
+            try:
+                after = _ruler_words(folder, state)
+                if after != before:
+                    import reference_corrections as rcorr
+                    rcorr.remap(key[0], key[1], before, after)
+                    if forget:
+                        try:
+                            import decisions
+                            decisions.forget_board(*key)
+                        except Exception:  # noqa: BLE001 — מרכז הבדיקות לא נטען; אין לוח בזיכרון
+                            pass
+            except Exception as err:  # noqa: BLE001
+                print(f"  ⚠️ listen state saved, ruler remap failed: {err}")
+        return saved_at
+
+
+def _ruler_words(folder: str, state: dict) -> list[str]:
+    import external_compare as ec
+    from relisten_rerun import known_reference_base
+    return [w for w, _ in known_reference_base(folder, ec.ZIL_UNTIL, saved=state)]
 
 
 def merge_states(base: dict, extra: dict) -> dict:
@@ -239,14 +332,14 @@ def register_listen_compare_routes(app, allowed) -> None:
             if newer:
                 # הדף הישן (מקובץ) הוריד החלטות אחרי השמירה האחרונה — ממזגים: ההורדה גוברת לכל מקום שבה
                 state = merge_states(state, newer)
-                write_state(folder, state)
+                save_state(folder, state)
             return jsonify(state)
         if request.content_length and request.content_length > MAX_STATE_BYTES:
             return jsonify({"error": "גדול מדי"}), 413
         state = request.get_json(silent=True)
         if not isinstance(state, dict) or not isinstance(state.get("decisions"), dict):
             return jsonify({"error": "חסרות החלטות"}), 400
-        return jsonify({"saved_at": write_state(folder, state), "decisions": len(state["decisions"])})
+        return jsonify({"saved_at": save_state(folder, state), "decisions": len(state["decisions"])})
 
     @app.route("/listen/<name>/<path:filename>", methods=["GET"])
     def listen_audio(name, filename):

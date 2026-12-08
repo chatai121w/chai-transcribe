@@ -15,11 +15,17 @@
     scripts/lab/hub.py          (הדף הראשי, הלוחות וההיסטוריה — registry, record_judge, regression_check)
 
 רק מהמחשב הזה (אותה בדיקה כמו בדפי השמיעה), ובקשות שליחה רק כג'ייסון.
+
+חריג אחד (09.12.2026): הבדיקה בטלפון — /lab/quiz/ ונקודות הנתונים של תור הבדיקה, השמע ומערכת העיצוב —
+זמינה גם מהרשת הפרטית (טייל-סקייל: https://<המחשב>.ts.net/whisper/lab/quiz/). לא מהאינטרנט, לא מהרשת הביתית
+הרגילה, ובלי סימני מנהרה. כל השאר (ובמיוחד הרצות של מעבדת ההנחיות, שעולות כסף) — רק מהמחשב הזה.
 """
 from __future__ import annotations
 
 import io
+import ipaddress
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,6 +45,82 @@ VIEWS = {
     "prompts": ("הנחיות", ["lab-prompts.js"]),
     "history": ("היסטוריה", ["lab-history.js"]),
 }
+QUIZ_PAGE = os.path.join(STATIC, "quiz.html")
+
+# ------------------------------------------------------------ הרשת הפרטית (טייל-סקייל) — רק לבדיקה בטלפון
+TAILNET = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
+SITE_MARK = "X-Chai-Remote-Addr"          # שרת האתר (שער 8080) מסמן כך את כתובת המכשיר שפנה אליו
+# כותרות של מנהרות לאינטרנט ושל "פתיחה לכולם" (Funnel). X-Forwarded-For לא מגיעה לכאן משרת האתר.
+TUNNEL_HEADERS = ("Forwarded", "X-Forwarded-For", "X-Real-Ip", "Cf-Connecting-Ip", "Cf-Ray", "Cf-Visitor",
+                  "Ngrok-Trace-Id", "Tailscale-Funnel-Request", "X-Forwarded-Host")
+# מה מותר מהרשת הפרטית: דף הבדיקה, תור הבדיקה ותשובות, השמע ומערכת העיצוב. שום דבר אחר.
+QUIZ_PATHS = re.compile(r"^/lab/(quiz/|api/queue/|api/quiz/|static/|audio/)")
+
+
+def _ip(value):
+    try:
+        ip = ipaddress.ip_address(str(value or "").strip().split("%")[0].strip("[]"))
+    except ValueError:
+        return None
+    return ip.ipv4_mapped if ip.version == 6 and ip.ipv4_mapped else ip
+
+
+def in_tailnet(value) -> bool:
+    ip = _ip(value)
+    return bool(ip) and any(ip in net for net in TAILNET if ip.version == net.version)
+
+
+def _host(value: str) -> str:
+    name = (value or "").strip().lower()
+    if "://" in name:
+        name = name.split("://", 1)[1]
+    name = name.split("/", 1)[0]
+    if name.startswith("["):
+        return name[1:].split("]", 1)[0]
+    return name.rsplit(":", 1)[0] if name.count(":") == 1 else name
+
+
+def private_network_ok(remote_addr, headers) -> bool:
+    """בקשה מהרשת הפרטית (טייל-סקייל) בלבד:
+    - בלי שום כותרת של מנהרה לאינטרנט או של פתיחה לכולם;
+    - דרך שרת האתר במחשב (הכתובת שלו מקומית, והוא סימן את כתובת המכשיר) — והמכשיר ברשת הפרטית;
+      או ישירות ממכשיר ברשת הפרטית;
+    - הבקשה נשלחה לשם מקומי, לשם של המחשב ברשת הפרטית (.ts.net) או לכתובת ברשת הפרטית;
+    - אם יש דף מקור — רק דף מהרשת הפרטית או מהמחשב עצמו."""
+    if any(headers.get(h) for h in TUNNEL_HEADERS):
+        return False
+    remote = _ip(remote_addr)
+    if remote is None:
+        return False
+    marked = (headers.get(SITE_MARK) or "").split(",")[-1].strip()
+    if remote.is_loopback:
+        if not in_tailnet(marked):
+            return False
+    elif marked or not in_tailnet(remote):
+        return False
+    host = _host(headers.get("Host", ""))
+    if not (host in ("localhost", "127.0.0.1", "::1") or host.endswith(".ts.net") or in_tailnet(host)):
+        return False
+    origin = (headers.get("Origin") or "").strip()
+    if origin:
+        oh = _host(origin)
+        if origin == "null" or not (oh in ("localhost", "127.0.0.1", "::1") or oh.endswith(".ts.net") or in_tailnet(oh)):
+            return False
+    return True
+
+
+def render_quiz(depth: int) -> str:
+    """דף הבדיקה בטלפון. כל הכתובות בו יחסיות (../static/...), כדי שיעבוד גם מאחורי /whisper (שרת האתר)."""
+    up = "../" * depth
+    with io.open(QUIZ_PAGE, encoding="utf-8") as fh:
+        html = fh.read()
+
+    def ver(name: str) -> str:
+        try:
+            return str(int(os.path.getmtime(os.path.join(STATIC, name))))
+        except OSError:
+            return "0"
+    return re.sub(r"__LAB__static/([\w.-]+)", lambda m: f"{up}static/{m.group(1)}?v={ver(m.group(1))}", html)
 
 
 def render_shell(view: str) -> str:
@@ -56,12 +138,17 @@ def render_shell(view: str) -> str:
     return html.replace("__VIEW__", view).replace("__TITLE__", title).replace("<!--__SCRIPTS__-->", tags)
 
 
-def create_blueprint(allowed):
-    from flask import Blueprint, Response, jsonify, request, send_file, send_from_directory
+def create_blueprint(allowed, private_allowed=None):
+    """allowed(request): מהמחשב הזה. private_allowed(request): מהרשת הפרטית — רק לנתיבי הבדיקה בטלפון."""
+    from flask import Blueprint, Response, g, jsonify, request, send_file, send_from_directory
 
+    import check_queue
     import ext_api
     import hub
     import prompt_api
+
+    if private_allowed is None:
+        private_allowed = lambda req: private_network_ok(req.remote_addr, req.headers)   # noqa: E731
 
     bp = Blueprint("lab", __name__)
 
@@ -70,8 +157,11 @@ def create_blueprint(allowed):
 
     @bp.before_request
     def guard():
+        g.lab_via = "desktop"
         if not allowed(request):
-            return err(403, "מרכז הבדיקות זמין רק מהמחשב הזה עצמו.")
+            if not (QUIZ_PATHS.match(request.path) and private_allowed(request)):
+                return err(403, "מרכז הבדיקות זמין רק מהמחשב הזה עצמו.")
+            g.lab_via = "phone"
         if request.method == "POST" and "application/json" not in (request.headers.get("Content-Type") or ""):
             return err(415, "רק בקשה מסוג ג'ייסון")
         return None
@@ -251,9 +341,76 @@ def create_blueprint(allowed):
             return reply(prompt_api.mark(body))
         return err(404, "לא נמצא")
 
+    # ------------------------------------------------------------ תור הבדיקה והבדיקה בטלפון (09.12.2026)
+    def quiz_page(depth: int):
+        resp = Response(render_quiz(depth), mimetype="text/html")
+        resp.headers["Cache-Control"] = "no-store"
+        resp.headers["X-Frame-Options"] = "SAMEORIGIN"
+        return resp
+
+    @bp.route("/lab/quiz/")
+    def quiz_home():
+        return quiz_page(1)
+
+    @bp.route("/lab/quiz/<set_id>/<item_id>/")
+    def quiz_item(set_id, item_id):
+        try:
+            import external_compare as ec
+            ec.resolve_item(set_id, item_id)
+        except KeyError:
+            return err(404, "אין הקלטה כזאת במבחן")
+        return quiz_page(3)
+
+    @bp.route("/lab/api/queue/<set_id>/<item_id>")
+    def api_queue(set_id, item_id):
+        try:
+            limit = max(0, min(5000, int(request.args.get("limit") or 0)))
+        except ValueError:
+            limit = 0
+        tier = request.args.get("tier", "")
+        return safe(check_queue.queue, set_id, item_id, limit, tier if tier in ("a", "b", "c") else "")
+
+    @bp.route("/lab/api/quiz/overview")
+    def api_quiz_overview():
+        return safe(check_queue.overview)
+
+    @bp.route("/lab/api/quiz/where")
+    def api_quiz_where():
+        """הכתובת של הבדיקה בטלפון ברשת הפרטית (אם המחשב מחובר אליה ומגיש בה את האתר)."""
+        try:
+            import assistant_phone
+            base = assistant_phone.secure_base()
+        except Exception:  # noqa: BLE001
+            base = None
+        return jsonify({"phone": f"{base}/whisper/lab/quiz/" if base else None, "local": "/lab/quiz/"})
+
+    @bp.route("/lab/api/quiz/sync/<set_id>/<item_id>")
+    def api_quiz_sync(set_id, item_id):
+        return safe(lambda s, i: {"sync": check_queue.sync_stamp(s, i), "via": g.lab_via}, set_id, item_id)
+
+    @bp.route("/lab/api/quiz/<action>", methods=["POST"])
+    def api_quiz_post(action):
+        if (request.content_length or 0) <= 0 or request.content_length > 64 * 1024:
+            return err(413, "הבקשה גדולה מדי")
+        body = request.get_json(silent=True)
+        fn = {"decide": check_queue.decide, "undo": check_queue.undo}.get(action)
+        if fn is None:
+            return err(404, "לא נמצא")
+        try:
+            return jsonify({**fn(body, g.lab_via), "via": g.lab_via})
+        except check_queue.Conflict as e:
+            return jsonify({"error": str(e), "conflict": True, "current": e.current}), 409
+        except KeyError as e:
+            return err(404, str(e).strip("'") or "לא נמצא")
+        except ValueError as e:
+            return err(400, str(e))
+        except Exception as e:  # noqa: BLE001 — תקלה מוחזרת לדף, לא מפילה את השרת
+            return err(500, f"תקלה: {e}")
+
     return bp
 
 
-def register_lab_routes(app, allowed) -> None:
-    """נרשם בשרת הראשי בדיוק כמו דפי השמיעה: allowed(request) — רק מהמחשב הזה."""
-    app.register_blueprint(create_blueprint(allowed))
+def register_lab_routes(app, allowed, private_allowed=None) -> None:
+    """נרשם בשרת הראשי בדיוק כמו דפי השמיעה: allowed(request) — רק מהמחשב הזה.
+    private_allowed(request) — מהרשת הפרטית, ורק לבדיקה בטלפון (ברירת מחדל: private_network_ok)."""
+    app.register_blueprint(create_blueprint(allowed, private_allowed))

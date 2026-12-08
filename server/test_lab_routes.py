@@ -233,3 +233,66 @@ def test_surface_kept_for_display_only(temp_refs):
                                                   "ref_start": i, "ref_end": i + 1, "new": 'ברמ"א!'}).get_json()
     e = r["entry"]
     assert e["confirmed"] is True and e["surface"] == 'ברמ"א!' and e["old"] == sc.base_show[i]
+
+
+# ------------------------------------------------------------ הבדיקה בטלפון: רק מהרשת הפרטית, ורק נתיבי הבדיקה (09.12.2026)
+PHONE = {"X-Chai-Remote-Addr": "100.101.7.8"}                 # כך שרת האתר מסמן בקשה מהטלפון ברשת הפרטית
+
+
+def test_phone_quiz_allowed_from_private_network_only():
+    c = client(allowed=False)                                  # "לא מהמחשב הזה" — כמו כל בקשה שעוברת דרך שרת האתר
+    for url in ["/lab/quiz/", "/lab/quiz/zilberman/lesson/", "/lab/static/lab-quiz.js", "/lab/static/lab-theme.css",
+                "/lab/api/quiz/sync/zilberman/lesson"]:
+        assert c.get(url, headers=PHONE).status_code == 200, url
+    # כל השאר — רק מהמחשב הזה, גם מהרשת הפרטית
+    for url in ["/lab/", "/lab/sets/", "/lab/api/home", "/lab/api/prompts/state", "/lab/item/zilberman/lesson/",
+                "/lab/api/ext/ref/log?set=zilberman&item=lesson"]:
+        assert c.get(url, headers=PHONE).status_code == 403, url
+    # הרצות של מעבדת ההנחיות (עולות כסף) והחלטות בדף ההקלטה — אסור מהרשת הפרטית
+    for url in ["/lab/api/prompts/run", "/lab/api/prompts/check-before", "/lab/api/ext/ref/decide"]:
+        assert c.post(url, json={"x": 1}, headers=PHONE).status_code == 403, url
+
+
+@pytest.mark.parametrize("headers", [
+    {"X-Chai-Remote-Addr": "192.168.1.20"},                        # הרשת הביתית הרגילה
+    {"X-Chai-Remote-Addr": "8.8.8.8"},                             # האינטרנט
+    {},                                                            # בלי סימון
+    {**PHONE, "Cf-Ray": "abc"},                                    # דרך מנהרה לאינטרנט
+    {**PHONE, "Tailscale-Funnel-Request": "?1"},                   # "פתיחה לכולם" של הרשת הפרטית
+    {**PHONE, "Origin": "https://evil.example"},                   # דף זר
+])
+def test_phone_quiz_refused_outside_private_network(headers):
+    c = client(allowed=False)
+    assert c.get("/lab/quiz/", headers=headers).status_code == 403
+    assert c.post("/lab/api/quiz/decide", json={"set": "zilberman"}, headers=headers).status_code == 403
+
+
+def test_direct_tailnet_address_allowed_but_lan_is_not():
+    c = client(allowed=False)
+    ok = c.get("/lab/quiz/", environ_base={"REMOTE_ADDR": "100.90.1.2"}, headers={"Host": "yt.taild6ea03.ts.net"})
+    assert ok.status_code == 200
+    lan = c.get("/lab/quiz/", environ_base={"REMOTE_ADDR": "192.168.1.9"}, headers={"Host": "192.168.1.5:3000"})
+    assert lan.status_code == 403
+
+
+def test_quiz_pages_render_for_phone_with_relative_urls():
+    c = client()
+    home = c.get("/lab/quiz/").get_data(as_text=True)
+    assert 'viewport-fit=cover' in home and 'dir="rtl"' in home and 'lang="he"' in home
+    assert 'src="../static/lab-quiz.js?v=' in home and "/lab/static/" not in home      # כתובות יחסיות בלבד
+    item = c.get("/lab/quiz/zilberman/lesson/").get_data(as_text=True)
+    assert 'src="../../../static/lab-player.js?v=' in item
+    assert c.get("/lab/quiz/no-such/x/").status_code == 404
+    for name in ["lab-quiz.js", "lab-quiz.css", "quiz.html"]:
+        assert c.get("/lab/static/" + name).status_code == 200, name
+    css = c.get("/lab/static/lab-quiz.css").get_data(as_text=True)
+    assert "safe-area-inset-bottom" in css and "min-height:60px" in css
+
+
+def test_quiz_post_validation():
+    c = client()
+    assert c.post("/lab/api/quiz/decide", data="x=1", content_type="application/x-www-form-urlencoded").status_code == 415
+    assert c.post("/lab/api/quiz/nothing", json={"a": 1}).status_code == 404
+    assert c.post("/lab/api/quiz/decide", json={"set": "plain-30", "item": "all", "id": "r:1-2"}).status_code == 404
+    r = c.post("/lab/api/quiz/decide", json={"set": "zilberman", "item": "lesson", "id": "bad", "answer": {"text": "x"}})
+    assert r.status_code == 400

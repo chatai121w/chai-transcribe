@@ -1,0 +1,22 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f2a44">
+<meta name="robots" content="noindex">
+<title>בדיקה בטלפון · מרכז הבדיקות</title>
+<!-- דף הבדיקה בטלפון (server/lab_routes.py → render_quiz). כל הכתובות יחסיות: הדף עובד גם בכתובת /lab/quiz/ במחשב,
+     וגם מאחורי שרת האתר ברשת הפרטית (https://<המחשב>.ts.net/whisper/lab/quiz/). -->
+<link rel="stylesheet" href="__LAB__static/lab-theme.css">
+<link rel="stylesheet" href="__LAB__static/lab-quiz.css">
+<script src="__LAB__static/lab-theme.js"></script>
+</head>
+<body class="lab qz">
+<header class="qz-top" id="top"></header>
+<main class="qz-main" id="main" aria-live="polite"><div class="qz-card qz-muted">טוען…</div></main>
+<footer class="qz-dock" id="dock" hidden></footer>
+<div class="qz-sheet-back" id="sheetback" hidden></div>
+<section class="qz-sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheettitle" hidden></section>
+<div class="qz-toast" id="toast" role="status" aria-live="polite" hidden></div>
+<div id="playerhost" hidden></div>
+<script src="__LAB__static/lab-player.js"></script>
+<script src="__LAB__static/lab-quiz.js"></script>
+</body></html>

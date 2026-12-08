@@ -232,7 +232,16 @@
     if (st.boost > 1 || st.clarity) audio.addEventListener("play", () => { if (!actx && audioGraph()) wire(); }, { once: true });
     labels(); paint();
 
+    /* לדף הבדיקה בטלפון (09.12.2026): אותו מנגנון השמעה, עם פקדים משלו */
+    function seekInWindow(t) {
+      clearGap();
+      audio.currentTime = Math.max(0, t);
+      if (win && t < win[1]) stopAt = win[1];
+      paint();
+    }
     return {
+      setBoost, setRepeat, setClarity: on => { st.clarity = !!on; setBoost(st.boost); }, seekInWindow,
+      win: () => (win ? win.slice() : null), playing: () => !audio.paused || !!gapTimer,
       audio, bar, playWindow, toggle, stop, setRate, setCtx, cycleRepeat,
       ctx: () => ({ ...st }), rate: () => st.rate,
       loopKey: setLoop, isLooping: k => !!k && loopKey === k, looping: () => loopKey,

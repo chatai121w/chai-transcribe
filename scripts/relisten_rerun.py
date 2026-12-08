@@ -83,16 +83,20 @@ def words(text: str) -> list[str]:
     return [w for w in (norm(x) for x in text.split()) if w]
 
 
-def known_reference_base(old_dir: str, until: float, with_times: bool = False):
+def known_reference_base(old_dir: str, until: float, with_times: bool = False, saved: dict | None = None,
+                         spans: dict | None = None):
     """טקסט הייחוס כפי שנבנה מההשוואה הקיימת, בלי תיקוני ייחוס: (מילה, האם ידועה).
 
     with_times=True: מחזיר גם (התחלה, סוף) בשניות לכל מילה, מהזמנים של הנוסח הראשי (למקום שהוכרע —
     הזמנים של המקום כולו).
+    saved: מצב הכרעות במקום הקובץ שבתיקייה (תור הבדיקה בודק איך הסרגל ישתנה לפני שהוא כותב).
+    spans: מילון שמתמלא {מספר מקום: (התחלה, סוף)} — איפה כל מקום שמיעה יושב ברשימת המילים שהוחזרה.
     """
     sys.path.insert(0, os.path.join(HERE, "scripts"))
     from listen_compare import load_versions, norm, split_custom
     data = json.load(io.open(os.path.join(old_dir, "השוואה.json"), encoding="utf-8"))
-    saved = json.load(io.open(os.path.join(old_dir, "החלטות-שמורות.json"), encoding="utf-8"))
+    if saved is None:
+        saved = json.load(io.open(os.path.join(old_dir, "החלטות-שמורות.json"), encoding="utf-8"))
     chosen, refs = saved.get("decisions", {}), saved.get("refs", {})
     bulk = set(((saved.get("meta") or {}).get("bulk") or {}).keys())
     versions, times = load_versions(old_dir, until)
@@ -116,6 +120,8 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False):
             value, _fixes = split_custom(value, refs[key])
         text = value if known else " ".join(main[spot["a"]:spot["b"]])
         words = [(norm(w), known) for w in str(text).split() if norm(w)]
+        if spans is not None:
+            spans[spot["id"]] = (len(out), len(out) + len(words))
         out += words
         when += _spot_times(main_times, spot, len(words))
         i = spot["b"]

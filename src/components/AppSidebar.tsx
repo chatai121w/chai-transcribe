@@ -39,7 +39,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTestingCenterLink } from "@/hooks/useTestingCenterLink";
-import { ClipboardCheck, ExternalLink } from "lucide-react";
+import { usePhoneQuizLink } from "@/hooks/usePhoneQuizLink";
+import { ClipboardCheck, ExternalLink, Smartphone } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
@@ -100,6 +101,7 @@ const AppSidebar = () => {
   const { folders: cloudFolders } = useCloudFolders();
   const navigate = useNavigate();
   const testingCenterLink = useTestingCenterLink();
+  const phoneQuizLink = usePhoneQuizLink();
   const location = useLocation();
   const sidebarRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -398,6 +400,20 @@ const AppSidebar = () => {
                 <ClipboardCheck className="w-5 h-5 shrink-0 text-blue-900" />
                 <span className="flex-1 text-right">מרכז הבדיקות</span>
                 <ExternalLink className="w-3.5 h-3.5 shrink-0 opacity-60" />
+              </a>
+            )}
+
+            {/* בדיקה בטלפון: רק כשהאתר נפתח מהרשת הפרטית — שאלה אחת בכל פעם, והתשובות נשמרות במחשב */}
+            {phoneQuizLink && (
+              <a
+                href={phoneQuizLink}
+                data-testid="phone-quiz-link"
+                title="בדיקת הטקסט הנכון של הקלטות המבחן: שומעים ובוחרים מה נאמר"
+                onClick={() => { if (!isPinned) setIsOpen(false); }}
+                className="flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-colors w-full text-muted-foreground hover:text-foreground hover:bg-muted"
+              >
+                <Smartphone className="w-5 h-5 shrink-0 text-blue-900" />
+                <span className="flex-1 text-right">בדיקה בטלפון</span>
               </a>
             )}
 

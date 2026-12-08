@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { testingCenterUrl } from "./testingCenter";
+import { phoneQuizUrl, testingCenterUrl } from "./testingCenter";
 
 describe("קישור למרכז הבדיקות", () => {
   it("כתובת מקומית — קישור ל-/lab/ באותו שרת", () => {
@@ -22,5 +22,26 @@ describe("קישור למרכז הבדיקות", () => {
     expect(testingCenterUrl("")).toBeNull();
     expect(testingCenterUrl(null)).toBeNull();
     expect(testingCenterUrl("לא כתובת")).toBeNull();
+  });
+});
+
+describe("קישור לבדיקה בטלפון", () => {
+  it("מהרשת הפרטית (.ts.net) עם השרת דרך /whisper — אותה כתובת, /whisper/lab/quiz/", () => {
+    expect(phoneQuizUrl("/whisper", "yt.taild6ea03.ts.net")).toBe("/whisper/lab/quiz/");
+    expect(phoneQuizUrl("/whisper/", "YT.TAILD6EA03.TS.NET")).toBe("/whisper/lab/quiz/");
+  });
+
+  it("במחשב עצמו, באתר בענן או ברשת הביתית — אין קישור (שם יש את מרכז הבדיקות הרגיל, או שאין גישה)", () => {
+    expect(phoneQuizUrl("/whisper", "localhost")).toBeNull();
+    expect(phoneQuizUrl("/whisper", "my-site.lovable.app")).toBeNull();
+    expect(phoneQuizUrl("/whisper", "192.168.1.20")).toBeNull();
+  });
+
+  it("כתובת שרת מלאה או ריקה — אין קישור (הבדיקה עוברת רק דרך שרת האתר שבמחשב)", () => {
+    expect(phoneQuizUrl("http://127.0.0.1:3000", "yt.taild6ea03.ts.net")).toBeNull();
+    expect(phoneQuizUrl("https://evil.example", "yt.taild6ea03.ts.net")).toBeNull();
+    expect(phoneQuizUrl("//evil.example", "yt.taild6ea03.ts.net")).toBeNull();
+    expect(phoneQuizUrl("", "yt.taild6ea03.ts.net")).toBeNull();
+    expect(phoneQuizUrl(null, "yt.taild6ea03.ts.net")).toBeNull();
   });
 });

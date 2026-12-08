@@ -1,0 +1,668 @@
+# -*- coding: utf-8 -*-
+"""תור הבדיקה: איפה כדאי לשמוע קודם, לפי חשד (09.12.2026).
+
+הטקסט הנכון של הקלטות המבחן נבנה ממנועים ומהכרעות. כדי לבדוק אותו בלי לשמוע הכול, מסדרים את המקומות לפי
+כמה סביר שהוא טועה שם:
+
+  רמה א (החשודים ביותר): מקום בסרגל שבו שני שירותים חיצוניים או יותר, ממשפחות שונות (גוגל, מילאי, לוובל, יוב,
+         גרוק, פורטל), כתבו אותו דבר — ושונה ממה שבסרגל. הציון: מספר המשפחות שמסכימות, ועוד תוספת כשגם התיקון
+         הטוב ביותר שלנו לא מסכים לסרגל. הבדל של כתיב בלבד (גרשיים, פיסוק, אותיות סופיות, וו כפולה) — לא נכנס.
+  רמה ב: מקומות בדף השמיעה שעוד לא הוכרעו (בשיעור זילברמן 156 מתוך 294) — לפי כמה נוסחים חולקים על הנפוץ.
+  רמה ג: שאר המקומות שבהם השירותים החיצוניים חולקים על הסרגל אבל לא מסכימים ביניהם ("שניהם טועים").
+  מקום שכבר הוכרע (יש לו החלטה בקובץ התיקונים, או שהוכרע בשמיעה) — לא בתור.
+
+ההכרעות נשמרות רק במאגרים שכבר קיימים — אין מאגר שלישי:
+  מקום בסרגל         → קובץ התיקונים (decisions.decide — אותה דרך כמו בדף ההקלטה, כולל היומן והספירה ברקע)
+  מקום בדף השמיעה    → קובץ ההכרעות של התיקייה (החלטות-שמורות.json), באותה צורה שדף השמיעה כותב, כך שדף
+                       השמיעה מציג אותו כמוכרע. הסימון "נענה בבדיקה" נשמר בתוך אותו קובץ (meta.quiz).
+שני מכשירים בבת אחת: "הראשון קובע". כל תשובה נושאת את מה שהיה במקום כשהשאלה הוצגה; אם בינתיים הוכרע
+במכשיר אחר — התשובה נדחית (409) עם ההכרעה האחרת, והטלפון מדלג הלאה ומראה הערה. אין נעילות שנתקעות.
+"""
+from __future__ import annotations
+
+import difflib
+import io
+import json
+import os
+import re
+import sys
+import threading
+import time
+
+LAB = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(LAB))
+for _p in (LAB, os.path.join(HERE, "scripts"), os.path.join(HERE, "server")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import decisions  # noqa: E402
+import external_compare as ec  # noqa: E402
+import reference_corrections as rcorr  # noqa: E402
+
+SUPPORTED = ("zilberman", "clean-gemara", "daf-yomi")
+MAX_SPAN = 6              # מקום ארוך מזה הוא בדרך כלל קטע שנוסח אחד דילג עליו — לא שאלה
+CTX = 12                  # מילות הקשר לכל צד שנשלחות לשאלה
+MAX_TEXT = 400
+
+# משפחות של שירותים חיצוניים. שני נוסחים מאותה משפחה (גמיני 3 וגמיני 4) נחשבים עד אחד.
+FAMILIES = (("gemini", "גוגל", re.compile(r"גוגל|גמיני|gemini|google", re.I)),
+            ("milai", "מילאי", re.compile(r"מילאי|milai", re.I)),
+            ("lovable", "לוובל", re.compile(r"לוובל|lovable|openai|אופן איי איי", re.I)),
+            ("yoob", "יוב", re.compile(r"יוב|yoob", re.I)),
+            ("groq", "גרוק", re.compile(r"גרוק|groq", re.I)),
+            ("portal", "פורטל הדף היומי", re.compile(r"פורטל", re.I)))
+FAMILY_HE = {k: he for k, he, _ in FAMILIES}
+TIER_HE = {"a": "שירותים חיצוניים מסכימים נגד הסרגל", "b": "עוד לא הוכרע בשמיעה", "c": "שירותים חולקים על הסרגל"}
+SUBMITTED = re.compile(r"\s*\(הוגש [^)]*\)\s*$")
+
+
+# ====================================================================== משפחות ונרמול
+def family_of(row: dict) -> str | None:
+    """משפחת השירות החיצוני של נוסח, או None לנוסח שלנו (מנוע, תיקון, מעבדת ההנחיות)."""
+    name = str(row.get("name") or "")
+    if row.get("note") == "prompt-lab" or name.startswith("מעבדת ההנחיות"):
+        return None
+    if row.get("kind") == "external-submitted":
+        base = SUBMITTED.sub("", name)
+        return next((k for k, _he, rx in FAMILIES if rx.search(base)), "other:" + base)
+    if row.get("track") == ec.CORRECTION_TRACK:          # תיקון שלנו (גם כשהוא נעזר בשירות חיצוני כעד)
+        return None
+    return next((k for k, _he, rx in FAMILIES if rx.search(name)), None)
+
+
+def family_he(fam: str) -> str:
+    return FAMILY_HE.get(fam) or fam.split(":", 1)[-1]
+
+
+_FINALS = str.maketrans("ךםןףץ", "כמנפצ")
+
+
+def spelling_key(text: str) -> str:
+    """מפתח כתיב: בלי ניקוד, גרשיים, פיסוק ורווחים, אותיות סופיות רגילות, וו ויוד כפולות כאחת.
+    שני נוסחים עם אותו מפתח שונים רק בכתיב — לא שאלה לשמיעה."""
+    t = re.sub(r"[֑-ׇ\"'״׳.,:;?!()\[\]\-–—־\s]", "", text or "").translate(_FINALS)
+    return t.replace("וו", "ו").replace("יי", "י")
+
+
+# ====================================================================== זמנים לשיעורים בלי זמנים בסרגל
+_GOLD_TIMES: dict = {}
+
+
+def gold_times(item_id: str, base_ref: list[str]) -> list | None:
+    """לשיעורי המבחן (11 השיעורים) אין זמני מילים בסרגל. יש קובץ זמנים ממנוע (benchmark_private/gold/times),
+    ומיישרים אליו: מילה שזהה — הזמן שלה; מילה בפער — לפי השכנות."""
+    path = os.path.join(ec.BP, "gold", "times", item_id + ".json")
+    if not os.path.exists(path):
+        return None
+    key = (path, os.path.getmtime(path), len(base_ref))
+    if key in _GOLD_TIMES:
+        return _GOLD_TIMES[key]
+    with io.open(path, encoding="utf-8") as fh:
+        words = json.load(fh).get("words") or []
+    toks, when = [], []
+    for w in words:
+        for t in ec.rc.normalise(w.get("w") or ""):
+            toks.append(t)
+            when.append((w.get("s"), w.get("e")))
+    out: list = [None] * len(base_ref)
+    for blk in difflib.SequenceMatcher(None, base_ref, toks, autojunk=False).get_matching_blocks():
+        for k in range(blk.size):
+            out[blk.a + k] = when[blk.b + k]
+    last = None
+    for i in range(len(out)):                      # פער: הזמן של המילה הקודמת שיש לה זמן
+        if out[i] is None:
+            out[i] = (last[1], last[1]) if last else (0.0, 0.0)
+        else:
+            last = out[i]
+    _GOLD_TIMES.clear()
+    _GOLD_TIMES[key] = out
+    return out
+
+
+# ====================================================================== תיקיית השמיעה של הקלטה
+def listen_folder(set_id: str, item_id: str) -> str | None:
+    """התיקייה שההכרעות בשמיעה שלה בונות את הסרגל (רק לזה יש משמעות לסרגל)."""
+    if set_id == "zilberman":
+        return ec.ZIL_OLD
+    if set_id == "clean-gemara":
+        return os.path.join(ec.BP, item_id)
+    return None
+
+
+def _routes():
+    import listen_compare_routes as lcr
+    return lcr
+
+
+def _json(path, default=None):
+    try:
+        with io.open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def _spot_spans(set_id: str, folder: str, state: dict | None = None) -> dict:
+    """{מספר מקום: (התחלה, סוף)} ברשימת המילים של הסרגל המקורי. רק בזילברמן — שם המקום הוא חלק מהסרגל."""
+    if set_id != "zilberman":
+        return {}
+    from relisten_rerun import known_reference_base
+    spans: dict = {}
+    known_reference_base(folder, ec.ZIL_UNTIL, saved=state, spans=spans)
+    return spans
+
+
+def ruler_words(set_id: str, folder: str, state: dict) -> list[str] | None:
+    if set_id != "zilberman":
+        return None
+    from relisten_rerun import known_reference_base
+    return [w for w, _ in known_reference_base(folder, ec.ZIL_UNTIL, saved=state)]
+
+
+# ====================================================================== בניית התור
+_CACHE: dict = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def _stamp(set_id: str, item_id: str) -> tuple:
+    p = os.path.join(rcorr.folder(set_id, item_id), rcorr.FILE)
+    corr = (os.path.getmtime(p), os.path.getsize(p)) if os.path.exists(p) else None
+    return (ec._data_stamp(set_id, item_id), corr)
+
+
+def build(set_id: str, item_id: str) -> dict:
+    """כל התור של הקלטה, מהחשוד ביותר. נשמר בזיכרון עד שהנתונים משתנים."""
+    if set_id not in ec.SETS:
+        raise KeyError("אין מבחן כזה")
+    item_id = ec.resolve_item(set_id, item_id)
+    if set_id not in SUPPORTED:
+        return {"set": set_id, "item": item_id, "items": [], "counts": {"a": 0, "b": 0, "c": 0}, "total": 0,
+                "note": "תור הבדיקה עובד בשיעור זילברמן, בשיעורי הגמרא הנקיים וב-11 השיעורים."}
+    stamp = _stamp(set_id, item_id)
+    with _CACHE_LOCK:
+        hit = _CACHE.get((set_id, item_id))
+        if hit and hit[0] == stamp:
+            return hit[1]
+    t0 = time.time()
+    al = ec._alignments(set_id, item_id)
+    sc = al["sc"]
+    rows = {r["name"]: r for r in ec.all_rows(sc)}
+    fams = {name: family_of(rows.get(name) or {"name": name}) for name in rows}
+    corrs = rcorr.corrections(set_id, item_id)
+    folder = listen_folder(set_id, item_id)
+    state = _routes().read_state(folder) if folder else {}
+    stats = {"excluded": 0, "spelling": 0, "long": 0}
+    items: list[dict] = []
+    if sc.mode in ("known", "gold"):
+        items += _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
+    if folder and sc.mode in ("known", "spots"):
+        items += _listen_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
+    order = {"a": 0, "b": 1, "c": 2}
+    items.sort(key=lambda q: (order[q["tier"]], -q["score"], q["t0"] if q["t0"] is not None else 1e9))
+    counts = {t: sum(1 for q in items if q["tier"] == t) for t in "abc"}
+    item_title = next((x["title"] for x in ec.list_items(set_id) if x["id"] == item_id), item_id)
+    out = {"set": set_id, "item": item_id, "title": ec.SETS[set_id]["title"], "item_title": item_title,
+           "items": items, "counts": counts,
+           "total": len(items), "stats": stats, "tier_he": TIER_HE, "built_in": round(time.time() - t0, 2),
+           "families": sorted({family_he(f) for f in fams.values() if f}), "timed": any(q["t0"] is not None for q in items)}
+    with _CACHE_LOCK:
+        _CACHE[(set_id, item_id)] = (stamp, out)
+    return out
+
+
+def _best_correction(sc, rows: dict) -> str | None:
+    words = sc.total
+    pool = [r for r in rows.values() if r.get("track") == ec.CORRECTION_TRACK and r.get("words") == words]
+    return max(pool, key=lambda r: r["correct"])["name"] if pool else None
+
+
+def _reading(c, s: int, e: int) -> tuple[str, str]:
+    """(מפתח מנורמל, טקסט לתצוגה) של נוסח במקום [s, e) בסרגל המקורי."""
+    _name, norm_w, surf, lo, hi = c
+    a, b = min(lo[s:e]), max(hi[s:e])
+    return " ".join(norm_w[a:b]), " ".join(surf[a:b])
+
+
+def _group(readings: dict, fams: dict, key_of_text=None) -> list[dict]:
+    """readings: {שם: (מפתח, טקסט)} → קבוצות, הנפוצה ראשונה."""
+    groups: dict = {}
+    for name, (key, text) in readings.items():
+        g = groups.setdefault(key, {"key": key, "text": text, "names": [], "fams": set()})
+        g["names"].append(name)
+        if fams.get(name):
+            g["fams"].add(fams[name])
+    return sorted(groups.values(), key=lambda g: (-len(g["names"]), -len(g["fams"])))
+
+
+def _public_readings(groups: list[dict], ref_key: str | None, ref_text: str | None, main_key: str | None = None) -> list:
+    out = []
+    for g in groups:
+        out.append({"text": g["text"], "key": g["key"], "count": len(g["names"]), "names": g["names"],
+                    "families": sorted(family_he(f) for f in g["fams"]), "external": len(g["fams"]),
+                    "is_ref": ref_key is not None and g["key"] == ref_key,
+                    "is_main": main_key is not None and g["key"] == main_key})
+    if ref_key is not None and not any(r["is_ref"] for r in out):
+        out.append({"text": ref_text or "", "key": ref_key, "count": 0, "names": [], "families": [], "external": 0,
+                    "is_ref": True, "is_main": False})
+    return out
+
+
+def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats) -> list[dict]:
+    ref, show, n = sc.base_ref, sc.base_show, len(sc.base_ref)
+    blocked = [not k for k in (sc.base_known or [True] * n)]
+    for s, e in _spot_spans(set_id, folder, state).values():   # מקום שמיעה: שייך לרמה ב, או שכבר נשמע
+        for k in range(s, e):
+            blocked[k] = True
+    decided = [False] * n
+    for c in corrs:
+        if c.get("spot") is None:
+            for k in range(max(0, int(c["ref_start"])), min(n, int(c["ref_end"]))):
+                decided[k] = True
+    cands = [c for c in al["cands"] if c[0] in rows]
+    ext = [c for c in cands if fams.get(c[0])]
+    best_name = _best_correction(sc, rows)
+    best = next((c for c in cands if c[0] == best_name), None)
+    times = sc.times or (gold_times(item_id, ref) if sc.mode == "gold" else None)
+
+    ref_sp_at = [spelling_key(w) for w in ref]
+
+    def differs(c, i):
+        """הנוסח כתב במקום המילה הזאת משהו אחר — ולא רק בכתיב."""
+        _name, norm_w, _surf, lo, hi = c
+        if hi[i] - lo[i] == 1 and norm_w[lo[i]] == ref[i]:
+            return False
+        return spelling_key("".join(norm_w[lo[i]:hi[i]])) != ref_sp_at[i]
+
+    mask = [False] * n
+    for i in range(n):
+        if blocked[i]:
+            continue
+        dis = {fams[c[0]] for c in ext if differs(c, i)}
+        mask[i] = len(dis) >= 2 or (len(dis) == 1 and best is not None and differs(best, i))
+        if not mask[i] and not dis and any(not (c[4][i] - c[3][i] == 1 and c[1][c[3][i]] == ref[i]) for c in ext):
+            stats["spelling"] += 1                       # כתבו אחרת רק בכתיב — לא שאלה
+    out = []
+    for s, e in ec._spans(mask, gap=1):
+        if any(blocked[s:e]):
+            continue
+        if any(decided[s:e]):
+            stats["excluded"] += 1
+            continue
+        if e - s > MAX_SPAN:
+            stats["long"] += 1
+            continue
+        ref_key = " ".join(ref[s:e])
+        ref_sp = spelling_key(ref_key)
+        readings = {c[0]: _reading(c, s, e) for c in cands}
+        groups = _group(readings, fams)
+        other = [g for g in groups if g["key"] != ref_key and spelling_key(g["key"]) != ref_sp]
+        if not other:
+            stats["spelling"] += 1
+            continue
+        top = max(other, key=lambda g: (len(g["fams"]), len(g["names"])))
+        ext_dis = set().union(*(g["fams"] for g in other))
+        # משפחות שכתבו כמו הסרגל (משפחה שחלוקה בעצמה — גמיני 3 מול גמיני 4 — לא נספרת נגד)
+        ref_fams = next((g["fams"] for g in groups if g["key"] == ref_key), set()) - top["fams"]
+        best_dis = best is not None and readings[best[0]][0] != ref_key and spelling_key(readings[best[0]][0]) != ref_sp
+        best_agrees = best is not None and readings[best[0]][0] == top["key"]
+        if len(top["fams"]) >= 2:
+            tier = "a"
+            # "לא כתבו כלום" (שירותים חיצוניים משמיטים מילות מילוי בכוונה) — נשאר ברמה א, אבל אחרי החלפות של ממש
+            score = len(top["fams"]) + (0.5 if best_dis else 0) + (0.25 if best_agrees else 0) - 0.5 * len(ref_fams) \
+                + 0.01 * len(top["names"]) - (1.0 if not top["key"] else 0)
+            why = (f"{len(top['fams'])} שירותים חיצוניים ({', '.join(sorted(family_he(f) for f in top['fams']))}) כתבו "
+                   f"\"{top['text']}\" ולא כמו בסרגל" + (" — וגם התיקון הטוב ביותר שלנו" if best_agrees else
+                                                         " — והתיקון הטוב ביותר שלנו כתב אחרת מהסרגל" if best_dis else ""))
+        elif len(ext_dis) >= 2 or (ext_dis and best_dis):
+            tier = "c"
+            score = len(ext_dis) + (0.5 if best_dis else 0) - 0.5 * len(ref_fams)
+            why = "שירותים חיצוניים חולקים על הסרגל, אבל לא מסכימים ביניהם" + (" (וגם התיקון שלנו)" if best_dis else "")
+        else:
+            stats["spelling"] += 1
+            continue
+        t0, t1 = (times[s][0], times[e - 1][1]) if times else (None, None)
+        out.append({"id": f"r:{s}-{e}", "kind": "ref", "tier": tier, "score": round(score, 3), "why": why,
+                    "ref_start": s, "ref_end": e, "old_key": ref_key, "spot_id": None,
+                    "t0": round(t0, 2) if t0 is not None else None, "t1": round(t1, 2) if t1 is not None else None,
+                    "before": show[max(0, s - CTX):s], "place": " ".join(show[s:e]), "after": show[e:e + CTX],
+                    "readings": _public_readings(groups, ref_key, " ".join(show[s:e])), "expect": None})
+    return out
+
+
+def _listen_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats) -> list[dict]:
+    data = _json(os.path.join(folder, "השוואה.json"), {}) or {}
+    decided_vals = state.get("decisions") or {}
+    spans = _spot_spans(set_id, folder, state)
+    corr_spans = [(int(c["ref_start"]), int(c["ref_end"])) for c in corrs if c.get("spot") is None]
+    corr_spots = {c["spot"] for c in corrs if c.get("spot") is not None}
+    main = data.get("main")
+    undecided = [spot for spot in data.get("spots") or [] if decided_vals.get(str(spot["id"])) is None]
+    if sc.mode == "known":
+        to_key = lambda t: " ".join(ec._to_words(sc)(t or ""))   # noqa: E731
+        cands = [c for c in al["cands"] if c[0] in rows]
+    else:
+        to_key = ec.key_of
+        cands = []
+        truths = [(spot, None, None) for spot in undecided]
+        ext_texts = {}
+        for name, r in rows.items():                # נוסח שהוגש כאן (לוובל) — מיושר לנוסח הראשי של הדף
+            if r.get("kind") == "external-submitted" and r.get("text"):
+                ext_texts[name] = sc.ext_spot_texts(r["text"], truths)
+    out = []
+    for idx, spot in enumerate(undecided):
+        sid = spot["id"]
+        if sid in corr_spots:
+            stats["excluded"] += 1
+            continue
+        span = spans.get(sid)
+        if span and any(a < span[1] and span[0] < b for a, b in corr_spans):
+            stats["excluded"] += 1
+            continue
+        readings = {}
+        for v in spot.get("variants") or []:
+            for name in v.get("who") or []:
+                readings[name] = (to_key(v["text"]), v["text"])
+        if sc.mode == "known" and span and span[1] > span[0]:
+            for c in cands:
+                if c[0] not in readings:
+                    key, text = _reading(c, span[0], span[1])
+                    readings[c[0]] = (key, text)
+        elif sc.mode == "spots":
+            for name, texts in ext_texts.items():
+                if texts[idx] is not None:
+                    readings[name] = (to_key(texts[idx]), texts[idx])
+        groups = _group(readings, fams)
+        if not groups:
+            continue
+        total = sum(len(g["names"]) for g in groups)
+        disagree = total - len(groups[0]["names"])
+        main_v = next((v for v in spot.get("variants") or [] if main in (v.get("who") or [])), None)
+        main_key = to_key(main_v["text"]) if main_v else None
+        score = disagree - 0.001 * min(len(groups[0]["key"].split()), 99)     # שווים — הקצר קודם (קל לשמוע)
+        out.append({"id": f"s:{sid}", "kind": "listen", "tier": "b", "score": round(score, 3),
+                    "why": f"עוד לא הוכרע בשמיעה · {disagree} מתוך {total} נוסחים כתבו אחרת מהנפוץ",
+                    "spot_id": sid, "ref_start": span[0] if span else spot.get("a"), "ref_end": span[1] if span else spot.get("b"),
+                    "t0": spot.get("start"), "t1": spot.get("end"),
+                    "before": (spot.get("before") or "").split()[-CTX:], "place": main_v["text"] if main_v else "",
+                    "after": (spot.get("after") or "").split()[:CTX],
+                    "readings": _public_readings(groups, None, None, main_key), "expect": None})
+    return out
+
+
+def queue(set_id: str, item_id: str, limit: int = 0, tier: str = "") -> dict:
+    """התור לדף (קצר) — limit: כמה שאלות להחזיר (0 = הכול); tier: רק רמה אחת."""
+    q = build(set_id, item_id)
+    items = [x for x in q["items"] if not tier or x["tier"] == tier]
+    if limit and limit > 0:
+        items = items[:limit]
+    return {**{k: v for k, v in q.items() if k != "items"}, "items": items, "version": ec.ref_version(set_id, q["item"]),
+            "sync": sync_stamp(set_id, q["item"])}
+
+
+_WARM = {"thread": None, "errors": {}}
+
+
+def _warm(keys: list) -> None:
+    for set_id, item_id in keys:
+        try:
+            build(set_id, item_id)
+        except Exception as err:  # noqa: BLE001 — הקלטה אחת שנכשלה לא עוצרת את השאר
+            _WARM["errors"][(set_id, item_id)] = str(err)
+
+
+def overview() -> list[dict]:
+    """כל ההקלטות שאפשר לבדוק בטלפון, עם כמה מקומות מחכים בכל רמה. מה שעוד לא נספר — נספר ברקע
+    (building: true), כדי שהרשימה תיפתח מיד גם כשבניית תור של שיעור ארוך לוקחת כמה שניות."""
+    out, missing = [], []
+    for set_id in SUPPORTED:
+        for it in ec.list_items(set_id):
+            row = {"set": set_id, "item": it["id"], "title": it["title"], "set_title": ec.SETS[set_id]["title"]}
+            try:
+                stamp = _stamp(set_id, it["id"])
+            except Exception as err:  # noqa: BLE001
+                out.append({**row, "counts": {"a": 0, "b": 0, "c": 0}, "total": 0, "error": str(err)})
+                continue
+            with _CACHE_LOCK:
+                hit = _CACHE.get((set_id, it["id"]))
+            if hit and hit[0] == stamp:
+                q = hit[1]
+                out.append({**row, "counts": q["counts"], "total": q["total"], "timed": q["timed"]})
+            elif (set_id, it["id"]) in _WARM["errors"] and not (_WARM["thread"] and _WARM["thread"].is_alive()):
+                out.append({**row, "counts": {"a": 0, "b": 0, "c": 0}, "total": 0, "error": _WARM["errors"][(set_id, it["id"])]})
+            else:
+                out.append({**row, "counts": {"a": 0, "b": 0, "c": 0}, "total": 0, "building": True})
+                missing.append((set_id, it["id"]))
+    if missing and not (_WARM["thread"] and _WARM["thread"].is_alive()):
+        _WARM["errors"].clear()
+        _WARM["thread"] = threading.Thread(target=_warm, args=(missing,), daemon=True)
+        _WARM["thread"].start()
+    return out
+
+
+def sync_stamp(set_id: str, item_id: str) -> str:
+    """סימן קטן שמשתנה בכל הכרעה (בכל מכשיר): גרסת התיקונים, אורך היומן, וזמן השמירה של דף השמיעה.
+    דף ההקלטה במחשב בודק אותו כל כמה שניות, וכשהוא משתנה — מושך את ההכרעות מחדש."""
+    item_id = ec.resolve_item(set_id, item_id)
+    parts = [str(ec.ref_version(set_id, item_id))]
+    lp = decisions.log_path(set_id, item_id)
+    parts.append(str(os.path.getsize(lp)) if os.path.exists(lp) else "0")
+    folder = listen_folder(set_id, item_id)
+    sp = os.path.join(folder, "החלטות-שמורות.json") if folder else None
+    parts.append(str(int(os.path.getmtime(sp) * 1000)) if sp and os.path.exists(sp) else "0")
+    return "-".join(parts)
+
+
+# ====================================================================== תשובה
+class Conflict(Exception):
+    """המקום כבר הוכרע במכשיר אחר (או זז) — 409."""
+
+    def __init__(self, message: str, current=None):
+        super().__init__(message)
+        self.current = current
+
+
+VIA_HE = {"phone": "בדיקה בטלפון", "desktop": "בדיקה מהירה במחשב"}
+
+
+def _clean(text) -> str:
+    text = re.sub(r"\s+", " ", str(text if text is not None else "")).strip()
+    if len(text) > MAX_TEXT:
+        raise ValueError("הנוסח ארוך מדי")
+    return text
+
+
+def _parse_id(qid: str) -> tuple[str, int, int]:
+    m = re.fullmatch(r"r:(\d+)-(\d+)", qid or "")
+    if m:
+        return "ref", int(m.group(1)), int(m.group(2))
+    m = re.fullmatch(r"s:(\d+)", qid or "")
+    if m:
+        return "listen", int(m.group(1)), 0
+    raise ValueError("שאלה לא מוכרת")
+
+
+def decide(body: dict, via: str = "desktop") -> dict:
+    """body: set, item, id (r:התחלה-סוף או s:מקום), answer: {"text"} / {"typed"} / {"unclear": true},
+    certain, session, dry_run, old_key (מילות הסרגל כשהשאלה הוצגה), names (מי כתב כך)."""
+    if not isinstance(body, dict):
+        raise ValueError("בקשה לא תקינה")
+    set_id = str(body.get("set") or "")
+    if set_id not in SUPPORTED:
+        raise KeyError("אין מבחן כזה")
+    item_id = ec.resolve_item(set_id, str(body.get("item") or ""))
+    kind, a, b = _parse_id(str(body.get("id") or ""))
+    answer = body.get("answer") if isinstance(body.get("answer"), dict) else {}
+    names = [str(n)[:60] for n in (body.get("names") or [])[:8]] if isinstance(body.get("names"), list) else []
+    source = (VIA_HE.get(via, VIA_HE["desktop"]) + (" · " + ", ".join(names) if names else ""))[:160]
+    session = str(body.get("session") or "")[:40]
+    certain = bool(body.get("certain"))
+    dry = bool(body.get("dry_run"))
+    if answer.get("unclear"):
+        decision, text = "unclear", ""
+    elif answer.get("typed") is not None:
+        decision, text = "typed", _clean(answer.get("typed"))
+        if not text:
+            raise ValueError("צריך לכתוב מה נאמר")
+    elif answer.get("text") is not None:
+        decision, text = "pick", _clean(answer.get("text"))
+    else:
+        raise ValueError("חסרה תשובה")
+    if kind == "ref":
+        return _decide_ref(set_id, item_id, a, b, decision, text, certain, source, session, via, dry,
+                           str(body.get("old_key") or ""))
+    return _decide_listen(set_id, item_id, a, decision, text, certain, source, session, via, dry)
+
+
+def _relocate(ref: list[str], s: int, e: int, old_key: str) -> tuple[int, int]:
+    """המקום כשהשאלה הוצגה ← המקום עכשיו (הסרגל יכול לזוז כשמקום שמיעה לפניו הוכרע)."""
+    if not old_key or " ".join(ref[s:e]) == old_key:
+        return s, e
+    words = old_key.split()
+    n = len(words)
+    for d in range(1, 80):
+        for st in (s + d, s - d):
+            if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words:
+                return st, st + n
+    raise Conflict("המקום זז בסרגל ולא נמצא. התור יתרענן.")
+
+
+def _decide_ref(set_id, item_id, s, e, decision, text, certain, source, session, via, dry, old_key) -> dict:
+    sc = decisions.base_scorer(set_id, item_id)
+    with _ext_lock():                     # אותו מנעול כמו החלטה בדף ההקלטה: בדיקה ושמירה ברצף אחד
+        s, e = _relocate(sc.base_ref, s, e, old_key)
+        taken = [c for c in rcorr.corrections(set_id, item_id)
+                 if c.get("spot") is None and c["ref_start"] < e and s < c["ref_end"]]
+        if taken:
+            c = taken[0]
+            raise Conflict("המקום הזה כבר הוכרע במכשיר אחר", {"old": c.get("old"), "new": c.get("new"),
+                                                               "decision_he": rcorr.DECISIONS.get(c.get("decision"), ""),
+                                                               "source": c.get("source"), "at": c.get("decided_at")})
+        req = {"decision": decision, "ref_start": s, "ref_end": e, "new": text, "certain": certain, "source": source,
+               "session": session, "via": via}
+        if dry:
+            view = decisions.fast_view(sc, set_id, item_id)
+            _store, entry, _rm = ec.build_entry(sc, view, req)
+            return {"dry_run": True, "kind": "ref", "entry": entry, "saved": False}
+        res = decisions.decide(set_id, item_id, req)
+    entry = res.get("entry") or {}
+    return {"kind": "ref", "saved": True, "entry": entry, "version": res.get("version"),
+            "undo": {"kind": "ref", "entry_id": entry.get("id"), "seq": (res.get("log") or {}).get("seq")},
+            "rescoring": True}
+
+
+def _listen_value(spot: dict, decision: str, text: str) -> tuple[object, dict | None]:
+    """(הערך שנשמר בדף השמיעה, החלון של תיקון חופשי או None) — באותה צורה שדף השמיעה כותב."""
+    if decision == "unclear":
+        return "unclear", None
+    hit = next((v["text"] for v in spot.get("variants") or [] if v["text"] == text), None)
+    if hit is None:      # אותו נוסח עם הבדל ניקוד/פיסוק — בוחרים את הנוסח שבדף
+        hit = next((v["text"] for v in spot.get("variants") or [] if ec.key_of(v["text"]) == ec.key_of(text)), None)
+    if hit is not None:
+        return hit, None
+    main = next((v["text"] for v in spot.get("variants") or [] if spot.get("_main") in (v.get("who") or [])), "")
+    return text, {"before": "", "mid": main, "after": ""}     # בלי הקשר: כל מה שנכתב הוא המקום עצמו
+
+
+def _decide_listen(set_id, item_id, spot_id, decision, text, certain, source, session, via, dry) -> dict:
+    folder = listen_folder(set_id, item_id)
+    if not folder:
+        raise ValueError("להקלטה הזאת אין דף שמיעה")
+    lcr = _routes()
+    data = _json(os.path.join(folder, "השוואה.json"), {}) or {}
+    spot = next((s for s in data.get("spots") or [] if s["id"] == spot_id), None)
+    if spot is None:
+        raise KeyError("אין מקום כזה בדף השמיעה")
+    spot = {**spot, "_main": data.get("main")}
+    key = str(spot_id)
+    with lcr.STATE_LOCK:
+        old = lcr.read_state(folder)
+        cur = (old.get("decisions") or {}).get(key)
+        if cur is not None:
+            raise Conflict("המקום הזה כבר הוכרע במכשיר אחר", {"new": cur})
+        value, ref_win = _listen_value(spot, decision, text)
+        new = json.loads(json.dumps(old)) if old else {"audio": data.get("audio"), "folder": os.path.basename(folder),
+                                                        "names": data.get("names"), "decisions": {}, "refs": {}, "times": {},
+                                                        "meta": {}, "word_marks": []}
+        new.setdefault("decisions", {})[key] = value
+        refs = new.setdefault("refs", {})
+        if ref_win:
+            refs[key] = ref_win
+        else:
+            refs.pop(key, None)
+        new.setdefault("times", {})[key] = int(time.time() * 1000)
+        meta = new.setdefault("meta", {})
+        meta.setdefault(lcr.QUIZ, {})[key] = {"value": value, "via": via, "certain": certain and decision != "unclear",
+                                              "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+        if dry:
+            return {"dry_run": True, "kind": "listen", "value": value, "ref": ref_win, "saved": False}
+        version_before = ec.ref_version(set_id, item_id)
+        corr_before = [dict(c) for c in rcorr.corrections(set_id, item_id)]
+        decisions.prime_board(set_id, item_id)                 # הלוח "לפני" — לפני שהסרגל משתנה
+        lcr.save_state(folder, new, old, protect=False, forget=False)
+        main_text = spot.get("_main") and next((v["text"] for v in spot.get("variants") or []
+                                                 if spot["_main"] in (v.get("who") or [])), "")
+        row = decisions.append_log(set_id, item_id, {
+            "action": "listen", "decision": "listen" if decision != "unclear" else "unclear",
+            "decision_he": "הוכרע בשמיעה" if decision != "unclear" else "לא ברור (בשמיעה)", "item": item_id,
+            "span": {"spot": spot_id}, "old": main_text or "", "new": value if value != "unclear" else None,
+            "certain": certain and decision != "unclear", "source": source, "via": via, "session": session,
+            "version_before": version_before, "version_after": ec.ref_version(set_id, item_id)})
+    decisions._schedule(set_id, item_id, item_id, corr_before, version_before, session)
+    return {"kind": "listen", "saved": True, "value": value, "rescoring": True,
+            "undo": {"kind": "listen", "spot": spot_id, "value": value, "seq": row["seq"]}}
+
+
+def undo(body: dict, via: str = "desktop") -> dict:
+    """ביטול התשובה האחרונה מהבדיקה. רק אם המקום עדיין כמו שהתשובה השאירה אותו — אחרת 409."""
+    if not isinstance(body, dict):
+        raise ValueError("בקשה לא תקינה")
+    set_id = str(body.get("set") or "")
+    if set_id not in SUPPORTED:
+        raise KeyError("אין מבחן כזה")
+    item_id = ec.resolve_item(set_id, str(body.get("item") or ""))
+    tok = body.get("undo") if isinstance(body.get("undo"), dict) else {}
+    session = str(body.get("session") or "")[:40]
+    if body.get("dry_run"):
+        return {"dry_run": True, "saved": False}
+    if tok.get("kind") == "ref":
+        undo_stack, _ = decisions.stacks(decisions.read_log(set_id, item_id))
+        if undo_stack and tok.get("seq") and undo_stack[-1]["seq"] == tok["seq"]:
+            with _ext_lock():
+                res = decisions.undo(set_id, item_id, session)
+            return {"saved": True, "kind": "ref", "version": res.get("version")}
+        if not any(c.get("id") == tok.get("entry_id") for c in rcorr.corrections(set_id, item_id)):
+            raise Conflict("ההכרעה כבר השתנתה במכשיר אחר, ולכן אי אפשר לבטל אותה מכאן")
+        with _ext_lock():
+            res = decisions.decide(set_id, item_id, {"decision": "undo", "id": tok["entry_id"], "session": session,
+                                                     "via": via})
+        return {"saved": True, "kind": "ref", "version": res.get("version")}
+    if tok.get("kind") == "listen":
+        folder = listen_folder(set_id, item_id)
+        lcr = _routes()
+        key = str(int(tok.get("spot")))
+        with lcr.STATE_LOCK:
+            old = lcr.read_state(folder)
+            if (old.get("decisions") or {}).get(key) != tok.get("value"):
+                raise Conflict("המקום כבר השתנה במכשיר אחר, ולכן אי אפשר לבטל מכאן")
+            new = json.loads(json.dumps(old))
+            new["decisions"].pop(key, None)
+            (new.get("refs") or {}).pop(key, None)
+            (new.get("times") or {}).pop(key, None)
+            ((new.get("meta") or {}).get(lcr.QUIZ) or {}).pop(key, None)
+            version_before = ec.ref_version(set_id, item_id)
+            corr_before = [dict(c) for c in rcorr.corrections(set_id, item_id)]
+            decisions.prime_board(set_id, item_id)
+            lcr.save_state(folder, new, old, protect=False, forget=False)
+            decisions.append_log(set_id, item_id, {
+                "action": "listen", "decision": "listen-undo", "decision_he": "בוטלה הכרעה בשמיעה", "item": item_id,
+                "span": {"spot": int(key)}, "old": tok.get("value"), "new": None, "source": VIA_HE.get(via, ""),
+                "via": via, "session": session, "version_before": version_before,
+                "version_after": ec.ref_version(set_id, item_id)})
+        decisions._schedule(set_id, item_id, item_id, corr_before, version_before, session)
+        return {"saved": True, "kind": "listen"}
+    raise ValueError("אין מה לבטל")
+
+
+def _ext_lock():
+    import ext_api
+    return ext_api.SAVE_LOCK

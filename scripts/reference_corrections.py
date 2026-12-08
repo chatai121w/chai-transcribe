@@ -178,6 +178,41 @@ def apply_change(set_id: str, item_id: str, remove_ids: list[str], add: list[dic
     return before, after, removed
 
 
+def remap(set_id: str, item_id: str, before_words: list[str], after_words: list[str], bump: bool = False) -> int:
+    """הסרגל המקורי השתנה מתחת לתיקונים (הכרעה חדשה בשמיעה, למשל מקום של 2 מילים שהוכרע ל-3) — מזיזים כל
+    תיקון למקומו החדש, כדי שלא יהפוך ל"לא תואם" (09.12.2026, תור הבדיקה).
+
+    היישור בין הרשימה הישנה לחדשה (difflib): תיקון שכל המילים שלו נמצאות בקטע זהה זז יחד איתו. תיקון שנוגע
+    בקטע שהשתנה לא זז — הוא יסומן "לא תואם" כמו קודם, ולא יולבש במקום הלא נכון. תיקונים לפי מספר מקום
+    (שיעורי הגמרא הנקיים) לא תלויים במקום ברשימה, ולא זזים.
+    bump=True: גרסת הסרגל עולה באחד גם אם אף תיקון לא זז (הסרגל עצמו השתנה, וצריך לספור מחדש).
+    מחזיר כמה תיקונים זזו. כותב רק כשמשהו השתנה (או bump), עם עותק קודם בגיבויים.
+    """
+    import difflib
+    state = load(set_id, item_id)
+    if before_words == after_words and not bump:
+        return 0
+    blocks = difflib.SequenceMatcher(None, before_words, after_words, autojunk=False).get_matching_blocks()
+    moved = 0
+    out = []
+    for c in state["corrections"]:
+        c = dict(c)
+        if c.get("spot") is None:
+            s, e = int(c["ref_start"]), int(c["ref_end"])
+            blk = next((b for b in blocks if b.a <= s and e <= b.a + b.size), None)
+            if blk is not None and blk.b != blk.a:
+                c["ref_start"], c["ref_end"] = s + blk.b - blk.a, e + blk.b - blk.a
+                moved += 1
+        out.append(c)
+    if not moved and not bump:
+        return 0
+    out.sort(key=lambda c: (c.get("spot") if c.get("spot") is not None else c["ref_start"], c["ref_end"]))
+    after = {**state, "version": int(state.get("version", 0)) + 1, "corrections": out}
+    after.setdefault("about", "תיקוני ייחוס מכלי ההשוואה החיצונית. הסרגל המקורי לא השתנה; התיקונים מולבשים עליו בזמן הקריאה.")
+    _write(set_id, item_id, after)
+    return moved
+
+
 def set_certain(set_id: str, item_id: str, cid: str, certain: bool) -> dict:
     """ודאות אינה משנה את הספירה — לכן גרסת הסרגל לא עולה."""
     state = load(set_id, item_id)
