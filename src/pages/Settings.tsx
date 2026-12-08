@@ -32,6 +32,7 @@ import {
   PERSONAL_GEMINI_MODELS,
   callPersonalGemini,
   getPaidGeminiKey,
+  getFreeGeminiKey,
   setPaidGeminiKey,
   getActiveGeminiKeySlot,
   setActiveGeminiKeySlot,
@@ -152,7 +153,7 @@ const Settings = () => {
     setUserIdentifier(identifier);
 
     // Load personal Gemini prefs (localStorage first, cloud overrides in loadKeysFromCloud)
-    setGeminiKey(getPersonalGeminiKey());
+    setGeminiKey(getFreeGeminiKey()); // השדה הזה הוא של המפתח החינמי, גם כשהפעיל הוא בתשלום
     setUsePersonalGeminiState(isPersonalGeminiEnabled());
     setGeminiModelState(getPersonalGeminiModel());
     setGeminiFallbackState(isPersonalGeminiFallbackEnabled());
