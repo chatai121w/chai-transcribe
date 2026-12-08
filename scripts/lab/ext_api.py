@@ -67,6 +67,16 @@ def item_payload(set_id: str, item_id: str) -> dict:
             "candidates": ec.candidates(set_id, item_id, sc), "notes": list(sc.notes)}
 
 
+def item_payload_cached(set_id: str, item_id: str) -> dict:
+    """item_payload מהזיכרון (09.12.2026), כל עוד הנתונים, התיקונים, דפי השמיעה וההגשות לא השתנו
+    (hub.item_stamp). אותה תשובה בדיוק — רק בלי לבנות את הסרגל מחדש בכל כניסה לדף."""
+    import hub
+    if set_id not in ec.SETS:
+        raise KeyError("אין מבחן כזה")
+    item_id = ec.resolve_item(set_id, item_id)
+    return hub.memo(("ext-item", set_id, item_id), hub.item_stamp(set_id, item_id), lambda: item_payload(set_id, item_id))
+
+
 def ref_status(set_id: str, item_id: str) -> dict:
     return ec.ref_status(set_id, item_id)
 

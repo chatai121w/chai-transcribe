@@ -1,0 +1,148 @@
+/**
+ * התור בטלפון (08.12.2026): שאלה אחת בכל פעם, מהחשודה ביותר — אותה התנהגות כמו בבדיקה המקומית
+ * (scripts/lab/static/lab-quiz.js): "דלג" שולח לסוף התור, "בטל" מחזיר את התשובה האחרונה,
+ * ורענון מהענן לא מקפיץ את השאלה הנוכחית ולא מחזיר שאלות שכבר נענו.
+ * פונקציות טהורות בלבד (בלי דפדפן) — נבדקות ב-queue.test.ts.
+ */
+import type { ReviewItem, Tier } from "./types";
+
+export interface QueueState {
+  byId: Record<string, ReviewItem>;
+  order: string[];
+  current: string | null;
+  answered: string[];
+  skipped: string[];
+  done: number;
+  /** התשובות לפי הסדר, לביטול: מזהה המקום ומזהה התשובה. */
+  history: { itemId: string; answerId: string }[];
+}
+
+export const emptyQueue = (): QueueState => ({
+  byId: {}, order: [], current: null, answered: [], skipped: [], done: 0, history: [],
+});
+
+const byPriority = (a: ReviewItem, b: ReviewItem) => a.priority - b.priority || a.place_key.localeCompare(b.place_key);
+
+/** רק מקומות פתוחים, של ההקלטה שנבחרה, ברמת החשד שנבחרה. */
+export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = ""): ReviewItem[] {
+  return items
+    .filter(it => it.status === "open")
+    .filter(it => !recording || recordingKey(it) === recording)
+    .filter(it => !tier || it.tier === tier)
+    .sort(byPriority);
+}
+
+export const recordingKey = (it: Pick<ReviewItem, "set_id" | "item_id">) => `${it.set_id}/${it.item_id}`;
+
+/**
+ * מכניס רשימה חדשה מהענן (או מהזיכרון בטלפון) לתור הקיים:
+ * מה שכבר נענה כאן — לא חוזר; השאלה הנוכחית נשארת אם היא עדיין ברשימה; מה שדילגו עליו — בסוף.
+ * `locallyAnswered` — מקומות שיש עליהם תשובה שעוד לא נשלחה (או נשלחה ועוד לא חזרה ברשימה).
+ */
+export function mergeItems(state: QueueState, items: ReviewItem[], locallyAnswered: Iterable<string> = []): QueueState {
+  const answered = new Set([...state.answered, ...locallyAnswered]);
+  const skipped = new Set(state.skipped);
+  const byId: Record<string, ReviewItem> = {};
+  items.forEach(it => { byId[it.id] = it; });
+  const ids = [...items].sort(byPriority).map(it => it.id);
+  let current = state.current;
+  if (current && !byId[current]) current = null;
+  const fresh = ids.filter(id => !answered.has(id) && !skipped.has(id) && id !== current);
+  const late = state.order.filter(id => skipped.has(id) && byId[id] && id !== current && !answered.has(id));
+  const lateSet = new Set(late);
+  const skippedNew = ids.filter(id => skipped.has(id) && !lateSet.has(id) && id !== current && !answered.has(id));
+  if (current && byId[current]) byId[current] = { ...state.byId[current], ...byId[current] };
+  return { ...state, byId, order: [...fresh, ...late, ...skippedNew], current, answered: [...answered] };
+}
+
+/** השאלה הבאה: הראשונה בתור שעוד לא נענתה. */
+export function next(state: QueueState): QueueState {
+  const order = [...state.order];
+  const answered = new Set(state.answered);
+  let current: string | null = null;
+  while (order.length && !current) {
+    const id = order.shift()!;
+    if (state.byId[id] && !answered.has(id)) current = id;
+  }
+  return { ...state, order, current };
+}
+
+/** תשובה על השאלה הנוכחית → לשאלה הבאה. */
+export function answerCurrent(state: QueueState, answerId: string): QueueState {
+  if (!state.current) return state;
+  const id = state.current;
+  return next({
+    ...state,
+    answered: [...state.answered, id],
+    skipped: state.skipped.filter(x => x !== id),
+    done: state.done + 1,
+    history: [...state.history, { itemId: id, answerId }],
+    current: null,
+  });
+}
+
+/** דלג: השאלה עוברת לסוף התור. */
+export function skipCurrent(state: QueueState): QueueState {
+  if (!state.current) return state;
+  const id = state.current;
+  return next({
+    ...state,
+    order: [...state.order, id],
+    skipped: state.skipped.includes(id) ? state.skipped : [...state.skipped, id],
+    current: null,
+  });
+}
+
+/** ביטול התשובה האחרונה: השאלה חוזרת להיות הנוכחית, והנוכחית חוזרת לראש התור. */
+export function undoLast(state: QueueState): { state: QueueState; undone: { itemId: string; answerId: string } | null } {
+  const last = state.history[state.history.length - 1];
+  if (!last) return { state, undone: null };
+  const order = state.current && state.current !== last.itemId ? [state.current, ...state.order] : [...state.order];
+  return {
+    undone: last,
+    state: {
+      ...state,
+      history: state.history.slice(0, -1),
+      answered: state.answered.filter(x => x !== last.itemId),
+      done: Math.max(0, state.done - 1),
+      order: order.filter(x => x !== last.itemId),
+      current: last.itemId,
+    },
+  };
+}
+
+/** "12 מתוך 87": המיקום של השאלה הנוכחית, ומספר השאלות בסבב הזה. */
+export function progress(state: QueueState): { pos: number; total: number; done: number } {
+  const total = state.done + state.order.filter(id => state.byId[id]).length + (state.current ? 1 : 0);
+  return { pos: state.current ? state.done + 1 : state.done, total, done: state.done };
+}
+
+export const currentItem = (state: QueueState): ReviewItem | null =>
+  (state.current ? state.byId[state.current] ?? null : null);
+
+/** הקלטות ברשימה, עם ספירה לפי רמת חשד. */
+export function recordings(items: ReviewItem[]): { key: string; title: string; setTitle: string; counts: Record<Tier, number>; total: number }[] {
+  const out = new Map<string, { key: string; title: string; setTitle: string; counts: Record<Tier, number>; total: number; first: number }>();
+  for (const it of items) {
+    if (it.status !== "open") continue;
+    const key = recordingKey(it);
+    const row = out.get(key) ?? { key, title: it.item_title || it.item_id, setTitle: it.set_title || it.set_id, counts: { a: 0, b: 0, c: 0 }, total: 0, first: it.priority };
+    row.counts[it.tier] += 1;
+    row.total += 1;
+    out.set(key, row);
+  }
+  return [...out.values()].sort((a, b) => a.title.localeCompare(b.title, "he")).map(({ first: _f, ...r }) => r);
+}
+
+/** הנוסחים לכפתורים: כמו בבדיקה המקומית — שישה ראשונים מיד, והשאר ב"עוד". */
+export const SHOW_FIRST = 6;
+export function visibleReadings<T>(readings: T[], expanded: boolean): { shown: T[]; hidden: number } {
+  if (expanded || readings.length <= SHOW_FIRST + 1) return { shown: readings, hidden: 0 };
+  return { shown: readings.slice(0, SHOW_FIRST), hidden: readings.length - SHOW_FIRST };
+}
+
+/** השורה הקטנה מתחת לכל נוסח: "כתבו כך: 5 · גוגל, מילאי". */
+export function readingLine(r: { count: number; families: string[]; is_ref: boolean }): string {
+  if (!r.count) return r.is_ref ? "כך בטקסט הנכון עכשיו · אף נוסח לא כתב כך" : "";
+  return `כתבו כך: ${r.count}${r.families.length ? " · " + r.families.join(", ") : ""}`;
+}

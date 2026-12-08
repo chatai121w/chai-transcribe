@@ -32,7 +32,7 @@ import reference_corrections as rcorr  # noqa: E402
 LOG = "יומן-הכרעות.jsonl"
 SHOW = 50
 ACTION_HE = {"decide": "הכרעה", "certain": "ודאות", "undo": "ביטול", "redo": "ביצוע שוב", "listen": "שמיעה"}
-VIA_HE = {"phone": "נענה בטלפון", "desktop": "נענה בבדיקה המהירה"}
+VIA_HE = {"phone": "נענה בטלפון", "desktop": "נענה בבדיקה המהירה", "cloud": "נענה בטלפון (ענן)"}
 
 
 def log_path(set_id: str, item_id: str) -> str:

@@ -51,6 +51,7 @@ def tree_hash(root):
 def test_only_this_computer():
     c = client(allowed=False)
     for url in ["/lab/", "/lab/sets/", "/lab/prompts/", "/lab/history/", "/lab/api/home", "/lab/static/lab-theme.css",
+                "/lab/queue/", "/lab/phone/", "/lab/api/nav",
                 "/lab/item/zilberman/lesson/", "/lab/api/prompts/state"]:
         assert c.get(url).status_code == 403, url
     assert c.post("/lab/api/ext/ref/decide", json={}).status_code == 403
@@ -67,7 +68,8 @@ def test_post_must_be_json():
 # ------------------------------------------------------------ דפים
 @pytest.mark.parametrize("url,view", [("/lab/", "home"), ("/lab/sets/", "sets"), ("/lab/sets/zilberman/", "set"),
                                       ("/lab/item/zilberman/lesson/", "item"), ("/lab/prompts/", "prompts"),
-                                      ("/lab/history/", "history"), ("/lab/item/daf-yomi-test24/" + "x", None)])
+                                      ("/lab/history/", "history"), ("/lab/queue/", "queue"), ("/lab/phone/", "phone"),
+                                      ("/lab/item/daf-yomi-test24/" + "x", None)])
 def test_pages_render(url, view):
     c = client()
     if view is None:                                      # הקלטה שלא קיימת
@@ -77,13 +79,15 @@ def test_pages_render(url, view):
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     assert f'data-view="{view}"' in html and "/lab/static/lab-theme.js" in html and "lab-shell.js" in html
+    assert 'id="side"' in html and 'class="lab-skel' in html and "טוען" not in html     # שלד מיד, בלי "טוען"
+    assert 'dataset.side = "rail"' in html.split("</head>")[0]                             # מצב הסרגל לפני הציור הראשון
     assert c.get("/lab").status_code in (301, 308)
 
 
 def test_static_and_unknown():
     c = client()
     for name in ["lab-theme.css", "lab-theme.js", "lab-pages.css", "lab-shell.js", "lab-home.js", "lab-sets.js",
-                 "lab-item.js", "lab-prompts.js", "lab-history.js", "lab-player.js"]:
+                 "lab-item.js", "lab-prompts.js", "lab-history.js", "lab-player.js", "lab-queue.js"]:
         assert c.get("/lab/static/" + name).status_code == 200, name
     assert c.get("/lab/static/../lab_routes.py").status_code == 404
     assert c.get("/lab/sets/no-such-set/").status_code == 404
@@ -129,6 +133,59 @@ def test_home_and_history_shape():
     assert hist["measurements"] and hist["lessons"]
     assert {m["verdict"] for m in hist["measurements"]} <= {"מדידה ראשונה", "שיא חדש", "שווה לשיא", "בתוך הרעש", "מתחת לשיא",
                                                             "לא נספר", "בלי ציון"}
+
+
+def test_nav_tree_for_sidebar():
+    import external_compare as ec
+    c = client()
+    nav = c.get("/lab/api/nav").get_json()
+    sets = {s["set"]: s for s in nav["sets"]}
+    assert set(ec.SETS) <= set(sets) and "daf-yomi-test24" in sets
+    zil = sets["zilberman"]["items"][0]
+    assert zil["href"] == "/lab/item/zilberman/lesson/" and zil["listen"]["total"] >= zil["listen"]["decided"] >= 0
+    assert zil["record"] and 0 < zil["record"]["percent"] <= 100
+    assert all(it["href"].startswith("/lab/item/") for s in nav["sets"] for it in s["items"])
+    assert "total" in nav["queue"] and nav["quiz"] == "/lab/quiz/"
+    home = c.get("/lab/api/home").get_json()
+    assert "total" in home["queue"] and isinstance(home["queue"]["items"], list)
+
+
+def test_memo_hits_and_item_meta_not_mutated():
+    import hub
+    c = client()
+    first = c.get("/lab/api/item/zilberman/lesson").get_json()
+    hits = hub.MEMO_STATS["hit"]
+    again = c.get("/lab/api/item/zilberman/lesson").get_json()
+    assert again == first and hub.MEMO_STATS["hit"] > hits                    # מהזיכרון, אותה תשובה
+    assert all("path" not in f for f in first["listen"])
+    assert all("path" in f for f in hub.item_meta("zilberman", "lesson")["listen"])   # העותק שבזיכרון לא נפגע
+    b1 = c.get("/lab/api/board/zilberman/lesson").get_json()
+    assert c.get("/lab/api/board/zilberman/lesson").get_json() == b1
+    e1 = c.get("/lab/api/ext/item?set=zilberman&item=lesson").get_json()
+    assert e1["ref"]["version"] == b1["ruler"]["version"]
+
+
+def test_memo_invalidated_by_decision(temp_refs):
+    """הכרעה (בתיקייה זמנית) משנה את החותמת — הלוח והנתונים נספרים מחדש, ולא מוגשים מהזיכרון הישן."""
+    import external_compare as ec
+    import decisions
+    import hub
+    clip = ec.list_items("plain-30")[2]["id"]
+    c = client()
+    before = c.get(f"/lab/api/board/plain-30/{clip}").get_json()
+    ext_before = c.get(f"/lab/api/ext/item?set=plain-30&item={clip}").get_json()
+    stamp = hub.item_stamp("plain-30", clip)
+    r = c.post("/lab/api/ext/ref/decide", json={"set": "plain-30", "item": clip, "session": "t", "decision": "typed",
+                                                 "ref_start": 0, "ref_end": 1, "new": "מילהשלאקיימת"})
+    assert r.status_code == 200, r.get_json()
+    decisions.wait_idle("plain-30", clip)
+    assert hub.item_stamp("plain-30", clip) != stamp
+    after = c.get(f"/lab/api/board/plain-30/{clip}").get_json()
+    want = ec.board("plain-30", clip)
+    assert after["ruler"]["version"] == before["ruler"]["version"] + 1
+    assert [(x["name"], x["correct"]) for x in after["rows"]] == [(x["name"], x["correct"]) for x in want["rows"]]
+    ext_after = c.get(f"/lab/api/ext/item?set=plain-30&item={clip}").get_json()
+    assert len(ext_after["ref"]["corrections"]) == len(ext_before["ref"]["corrections"]) + 1
 
 
 def test_dry_run_never_saves():
@@ -331,3 +388,24 @@ def test_quiz_post_validation():
     assert c.post("/lab/api/quiz/decide", json={"set": "plain-30", "item": "all", "id": "r:1-2"}).status_code == 404
     r = c.post("/lab/api/quiz/decide", json={"set": "zilberman", "item": "lesson", "id": "bad", "answer": {"text": "x"}})
     assert r.status_code == 400
+
+
+def test_listen_stamp_ignores_save_time_only(tmp_path, monkeypatch):
+    """דף השמיעה שומר מחדש את שעת השמירה בכל פתיחה — זה לא מבטל את הלוחות שבזיכרון; הכרעה אמיתית כן."""
+    import time
+    import hub
+    monkeypatch.setattr(hub, "BP", str(tmp_path))
+    folder = tmp_path / "x"
+    folder.mkdir()
+    state = folder / hub.LISTEN_STATE
+
+    def write(data):
+        state.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        t = time.time() + len(json.dumps(data))
+        os.utime(state, (t, t))
+    write({"decisions": {"1": "a"}, "saved_at": "2026-12-08 10:00:00"})
+    s1 = hub.listen_stamp()
+    write({"decisions": {"1": "a"}, "saved_at": "2026-12-08 11:00:00"})
+    assert hub.listen_stamp() == s1
+    write({"decisions": {"1": "b"}, "saved_at": "2026-12-08 11:00:00"})
+    assert hub.listen_stamp() != s1

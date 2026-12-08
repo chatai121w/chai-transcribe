@@ -1,14 +1,28 @@
 <!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>מרכז הבדיקות · __TITLE__</title>
-<!-- מעטפת אחת לכל דפי מרכז הבדיקות (server/lab_routes.py). הדף עצמו נבנה בדפדפן מתוך נקודות הנתונים /lab/api/... -->
+<!-- מעטפת אחת לכל דפי מרכז הבדיקות (server/lab_routes.py, 09.12.2026): סרגל צד קבוע מימין, פס עליון דק עם מיקום ופעולות,
+     ואזור תוכן. השלד מצויר מיד (בלי מסך ריק ובלי הודעת המתנה), והנתונים נכנסים אליו מתוך /lab/api/... -->
+<script>/* מצב סרגל הצד (מלא / סמלים בלבד) — לפני הציור הראשון, כדי שלא יקפוץ */
+try { if (localStorage.getItem("lab-side") === "rail") document.documentElement.dataset.side = "rail"; } catch (e) { }</script>
 <link rel="stylesheet" href="/lab/static/lab-theme.css">
 <link rel="stylesheet" href="/lab/static/lab-pages.css">
 <script src="/lab/static/lab-theme.js"></script>
 </head>
-<body class="lab" data-view="__VIEW__">
-<header class="lab-top" id="labtop"></header>
-<main class="lab-main" id="main"><div class="lab-card lab-muted">טוען…</div></main>
+<body class="lab lab-shell" data-view="__VIEW__">
+<div class="lab-app">
+  <aside class="lab-side" id="side" aria-label="ניווט במרכז הבדיקות">
+    <div class="lab-side-head"><span class="lab-side-logo"></span><span class="lab-skel" style="width:120px;height:14px"></span></div>
+    <div class="lab-side-skel"><span class="lab-skel"></span><span class="lab-skel"></span><span class="lab-skel"></span><span class="lab-skel"></span><span class="lab-skel"></span></div>
+  </aside>
+  <div class="lab-scrim" id="scrim" hidden></div>
+  <div class="lab-col">
+    <header class="lab-top" id="labtop"><div class="lab-top-in"><span class="lab-skel" style="width:220px;height:12px"></span></div></header>
+    <main class="lab-main" id="main"><div class="lab-skel-page" aria-hidden="true">
+      <span class="lab-skel" style="width:280px;height:22px"></span><span class="lab-skel" style="width:60%;height:12px;margin-top:10px"></span>
+      <div class="lab-skel-grid"><span class="lab-skel"></span><span class="lab-skel"></span><span class="lab-skel"></span></div></div></main>
+  </div>
+</div>
 <script src="/lab/static/lab-shell.js"></script>
 <!--__SCRIPTS__-->
 </body></html>

@@ -461,7 +461,8 @@ class Conflict(Exception):
         self.current = current
 
 
-VIA_HE = {"phone": "בדיקה בטלפון", "desktop": "בדיקה מהירה במחשב"}
+VIA_HE = {"phone": "בדיקה בטלפון", "desktop": "בדיקה מהירה במחשב",
+          "cloud": "נענה בטלפון (ענן)"}       # תשובה מבדיקת התמלולים באתר, שהוחלה ע"י cloud_review_sync.py
 
 
 def _clean(text) -> str:
