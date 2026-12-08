@@ -86,10 +86,29 @@ def merge_states(base: dict, extra: dict) -> dict:
     return out
 
 
-def import_from_downloads(audio: str, newer_than: float = 0) -> dict:
+def audio_is_unique(audio: str) -> bool:
+    """האם רק לשיעור אחד יש קובץ שמע בשם הזה. בשיעורי הגמרא הנקיים כולם נקראים audio.mp3."""
+    count = 0
+    for path in glob.glob(os.path.join(ROOT, "*", "השוואה.json")) + glob.glob(os.path.join(ROOT, REVIEWS, "*", "השוואה.json")):
+        try:
+            with io.open(path, encoding="utf-8") as handle:
+                if json.load(handle).get("audio") == audio:
+                    count += 1
+        except (OSError, ValueError):
+            continue
+    return count <= 1
+
+
+def import_from_downloads(audio: str, newer_than: float = 0, folder_name: str | None = None) -> dict:
     """קובץ ההחלטות האחרון שהדף הישן (מקובץ) הוריד לתיקיית ההורדות, לאותה הקלטה — רק אם חדש
-    מהשמירה האחרונה במחשב (newer_than), כדי שלא יוחזר שוב ושוב מצב ישן."""
+    מהשמירה האחרונה במחשב (newer_than), כדי שלא יוחזר שוב ושוב מצב ישן.
+
+    שיוך לשיעור: אם בקובץ רשומה התיקייה — רק לתיקייה הזו. אם לא — רק כששם קובץ השמע ייחודי לשיעור אחד.
+    (08.12.2026: הכרעות של שיעור הרב דהן יובאו לשיעור הרב סגל, כי לשניהם השמע נקרא audio.mp3.)"""
+    if not audio:
+        return {}
     downloads = os.path.join(os.path.expanduser("~"), "Downloads")
+    unique = None
     for path in sorted(glob.glob(os.path.join(downloads, "החלטות-השוואה*.json")), key=os.path.getmtime, reverse=True):
         if os.path.getmtime(path) <= newer_than:
             break
@@ -98,8 +117,17 @@ def import_from_downloads(audio: str, newer_than: float = 0) -> dict:
                 data = json.load(handle)
         except (OSError, ValueError):
             continue
-        if data.get("audio") == audio:
-            return {**data, "imported_from": os.path.basename(path)}
+        if data.get("audio") != audio:
+            continue
+        if data.get("folder"):
+            if folder_name and data["folder"] != folder_name:
+                continue
+        else:
+            if unique is None:
+                unique = audio_is_unique(audio)
+            if not unique:
+                continue
+        return {**data, "imported_from": os.path.basename(path)}
     return {}
 
 
@@ -206,7 +234,8 @@ def register_listen_compare_routes(app, allowed) -> None:
         if request.method == "GET":
             state = read_state(folder)
             audio = request.args.get("audio", "")
-            newer = import_from_downloads(audio, newer_than=os.path.getmtime(os.path.join(folder, STATE)) if state else 0)
+            newer = import_from_downloads(audio, newer_than=os.path.getmtime(os.path.join(folder, STATE)) if state else 0,
+                                          folder_name=name)
             if newer:
                 # הדף הישן (מקובץ) הוריד החלטות אחרי השמירה האחרונה — ממזגים: ההורדה גוברת לכל מקום שבה
                 state = merge_states(state, newer)
