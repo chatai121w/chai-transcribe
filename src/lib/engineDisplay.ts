@@ -47,6 +47,7 @@ export function splitEngineLabel(value: string | null): { engine: string; model:
 export const MODEL_HEBREW_NAMES: Readonly<Record<string, string>> = {
   "ivrit-ai/whisper-large-v3-turbo-ct2": "עברית, מהיר",
   "ivrit-ai/whisper-large-v3-ct2": "עברית, מדויק",
+  "portal-daf-yomi/whisper-large-v3-ct2": "גמרא, פורטל הדף היומי",
   "ivrit-ai/yi-whisper-large-v3-turbo-ct2": "יידיש, מהיר",
   "ivrit-ai/yi-whisper-large-v3-ct2": "יידיש, מדויק",
   "large-v3-turbo": "כל השפות, מהיר",

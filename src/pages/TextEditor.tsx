@@ -122,6 +122,7 @@ import {
   type AudioLearningCandidate,
 } from "@/lib/audioLearning";
 import "@/styles/mobile-pages.css";
+import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
 
 type PlayerLayout = 'split' | 'full' | 'eq-wide';
 
@@ -2699,6 +2700,11 @@ const TextEditor = () => {
               <Captions className="h-3.5 w-3.5 text-emerald-600" />
               חבר לווידאו
             </Button>
+            {(() => {
+              // פרטי התמלול השמור הפתוח בעורך: מנוע, שעה ועוד (08.12.2026)
+              const opened = transcriptId ? transcripts.find((item) => item.id === transcriptId) : undefined;
+              return opened ? <TranscriptInfoButton transcript={opened} className="h-7 w-7 border" /> : null;
+            })()}
             <div className="w-px h-5 bg-border mx-1 hidden sm:block" />
             <Button
               variant="outline"
