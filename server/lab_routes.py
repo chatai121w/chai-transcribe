@@ -54,6 +54,7 @@ VIEWS = {
     "scores": ("איזה מנוע צדק", ["lab-scores.js"]),
     "eleven": ("בדיקת אילבן-לאבס", ["lab-eleven.js"]),
     "flip": ("ניסוי היפוך עם גמיני", ["lab-flip.js"]),
+    "keys": ("מפתחות גוגל", ["lab-keys.js"]),
 }
 QUIZ_PAGE = os.path.join(STATIC, "quiz.html")
 
@@ -258,6 +259,21 @@ def create_blueprint(allowed, private_allowed=None):
     @bp.route("/lab/flip/")
     def flip_page():
         return page("flip")
+
+    @bp.route("/lab/keys/")
+    def keys_page():
+        return page("keys")
+
+    # מאגר מפתחות גוגל החינמיים (scripts/lab/gemini_keys.py): הוספה לסוף הרשימה, בלי לדרוס; רק מהמחשב הזה
+    @bp.route("/lab/api/keys")
+    def keys_status():
+        import gemini_keys
+        return safe(lambda: {"keys": gemini_keys.status()})
+
+    @bp.route("/lab/api/keys/add", methods=["POST"])
+    def keys_add():
+        import gemini_keys
+        return safe(gemini_keys.add_key, request.get_json(silent=True) or {})
 
     @bp.route("/lab/static/<path:filename>")
     def static_file(filename):

@@ -106,7 +106,8 @@ def _call(key: str, system: str, message: str) -> str:
             del body["generationConfig"]["thinkingConfig"]           # מודל שלא מכיר את הגדרת החשיבה
             continue
         if r.status_code == 429 or "RESOURCE_EXHAUSTED" in r.text:
-            raise QuotaOver("המכסה החינמית של גמיני נגמרה להיום. כל קטע שתוקן שמור — ממשיכים מחר מאותו מקום.")
+            from gemini_keys import QuotaHit
+            raise QuotaHit("המכסה של המפתח הזה נגמרה")
         if r.status_code in (401, 403):
             raise ValueError("גוגל דחה את המפתח")
         if r.status_code >= 500:
@@ -127,69 +128,48 @@ class QuotaOver(RuntimeError):
     pass
 
 
-# ---------------------------------------------------------------- המפתח החינמי של גוגל (שמור במחשב, 08.12.2026)
-# המשתמש ביקש לשמור את המפתח במערכת, כדי שאפשר יהיה להריץ בדיקות בלי להדביק אותו כל פעם. נשמר בקובץ מוסתר
-# שלא עולה לגיט (*.local), כמו מפתח קלוד ואילבן-לאבס. הבדיקה שהמפתח תקין היא רשימת המודלים — לא צורכת מהמכסה.
-KEY_FILE = os.path.join(ROOT, ".env.gemini.local")
-
-
-def _saved_key() -> str:
-    if os.path.isfile(KEY_FILE):
-        for line in io.open(KEY_FILE, encoding="utf-8-sig"):
-            name, _, value = line.partition("=")
-            if name.strip() == "GEMINI_FREE_API_KEY" and value.strip():
-                return value.strip()
-    return ""
-
-
+# ---------------------------------------------------------------- המפתחות: מאגר משותף עם מעבר אוטומטי (gemini_keys.py)
 def key_status() -> dict:
-    k = _saved_key()
-    return {"has_key": bool(k), "masked": ("…" + k[-4:]) if k else None}
+    import gemini_keys
+    st = gemini_keys.status()
+    cur = next((k for k in st if k["current"]), None)
+    return {"has_key": bool(st), "masked": cur["masked"] if cur else (st[0]["masked"] if st else None), "keys": st,
+            "available": len(gemini_keys.available())}
 
 
 def save_key(body: dict) -> dict:
-    import requests
-    key = str((body or {}).get("key") or "").strip()
-    if len(key) < 20 or any(c.isspace() for c in key):
-        raise ValueError("זה לא נראה כמו מפתח של גוגל. העתק את כל המפתח, בלי רווחים")
-    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", headers={"x-goog-api-key": key},
-                     timeout=20)
-    if r.status_code in (400, 401, 403):
-        raise ValueError("גוגל דחה את המפתח — בדוק שהעתקת אותו במלואו")
-    if r.status_code >= 400:
-        raise ValueError(f"לא הצלחתי לבדוק את המפתח מול גוגל (שגיאה {r.status_code})")
-    names = [m.get("name", "") for m in (r.json().get("models") or [])]
-    tmp = KEY_FILE + ".tmp"
-    with io.open(tmp, "w", encoding="utf-8") as fh:
-        fh.write("GEMINI_FREE_API_KEY=" + key + "\n")
-    os.replace(tmp, KEY_FILE)
-    return {"ok": True, "masked": "…" + key[-4:], "model_available": any(n.endswith("/" + MODEL) for n in names)}
+    import gemini_keys
+    return gemini_keys.add_key(body)
 
 
 def start(body: dict) -> dict:
-    key = str((body or {}).get("key") or "").strip() or _saved_key()
-    if not key:
+    import gemini_keys
+    if not gemini_keys.keys():
         raise ValueError("עוד לא הוזן מפתח")
-    if len(key) < 20 or any(c.isspace() for c in key):
-        raise ValueError("זה לא נראה כמו מפתח של גוגל")
+    if not gemini_keys.available():
+        raise ValueError("המכסה החינמית נגמרה בכל המפתחות להיום. נסה שוב מחר.")
     if job().get("state") == "running":
         raise ValueError("הניסוי כבר רץ")
     with _LOCK:
         _STATE.clear()
         _STATE.update(state="running", step="מתחיל", done_now=0, started=time.time())
-    threading.Thread(target=_run, args=(key,), daemon=True).start()
+    threading.Thread(target=_run, daemon=True).start()
     return job()
 
 
-def _run(key: str) -> None:
+def _run() -> None:
+    import gemini_keys
     from second_witness import clean_answer
+
+    def switched(tail):
+        _set(note=f"המכסה של המפתח {tail} נגמרה — עברנו למפתח הבא")
     try:
         system = system_prompt()
         todo = [x for x in plan() if not x["done"]]
         for n, x in enumerate(todo, 1):
             _set(step=f"{ARMS[x['arm']]['name']} · {x['lesson']} קטע {x['i'] + 1}/{x['n']} ({n}/{len(todo)})")
             t0 = time.time()
-            answer = clean_answer(_call(key, system, x["message"]), x["chunk"])
+            answer = clean_answer(gemini_keys.call(lambda k: _call(k, system, x["message"]), on_switch=switched), x["chunk"])
             os.makedirs(os.path.dirname(x["path"]), exist_ok=True)
             with io.open(x["path"], "w", encoding="utf-8") as fh:
                 json.dump({"text": answer, "chunk_words": len(x["chunk"].split()), "answer_words": len(answer.split()),
@@ -198,12 +178,10 @@ def _run(key: str) -> None:
                 _STATE["done_now"] = _STATE.get("done_now", 0) + 1
         _assemble()
         _set(state="done", step="הסתיים", finished=time.time())
-    except QuotaOver as e:
+    except gemini_keys.AllKeysExhausted as e:
         _set(state="paused", step="נעצר", error=str(e), finished=time.time())
     except Exception as e:  # noqa: BLE001
         _set(state="error", step="נכשל", error=str(e)[:400], finished=time.time())
-    finally:
-        key = None  # noqa: F841 — המפתח לא נשמר אחרי ההרצה
 
 
 def _assemble() -> None:
