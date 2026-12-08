@@ -22,6 +22,14 @@ needs_data = pytest.mark.skipif(not (os.path.exists(RECORD_TXT) and os.path.exis
                                 reason="אין את נתוני שיעור זילברמן במחשב הזה")
 
 
+@pytest.fixture(autouse=True)
+def original_reference(tmp_path, monkeypatch):
+    """הבדיקות כאן נועלות את המספרים של הסרגל המקורי (148 שגיאות). תיקוני ייחוס אמיתיים שהמשתמש שמר
+    משנים את הסרגל בכוונה, ולכן כאן קוראים תיקייה ריקה — הבדיקות של התיקונים עצמם ב-test_reference_corrections."""
+    import reference_corrections
+    monkeypatch.setattr(reference_corrections, "ROOT", str(tmp_path / "no-corrections"))
+
+
 def read(path):
     return io.open(path, encoding="utf-8").read()
 

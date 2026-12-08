@@ -785,7 +785,9 @@ def word_examples(ref, ext, ours, engine="lev", known=None, k=10, ctx=4, show=No
         theirs = " ".join(se[min(lo_e[s:e]):max(hi_e[s:e])])
         ours_t = " ".join(so[min(lo_o[s:e]):max(hi_o[s:e])])
         t0, t1 = _window(times, s, e)
-        return {"before": " ".join(sr[max(0, s - ctx):s]), "truth": " ".join(sr[s:e]),
+        cs = max(0, s - ctx)
+        return {"ctx_start": cs, "ctx_words": list(sr[cs:e + ctx]),
+                "before": " ".join(sr[max(0, s - ctx):s]), "truth": " ".join(sr[s:e]),
                 "after": " ".join(sr[e:e + ctx]), "theirs": theirs or "(חסר)", "ours": ours_t or "(חסר)",
                 "theirs_text": theirs, "ours_text": ours_t, "ref_start": s, "ref_end": e, "t0": t0, "t1": t1}
     they = _spans([known[i] and ok_e[i] and not ok_o[i] for i in range(len(ref))])
@@ -1295,7 +1297,8 @@ def multi_places(set_id: str, item_id: str, names: list[str]) -> dict:
             if len(groups) < 2:
                 continue
             t0, t1 = _window(sc.times, s, e)
-            places.append({"ref_start": s, "ref_end": e, "before": " ".join(show[max(0, s - 4):s]),
+            places.append({"ref_start": s, "ref_end": e, "ctx_start": max(0, s - 4), "ctx_words": list(show[max(0, s - 4):e + 4]),
+                           "before": " ".join(show[max(0, s - 4):s]),
                            "truth": " ".join(show[s:e]), "after": " ".join(show[e:e + 4]), "readings": groups,
                            "t0": t0, "t1": t1, "known": all(sc.base_known[s:e])})
     view = corrections_view(sc)
@@ -1311,6 +1314,116 @@ def _group(readings: dict, key, by_key: dict | None = None) -> list[dict]:
         g = groups.setdefault(k, {"text": text, "names": []})
         g["names"].append(name)
     return sorted(groups.values(), key=lambda g: -len(g["names"]))
+
+
+# ===================================================================== תיקון מילה: הצעות מכל הנוסחים
+_ALIGN: dict = {}           # (מבחן, הקלטה) ← (חותמת הנתונים, יישורים) — היישור מול הסרגל המקורי אינו תלוי בתיקונים
+
+
+def _data_stamp(set_id: str, item_id: str) -> tuple:
+    """חותמת זולה של הנתונים שהנוסחים נבנים מהם: אם קובץ נוסף או השתנה — היישור מחושב מחדש."""
+    pats = [os.path.join(STORE, set_id, item_id, "*.json")]
+    if set_id == "zilberman":
+        pats += [os.path.join(ZIL_OLD, "*"), os.path.join(ZIL_NEW, "*"),
+                 os.path.join(BP, "prompt-lab", "zilberman", "*", "output.txt")]
+    elif set_id == "clean-gemara":
+        pats += [os.path.join(BP, item_id, "*")]
+    elif set_id == "plain-30":
+        pats += [os.path.join(BP, "server-checks", "*.json")]
+    else:
+        pats += [os.path.join(BP, "daf-yomi" if set_id == "daf-yomi" else "daf-yomi-unseen", "runs", "*", item_id + ".json")]
+    out = []
+    for pat in pats:
+        for p in glob.glob(pat):
+            try:
+                out.append((p, os.path.getmtime(p)))
+            except OSError:
+                continue
+    return tuple(sorted(out))
+
+
+def _alignments(set_id: str, item_id: str) -> dict:
+    """לכל נוסח: איך הוא מתיישר לרשימת המילים של הסרגל המקורי (אותו יישור כמו בדוגמאות)."""
+    stamp = _data_stamp(set_id, item_id)
+    hit = _ALIGN.get((set_id, item_id))
+    if hit and hit[0] == stamp:
+        return hit[1]
+    sc = Scorer(set_id, item_id)
+    out = {"sc": sc, "cands": []}
+    if sc.mode != "spots":
+        engine = "difflib" if sc.mode == "known" else "lev"
+        for r in all_rows(sc):
+            if r.get("text") is None and r.get("version") is None:
+                continue
+            norm_w, surf = _cand_words(sc, r)
+            ok, lo, hi = _word_status(sc.base_ref, norm_w, engine)
+            out["cands"].append((r["name"], norm_w, surf, lo, hi))
+    else:
+        for r in all_rows(sc):
+            if r.get("text"):
+                texts = sc.ext_spot_texts(r["text"], sc.base_truths)
+            else:
+                texts = [next((v["text"] for v in spot["variants"] if r["name"] in v["who"]), None)
+                         for spot, _t, _m in sc.base_truths]
+            out["cands"].append((r["name"], texts))
+    _ALIGN[(set_id, item_id)] = (stamp, out)
+    return out
+
+
+def suggest(set_id: str, item_id: str, start: int | None = None, end: int | None = None, spot_id=None) -> dict:
+    """מקום בסרגל (מילה או כמה מילים, גם מחוץ לכל מקום ברשימות): מה כתוב בסרגל, מה כתוב בו עכשיו
+    אחרי תיקונים, ומה כתב בו כל נוסח של ההקלטה — מקובץ, הנפוץ ראשון.
+
+    טווח שחופף לתיקון קיים מתרחב לכל התיקון, כדי ששמירה לא תמחק חלק מהחלטה קודמת.
+    """
+    item_id = resolve_item(set_id, item_id)
+    al = _alignments(set_id, item_id)
+    sc = al["sc"]
+    corrs = corrections_view(sc)["corrections"]        # התיקונים נקראים מהקובץ בכל קריאה
+    if sc.mode == "spots":
+        idx = next((i for i, (spot, _t, _m) in enumerate(sc.base_truths) if spot["id"] == spot_id), None)
+        if idx is None:
+            raise ValueError("המקום הזה לא הוכרע בשמיעה, ולכן אינו חלק מהסרגל")
+        spot, _truth, old = sc.base_truths[idx]
+        existing = [c for c in corrs if c.get("spot") == spot_id]
+        current = old if not existing or existing[0].get("excluded") or existing[0].get("confirmed") else existing[0]["new"]
+        readings = {name: texts[idx] for name, texts in al["cands"] if texts[idx] is not None}
+        start, end, t0, t1 = spot["a"], spot["b"], spot.get("start"), spot.get("end")
+        to_key = key_of
+    else:
+        n = len(sc.base_ref)
+        start, end = int(start), int(end)
+        if not (0 <= start < end <= n) or end - start > 12:
+            raise ValueError("טווח מילים לא תקין (עד 12 מילים)")
+        existing = [c for c in corrs if c.get("spot") is None and c["ref_start"] < end and start < c["ref_end"]]
+        for c in existing:
+            start, end = min(start, c["ref_start"]), max(end, c["ref_end"])
+        old = " ".join(sc.base_show[start:end])
+        parts, i = [], start
+        for c in sorted(existing, key=lambda c: c["ref_start"]):
+            parts += sc.base_show[i:c["ref_start"]]
+            parts += sc.base_show[c["ref_start"]:c["ref_end"]] if c.get("excluded") or c.get("confirmed") else \
+                [w for w in (c.get("new") or "").split()]
+            i = c["ref_end"]
+        parts += sc.base_show[i:end]
+        current = " ".join(parts)
+        readings = {name: " ".join(surf[min(lo[start:end]):max(hi[start:end])]) for name, _n, surf, lo, hi in al["cands"]}
+        t0, t1 = _window(sc.times, start, end)
+        to_word = _to_words(sc)
+
+        def to_key(t):
+            return " ".join(to_word(t or ""))
+    groups: dict = {}
+    for name, text in readings.items():
+        g = groups.setdefault(to_key(text), {"text": text, "names": []})
+        g["names"].append(name)
+    old_key = to_key(old)
+    out = sorted(({**g, "count": len(g["names"]), "is_ref": k == old_key} for k, g in groups.items()),
+                 key=lambda g: (-g["count"], not g["is_ref"]))
+    exact = existing[0] if len(existing) == 1 and existing[0]["ref_start"] == start and existing[0]["ref_end"] == end else None
+    return {"ref_start": start, "ref_end": end, "spot_id": spot_id if sc.mode == "spots" else None, "old": old,
+            "current": current, "readings": out, "existing": [c["id"] for c in existing],
+            "exact": exact, "t0": t0, "t1": t1}
 
 
 # ===================================================================== שמירה ויומן הלקחים

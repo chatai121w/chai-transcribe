@@ -228,3 +228,74 @@ def test_summary_accounts_for_every_reference_word_and_third_list(sandbox):
     assert sum(p["ref_end"] - p["ref_start"] for p in ex["both_wrong"]) >= s["both_wrong"]
     other = ec.score("zilberman", "lesson", sub["text"], sub["source"], False, None, examples_vs="מאומן-ועוד-פייבל")
     assert other["examples"]["vs"] == "מאומן-ועוד-פייבל" and other["examples"]["summary"] != s
+
+
+# ------------------------------------------------------------------ תיקון מילה בודדת והצעות
+@needs_zil
+def test_suggestions_cover_every_candidate_most_common_first(sandbox):
+    n_cands = len(ec.candidates("zilberman", "lesson"))
+    for start in (120, 500, 1500):
+        s = ec.suggest("zilberman", "lesson", start, start + 1)
+        counts = [g["count"] for g in s["readings"]]
+        assert sum(counts) == n_cands and counts == sorted(counts, reverse=True)
+        assert sum(1 for g in s["readings"] if g["is_ref"]) <= 1
+        assert (s["ref_start"], s["ref_end"], s["existing"], s["exact"]) == (start, start + 1, [], None)
+    with pytest.raises(ValueError):
+        ec.suggest("zilberman", "lesson", 10, 40)                      # יותר מ-12 מילים
+
+
+@needs_zil
+def test_word_correction_outside_any_listed_place(sandbox):
+    """מילה שכל הנוסחים כתבו זהה (ולכן אינה ברשימות) — עדיין אפשר לתקן אותה, והתיקון נספר לכולם."""
+    sc = ec.Scorer("zilberman", "lesson")
+    i = next(k for k in range(400, len(sc.base_ref)) if sc.base_known[k]
+             and len(ec.suggest("zilberman", "lesson", k, k + 1)["readings"]) == 1)
+    before = {r["name"]: r["correct"] for r in ec.board("zilberman", "lesson")["rows"]}
+    out = ec.decide_reference("zilberman", "lesson", {"decision": "word", "new": "מילהאחרת", "ref_start": i,
+                                                      "ref_end": i + 1, "source": "תיקון מילה בכרטיס", "session": "w"})
+    stored = rcorr.corrections("zilberman", "lesson")
+    assert [(c["ref_start"], c["ref_end"], c["decision"]) for c in stored] == [(i, i + 1, "word")]
+    after = {r["name"]: r["correct"] for r in out["board_after"]["rows"]}
+    assert all(after[n] < before[n] for n in before)                   # כל נוסח נספר עכשיו כטועה במילה הזאת
+    s = ec.suggest("zilberman", "lesson", i, i + 1)
+    assert s["current"] == "מילהאחרת" and s["exact"]["id"] == stored[0]["id"]
+    assert not any(g["is_ref"] and g["text"] == "מילהאחרת" for g in s["readings"])
+    # שתי מילים סמוכות, שאחת מהן כבר תוקנה: הטווח מתרחב לתיקון הקיים, והשמירה מחליפה אותו בלי לאבד את השכנה
+    s2 = ec.suggest("zilberman", "lesson", i - 1, i)
+    assert (s2["ref_start"], s2["ref_end"]) == (i - 1, i)               # לא חופף — לא מתרחב
+    s3 = ec.suggest("zilberman", "lesson", i, i + 2)
+    assert (s3["ref_start"], s3["ref_end"]) == (i, i + 2) and s3["current"].startswith("מילהאחרת ")
+    ec.decide_reference("zilberman", "lesson", {"decision": "word", "new": s3["current"] + " נוספת",
+                                                "ref_start": s3["ref_start"], "ref_end": s3["ref_end"],
+                                                "source": "בדיקה", "session": "w"})
+    stored = rcorr.corrections("zilberman", "lesson")
+    assert len(stored) == 1 and (stored[0]["ref_start"], stored[0]["ref_end"]) == (i, i + 2)
+    ref = [w for w, _ in rr.known_reference(lab.OLD_DIR, lab.UNTIL)]
+    assert ref[i:i + 3] == ["מילהאחרת", sc.base_ref[i + 1], "נוספת"]
+    # תיקון מילה שבתוך תיקון גדול יותר נפתח על כל הטווח שלו
+    s4 = ec.suggest("zilberman", "lesson", i + 1, i + 2)
+    assert (s4["ref_start"], s4["ref_end"]) == (i, i + 2) and s4["exact"]["id"] == stored[0]["id"]
+
+
+@needs_zil
+def test_cards_carry_reference_word_indices(sandbox):
+    sub = _lovable()
+    if not sub:
+        pytest.skip("אין הגשה")
+    ex = ec.score("zilberman", "lesson", sub["text"], sub["source"], False, None)["examples"]
+    sc = ec.Scorer("zilberman", "lesson")
+    for p in ex["they_right"] + ex["both_wrong"]:
+        assert p["ctx_words"] == sc.base_show[p["ctx_start"]:p["ctx_start"] + len(p["ctx_words"])]
+        assert p["ctx_start"] <= p["ref_start"] < p["ref_end"] <= p["ctx_start"] + len(p["ctx_words"])
+
+
+@pytest.mark.skipif(not CLEAN, reason="אין שיעורי גמרא נקיים")
+def test_clean_gemara_suggest_by_spot(sandbox):
+    sc = ec.Scorer("clean-gemara", CLEAN[0])
+    if not sc.base_truths:
+        pytest.skip("אין מקומות שהוכרעו")
+    spot, _t, mid = sc.base_truths[0]
+    s = ec.suggest("clean-gemara", CLEAN[0], spot_id=spot["id"])
+    assert s["old"] == mid and s["readings"] and s["spot_id"] == spot["id"]
+    with pytest.raises(ValueError):
+        ec.suggest("clean-gemara", CLEAN[0], spot_id=10 ** 6)

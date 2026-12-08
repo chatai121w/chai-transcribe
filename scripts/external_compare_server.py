@@ -221,6 +221,11 @@ class Handler(BaseHTTPRequestHandler):
                 with SAVE_LOCK:
                     logged = ec.end_session(sid, iid, str(body.get("session") or ""))
                 self._json(200, {"logged": bool(logged)}); return
+            if path == "/api/ref/suggest":
+                sid, iid = body["set"], ec.resolve_item(body["set"], body["item"])
+                spot = body.get("spot_id")
+                self._json(200, ec.suggest(sid, iid, body.get("ref_start"), body.get("ref_end"),
+                                           None if spot is None else int(spot))); return
             if path == "/api/multi":
                 sid, iid = body["set"], ec.resolve_item(body["set"], body["item"])
                 names = body.get("names")
@@ -372,6 +377,30 @@ button.seal.on{color:var(--navy);font-weight:600;border-color:var(--gold)}button
 label.cand{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#fff;cursor:pointer;font-size:14.5px}
 label.cand input{margin-top:5px;accent-color:var(--navy)}
 .refline{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.autobox{margin-inline-start:auto;max-width:430px;background:#f7f4ec;border:1px solid var(--line);border-radius:10px;padding:6px 12px}
+.autobox label{display:flex;gap:8px;align-items:center;font-weight:600;color:var(--navy);cursor:pointer}.autobox input{accent-color:var(--navy);width:17px;height:17px}
+.words{line-height:2}.w{cursor:pointer;border-radius:4px;padding:0 1px;user-select:none}.w:hover{background:#efe6cc;outline:1px dashed var(--gold)}
+.w.trw{font-weight:700;color:var(--navy);background:#f3ecd7}.w.cw{color:var(--muted)}.w.sel{background:#dfe6f5!important;outline:1px solid var(--navy)}
+.w.fixed s{color:var(--bad)}ins.w.fixed{text-decoration:none;color:var(--good);font-weight:700;background:#eef6ef;margin-inline-start:2px}
+.w.unc{text-decoration:line-through dotted;color:#999}.w.conf{border-bottom:2px solid var(--good)}
+li.pc.curcard{outline:2px solid var(--navy);outline-offset:2px}
+.pop{position:absolute;z-index:50;background:#fff;border:1px solid var(--navy);border-radius:12px;padding:10px 12px;box-shadow:0 14px 34px -12px rgba(31,42,68,.55)}
+.pop.busy{opacity:.6;pointer-events:none}.pop .ph{display:flex;gap:8px;align-items:center;margin-bottom:4px}.pop .ph .lite{margin-inline-start:auto}
+.pop input{width:100%;margin-top:6px;padding:7px 10px;font-size:16px;border:1px solid var(--navy);border-radius:8px}
+.sugs{display:flex;flex-direction:column;gap:4px;margin-top:4px;max-height:220px;overflow:auto}
+button.sug{display:flex;justify-content:space-between;gap:10px;text-align:right;background:#faf8f2;border:1px solid var(--line);border-radius:8px;padding:4px 10px;cursor:pointer;font-size:14.5px}
+button.sug:hover{border-color:var(--navy)}button.sug span{color:var(--muted);font-size:12px}button.sug.isref{border-color:var(--gold2)}
+button.go.mini{font-size:15px;padding:4px 16px}
+.rows{display:grid;gap:4px;margin-top:6px}
+.rrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:4px 8px;border:1px solid transparent;border-radius:8px}
+.rrow.pickable{cursor:pointer}.rrow.pickable:hover{background:#faf5e6;border-color:var(--gold2)}
+.rrow .rl{display:inline-flex;align-items:center;min-width:64px;font-weight:600}.rrow .rl.navy{color:var(--navy);min-width:24px}
+.rrow .rt{font-weight:600}.rw{cursor:text;border-radius:3px;padding:0 1px}.rw:hover{background:#dfe6f5;outline:1px dashed var(--navy)}
+.rrow .names{color:var(--muted);font-size:12.5px}
+.rrow .pickhint{margin-inline-start:auto;font-size:12px;color:var(--muted);opacity:0}.rrow.pickable:hover .pickhint{opacity:1}
+.rrow.chosen{border:2px solid var(--good);background:#eef6ef;box-shadow:inset -4px 0 0 var(--gold)}
+.rrow .chk{margin-inline-start:auto;display:inline-flex;align-items:center;color:var(--good);font-weight:700;font-size:13px}
+.rrow .chk svg.i{stroke:var(--good);width:16px;height:16px}
 .sumbox{border:1px solid var(--navy);border-radius:10px;padding:10px 14px;margin:12px 0;background:#fff}.sumbox h3{margin-top:0}
 .sums{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:6px 0 8px}@media(max-width:760px){.sums{grid-template-columns:repeat(2,1fr)}}
 .sm{border:1px solid var(--line);border-radius:8px;padding:6px 10px;display:flex;flex-direction:column;background:#faf8f2}
@@ -380,7 +409,10 @@ label.cand input{margin-top:5px;accent-color:var(--navy)}
 .hidden{display:none}
 </style></head><body>
 <header><div class="in"><svg class="i" viewBox="0 0 24 24" style="width:34px;height:34px">__ICON_scale__</svg>
-<div><h1>השוואת תמלול חיצוני</h1><div class="sub">תמלול משירות אחר, נמדד באותו סרגל בדיוק כמו המנועים שלנו — מול השיא של כל הזמנים</div></div></div></header>
+<div><h1>השוואת תמלול חיצוני</h1><div class="sub">תמלול משירות אחר, נמדד באותו סרגל בדיוק כמו המנועים שלנו — מול השיא של כל הזמנים</div></div>
+<div id="autobox" class="autobox hidden"><label><input type="checkbox" id="autonext"> השמעה אוטומטית של המקום הבא</label>
+<div id="autohint" class="small muted hidden">אחרי כל החלטה עוברים למקום הבא שלא סומן ומשמיעים אותו. מקשים: 1 הם צדקו · 2 אנחנו צדקנו · 3 שניהם טועים ·
+0 לא ברור · V ודאי · רווח השמע שוב · N דלג. בהשוואה לפי בחירה: מספר = הנוסח.</div></div></div></header>
 <div class="crumb" id="crumb"></div>
 <main id="main"><div class="card muted">טוען…</div></main>
 <script>
@@ -478,7 +510,7 @@ function showResult(res, fromHistory) {
   const sel = document.getElementById("vs");
   sel.disabled = !LAST_TEXT;
   sel.onchange = () => refreshExamples(EX_ALL);
-  document.getElementById("exbox").onclick = onCardClick;
+  wireCards(document.getElementById("exbox"));
   if (fromHistory && LAST_TEXT) refreshExamples(false);      // דוגמאות שנשמרו בעבר — מחושבות מחדש עם מקום בסרגל
 }
 /* ---------- מקומות: החלטות על הסרגל ---------- */
@@ -525,17 +557,27 @@ function placeHead(p) {
   const play = p.t0 != null ? `<button class="play" data-act="play" title="השמע את המקום">${I("play")}<span>השמע</span></button>` : "";
   return `<div class="top">${play}${p.spot ? `<span class="muted small">מקום ${p.spot}</span>` : ""}${p.t0 != null ? `<span class="muted small">${fmtTime(p.t0)}</span>` : ""}
     ${p.known === false ? `<span class="badge" title="המקום עדיין לא הוכרע בשמיעה, ולכן אינו נספר. החלטה כאן תכניס אותו לספירה.">לא נספר כרגע</span>` : ""}</div>
-    <div><span class="ctx">${esc(p.before)}</span> <span class="tr">${esc(p.truth) || "(בלי מילים)"}</span> <span class="ctx">${esc(p.after)}</span></div>`;
+    <div class="words">${wordsHtml(p)}</div>`;
 }
 const typedBox = () => `<div class="typed hidden"><input type="text" maxlength="300" placeholder="כתוב את המילים הנכונות למקום הזה (רק המקום המודגש)">
   <button class="lite mini" data-act="typed-save">שמור</button><button class="lite mini" data-act="typed-cancel">ביטול</button></div>`;
+function chosenText(p, c) { return c && !c.excluded ? keyText(c.confirmed ? p.truth : c.new) : null; }
+function rwords(text) {
+  const ws = String(text || "").split(/\s+/).filter(Boolean);
+  return ws.length ? ws.map(w => `<span class="rw" title="לחץ על מילה כדי לתקן אותה">${esc(w)}</span>`).join(" ") : `<span class="muted">(חסר)</span>`;
+}
+function readRow(p, c, side, label, text, ok, can, g) {
+  const chosen = chosenText(p, c) != null && chosenText(p, c) === keyText(text);
+  const attrs = can ? `data-act="row" data-side="${side}" ${g != null ? `data-g="${g}"` : ""} title="${chosen ? "לחץ שוב — ביטול הבחירה" : "לחץ — זה הנוסח הנכון"}"` : "";
+  return `<div class="rrow ${can ? "pickable" : ""} ${chosen ? "chosen" : ""}" ${attrs}>
+    <span class="rl ${ok ? "ok" : "no"}">${I(ok ? "check" : "x")}${esc(label)}:</span><span class="rt">${rwords(text)}</span>
+    ${chosen ? `<span class="chk">${I("check")}נבחר</span>` : can ? `<span class="pickhint">זה הנכון</span>` : ""}</div>`;
+}
 function exCard(p, list, i) {
   const c = corrFor(p), cur = c ? c.decision : "", they = list === "they", both = list === "both";
   const can = p.ref_start != null;
-  const mark = ok => `<span class="${ok ? "ok" : "no"}">${I(ok ? "check" : "x")}`;
   return `<li class="pc ${c ? "decided" : ""}" data-list="${list}" data-i="${i}">${placeHead(p)}
-    <div class="who">${mark(they)}הם:</span><span>${esc(p.theirs)}</span>
-    ${mark(!they && !both)}אנחנו:</span><span>${esc(p.ours)}</span></div>
+    <div class="rows">${readRow(p, c, "theirs", "הם", p.theirs_text, they, can)}${readRow(p, c, "ours", "אנחנו", p.ours_text, !they && !both, can)}</div>
     ${can ? `<div class="acts">
       <button class="dec ${cur === "theirs" ? "cur" : ""}" data-act="theirs">הם צדקו</button>
       <button class="dec ${cur === "ours" ? "cur" : ""}" data-act="ours">אנחנו צדקנו</button>
@@ -547,13 +589,16 @@ function exCard(p, list, i) {
 function multiCard(p, i) {
   const c = corrFor(p), curKey = c && !c.excluded ? keyText(c.confirmed ? p.truth : c.new) : null;
   const refKey = keyText(p.truth);
-  const rows = p.readings.map((g, gi) => `<div class="rd ${curKey != null && keyText(g.text) === curKey ? "cur" : ""}">
-      <button class="dec" data-act="pick" data-g="${gi}">זה הנכון</button>
-      <span class="rtext">${esc(g.text) || "(בלי מילים)"}</span>
+  const rows = p.readings.map((g, gi) => {
+    const chosen = curKey != null && keyText(g.text) === curKey;
+    return `<div class="rrow pickable ${chosen ? "chosen" : ""}" data-act="row" data-side="pick" data-g="${gi}"
+        title="${chosen ? "לחץ שוב — ביטול הבחירה" : "לחץ — זה הנוסח הנכון"}">
+      <span class="rl navy">${gi + 1}.</span><span class="rt">${rwords(g.text)}</span>
       ${keyText(g.text) === refKey ? `<span class="badge navy">כמו בסרגל</span>` : ""}
-      <span class="names">${g.names.map(esc).join(" · ")}</span></div>`).join("");
+      <span class="names">${g.names.map(esc).join(" · ")}</span>
+      ${chosen ? `<span class="chk">${I("check")}נבחר</span>` : `<span class="pickhint">זה הנכון</span>`}</div>`; }).join("");
   return `<li class="pc ${c ? "decided" : ""}" data-list="multi" data-i="${i}">${placeHead(p)}
-    <div class="rds">${rows}</div>
+    <div class="rows">${rows}</div>
     <div class="acts"><button class="dec ${c && c.decision === "typed" ? "cur" : ""}" data-act="open-typed">אף אחד — כתוב נכון</button>
       <button class="dec ${c && c.decision === "unclear" ? "cur" : ""}" data-act="unclear">לא ברור</button>${sealBtn(p, c)}</div>${typedBox()}
     ${stateLine(c)}</li>`;
@@ -622,6 +667,202 @@ async function refreshExamples(all) {
   } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
 }
 
+/* ---------- מילים בכרטיס: כל מילה לחיצה, תיקון בחלונית ---------- */
+const corrAt = idx => REF.corrections.find(c => c.spot == null && c.ref_start <= idx && idx < c.ref_end);
+function wordsHtml(p) {
+  if (p.ctx_start == null) {       // שיעורי הגמרא הנקיים: הסרגל הוא המקום כולו
+    return `<span class="ctx">${esc(p.before)}</span> <span class="tr w" data-wspot="${p.spot_id}">${esc(p.truth) || "(בלי מילים)"}</span> <span class="ctx">${esc(p.after)}</span>`;
+  }
+  const out = [], last = p.ctx_words.length - 1;
+  p.ctx_words.forEach((word, k) => {
+    const idx = p.ctx_start + k, c = corrAt(idx);
+    let cls = "w" + (idx >= p.ref_start && idx < p.ref_end ? " trw" : " cw");
+    let html = esc(word);
+    const fixed = c && !c.confirmed && !c.excluded;
+    if (fixed) { html = `<s>${html}</s>`; cls += " fixed"; }
+    else if (c && c.excluded) cls += " unc";
+    else if (c && c.confirmed) cls += " conf";
+    out.push(`<span class="${cls}" data-w="${idx}" title="${c ? esc(DEC_HE[c.decision] || "") : "לחץ לתיקון המילה בסרגל"}">${html}</span>`);
+    if (fixed && (idx === c.ref_end - 1 || k === last)) out.push(`<ins class="w fixed" data-w="${idx}">${esc(c.new) || "(נמחק)"}</ins>`);
+  });
+  return out.join(" ");
+}
+
+let POP = null, SEL = null;
+function closePop() { const el = document.getElementById("pop"); if (el) el.remove(); POP = null; clearSel(); }
+function clearSel() { document.querySelectorAll(".w.sel").forEach(x => x.classList.remove("sel")); }
+function markSel(li, a, b) {
+  clearSel();
+  const lo = Math.min(a, b), hi = Math.max(a, b);
+  li.querySelectorAll("[data-w]").forEach(x => { const i = +x.dataset.w; if (i >= lo && i <= hi) x.classList.add("sel"); });
+}
+function onWordDown(ev) {
+  const w = ev.target.closest("[data-w],[data-wspot]");
+  if (!w || ev.button !== 0) return;
+  const li = w.closest("li.pc");
+  ev.preventDefault();
+  if (w.dataset.wspot != null) { openPop(li, w, {spot_id: +w.dataset.wspot}); return; }
+  const i = +w.dataset.w;
+  if (ev.shiftKey && SEL && SEL.li === li) { SEL.b = i; markSel(li, SEL.a, i); finishSel(); return; }
+  SEL = {li, a: i, b: i, drag: true, el: w};
+  markSel(li, i, i);
+}
+function onWordOver(ev) {
+  if (!SEL || !SEL.drag) return;
+  const w = ev.target.closest("[data-w]");
+  if (!w || w.closest("li.pc") !== SEL.li) return;
+  const i = +w.dataset.w;
+  if (Math.abs(i - SEL.a) > 7) return;
+  SEL.b = i; markSel(SEL.li, SEL.a, i);
+}
+function finishSel() {
+  if (!SEL) return;
+  SEL.drag = false;
+  const lo = Math.min(SEL.a, SEL.b), hi = Math.max(SEL.a, SEL.b);
+  const anchor = SEL.li.querySelector(`[data-w="${lo}"]`) || SEL.el;
+  openPop(SEL.li, anchor, {ref_start: lo, ref_end: hi + 1});
+}
+document.addEventListener("mouseup", () => { if (SEL && SEL.drag) finishSel(); });
+
+async function openPop(li, anchor, where, prefill) {
+  const el0 = document.getElementById("pop"); if (el0) el0.remove();
+  setCurrent(li);
+  const pop = document.createElement("div");
+  pop.id = "pop"; pop.className = "pop"; pop.setAttribute("role", "dialog");
+  pop.innerHTML = `<p class="muted small">טוען הצעות…</p>`;
+  document.body.appendChild(pop);
+  placePop(pop, anchor);
+  let d;
+  try { d = await api("/api/ref/suggest", {set: ITEM.set, item: ITEM.item, ...where}); }
+  catch (e) { pop.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
+  const c = d.exact;
+  POP = {li, d, certain: c ? !!c.certain : false};
+  const names = g => g.names.length > 3 ? g.names.slice(0, 3).map(esc).join(" · ") + ` ועוד ${g.names.length - 3}` : g.names.map(esc).join(" · ");
+  pop.innerHTML = `<div class="ph"><b>תיקון בסרגל</b><span class="muted small">${d.ref_end - d.ref_start > 1 && d.spot_id == null ? `${d.ref_end - d.ref_start} מילים` : ""}
+      ${d.t0 != null ? fmtTime(d.t0) : ""}</span>
+      ${d.t0 != null ? `<button class="play" data-pact="play" title="השמע">${I("play")}<span>השמע</span></button>` : ""}
+      <button class="lite mini" data-pact="close" aria-label="סגור">✕</button></div>
+    <div class="small">בסרגל: <b>${esc(d.old) || "(בלי מילים)"}</b>${keyText(d.current) !== keyText(d.old) ? ` · עכשיו: <b>${esc(d.current) || "(נמחק)"}</b>` : ""}
+      ${d.existing.length ? `<span class="badge">יש החלטה על המקום הזה</span>` : ""}</div>
+    <input type="text" id="popin" maxlength="300" value="${esc(prefill != null ? prefill : d.current)}" placeholder="המילים הנכונות (ריק = למחוק)">
+    <div class="small muted" style="margin-top:6px">מה כתבו הנוסחים במקום הזה (לחיצה שומרת):</div>
+    <div class="sugs">${d.readings.map((g, gi) => `<button class="sug ${g.is_ref ? "isref" : ""}" data-pact="sug" data-g="${gi}" title="${g.names.map(esc).join(" · ")}">
+      <b>${esc(g.text) || "(בלי מילים)"}</b><span>${g.count} · ${names(g)}${g.is_ref ? " · כמו בסרגל" : ""}</span></button>`).join("")}</div>
+    <div class="acts"><button class="seal ${POP.certain ? "on" : ""}" data-pact="cert" title="סמן כוודאי: שמעתי ואין ספק">${SEAL}<span>${POP.certain ? "ודאי" : "ודאי?"}</span></button>
+      <button class="go mini" data-pact="save">שמור</button><button class="lite mini" data-pact="close">ביטול</button>
+      <button class="lite mini" data-pact="unclear">לא ברור</button>
+      ${c ? `<button class="lite mini" data-pact="undo">בטל החלטה</button>` : ""}</div>
+    <div class="err" id="poperr"></div>`;
+  placePop(pop, anchor);
+  const inp = document.getElementById("popin");
+  inp.focus(); inp.select();
+  inp.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); popSave("word", inp.value); } else if (e.key === "Escape") closePop(); };
+  pop.onclick = e => {
+    const b = e.target.closest("[data-pact]"); if (!b) return;
+    const a = b.dataset.pact;
+    if (a === "close") closePop();
+    else if (a === "play") playWindow(d.t0, d.t1);
+    else if (a === "cert") { POP.certain = !POP.certain; b.classList.toggle("on", POP.certain); b.querySelector("span").textContent = POP.certain ? "ודאי" : "ודאי?";
+      if (c) popCertain(c); }
+    else if (a === "sug") popSave("word", d.readings[+b.dataset.g].text);
+    else if (a === "save") popSave("word", inp.value);
+    else if (a === "unclear") popSave("unclear", "");
+    else if (a === "undo") popSave("undo", "");
+  };
+}
+function placePop(pop, anchor) {
+  const r = anchor.getBoundingClientRect(), w = Math.min(420, window.innerWidth - 20);
+  pop.style.width = w + "px";
+  let left = r.right - w; left = Math.max(10, Math.min(left, window.innerWidth - w - 10));
+  pop.style.left = (left + window.scrollX) + "px";
+  pop.style.top = (r.bottom + window.scrollY + 6) + "px";
+}
+async function popCertain(c) {
+  try { const res = await api("/api/ref/certain", {set: ITEM.set, item: ITEM.item, dry_run: DRY, id: c.id, certain: POP.certain, session: SESSION});
+    REF = {...REF, corrections: res.corrections, counts: res.counts, version: res.version}; rerenderAll(); }
+  catch (e) { document.getElementById("poperr").textContent = e.message; }
+}
+async function popSave(decision, text) {
+  if (!POP) return;
+  const {li, d} = POP;
+  stopClip();
+  const body = decision === "undo" ? {decision: "undo", id: d.exact.id, session: SESSION}
+    : {decision, new: text, ref_start: d.ref_start, ref_end: d.ref_end, spot_id: d.spot_id, certain: POP.certain,
+       source: "תיקון מילה בכרטיס" + (LAST_SOURCE ? " (השוואה חיצונית: " + LAST_SOURCE + ")" : ""), session: SESSION};
+  const pop = document.getElementById("pop");
+  pop.classList.add("busy");
+  const after = AUTO && li ? followingKeys(li) : null;
+  try {
+    const res = await api("/api/ref/decide", {set: ITEM.set, item: ITEM.item, dry_run: DRY, ...body});
+    applyDecision(res, true);
+    closePop();
+    if (after) goNext(after, li.dataset.list + ":" + li.dataset.i);
+  } catch (e) { pop.classList.remove("busy"); document.getElementById("poperr").textContent = e.message; }
+}
+
+/* ---------- השמעה אוטומטית של המקום הבא, וקיצורי מקלדת ---------- */
+let AUTO = localStorage.getItem("autoNext") === "1", CURRENT = null;
+function stopClip() { if (CLIP && !CLIP.paused) CLIP.pause(); CLIP_END = null; }
+function liKey(li) { return li.dataset.list + ":" + li.dataset.i; }
+function liByKey(k) { const [l, i] = k.split(":"); return document.querySelector(`li.pc[data-list="${l}"][data-i="${i}"]`); }
+function setCurrent(li) {
+  document.querySelectorAll("li.pc.curcard").forEach(x => x.classList.remove("curcard"));
+  if (!li) { CURRENT = null; return; }
+  CURRENT = liKey(li); li.classList.add("curcard");
+}
+function followingKeys(li) {
+  const ul = li.closest("ul");
+  if (!ul) return [];
+  const lis = [...ul.querySelectorAll("li.pc")];
+  return lis.slice(lis.indexOf(li) + 1).map(liKey);
+}
+function goNext(keys, fromKey, retried) {
+  for (const k of keys) {
+    const el = liByKey(k);
+    if (el && !corrFor(findPlace(el))) { focusCard(el, true); return; }
+  }
+  const from = fromKey && fromKey.startsWith("multi") && document.getElementById("mmore");
+  if (from && !retried) { MULTI_SHOWN += 20; renderMulti(); const lis = [...document.querySelectorAll("#multiout li.pc")];
+    goNext(lis.map(liKey), fromKey, true); return; }
+  setCurrent(null);
+}
+function focusCard(li, play) {
+  setCurrent(li);
+  li.scrollIntoView({behavior: "smooth", block: "center"});
+  const p = findPlace(li);
+  if (play && p.t0 != null) playWindow(p.t0, p.t1);
+}
+function currentLi() {
+  let li = CURRENT && liByKey(CURRENT);
+  if (!li) li = [...document.querySelectorAll("li.pc")].find(x => !corrFor(findPlace(x)));
+  return li;
+}
+function setAuto(on) {
+  AUTO = !!on; localStorage.setItem("autoNext", AUTO ? "1" : "0");
+  const cb = document.getElementById("autonext"); if (cb) cb.checked = AUTO;
+  const h = document.getElementById("autohint"); if (h) h.classList.toggle("hidden", !AUTO);
+}
+document.addEventListener("keydown", ev => {
+  if (ev.key === "Escape" && document.getElementById("pop")) { closePop(); return; }
+  if (!AUTO || VIEW !== "item" || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  if (ev.target.closest && ev.target.closest("input, textarea, select, .pop")) return;
+  const li = currentLi();
+  if (!li) return;
+  const code = ev.code, multi = li.dataset.list === "multi";
+  const q = s => li.querySelector(s);
+  let btn = null;
+  const digit = (code.match(/^(?:Digit|Numpad)(\d)$/) || [])[1];
+  if (digit === "0") btn = q('[data-act="unclear"]');
+  else if (digit && multi) btn = li.querySelectorAll('.rrow[data-side="pick"]')[+digit - 1];
+  else if (digit === "1") btn = q('[data-act="theirs"]');
+  else if (digit === "2") btn = q('[data-act="ours"]');
+  else if (digit === "3") btn = q('[data-act="open-typed"]');
+  else if (code === "KeyV") btn = q('[data-act="cert"]');
+  else if (code === "Space") { ev.preventDefault(); setCurrent(li); const p = findPlace(li); if (p.t0 != null) playWindow(p.t0, p.t1); return; }
+  else if (code === "KeyN") { ev.preventDefault(); stopClip(); goNext(followingKeys(li), liKey(li)); return; }
+  if (btn) { ev.preventDefault(); setCurrent(li); btn.click(); }
+});
+
 /* ---------- השמעת מקום ---------- */
 let CLIP = null, CLIP_END = null;
 function playWindow(t0, t1) {
@@ -640,11 +881,25 @@ function playWindow(t0, t1) {
 /* ---------- שמירת החלטה ---------- */
 function findPlace(li) { return LISTS[li.dataset.list][+li.dataset.i]; }
 async function onCardClick(ev) {
-  const b = ev.target.closest("button[data-act]");
+  const rw = ev.target.closest(".rw");
+  if (rw) {                                  // מילה בתוך שורת נוסח — חלונית התיקון, ממולאת בנוסח הזה
+    const li = rw.closest("li.pc"), row = rw.closest(".rrow"), p = findPlace(li);
+    if (p.ref_start == null) return;
+    const text = row.dataset.side === "pick" ? p.readings[+row.dataset.g].text : row.dataset.side === "theirs" ? p.theirs_text : p.ours_text;
+    openPop(li, rw, p.spot_id != null ? {spot_id: p.spot_id} : {ref_start: p.ref_start, ref_end: p.ref_end}, text);
+    return;
+  }
+  const b = ev.target.closest("[data-act]");
   if (!b) return;
   const li = b.closest("li.pc");
   if (!li) return;
-  const p = findPlace(li), act = b.dataset.act, c = corrFor(p), list = li.dataset.list;
+  const p = findPlace(li), c = corrFor(p), list = li.dataset.list;
+  let act = b.dataset.act;
+  if (act === "row") {                       // שורת נוסח: בחירה, ולחיצה שנייה על השורה שנבחרה — ביטול
+    if (b.classList.contains("chosen") && c) act = "undo";
+    else act = b.dataset.side;
+  }
+  setCurrent(li);
   if (act === "play") { playWindow(p.t0, p.t1); return; }
   const typed = li.querySelector(".typed");
   if (act === "open-typed") {
@@ -653,12 +908,12 @@ async function onCardClick(ev) {
     inp.value = c && !c.excluded ? c.new : p.truth; inp.focus(); return;
   }
   if (act === "typed-cancel") { typed.classList.add("hidden"); return; }
-  if (DRY) { alert("מצב ניסיון: החלטות על הסרגל לא נשמרות."); return; }
   if (act === "cert") {
     if (!c) { PENDING_CERT[placeKey(p)] = !PENDING_CERT[placeKey(p)]; rerenderAll(); return; }
     await send(li, "/api/ref/certain", {id: c.id, certain: !c.certain, session: SESSION}, false); return;
   }
   if (act === "undo") { if (c) await send(li, "/api/ref/decide", {decision: "undo", id: c.id, session: SESSION}, true); return; }
+  stopClip();                                // החלטה בזמן השמעה — עוצרים קודם
   let decision = act, text = "";
   if (act === "theirs") text = p.theirs_text || "";
   else if (act === "ours") text = p.ours_text || "";
@@ -671,17 +926,35 @@ async function onCardClick(ev) {
   await send(li, "/api/ref/decide", {decision, new: text, ref_start: p.ref_start, ref_end: p.ref_end,
     spot_id: p.spot_id, certain: !!PENDING_CERT[placeKey(p)], source, session: SESSION}, true);
 }
+function applyDecision(res, recount) {
+  REF = {...REF, corrections: res.corrections, counts: res.counts, version: res.version};
+  if (recount) { CHANGED++; REF.last = {board_before: res.board_before, board_after: res.board_after, diff: res.diff, message: res.message}; }
+  rerenderAll();
+  if (CURRENT) { const el = liByKey(CURRENT); if (el) el.classList.add("curcard"); }
+}
 async function send(li, path, body, recount) {
   li.classList.add("busy");
   const wait = document.createElement("div");
   wait.className = "muted small"; wait.textContent = recount ? "שומר וסופר מחדש את כל הנוסחים…" : "שומר…";
   li.appendChild(wait);
+  const decided = recount && body.decision !== "undo";
+  const after = AUTO && decided ? followingKeys(li) : null, fromKey = liKey(li);
   try {
     const res = await api(path, {set: ITEM.set, item: ITEM.item, dry_run: DRY, ...body});
-    REF = {...REF, corrections: res.corrections, counts: res.counts, version: res.version};
-    if (recount) { CHANGED++; REF.last = {board_before: res.board_before, board_after: res.board_after, diff: res.diff, message: res.message}; }
-    rerenderAll();
+    applyDecision(res, recount);
+    if (after) goNext(after, fromKey);
   } catch (e) { li.classList.remove("busy"); wait.className = "err"; wait.textContent = e.message; }
+}
+function wireCards(box) {
+  box.onclick = onCardClick;
+  box.addEventListener("mousedown", onWordDown);
+  box.addEventListener("mouseover", onWordOver);
+  box.addEventListener("keydown", e => {
+    const inp = e.target.closest(".typed input"); if (!inp) return;
+    const li = inp.closest("li.pc");
+    if (e.key === "Enter") { e.preventDefault(); li.querySelector('[data-act="typed-save"]').click(); }
+    else if (e.key === "Escape") { e.preventDefault(); li.querySelector(".typed").classList.add("hidden"); }
+  });
 }
 function rerenderAll() { renderEx(); renderMulti(); renderRef(); }
 
@@ -810,7 +1083,10 @@ async function item() {
   renderRef();
   const mg = document.getElementById("multigo");
   if (mg) mg.onclick = runMulti;
-  document.getElementById("multiout").onclick = onCardClick;
+  wireCards(document.getElementById("multiout"));
+  document.getElementById("autobox").classList.remove("hidden");
+  setAuto(AUTO);
+  document.getElementById("autonext").onchange = e => setAuto(e.target.checked);
   wireAll(document.getElementById("ours"), d.ours.rows, d.unit);
   wireHistory();
   const drop = document.getElementById("drop"), file = document.getElementById("file");
