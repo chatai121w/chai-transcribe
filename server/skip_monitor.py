@@ -39,6 +39,11 @@ DEFAULT_MARGIN_SEC = 1.0   # פחות משנייה בסוף חלון יכולה 
 SPARSE_MIN_SEC = 10.0
 SPARSE_WORDS_PER_SEC = 1.0
 NORMAL_WORDS_PER_SEC = 2.6
+# תקרת הפלט של חלון במנות: CTranslate2 מגביל ל-min(448/2, 448 - אורך ההנחיה) = 224 יחידות לכל היותר.
+# בדיבור גמרא צפוף (כ-2.6 מילים לשנייה, כ-2.8 יחידות למילה) חלון של 30 שניות מגיע לכ-218 יחידות,
+# ומה שמעבר נחתך בשקט. חלון שהגיע ל-220 ומעלה נרשם. נבדק 08.12.2026 על הקלטה ציבורית מוקראת
+# (FLEURS, כ-2 מילים לשנייה): אף חלון לא הגיע (הכי הרבה 191). בשיעורים צריך למדוד.
+TOKEN_CAP_NEAR = 220
 
 
 class SkipMonitor:
@@ -65,6 +70,7 @@ class SkipMonitor:
         self._restore_original = None
         self.events: list[dict] = []
         self.chunks: list[dict] = []        # במנות: לכל קטע, כמה שניות וכמה מילים יצאו ממנו
+        self.cap_hits: list[dict] = []      # במנות: קטעים שהפלט שלהם הגיע לתקרה (הזמן בשמע המחובר)
 
     # ── עטיפה ─────────────────────────────────────────────────────────────
     def __enter__(self) -> "SkipMonitor":
@@ -120,7 +126,11 @@ class SkipMonitor:
                           "start": round(kept_until, 2), "end": round(window_end, 2)})
 
     def _observe_density(self, tokenizer, tokens, time_offset, segment_duration) -> None:
-        """במנות: קטע ארוך שיצאו ממנו מעט מאוד מילים. כך נראה משפט שלם שנעלם כשאין חותמות זמן."""
+        """במנות: קטע ארוך שיצאו ממנו מעט מאוד מילים (משפט שלם שנעלם כשאין חותמות זמן),
+        או קטע שהפלט שלו הגיע לתקרה של 224 יחידות (סוף הקטע נחתך)."""
+        if len(tokens) >= TOKEN_CAP_NEAR:
+            self.cap_hits.append({"start": round(time_offset, 2), "seconds": round(segment_duration, 2),
+                                  "tokens": len(tokens)})
         if segment_duration < SPARSE_MIN_SEC:
             return
         text_tokens = [token for token in tokens if token < getattr(tokenizer, "eot", float("inf"))]
@@ -128,7 +138,8 @@ class SkipMonitor:
             words = len(tokenizer.decode(text_tokens).split())
         except Exception:
             return
-        self.chunks.append({"start": round(time_offset, 2), "seconds": round(segment_duration, 2), "words": words})
+        self.chunks.append({"start": round(time_offset, 2), "seconds": round(segment_duration, 2), "words": words,
+                            "tokens": len(tokens)})
         if words / segment_duration < SPARSE_WORDS_PER_SEC:
             # הערכה של מה שאבד: אורך הקטע פחות הזמן שהמילים שיצאו תופסות בקצב רגיל
             lost = max(0.0, segment_duration - words / NORMAL_WORDS_PER_SEC)

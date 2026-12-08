@@ -47,7 +47,8 @@ def summarise(rows: list[dict]) -> dict:
     dropped = sum(row["dropped_seconds"] for row in rows)
     events = sum(len(row["events"]) for row in rows)
     return {"lessons": len(rows), "speech_seconds": round(speech, 1), "dropped_seconds": round(dropped, 1),
-            "events": events, "dropped_share": round(100 * dropped / speech, 2) if speech else 0.0}
+            "events": events, "dropped_share": round(100 * dropped / speech, 2) if speech else 0.0,
+            "cap_hits": sum(row.get("cap_hits", 0) for row in rows), "chunks": sum(row.get("chunks", 0) for row in rows)}
 
 
 def report(rows: list[dict], total: dict, mode: str) -> str:
@@ -58,6 +59,8 @@ def report(rows: list[dict], total: dict, mode: str) -> str:
                      f" ({share:4.1f}%) · {len(row['events'])} אירועים")
     lines += ["", f"סך הכול: {total['dropped_seconds']} מתוך {total['speech_seconds']} שניות דיבור"
                   f" ({total['dropped_share']}%), {total['events']} אירועים."]
+    if total.get("chunks"):
+        lines.append(f"במנות: {total['cap_hits']} מתוך {total['chunks']} קטעים הגיעו לתקרת 224 היחידות (סוף הקטע נחתך).")
     return "\n".join(lines)
 
 
@@ -93,7 +96,8 @@ def make_transcriber(model_name: str, device: str, compute_type: str) -> Callabl
             segments, _ = runner.transcribe(audio, **kwargs)
             words = sum(len(segment.text.split()) for segment in segments)
         return {"mode": kind, "words": words, "speech_seconds": speech_seconds(monitor),
-                "dropped_seconds": monitor.dropped_seconds(), "events": monitor.events}
+                "dropped_seconds": monitor.dropped_seconds(), "events": monitor.events,
+                "cap_hits": len(monitor.cap_hits), "chunks": len(monitor.chunks)}
 
     return transcribe
 
