@@ -397,3 +397,10 @@ a.lab-kpi:hover{border-color:var(--accent2)}
 /* .xc .sm (תיבות הסיכום) לא חל על כפתור קטן בתוך דף ההקלטה */
 .xc .lab-pill.sm{display:inline-flex;flex-direction:row;padding:0 11px;border-radius:999px;background:var(--ibg);border:1.5px solid var(--iring)}
 .xc .lab-pill.sm.primary{background:var(--accent);border-color:var(--accent)}
+/* דרגת חומרה במקומות השונים (08.12.2026): 1 הכי חמור (אדום) · 2 מהותי (ענבר) · 3 קל (כחול) · 0 לא מהותי (אפור) */
+.xc .sevline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 6px}
+.xc .sevline .badge{margin-inline-start:0}
+.xc .badge.sev1{border-color:var(--badfg);color:var(--badfg);background:var(--badbg);font-weight:700}
+.xc .badge.sev2{border-color:var(--warnfg);color:var(--warnfg);background:var(--warnbg)}
+.xc .badge.sev3{border-color:var(--accent);color:var(--accent2);background:var(--card)}
+.xc .badge.sev0{border-color:var(--line);color:var(--muted);background:var(--card)}
