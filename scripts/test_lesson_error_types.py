@@ -172,3 +172,48 @@ class RunDirectoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MissingWordsTest(unittest.TestCase):
+    """מילים חסרות: חורים מול מילים בודדות, ומאיפה הן נעלמו (נוסף 08.12.2026)."""
+
+    def test_runs_of_missing_words_are_measured_by_length(self):
+        reference = normalise("א ב ג ד ה ו ז ח ט י כ ל מ נ ס ע")
+        hypothesis = normalise("א ג ד ה ט י כ ל מ נ ס ע")   # חסרות: ב (בודדת), ו ז ח (רצף של 3)
+        kinds, _ = t.word_kinds(reference, hypothesis)
+        profile = t.missing_profile(reference, kinds)
+        self.assertEqual(profile["missing"], 4)
+        self.assertEqual(profile["runs"]["1"], {"runs": 1, "words": 1})
+        self.assertEqual(profile["runs"]["2-3"], {"runs": 1, "words": 3})
+        self.assertEqual(profile["runs"]["11+"], {"runs": 0, "words": 0})
+
+    def test_origin_separates_engine_losses_from_correction_deletions(self):
+        reference = normalise("אמר רבי יוחנן הלכה כרבי מאיר בשבת ובחול")
+        engine = normalise("אמר רבי יוחנן הלכה כרבי בשבת ובחול")        # המנוע איבד "מאיר"
+        final = normalise("אמר יוחנן הלכה כרבי בשבת ובחול")             # התיקון מחק גם "רבי"
+        origin = t.missing_origin(reference, engine, final)
+        self.assertEqual(origin["engine_missing"], 1)
+        self.assertEqual(origin["removed_by_correction"], 1)
+        self.assertEqual(origin["removed_examples"], ["רבי"])
+
+    def test_origin_counts_words_the_correction_restored(self):
+        reference = normalise("אמר רבי יוחנן הלכה")
+        origin = t.missing_origin(reference, normalise("אמר יוחנן הלכה"), reference)
+        self.assertEqual(origin["restored_by_correction"], 1)
+        self.assertEqual(origin["engine_missing"] + origin["removed_by_correction"], 0)
+
+    def test_run_directory_reports_origin_with_an_engine_run(self):
+        with tempfile.TemporaryDirectory() as root:
+            set_dir, run_dir, engine_dir = (os.path.join(root, name) for name in ("set", "run", "engine"))
+            for folder in (set_dir, run_dir, engine_dir):
+                os.makedirs(folder)
+            json.dump([{"lesson": "a"}], io.open(os.path.join(set_dir, "index.json"), "w", encoding="utf-8"))
+            io.open(os.path.join(set_dir, "a.txt"), "w", encoding="utf-8").write("אמר רבי יוחנן הלכה כרבי מאיר")
+            json.dump({"text": "אמר יוחנן הלכה כרבי"}, io.open(os.path.join(run_dir, "a.json"), "w", encoding="utf-8"))
+            json.dump({"text": "אמר רבי יוחנן הלכה כרבי"}, io.open(os.path.join(engine_dir, "a.json"), "w", encoding="utf-8"))
+            result = t.run_directory(run_dir, set_dir, engine_run_dir=engine_dir)
+            self.assertEqual(result["missing_origin"]["engine_missing"], 1)
+            self.assertEqual(result["missing_origin"]["removed_by_correction"], 1)
+            text = t.report(result)
+            self.assertIn("מאיפה נעלמו המילים החסרות", text)
+            self.assertIn("בודדות או חורים", text)
