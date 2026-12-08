@@ -35,19 +35,29 @@
           <dt>${esc(a.control.name)}</dt><dd>${num(a.control.done)} מתוך ${num(a.control.total)} קטעים</dd>
           <dt>נשארו</dt><dd><b>${num(left)}</b> בקשות לגמיני (המכסה החינמית: 20 ביום)</dd></dl>
         <div id="fjob">${jobView(S.job)}</div></section>
-      ${left ? `<section class="lab-card"><h2 class="lab-h">${Lab.icon("shield")} הפעלה</h2>
-        <p>הדבק את <b>המפתח החינמי</b> של גוגל (אותו מפתח שבאתר). הוא נשאר רק בזיכרון של השרת עד סוף ההרצה — לא נשמר בשום קובץ.
-          אם המכסה החינמית נגמרת באמצע, הניסוי נעצר וממשיך מאותו מקום בפעם הבאה.</p>
+      <section class="lab-card"><h2 class="lab-h">${Lab.icon("shield")} המפתח החינמי של גוגל</h2>
+        ${S.key && S.key.has_key ? `<p>מפתח שמור במחשב: <b dir="ltr">${esc(S.key.masked)}</b>.</p>`
+          : `<p class="lab-lead">עוד לא הוזן מפתח. הדבק את <b>המפתח החינמי</b> של גוגל ולחץ "שמור ובדוק".</p>`}
         <div class="lab-row" style="gap:8px;flex-wrap:wrap"><input id="fkey" class="lab-input" type="password" autocomplete="off" spellcheck="false" dir="ltr"
-          placeholder="מפתח חינמי של גוגל" style="flex:1;min-width:240px">
-          <button class="lab-btn" id="fgo" type="button" ${busy ? "disabled" : ""}>${Lab.icon("play")}התחל</button></div>
-        <p class="lab-muted lab-small">אל תדביק מפתח בתשלום: הניסוי לא יודע להבחין, ומפתח בתשלום יחויב.</p><div id="fmsg"></div></section>` : ""}
+          placeholder="${S.key && S.key.has_key ? "להחלפת המפתח — הדבק מפתח חדש" : "הדבק כאן את המפתח החינמי"}" style="flex:1;min-width:240px">
+          <button class="lab-btn" id="fsave" type="button">${Lab.icon("check")}שמור ובדוק</button></div>
+        <p class="lab-muted lab-small">נשמר רק במחשב הזה, בקובץ מוסתר שלא עולה לגיט. הבדיקה שהמפתח תקין לא צורכת מהמכסה היומית.
+          אל תדביק מפתח בתשלום: הניסוי לא יודע להבחין, ומפתח בתשלום יחויב.</p><div id="fmsg"></div></section>
+      ${left ? `<section class="lab-card"><h2 class="lab-h">${Lab.icon("play")} הפעלה</h2>
+        <p>${num(left)} בקשות. אם המכסה החינמית נגמרת באמצע, הניסוי נעצר וממשיך מאותו מקום בפעם הבאה.</p>
+        <button class="lab-btn" id="fgo" type="button" ${busy || !(S.key && S.key.has_key) ? "disabled" : ""}>${Lab.icon("play")}התחל את הניסוי</button></section>` : ""}
       <section class="lab-card"><h2 class="lab-h">${Lab.icon("chart")} תוצאות</h2>${resultsView(S.results)}</section>`;
+    document.getElementById("fsave").onclick = async () => {
+      const el = document.getElementById("fkey"), key = el.value.trim(), msg = document.getElementById("fmsg"); el.value = "";
+      if (!key) { msg.innerHTML = `<p class="lab-badge warn">הדבק מפתח קודם</p>`; return; }
+      msg.innerHTML = `<p>${Lab.icon("clock")} בודק את המפתח מול גוגל…</p>`;
+      try { const r = await Lab.api("/lab/api/flip/key", { key }); await load();
+        document.getElementById("fmsg").innerHTML = `<p class="lab-badge ok">${Lab.icon("check")} המפתח נשמר ותקין${r.model_available ? "" : " (אבל המודל של הניסוי לא מופיע ברשימה שלו)"}</p>`; }
+      catch (e) { msg.innerHTML = `<p class="lab-badge bad">${esc(e.message)}</p>`; }
+    };
     const go = document.getElementById("fgo");
     if (go) go.onclick = async () => {
-      const el = document.getElementById("fkey"), key = el.value.trim(); el.value = "";
-      if (!key) { document.getElementById("fmsg").innerHTML = `<p class="lab-badge warn">הדבק מפתח קודם</p>`; return; }
-      try { S.job = await Lab.api("/lab/api/flip/start", { key }); paint(); startPoll(); }
+      try { S.job = await Lab.api("/lab/api/flip/start", {}); paint(); startPoll(); }
       catch (e) { document.getElementById("fmsg").innerHTML = `<p class="lab-badge bad">${esc(e.message)}</p>`; }
     };
     if (busy) startPoll();

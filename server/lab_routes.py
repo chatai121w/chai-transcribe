@@ -352,6 +352,11 @@ def create_blueprint(allowed, private_allowed=None):
         import gemini_flip_test
         return safe(gemini_flip_test.job)
 
+    @bp.route("/lab/api/flip/key", methods=["POST"])
+    def flip_key():
+        import gemini_flip_test
+        return safe(gemini_flip_test.save_key, request.get_json(silent=True) or {})
+
     @bp.route("/lab/api/flip/start", methods=["POST"])
     def flip_start():
         import gemini_flip_test

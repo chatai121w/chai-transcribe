@@ -90,7 +90,7 @@ def status() -> dict:
     p = plan()
     by_arm = {a: {"name": ARMS[a]["name"], "total": sum(1 for x in p if x["arm"] == a),
                   "done": sum(1 for x in p if x["arm"] == a and x["done"])} for a in ARMS}
-    return {"model": MODEL, "chunk_words": CHUNK_WORDS, "arms": by_arm, "job": job(),
+    return {"model": MODEL, "chunk_words": CHUNK_WORDS, "arms": by_arm, "job": job(), "key": key_status(),
             "results": results() if all(x["done"] for x in p) else partial_results()}
 
 
@@ -127,8 +127,49 @@ class QuotaOver(RuntimeError):
     pass
 
 
-def start(body: dict) -> dict:
+# ---------------------------------------------------------------- המפתח החינמי של גוגל (שמור במחשב, 08.12.2026)
+# המשתמש ביקש לשמור את המפתח במערכת, כדי שאפשר יהיה להריץ בדיקות בלי להדביק אותו כל פעם. נשמר בקובץ מוסתר
+# שלא עולה לגיט (*.local), כמו מפתח קלוד ואילבן-לאבס. הבדיקה שהמפתח תקין היא רשימת המודלים — לא צורכת מהמכסה.
+KEY_FILE = os.path.join(ROOT, ".env.gemini.local")
+
+
+def _saved_key() -> str:
+    if os.path.isfile(KEY_FILE):
+        for line in io.open(KEY_FILE, encoding="utf-8-sig"):
+            name, _, value = line.partition("=")
+            if name.strip() == "GEMINI_FREE_API_KEY" and value.strip():
+                return value.strip()
+    return ""
+
+
+def key_status() -> dict:
+    k = _saved_key()
+    return {"has_key": bool(k), "masked": ("…" + k[-4:]) if k else None}
+
+
+def save_key(body: dict) -> dict:
+    import requests
     key = str((body or {}).get("key") or "").strip()
+    if len(key) < 20 or any(c.isspace() for c in key):
+        raise ValueError("זה לא נראה כמו מפתח של גוגל. העתק את כל המפתח, בלי רווחים")
+    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", headers={"x-goog-api-key": key},
+                     timeout=20)
+    if r.status_code in (400, 401, 403):
+        raise ValueError("גוגל דחה את המפתח — בדוק שהעתקת אותו במלואו")
+    if r.status_code >= 400:
+        raise ValueError(f"לא הצלחתי לבדוק את המפתח מול גוגל (שגיאה {r.status_code})")
+    names = [m.get("name", "") for m in (r.json().get("models") or [])]
+    tmp = KEY_FILE + ".tmp"
+    with io.open(tmp, "w", encoding="utf-8") as fh:
+        fh.write("GEMINI_FREE_API_KEY=" + key + "\n")
+    os.replace(tmp, KEY_FILE)
+    return {"ok": True, "masked": "…" + key[-4:], "model_available": any(n.endswith("/" + MODEL) for n in names)}
+
+
+def start(body: dict) -> dict:
+    key = str((body or {}).get("key") or "").strip() or _saved_key()
+    if not key:
+        raise ValueError("עוד לא הוזן מפתח")
     if len(key) < 20 or any(c.isspace() for c in key):
         raise ValueError("זה לא נראה כמו מפתח של גוגל")
     if job().get("state") == "running":
