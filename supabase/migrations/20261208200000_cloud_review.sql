@@ -159,7 +159,7 @@ DROP POLICY IF EXISTS "review_answers owner insert" ON public.review_answers;
 CREATE POLICY "review_answers owner insert" ON public.review_answers
   FOR INSERT TO authenticated WITH CHECK (
     user_id = auth.uid()
-    AND EXISTS (SELECT 1 FROM public.review_items i WHERE i.id = item_id AND i.owner_id = auth.uid()));
+    AND EXISTS (SELECT 1 FROM public.review_items i WHERE i.id = review_answers.item_id AND i.owner_id = auth.uid()));
 DROP POLICY IF EXISTS "review_answers owner update" ON public.review_answers;
 CREATE POLICY "review_answers owner update" ON public.review_answers
   FOR UPDATE TO authenticated USING (user_id = auth.uid()) WITH CHECK (user_id = auth.uid());
