@@ -12,6 +12,7 @@ import {
 } from "@/lib/personalGemini";
 import { toast } from "sonner";
 import { editWithLocalClaude, isClaudeModel } from "@/lib/claudeLocal";
+import { isWordLockedAction, lockWords } from "@/lib/wordLock";
 
 interface EditTranscriptParams {
   text: string;
@@ -34,8 +35,24 @@ interface EditTranscriptParams {
  * Call AI text editing — tries DB proxy first, falls back to edge function.
  * DB proxy = always up-to-date code (no deploy needed).
  * Edge function = fallback if DB proxy fails (no API key, etc).
+ *
+ * פיסוק וחלוקה לפסקאות נעולים למילים (src/lib/wordLock.ts): התשובה של המודל נלקחת רק
+ * במקומות שבהם השתנו פיסוק או רווחים. מילה שהמודל שינה, הוסיף או מחק חוזרת למקור,
+ * והמשתמש מקבל הודעה כמה מקומות הוחזרו.
  */
 export async function editTranscriptCloud(params: EditTranscriptParams): Promise<string> {
+  const result = await editTranscriptUnlocked(params);
+  if (!isWordLockedAction(params.action)) return result;
+  const locked = lockWords(params.text, result);
+  if (locked.fallback === "all") {
+    toast.warning("המודל שינה מילים, ולא ניתן היה להפריד בין הפיסוק לשינויים. הטקסט נשאר כמו שהיה.");
+  } else if (locked.revertedPlaces > 0) {
+    toast.warning(`המודל שינה מילים ב-${locked.revertedPlaces} מקומות. המילים המקוריות הוחזרו, והפיסוק נשמר.`);
+  }
+  return locked.text;
+}
+
+async function editTranscriptUnlocked(params: EditTranscriptParams): Promise<string> {
   const { text, model, toneStyle, targetLanguage, signal } = params;
   let { action, customPrompt } = params;
   let forceLovableGateway = false;

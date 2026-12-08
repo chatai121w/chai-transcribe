@@ -233,3 +233,23 @@ describe('חצי מחיר: עיבוד לא דחוף ברקע', () => {
     expect(sentBody().batch).toBeUndefined();
   });
 });
+
+describe('פיסוק וחלוקה לפסקאות אינם משנים מילים', () => {
+  it('מילה שמודל הענן שינה בזמן הפיסוק חוזרת למקור, והפיסוק נשמר', async () => {
+    rpc.mockReturnValue(Promise.resolve({ data: { text: 'אומר רבי יוחנן: מאי טעמא?' }, error: null }));
+    const result = await editTranscriptCloud({ text: 'אמר רבי יוחנן מאי טעמא', action: 'punctuation', model: 'gemini-2.5-flash' });
+    expect(result).toBe('אמר רבי יוחנן: מאי טעמא?');
+  });
+
+  it('גם בחלוקה לפסקאות דרך קלוד', async () => {
+    fetchLocalServer.mockResolvedValue(ok({ text: 'זה סוף הנושא.\n\nועכשיו נושאים שניים.', truncated: 0, dollars: 0 }));
+    const result = await editTranscriptCloud({ text: 'זה סוף הנושא ועכשיו נושא שני', action: 'paragraphs', model: 'claude-opus-5-5' });
+    expect(result).toBe('זה סוף הנושא.\n\nועכשיו נושא שני.');
+  });
+
+  it('פעולה שמותר לה לשנות מילים אינה נעולה', async () => {
+    rpc.mockReturnValue(Promise.resolve({ data: { text: 'אמר רבי יוחנן' }, error: null }));
+    const result = await editTranscriptCloud({ text: 'אמר רבי יוחנא', action: 'fix_errors', model: 'gemini-2.5-flash' });
+    expect(result).toBe('אמר רבי יוחנן');
+  });
+});
