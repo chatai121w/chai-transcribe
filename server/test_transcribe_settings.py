@@ -230,3 +230,15 @@ def test_the_speech_detector_can_be_switched_off_only_in_continuous_transcriptio
     # בתמלול בגושים הגלאי הוא מה שחותך את ההקלטה, ולכן הבקשה אינה משנה שם דבר
     kind, kwargs = _build(_Settings(fast_mode=True, vad_filter=False), "he", prompt=None, hotwords=None)
     assert kind == "batched" and "vad_filter" not in kwargs
+
+
+def test_the_batched_speech_threshold_is_passed_only_when_sent():
+    # בלי השדה: מצב מנות לא מקבל הגדרות גלאי בכלל, כמו קודם
+    _, kwargs = _build(_Settings(fast_mode=True), "he", prompt=None, hotwords=None)
+    assert "vad_parameters" not in kwargs
+    _, kwargs = _build(_Settings(fast_mode=True, vad_threshold=0.35), "he", prompt=None, hotwords=None)
+    assert kwargs["vad_parameters"] == {"threshold": 0.35, "min_silence_duration_ms": 160, "speech_pad_ms": 400}
+    s = resolve({"vad_threshold": "0.35"})
+    assert s.vad_threshold == 0.35
+    assert resolve({"vad_threshold": "5"}).vad_threshold is None       # מחוץ לטווח
+    assert resolve({}).vad_threshold is None

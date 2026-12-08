@@ -65,7 +65,7 @@ def worst_report(reports: list[dict | None]) -> dict | None:
     return max(known, key=lambda report: SEVERITY.index(report["status"])) if known else None
 
 
-def server_listener(model: str, compute_type: str):
+def server_listener(model: str, compute_type: str, extra: dict | None = None):
     """תמלול קטע דרך השרת. השרת מגביל קצב בקשות, ולכן ממתינים ומנסים שוב."""
     import requests
     from server_transcribe_check import transcribe
@@ -73,7 +73,8 @@ def server_listener(model: str, compute_type: str):
     def hear(path):
         for _ in range(20):
             try:
-                result = transcribe(path, {"language": "he", "model": model, "compute_type": compute_type})
+                result = transcribe(path, {"language": "he", "model": model, "compute_type": compute_type,
+                                           **(extra or {})})
             except requests.HTTPError as err:
                 if err.response is None or err.response.status_code != 429:
                     raise
@@ -100,6 +101,8 @@ def main() -> int:
                         help="server: דרך שרת התמלול, כמו באתר, כולל רישום אם הרצה הוחלשה מעומס")
     parser.add_argument("--threads", type=int, default=8, help="כמה ליבות מעבד")
     parser.add_argument("--save", default="מעבד", help="שם הריצה השמורה")
+    parser.add_argument("--field", action="append", default=[],
+                        help="שדה נוסף לבקשה לשרת, בצורה שם=ערך (למשל beam_size=5). אפשר כמה פעמים")
     parser.add_argument("--min-clips", type=int, default=4,
                         help="שיעור עם פחות קטעים מזה אינו נכנס — מדגם קטן מדי")
     args = parser.parse_args()
@@ -126,7 +129,9 @@ def main() -> int:
     fields = {"language": "he", "model": args.model, "compute_type": args.compute_type}
     if args.engine == "server":
         fields["engine"] = "server"
-        hear = server_listener(args.model, args.compute_type)
+        extra = dict(item.split("=", 1) for item in args.field)
+        fields.update(extra)
+        hear = server_listener(args.model, args.compute_type, extra)
     else:
         fields["device"] = args.device
         from faster_whisper import WhisperModel
