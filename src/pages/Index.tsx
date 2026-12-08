@@ -1780,8 +1780,8 @@ const Index = () => {
     setIsUploading(true);
     try {
       // Personal Gemini key + selected model — client controls both, edge fn falls back to Lovable AI.
-      const { getPersonalGeminiKey, getPersonalGeminiModel } = await import('@/lib/personalGemini');
-      const personalKey = getPersonalGeminiKey();
+      const { getPersonalGeminiKey, getPersonalGeminiModel, noteGeminiTranscriptionResult } = await import('@/lib/personalGemini');
+      let personalKey = getPersonalGeminiKey();
       const model = (localStorage.getItem('gemini_transcription_model')
         || getPersonalGeminiModel()
         || 'gemini-2.5-flash').replace(/^google\//, '');
@@ -1822,6 +1822,8 @@ const Index = () => {
         form.append('file', segment.file, segment.file.name);
         form.append('model', model);
         form.append('language', sourceLanguage);
+        // בכל מקטע — המפתח הזמין עכשיו (מעבר אוטומטי כשמפתח נגמר או הגיע לתקרה)
+        personalKey = getPersonalGeminiKey();
         if (personalKey) form.append('apiKey', personalKey);
 
         const result = await xhrInvoke('transcribe-gemini', form, (uploadPercent) => {
@@ -1829,7 +1831,8 @@ const Index = () => {
           setUploadProgress(Math.min(99, Math.round(overall)));
         });
         if (result.error) throw result.error;
-        const data = result.data as { text?: string; provider?: string; fallbackReason?: string } | null;
+        const data = result.data as { text?: string; provider?: string; fallbackReason?: string; model?: string; usage?: Record<string, unknown> | null } | null;
+        noteGeminiTranscriptionResult(personalKey, data);
         if (!data?.text) throw new Error(`לא התקבל תמלול מ-Gemini למקטע ${index + 1}`);
         completedText.push(data.text.trim());
         provider = data.provider || provider;

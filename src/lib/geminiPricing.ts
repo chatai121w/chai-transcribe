@@ -1,6 +1,6 @@
 /**
  * Gemini API pricing (paid tier), USD per 1,000,000 tokens.
- * Source: https://ai.google.dev/gemini-api/docs/pricing (fetched 2026-07-22).
+ * Source: https://ai.google.dev/gemini-api/docs/pricing (fetched 2026-07-22; Gemini 3.8 / 4 / Omni added 2026-12-08).
  *
  * NOTE: Google's free tier is $0. These numbers apply once the project is on
  * the paid tier. They're used to estimate cost from the token counters we
@@ -27,10 +27,19 @@ export const GEMINI_PRICING: Record<string, GeminiModelPrice> = {
   "gemini-flash-latest":    { input: 0.50, audioInput: 1.00, output: 3.00,  label: "Gemini Flash (latest alias)" },
   "gemini-pro-latest":      { input: 2.00, audioInput: 2.00, output: 12.00, label: "Gemini Pro (latest alias)" },
 
+  // Gemini 4 (08.12.2026). Argon נסגר ב-15.12.2026 ומופנה ל-Carbon במחיר של Carbon.
+  "gemini-4-carbon":        { input: 4.00, output: 20.00, label: "Gemini 4 Carbon" },
+  "gemini-4-argon":         { input: 4.00, output: 20.00, label: "Gemini 4 Argon (→ Carbon)" },
+  "gemini-4-neon":          { input: 3.00, output: 15.00, label: "Gemini 4 Neon" },
+  "gemini-4-hydrogen":      { input: 1.50, output: 7.50,  label: "Gemini 4 Hydrogen" },
+  "gemini-omni-1.2-flash":  { input: 1.50, output: 9.00,  label: "Gemini Omni 1.2 Flash" },
+
   // Gemini 3.x
+  // 3.8: מחיר מבצע עד 31.12.2026 (0.75 / 3.75); כאן המחיר הרגיל מ-2027, כדי שהתקרה לא תעבור בטעות
+  "gemini-3.8-flash":       { input: 1.50, output: 7.50,  label: "Gemini 3.8 Flash" },
   "gemini-3.6-flash":       { input: 1.50, output: 7.50,  label: "Gemini 3.6 Flash" },
   "gemini-3.5-flash":       { input: 1.50, output: 9.00,  label: "Gemini 3.5 Flash" },
-  "gemini-3.5-flash-lite":  { input: 0.15, output: 1.20,  label: "Gemini 3.5 Flash-Lite" },
+  "gemini-3.5-flash-lite":  { input: 0.30, output: 2.50,  label: "Gemini 3.5 Flash-Lite" },
   "gemini-3.1-pro-preview": { input: 2.00, audioInput: 2.00, output: 12.00, label: "Gemini 3.1 Pro Preview" },
   "gemini-3.1-flash-lite":  { input: 0.15, output: 1.20,  label: "Gemini 3.1 Flash-Lite" },
   "gemini-3-flash-preview": { input: 0.50, audioInput: 1.00, output: 3.00,  label: "Gemini 3 Flash Preview" },
@@ -45,8 +54,9 @@ export const GEMINI_PRICING: Record<string, GeminiModelPrice> = {
   "gemini-2.0-flash-lite":  { input: 0.075, output: 0.30, label: "Gemini 2.0 Flash-Lite" },
 };
 
+// מנוע שאינו במחירון: הערכה זהירה (כמו גמיני 4 "ניאון"), כדי שהתקרה החודשית לא תעבור בגלל מחיר חסר
 const FALLBACK_PRICE: GeminiModelPrice = {
-  input: 1.50, output: 7.50, label: "Gemini (הערכה)",
+  input: 3.00, output: 15.00, label: "Gemini (הערכה זהירה)",
 };
 
 /** Look up a price row by (possibly prefixed) model id. */

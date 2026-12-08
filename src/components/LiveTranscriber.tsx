@@ -646,7 +646,7 @@ export const LiveTranscriber = ({ onTranscriptComplete, serverConnected }: LiveT
     setIsRefining(true);
     setInterimText("Gemini מבצע תמלול סופי מלא...");
     try {
-      const { getPersonalGeminiKey, getPersonalGeminiModel } = await import("@/lib/personalGemini");
+      const { getPersonalGeminiKey, getPersonalGeminiModel, noteGeminiTranscriptionResult } = await import("@/lib/personalGemini");
       const personalKey = getPersonalGeminiKey();
       const model = (localStorage.getItem("gemini_transcription_model") || getPersonalGeminiModel() || "gemini-flash-latest")
         .replace(/^google\//, "");
@@ -657,6 +657,7 @@ export const LiveTranscriber = ({ onTranscriptComplete, serverConnected }: LiveT
       if (personalKey) form.append("apiKey", personalKey);
       const { data, error } = await supabase.functions.invoke("transcribe-gemini", { body: form });
       if (error) throw error;
+      noteGeminiTranscriptionResult(personalKey, data);
       const text = String(data?.text || "").trim();
       if (!text) throw new Error("לא התקבל תמלול מ-Gemini");
       toast({ title: "תמלול Gemini הושלם", description: `${text.split(/\s+/).length} מילים` });
