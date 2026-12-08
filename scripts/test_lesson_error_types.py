@@ -32,11 +32,19 @@ class ClassifyTest(unittest.TestCase):
             with self.subTest(reference=reference):
                 self.assertNotIn(self.kind(reference, hypothesis), t.SPELLING_KINDS)
 
-    def test_known_limit_of_the_shared_spelling_rule(self):
-        """same_word (hebrew_spelling.py, הכלל המשותף של המערכת) מאחד "אליעזר" עם "אלעזר", שהם שני
-        שמות שונים. זו מגבלה ידועה, ולא תוקנה כאן: הכלל משותף לחלקים אחרים במערכת. הבדיקה הזאת
-        תיכשל ביום שהכלל יתוקן, כדי שיעדכנו גם את המסמך (docs/סרגל-שני-כתיב-מול-שמיעה.md)."""
-        self.assertEqual(self.kind("אליעזר", "אלעזר"), t.MATRES)
+    def test_words_the_shared_rule_merges_are_not_spelling_here(self):
+        """same_word (hebrew_spelling.py) מאחד את כל אלה. הכלי עבר ב-08.12.2026 לרשימה סגורה מהתלמוד,
+        ולכן הם נספרים כשמיעה: שני שמות, ו החיבור, זמן, תואר, א שנמחקה."""
+        for reference, hypothesis in (("אליעזר", "אלעזר"), ("חכמים", "וחכמים"), ("עושה", "עשה"),
+                                      ("נותן", "נתן"), ("דרבי", "דרב"), ("שאינה", "שנה")):
+            with self.subTest(reference=reference):
+                self.assertNotEqual(self.kind(reference, hypothesis), t.MATRES)
+
+    def test_talmud_spelling_pairs_the_shared_rule_misses(self):
+        """אפילו/אפלו הוא הזוג הנפוץ בתלמוד (3,477 מופעים), ו-same_word מפספס אותו."""
+        for reference, hypothesis in (("אפילו", "אפלו"), ("חייב", "חיב"), ("איכא", "אכא")):
+            with self.subTest(reference=reference):
+                self.assertEqual(self.kind(reference, hypothesis), t.MATRES)
 
     def test_abbreviations_and_numbers(self):
         self.assertEqual(self.kind("לג", "33"), t.ABBREVIATION)
