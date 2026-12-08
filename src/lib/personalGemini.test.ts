@@ -108,6 +108,28 @@ describe("Gemini usage route separation", () => {
   });
 });
 
+describe("חינם בלבד (ברירת מחדל)", () => {
+  it("כשהחינמי נגמר — לא עוברים למפתח בתשלום; אין מפתח זמין", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    m.addGeminiKey({ key: "AIza-paid", kind: "paid" });
+    expect(m.isGeminiFreeOnly()).toBe(true);
+    m.markGeminiKeyExhausted(m.getGeminiKeys()[0].id, 60);
+    expect(m.getPersonalGeminiKey()).toBe("");
+    expect(m.pickGeminiKey()).toBeNull();
+    expect(m.getPaidGeminiKey()).toBe("");
+  });
+
+  it("רק כשהמשתמש מכבה את המתג — המפתח בתשלום משמש", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    m.addGeminiKey({ key: "AIza-paid", kind: "paid" });
+    m.markGeminiKeyExhausted(m.getGeminiKeys()[0].id, 60);
+    m.setGeminiFreeOnly(false);
+    expect(m.getPersonalGeminiKey()).toBe("AIza-paid");
+  });
+});
+
 describe("כמה מפתחות: תקרה חודשית ומעבר אוטומטי", () => {
   it("המפתח הישן (הראשי) נכנס לרשימה כחינמי, ומשמש כמו קודם", async () => {
     const m = await import("./personalGemini");
@@ -127,6 +149,7 @@ describe("כמה מפתחות: תקרה חודשית ומעבר אוטומטי",
   });
 
   it("כשהמפתח הראשון נגמר — עוברים לבא אחריו", async () => {
+    store.gemini_free_only_v1 = "0"; // הבדיקה הזו עוסקת במעבר למפתח בתשלום — מכבים "חינם בלבד"
     const m = await import("./personalGemini");
     store.gemini_api_key = "AIza-free";
     m.addGeminiKey({ key: "AIza-paid", kind: "paid" });
@@ -136,6 +159,7 @@ describe("כמה מפתחות: תקרה חודשית ומעבר אוטומטי",
   });
 
   it("מפתח בתשלום נעצר בתקרה, וממשיך רק אחרי אישור", async () => {
+    store.gemini_free_only_v1 = "0"; // הבדיקה הזו עוסקת במעבר למפתח בתשלום — מכבים "חינם בלבד"
     const m = await import("./personalGemini");
     vi.stubGlobal("window", { dispatchEvent: vi.fn(), addEventListener: vi.fn() });
     const paid = m.addGeminiKey({ key: "AIza-paid", kind: "paid", monthlyCapUsd: 1 })!;
@@ -155,6 +179,7 @@ describe("כמה מפתחות: תקרה חודשית ומעבר אוטומטי",
   });
 
   it("מקטע תמלול שעבר לגיבוי כי המפתח נגמר — מסמן אותו, והבא בתור נבחר", async () => {
+    store.gemini_free_only_v1 = "0"; // הבדיקה הזו עוסקת במעבר למפתח בתשלום — מכבים "חינם בלבד"
     const m = await import("./personalGemini");
     store.gemini_api_key = "AIza-free";
     m.addGeminiKey({ key: "AIza-paid", kind: "paid" });
@@ -163,6 +188,7 @@ describe("כמה מפתחות: תקרה חודשית ומעבר אוטומטי",
   });
 
   it("קריאה לגוגל שנחסמה במכסה עוברת לבד למפתח הבא", async () => {
+    store.gemini_free_only_v1 = "0"; // הבדיקה הזו עוסקת במעבר למפתח בתשלום — מכבים "חינם בלבד"
     const m = await import("./personalGemini");
     store.gemini_api_key = "AIza-free";
     m.addGeminiKey({ key: "AIza-paid", kind: "paid" });

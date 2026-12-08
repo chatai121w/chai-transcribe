@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { isGeminiFreeOnly, setGeminiFreeOnly } from "@/lib/personalGemini";
 import {
   DEFAULT_PAID_CAP_USD,
   addGeminiKey,
@@ -24,6 +25,7 @@ import {
  * המפתחות נשמרים רק בדפדפן הזה (חוץ מהמפתח הראשי שלמעלה, שנשמר גם בענן).
  */
 export function GeminiKeysManager({ mainKey, onChange }: { mainKey?: string; onChange?: () => void }) {
+  const [freeOnly, setFreeOnly] = useState(isGeminiFreeOnly());
   const [keys, setKeys] = useState<GeminiKeyEntry[]>(() => getGeminiKeys());
   const [newKey, setNewKey] = useState("");
   const [newLabel, setNewLabel] = useState("");
@@ -70,6 +72,17 @@ export function GeminiKeysManager({ mainKey, onChange }: { mainKey?: string; onC
           עוברים לבא אחריו בלי לעצור את העבודה. התקרה היא הערכה לפי המחירון, ונספרת רק לשימוש דרך האתר בדפדפן הזה.
         </p>
       </div>
+
+      <label className="flex items-start gap-2 rounded-md border border-amber-300/70 bg-amber-50/60 p-2 text-sm dark:bg-amber-950/20" data-testid="gemini-free-only">
+        <input type="checkbox" className="mt-1" checked={freeOnly}
+          onChange={(e) => { setGeminiFreeOnly(e.target.checked); setFreeOnly(e.target.checked); changed(); }} />
+        <span>
+          <span className="font-medium">חינם בלבד</span>
+          <span className="block text-xs text-muted-foreground">
+            כשמסומן, מפתח בתשלום לא משמש בכלל — גם לא כשהחינמי נגמר. התמלול פשוט ייעצר עד שהמכסה החינמית תתחדש.
+          </span>
+        </span>
+      </label>
 
       {keys.length === 0 && <p className="text-xs text-muted-foreground">עוד אין מפתחות.</p>}
 

@@ -362,8 +362,21 @@ export function getGeminiKeyStatus(entry: GeminiKeyEntry): GeminiKeyStatus {
 }
 
 /** המפתח הראשון ברשימה שאפשר להשתמש בו עכשיו. null = כולם נגמרו או הגיעו לתקרה. */
+// "חינם בלבד" (08.12.2026, בקשת המשתמש): כברירת מחדל לא משתמשים במפתח בתשלום בכלל — גם לא כשהחינמי
+// נגמר. רק המשתמש עצמו מכבה את זה בהגדרות.
+const LS_FREE_ONLY = "gemini_free_only_v1";
+
+export function isGeminiFreeOnly(): boolean {
+  return readRaw(LS_FREE_ONLY) !== "0";
+}
+
+export function setGeminiFreeOnly(on: boolean): void {
+  try { localStorage.setItem(LS_FREE_ONLY, on ? "1" : "0"); } catch { /* noop */ }
+  announceKeysChanged();
+}
+
 export function pickGeminiKey(): GeminiKeyEntry | null {
-  const list = getGeminiKeys();
+  const list = getGeminiKeys().filter((e) => !(isGeminiFreeOnly() && e.kind === "paid"));
   for (const entry of list) {
     const status = getGeminiKeyStatus(entry);
     if (status.usable) return entry;
@@ -439,6 +452,7 @@ export function getFreeGeminiKey(): string {
 }
 
 export function getPaidGeminiKey(): string {
+  if (isGeminiFreeOnly()) return "";
   return getGeminiKeys().find((e) => e.kind === "paid")?.key || "";
 }
 
