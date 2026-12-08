@@ -304,15 +304,15 @@ class _TempFolderCase(_ServerCase):
 
     def setUp(self):
         super().setUp()
+        # addCleanup ולא tearDown: tearDown לא רץ כש-setUp של מחלקה יורשת מדלג (למשל כשאין ffmpeg),
+        # ואז תיקיית הזמניים נשארת "מוחלפת" גם לבדיקות שאחרי. כך זה נכשל בגיטהאב.
         self._folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self._folder.cleanup)
         self.temp = self._folder.name
         self._patch = patch.object(tempfile, "tempdir", self.temp)
         self._patch.start()
+        self.addCleanup(self._patch.stop)
         self.client = server.app.test_client()
-
-    def tearDown(self):
-        self._patch.stop()
-        self._folder.cleanup()
 
     def leftovers(self):
         return sorted(os.listdir(self.temp))
@@ -577,9 +577,9 @@ class WindowsLikeCleanupTest(_TempFolderCase):
     """
 
     def setUp(self):
-        super().setUp()
         if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
             self.skipTest("אין ffmpeg")
+        super().setUp()
         self._windows = windows_like_deletes()
         self._windows.__enter__()
         self.addCleanup(self._windows.__exit__, None, None, None)
