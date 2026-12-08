@@ -23,6 +23,7 @@ import concurrent.futures
 import io
 import json
 import os
+import threading
 import time
 import re
 import sys
@@ -467,10 +468,21 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
     def save_job(job_id: str, state: dict) -> None:
         os.makedirs(JOBS_DIR, exist_ok=True)
         path = os.path.join(JOBS_DIR, job_id + ".json")
-        temporary = f"{path}.{os.getpid()}.tmp"      # כתיבה לקובץ זמני ואז החלפה: נפילה באמצע לא משאירה קובץ קטוע
+        # כתיבה לקובץ זמני ואז החלפה: נפילה באמצע לא משאירה קובץ קטוע. השם כולל גם את מספר התהליכון,
+        # כדי ששתי כתיבות לאותה עבודה (המשך אחרי הפעלה מחדש) לא ידרסו זו את הקובץ הזמני של זו.
+        temporary = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
         with io.open(temporary, "w", encoding="utf-8") as handle:
             json.dump(state, handle, ensure_ascii=False)
-        os.replace(temporary, path)
+        # בחלונות אי אפשר להחליף קובץ בזמן שבקשת "האם הסתיים?" קוראת אותו (שגיאת גישה). בלי ניסיון חוזר,
+        # תוצאה ששולמה לא נשמרה והעבודה נשארה "רצה" (נתפס בבדיקה במחשב, 08.12.2026; בלינוקס זה לא קורה).
+        for attempt in range(50):
+            try:
+                os.replace(temporary, path)
+                return
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.02)
 
     def run_job(job_id, client, model, system, text, second_text, third_text, resume_batch_id=None):
         inputs = {"model": model, "system": system, "text": text, "second_text": second_text, "third_text": third_text}
@@ -507,8 +519,10 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
         if not os.path.exists(path):
             return jsonify({"status": "missing",
                             "error": "העבודה לא נמצאה. ייתכן ששרת התמלול הופעל מחדש באמצע — שלח שוב."}), 404
+        # הקובץ נקרא ונסגר מיד, ורק אחר כך מפוענח: בחלונות קובץ פתוח חוסם את העבודה מלהחליף אותו בתוצאה
         with io.open(path, encoding="utf-8") as handle:
-            state = json.load(handle)
+            raw = handle.read()
+        state = json.load(io.StringIO(raw))
         if state.get("status") == "running" and not was_active:
             if state.get("batch_id") and state.get("text"):
                 # העבודה כבר נשלחה לקלוד ושולמה: ממשיכים לחכות לה, במקום לוותר עליה
