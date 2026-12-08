@@ -711,5 +711,43 @@ class ConvertAndEnhanceTest(_TempFolderCase):
         self.assertEqual(self.leftovers(), [])
 
 
+class LoadModelQueueTest(_ServerCase):
+    """טעינת מנוע עומדת בתור של כרטיס המסך, כמו כל עבודה אחרת עליו."""
+
+    def setUp(self):
+        super().setUp()
+        self.client = server.app.test_client()
+
+    def test_while_a_transcription_runs_nothing_is_unloaded_or_loaded(self):
+        cache = {"running-engine::float16": object()}
+        with patch.object(server, "_model_cache", cache), patch.object(server, "load_model") as load:
+            self.assertTrue(server._transcribe_lock.acquire(timeout=5))
+            try:
+                response = self.client.post("/load-model", data={"queue_wait": "0"})
+            finally:
+                server._transcribe_lock.release()
+            self.assertEqual(response.status_code, 503)
+            self.assertTrue(response.get_json()["busy"])
+            load.assert_not_called()
+            self.assertIn("running-engine::float16", cache, "המנוע של התמלול שרץ פונה באמצע")
+
+    def test_when_free_it_unloads_others_and_loads_inside_the_queue(self):
+        cache = {"old-engine::float16": object(), "wanted::int8": object()}
+        seen = {}
+
+        def fake_load(model_id, compute_type_override=None):
+            seen["model"] = model_id
+            seen["queue_held"] = server._transcribe_lock.locked()
+
+        with patch.object(server, "_model_cache", cache), patch.object(server, "load_model", side_effect=fake_load), \
+                patch.object(server, "_refresh_downloaded_models_cache"):
+            response = self.client.post("/load-model", json={"model": "wanted"})
+        self.assertEqual(response.status_code, 200, response.data[:200])
+        self.assertEqual(response.get_json(), {"status": "loaded", "model": "wanted"})
+        self.assertEqual(seen, {"model": "wanted", "queue_held": True})
+        self.assertEqual(list(cache), ["wanted::int8"])
+        self.assertFalse(server._transcribe_lock.locked(), "התור לא שוחרר אחרי הטעינה")
+
+
 if __name__ == "__main__":
     unittest.main()
