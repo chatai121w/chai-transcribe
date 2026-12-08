@@ -203,10 +203,18 @@ def test_importer_can_fail_wrong_stored_score_is_reported_not_hidden(tmp_path):
     assert "**שונים:** 1" in res["report"]
 
 
-def test_scorer_is_not_constant():
-    """הסרגל עצמו מבחין בין טקסט נכון לשגוי (אחרת זהות 100% לא אומרת כלום)."""
+def test_scorer_is_not_constant(tmp_path):
+    """הסרגל עצמו מבחין בין טקסט נכון לשגוי (אחרת זהות 100% לא אומרת כלום).
+
+    שיעור מבחן קטן בתיקייה זמנית, באותו מבנה כמו benchmark_private/daf-yomi, כדי שהבדיקה תרוץ גם
+    בגיטהאב, שבו אין את נתוני המבחן.
+    """
     from scorers import Scorers
-    sc = Scorers()
+    folder = tmp_path / "daf-yomi"
+    folder.mkdir()
+    (folder / "index.json").write_text(json.dumps([{"lesson": "שיעור-א"}]), encoding="utf-8")
+    (folder / "שיעור-א.txt").write_text("אמר רבי יוחנן הלכה כרבי מאיר בשבת ובחול ואמר רב פפא", encoding="utf-8")
+    sc = Scorers(str(tmp_path))
     item = sc.items("daf-yomi")[0]
     words, _ = sc.gold("daf-yomi", item)
     good = sc.score_gold("daf-yomi", item, " ".join(words))
