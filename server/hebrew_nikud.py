@@ -134,12 +134,18 @@ class HebrewNikud:
         self.load()
 
         out = []
-        for chunk in self._split_chunks(text):
+        chunks = self._split_chunks(text)
+        for chunk in chunks:
             try:
                 out.append(self._model.add_diacritics(chunk))
             except Exception as exc:
                 raise NikudError(f"הניקוד נכשל: {exc}") from exc
         result = " ".join(out)
+        if len(chunks) > 1:
+            # המנקד קיבל בדיוק את אותם קטעים כמו קודם, ולכן הניקוד זהה. כאן רק מחזירים את
+            # הרווחים המקוריים: בעבר טקסט ארוך מ-MAX_CHUNK חזר משורה אחת, וכל ירידות השורה
+            # והפסקאות נעלמו מהטקסט שהמשתמש אמור לעבור עליו (נבדק על המנקד האמיתי, 08.12.2026).
+            result = restore_spacing(text, result)
         if not keep_helpers:
             result = strip_helpers(result)
         return result
@@ -153,6 +159,42 @@ class HebrewNikud:
         if coverage(text)[2] >= 95:
             return text, False
         return self.add_nikud(text, keep_helpers=keep_helpers), True
+
+
+def _is_mark(char: str) -> bool:
+    """ניקוד, טעמים או סימן עזר של המנקד: נצמד לאות שלפניו."""
+    return "\u0591" <= char <= "\u05C7" or char in HELPER_MARKS
+
+
+def restore_spacing(original: str, vocalized: str) -> str:
+    """מחזיר לטקסט המנוקד את הרווחים של הטקסט המקורי: ירידות שורה, פסקאות ורווחים כפולים.
+
+    עובר על המקור אות אחר אות, ולוקח מהטקסט המנוקד את אותה אות עם הסימנים שאחריה.
+    אם משהו לא מתאים (אות חסרה או נוספה), מחזיר את הטקסט המנוקד כמו שהוא, כמו קודם.
+    """
+    groups: List[str] = []
+    for char in vocalized:
+        if char.isspace():
+            continue
+        if _is_mark(char) and groups:
+            groups[-1] += char
+        else:
+            groups.append(char)
+    out: List[str] = []
+    position = 0
+    for char in original:
+        if char.isspace():
+            out.append(char)
+            continue
+        if "\u0591" <= char <= "\u05C7":
+            continue                      # ניקוד שהיה במקור: המנקד מחליף אותו
+        if position >= len(groups) or groups[position][0] != char:
+            return vocalized
+        out.append(groups[position])
+        position += 1
+    if position != len(groups):
+        return vocalized
+    return "".join(out)
 
 
 def strip_helpers(text: str) -> str:
