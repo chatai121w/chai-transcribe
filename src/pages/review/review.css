@@ -44,16 +44,17 @@
 .rv-sync.wait{background:var(--warnbg);color:var(--warnfg)}
 
 /* כפתור סמל עגול */
-.rv-ib{width:48px;height:48px;flex:none;border-radius:50%;display:grid;place-items:center;border:2px solid var(--iring);
+.rv-ib{width:52px;height:52px;flex:none;border-radius:50%;display:grid;place-items:center;border:2px solid var(--iring);
  background:var(--ibg);color:var(--iglyph);padding:0;transition:transform .12s ease}
 .rv-ib:active{transform:scale(.94)}
 .rv-ib[aria-pressed="true"]{background:var(--iring);color:var(--onaccent)}
 .rv-ib:disabled{opacity:.35}
-.rv-ib.big{width:64px;height:64px}
-.rv-ib.big svg.i{width:30px;height:30px}
+.rv-ib.big{width:68px;height:68px;background:var(--iring);color:var(--onaccent)}
+.rv-ib.big svg.i{width:32px;height:32px}
 
 /* ---------- התוכן ---------- */
-.rv-main{flex:1 1 auto;width:100%;max-width:640px;margin:0 auto;padding:14px 14px 18px}
+.rv-main{flex:1 0 auto;width:100%;max-width:640px;margin:0 auto;padding:12px 12px 14px;display:flex;flex-direction:column}
+.rv-main>*{flex:none}
 .rv-card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:16px;box-shadow:var(--shadow)}
 .rv-muted{color:var(--muted)}
 .rv-small{font-size:13px}
@@ -74,7 +75,7 @@
 .rv-when{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--muted);margin-top:8px;font-family:"Assistant",sans-serif}
 
 .rv-answers{display:grid;gap:10px;margin-top:14px}
-.rv-ans{display:flex;align-items:center;gap:12px;width:100%;min-height:60px;text-align:right;border-radius:16px;
+.rv-ans{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;text-align:right;border-radius:16px;
  border:2px solid var(--line);background:var(--opt);padding:10px 14px;transition:border-color .15s,background .15s,transform .1s}
 .rv-ans:active{transform:scale(.985)}
 .rv-ans .n{flex:none;width:30px;height:30px;border-radius:50%;display:grid;place-items:center;font-size:14px;font-weight:700;
@@ -87,40 +88,49 @@
 .rv-ans.empty b{color:var(--muted);font-style:italic}
 
 .rv-row{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
-.rv-btn{flex:1 1 0;min-height:52px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-weight:600;
+.rv-btn{flex:1 1 0;min-height:56px;border-radius:14px;border:2px solid var(--line);background:var(--card);font-weight:600;
  display:flex;align-items:center;justify-content:center;gap:8px;padding:8px 12px;text-decoration:none;color:inherit}
 .rv-btn.primary{background:var(--accent);border-color:var(--accent);color:var(--onaccent)}
 .rv-btn.ghost{background:transparent}
 .rv-btn:active{transform:scale(.98)}
 .rv-btn:disabled{opacity:.45}
 
-.rv-cert{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:12px;min-height:52px;padding:6px 14px;
- border-radius:14px;border:2px dashed var(--line);background:transparent;width:100%;text-align:right}
-.rv-cert .sw{width:52px;height:30px;border-radius:99px;background:var(--line);position:relative;flex:none;transition:background .2s}
-.rv-cert .sw::after{content:"";position:absolute;top:3px;right:3px;width:24px;height:24px;border-radius:50%;background:#fff;
- box-shadow:0 1px 3px rgba(0,0,0,.3);transition:right .2s}
-.rv-cert[aria-pressed="true"]{border-style:solid;border-color:var(--ok)}
-.rv-cert[aria-pressed="true"] .sw{background:var(--ok)}
-.rv-cert[aria-pressed="true"] .sw::after{right:25px}
-
 .rv-type{margin-top:12px;display:grid;gap:8px}
 .rv-type input{width:100%;min-height:52px;border-radius:14px;border:2px solid var(--iring);background:var(--opt);padding:8px 12px;
  font-family:"Frank Ruhl Libre",serif;font-size:calc(var(--rv-size) + 2px);cursor:text}
 
-/* ---------- פקדי ההשמעה למטה ---------- */
-.rv-dock{position:sticky;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(0,0,0,.06);
- padding:10px 12px calc(env(safe-area-inset-bottom) + 10px)}
-.rv-dock-in{max-width:640px;margin:0 auto}
-.rv-seek{position:relative;height:36px;display:flex;align-items:center;touch-action:none;cursor:pointer}
-.rv-seek .bar{position:absolute;inset-inline:0;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
-.rv-seek .bar i{position:absolute;inset-block:0;inset-inline-start:0;background:var(--accent);border-radius:99px}
-.rv-seek .knob{position:absolute;width:22px;height:22px;border-radius:50%;background:var(--ibg);border:3px solid var(--iring);transform:translateX(50%)}
-.rv-times{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:-4px}
-.rv-ctrl{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:6px}
-.rv-ctrl .mid{display:flex;align-items:center;gap:14px}
-.rv-chip{min-height:48px;min-width:48px;border-radius:99px;border:2px solid var(--line);background:var(--opt);padding:0 12px;font-weight:700;
+/* ---------- מסך השאלה: השמעה ומשפט למעלה, הנוסחים למטה ליד האגודל ---------- */
+.rv-main>.rv-qs{flex:1 0 auto;display:flex;flex-direction:column}
+.rv-pick{margin-top:auto;padding-top:14px}
+.rv-audio{padding:8px 10px 6px;margin-bottom:10px;border-radius:20px}
+
+/* כרטיס ההשמעה: שורת פקדים, ומתחתיה "עוד לפני" · פס ההשמעה · "עוד אחרי" */
+.rv-ctrl{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.rv-chip{min-height:52px;min-width:52px;border-radius:99px;border:2px solid var(--line);background:var(--opt);padding:0 10px;font-weight:700;
  font-variant-numeric:tabular-nums}
 .rv-chip.on{border-color:var(--iring);background:var(--iring);color:var(--onaccent)}
+.rv-seekrow{display:flex;align-items:center;gap:8px;margin-top:6px}
+.rv-seek{position:relative;flex:1 1 auto;min-width:40px;height:40px;display:flex;align-items:center;touch-action:none;cursor:pointer}
+.rv-seek .bar{position:absolute;inset-inline:0;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
+.rv-seek .bar i{position:absolute;inset-block:0;inset-inline-start:0;background:var(--accent);border-radius:99px}
+.rv-seek .knob{position:absolute;width:20px;height:20px;border-radius:50%;background:var(--ibg);border:3px solid var(--iring);transform:translateX(50%)}
+.rv-more{flex:none;display:inline-flex;align-items:center;gap:3px;min-height:40px;padding:0 9px;border-radius:99px;border:1px solid var(--line);
+ background:transparent;font-size:14px;font-weight:600;color:var(--fg);white-space:nowrap}
+.rv-more svg.i{width:15px;height:15px}
+.rv-more:disabled{opacity:.35}
+
+/* פס הפעולות למטה */
+.rv-dock{position:sticky;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(0,0,0,.06);
+ padding:8px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 8px)}
+.rv-dock-in{max-width:640px;margin:0 auto}
+.rv-bar{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.rv-bar button{min-height:58px;border-radius:14px;border:2px solid var(--line);background:var(--opt);display:flex;flex-direction:column;
+ align-items:center;justify-content:center;gap:3px;padding:6px 4px;font-size:14px;font-weight:600;line-height:1.2;text-align:center}
+.rv-bar button svg.i{width:22px;height:22px;color:var(--iglyph)}
+.rv-bar button:active{transform:scale(.97)}
+.rv-bar button:disabled{opacity:.4}
+.rv-bar button.cert[aria-pressed="true"]{border-color:var(--ok);background:var(--okbg);color:var(--ok)}
+.rv-bar button.cert[aria-pressed="true"] svg.i{color:var(--ok)}
 
 /* ---------- חלונית תחתונה ---------- */
 .rv-sheet-back{position:fixed;inset:0;z-index:70;background:rgba(10,14,25,.42)}
@@ -142,7 +152,7 @@
 .rv-swatch{display:inline-block;width:18px;height:18px;border-radius:50%;border:1px solid rgba(0,0,0,.2);vertical-align:-4px;margin-inline-end:6px}
 @keyframes rvUp{from{transform:translateY(100%)}to{transform:none}}
 
-.rv-toast{position:fixed;inset-inline:12px;bottom:calc(env(safe-area-inset-bottom) + 150px);z-index:80;max-width:520px;margin:0 auto;
+.rv-toast{position:fixed;inset-inline:12px;bottom:calc(env(safe-area-inset-bottom) + 96px);z-index:80;max-width:520px;margin:0 auto;
  background:var(--accent);color:var(--onaccent);border-radius:14px;padding:12px 16px;box-shadow:0 10px 30px rgba(0,0,0,.25);font-size:15px}
 .rv-toast.warn{background:var(--warnbg);color:var(--warnfg);border:1px solid var(--warnfg)}
 
@@ -164,14 +174,46 @@
 .rv-note{margin-top:10px;font-size:13px;border-radius:12px;padding:8px 12px;background:var(--warnbg);color:var(--warnfg)}
 .rv-notes{display:grid;gap:8px;margin-top:14px}
 
-/* טלפון צר: ששת הכפתורים של ההשמעה בשורה אחת בלי לגלוש */
-@media (max-width:420px){
- .rv-dock{padding-inline:8px}
+/* טלפון צר (360 נקודות ומטה): חמשת כפתורי ההשמעה בשורה אחת בלי לגלוש */
+@media (max-width:380px){
+ .rv-main{padding-inline:10px}
+ .rv-audio{padding-inline:8px}
  .rv-ctrl{gap:4px}
- .rv-ctrl .mid{gap:8px}
- .rv-ctrl .rv-ib{width:46px;height:46px}
- .rv-ctrl .rv-ib.big{width:60px;height:60px}
- .rv-chip{min-width:46px;min-height:46px;padding:0 8px}
+ .rv-ctrl .rv-ib{width:50px;height:50px}
+ .rv-ctrl .rv-ib.big{width:64px;height:64px}
+ .rv-chip{min-width:50px;min-height:50px;padding:0 6px}
  .rv-row .rv-btn{padding:8px 6px;gap:6px;white-space:nowrap;font-size:16px}
  .rv-row .rv-btn svg.i{width:20px;height:20px}
+ .rv-bar button{font-size:13px}
+}
+
+/* טלפון עומד: כל השאלה — השמעה, משפט ושני נוסחים — נכנסת במסך אחד בלי גלילה */
+@media (max-width:600px){
+ .rv-top{padding-top:calc(env(safe-area-inset-top) + 6px);padding-bottom:8px}
+ .rv-top .rv-ib{width:46px;height:46px}
+ .rv[data-rv-screen="question"] .rv-title span{display:none}
+ .rv-prog{margin-top:6px}
+ .rv-ctrl .rv-ib.big{width:62px;height:62px}
+ .rv-why{margin-bottom:8px;font-size:13px;line-height:1.4}
+ .rv-why>span:last-child{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+ .rv-sent{line-height:1.6;padding:12px 14px 10px}
+ .rv-when{margin-top:4px;font-size:12px}
+ .rv-pick{padding-top:10px}
+ .rv-answers{margin-top:0;gap:8px}
+ .rv-ans{padding:8px 12px}
+}
+
+/* טלפון שוכב: ההשמעה והמשפט בצד אחד, הנוסחים בצד השני, בלי גלילה לצדדים */
+@media (orientation:landscape) and (max-height:540px){
+ .rv-top{padding-top:calc(env(safe-area-inset-top) + 4px);padding-bottom:6px}
+ .rv-top-row,.rv-prog,.rv-dock-in{max-width:none}
+ .rv-prog{margin-top:4px}
+ .rv-ib{width:46px;height:46px}
+ .rv-main{max-width:none;padding-inline:calc(env(safe-area-inset-left) + 12px) calc(env(safe-area-inset-right) + 12px)}
+ .rv-main>.rv-qs{flex-direction:row;align-items:flex-start;gap:16px}
+ .rv-qa,.rv-pick{flex:1 1 0;min-width:0}
+ .rv-pick{margin-top:0;padding-top:0}
+ .rv-ans{min-height:56px}
+ .rv-bar button{min-height:52px;flex-direction:row;gap:6px}
+ .rv-sheet{max-height:92dvh}
 }
