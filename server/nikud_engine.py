@@ -23,6 +23,10 @@ import threading
 _log = logging.getLogger("whisper-server")
 
 MODEL_NAME = "dicta-il/dictabert-large-char-menaked"
+# גרסה קבועה של המודל ושל הקוד שלו. המודל מגיע עם קוד (trust_remote_code), והקוד הזה
+# השתנה במקור ב-15.09.2026 בלי שום הודעה. בלי גרסה קבועה, כל טעינה במחשב חדש מורידה את
+# הגרסה האחרונה ומריצה אותה. זו הגרסה שנבדקה ב-08.12.2026 (18 מתוך 18 טקסטים זהים לקוד הקודם).
+MODEL_REVISION = "4dfc20b94565d7868e1c8c00bf039d38c071a062"
 
 # Lazy-loaded singletons
 _model = None
@@ -82,8 +86,8 @@ def _ensure_loaded() -> None:
                 _device = "cpu"
 
             _log.info(f"[nikud] Loading {MODEL_NAME} on {_device} …")
-            tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
-            model = AutoModel.from_pretrained(MODEL_NAME, trust_remote_code=True)
+            tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME, revision=MODEL_REVISION)
+            model = AutoModel.from_pretrained(MODEL_NAME, trust_remote_code=True, revision=MODEL_REVISION)
             model.eval()
             if _device == "cuda":
                 try:
@@ -142,16 +146,56 @@ def add_nikud(
     # Preserve line breaks: diacritize each non-empty line independently.
     lines = text.split("\n")
     nonempty_idx = [i for i, ln in enumerate(lines) if ln.strip()]
-    sentences = [lines[i] for i in nonempty_idx]
-    if not sentences:
+    if not nonempty_idx:
         return text
 
-    results = _predict_chars(sentences, mark)
+    # שורה ארוכה ממה שהמודל מקבל מתפצלת ברווח בין מילים, והחלקים מתחברים בחזרה בדיוק.
+    # בעבר כל השורה נשלחה כמו שהיא: פסקת תמלול בלי ירידת שורה (כמה דקות של שיעור)
+    # עברה את 2,048 התווים של המודל, והניקוד נכשל כולו. שורה בתוך הגבול עוברת בדיוק כמו קודם.
+    limit = _max_chars_per_sequence()
+    pieces = [_split_long_line(lines[i], limit) for i in nonempty_idx]
+    flat = [piece for line_pieces in pieces for piece in line_pieces]
+
+    results = iter(_predict_chars(flat, mark))
 
     out = list(lines)
-    for idx, res in zip(nonempty_idx, results):
-        out[idx] = res
+    for idx, line_pieces in zip(nonempty_idx, pieces):
+        out[idx] = "".join(next(results) for _ in line_pieces)
     return "\n".join(out)
+
+
+def _max_chars_per_sequence() -> int:
+    """כמה תווים נכנסים לרצף אחד: אורך המודל, פחות [CLS] ו-[SEP]."""
+    positions = getattr(getattr(_model, "config", None), "max_position_embeddings", None) or 512
+    return max(16, int(positions) - 2)
+
+
+def _split_long_line(line: str, limit: int) -> list[str]:
+    """מפצל שורה לחלקים של עד limit תווים (אחרי הסרת ניקוד קיים), ברווח בין מילים.
+
+    הרווח נשאר בסוף החלק שלפניו, כך ש-"".join(חלקים) == line תמיד.
+    """
+    if len(_remove_nikud(line)) <= limit:
+        return [line]
+    pieces = []
+    rest = line
+    while len(_remove_nikud(rest)) > limit:
+        # המקום בשורה המקורית שבו נגמרים limit תווים בלי ניקוד
+        count, cut = 0, len(rest)
+        for position, char in enumerate(rest):
+            if not ("\u0591" <= char <= "\u05C7"):
+                count += 1
+                if count > limit:
+                    cut = position
+                    break
+        space = rest.rfind(" ", 0, cut)
+        if space > 0:
+            cut = space + 1
+        pieces.append(rest[:cut])
+        rest = rest[cut:]
+    if rest:
+        pieces.append(rest)
+    return pieces
 
 
 def _predict_chars(sentences: list[str], mark_matres_lectionis: str | None = None) -> list[str]:
