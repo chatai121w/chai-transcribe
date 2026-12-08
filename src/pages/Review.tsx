@@ -1,0 +1,642 @@
+/**
+ * בדיקת תמלולים (08.12.2026) — בדיקת הטקסט הנכון של הקלטות המבחן מהטלפון, גם כשהמחשב כבוי.
+ *
+ * שאלה אחת במסך, מהחשודה ביותר: קטע השמע מתחיל לבד, המשפט עם המקום מודגש, וכפתורים גדולים לכל נוסח
+ * ("כתבו כך: 5"), ועוד "אחר — הקלד", "לא ברור", "דלג", "ודאי", ו"בטל" לתשובה האחרונה.
+ * הנתונים בענן של האתר (review_items / review_answers / review-clips). המחשב מעלה מקומות ומחיל תשובות
+ * (scripts/lab/cloud_review_sync.py). בלי חיבור: 30 המקומות הבאים והקטעים שלהם כבר בטלפון, והתשובות
+ * נשמרות בטלפון ונשלחות לבד כשהחיבור חוזר.
+ * ?dry=1 — ניסיון: קוראים מהענן ולא שומרים. ?mock=1 — ניסיון מהשרת שבמחשב (רשת פרטית בלבד), בלי שמירה.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Ban, Check, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
+  Plus, Repeat, RotateCcw, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2,
+} from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { playWindow, marginsInClip } from "@/lib/review/clipWindow";
+import { makeAnswer, Outbox } from "@/lib/review/outbox";
+import { ReviewPlayer } from "@/lib/review/player";
+import {
+  answerCurrent, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordingKey, recordings, selectItems,
+  skipCurrent, undoLast, visibleReadings, type QueueState,
+} from "@/lib/review/queue";
+import {
+  clipBlob, fetchConflicts, fetchMockItems, fetchOpenItems, mockAllowed, NotReady, prefetchClips, sendAnswer,
+} from "@/lib/review/source";
+import { clipPrune, idbOutbox, kvGet, kvSet } from "@/lib/review/storage";
+import type { ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
+import "./review/review.css";
+
+const PREF_KEY = "review-prefs";
+const SNAP_KEY = "items-snapshot";
+const NOTES_KEY = "conflict-notes";
+const PREFETCH = 30;
+const SPEEDS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
+const BOOSTS = [1, 2, 3, 4, 6];
+const REPEATS: [number, string][] = [[1, "פעם אחת"], [2, "פעמיים"], [3, "שלוש"], [0, "בלי סוף"]];
+const THEMES: [string, string, string][] = [["paper", "שמנת", "#f7f3ea"], ["white", "לבן", "#ffffff"], ["navy", "כחול כהה", "#0d1526"], ["night", "לילה", "#17150f"]];
+const TIER_NAME: Record<Tier, string> = { a: "חשד חזק", b: "עוד לא הוכרע", c: "חשד חלש" };
+const TIER_LETTER: Record<Tier, string> = { a: "א", b: "ב", c: "ג" };
+
+interface Prefs {
+  theme: string; size: number; rate: number; boost: number; clarity: boolean; repeat: number; auto: boolean;
+  certain: boolean; textB: number; textA: number; audioB: number; audioA: number; tier: Tier | "";
+}
+const DEF: Prefs = { theme: "paper", size: 18, rate: 1, boost: 1, clarity: false, repeat: 1, auto: true, certain: false,
+  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "" };
+
+function loadPrefs(): Prefs {
+  try { return { ...DEF, ...(JSON.parse(localStorage.getItem(PREF_KEY) || "{}") as Partial<Prefs>) }; } catch { return { ...DEF }; }
+}
+const mmss = (t: number | null | undefined) => (t == null ? "—" : `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`);
+const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
+
+type Screen = "home" | "start" | "question" | "done";
+type Auth = "checking" | "in" | "out";
+
+export default function Review() {
+  const navigate = useNavigate();
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const MOCK = params.get("mock") === "1" && mockAllowed();
+  const DRY = MOCK || params.get("dry") === "1";
+
+  const [auth, setAuth] = useState<Auth>(MOCK ? "in" : "checking");
+  const [prefs, setPrefsState] = useState<Prefs>(loadPrefs);
+  const [items, setItems] = useState<ReviewItem[]>([]);
+  const [loaded, setLoaded] = useState(false);
+  const [notes, setNotes] = useState<ConflictNote[]>([]);
+  const [cloudState, setCloudState] = useState<"ok" | "notready" | "error">("ok");
+  const [online, setOnline] = useState(navigator.onLine);
+  const [pending, setPending] = useState(0);
+  const [pendingIds, setPendingIds] = useState<string[]>([]);
+  const [screen, setScreen] = useState<Screen>("home");
+  const [recording, setRecording] = useState<string | null>(null);
+  const [q, setQ] = useState<QueueState>(emptyQueue);
+  const [typing, setTyping] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const [hit, setHit] = useState<number | null>(null);
+  const [extra, setExtra] = useState({ b: 0, a: 0 });
+  const [sheet, setSheet] = useState<null | "audio" | "look">(null);
+  const [toast, setToast] = useState<{ text: string; warn?: boolean } | null>(null);
+  const [, setTick] = useState(0);
+  const [clipState, setClipState] = useState<"none" | "loading" | "ready" | "missing">("none");
+
+  const outbox = useMemo(() => new Outbox(idbOutbox, sendAnswer), []);
+  const playerRef = useRef<ReviewPlayer | null>(null);
+  const clipUrl = useRef<string | null>(null);
+  const unlocked = useRef(false);
+  const toastTimer = useRef<number>();
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const setPrefs = useCallback((patch: Partial<Prefs>) => {
+    setPrefsState(p => {
+      const n = { ...p, ...patch };
+      try { localStorage.setItem(PREF_KEY, JSON.stringify(n)); } catch { /* */ }
+      return n;
+    });
+  }, []);
+
+  const say = useCallback((text: string, warn = false, ms = 2600) => {
+    setToast({ text, warn });
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), ms);
+  }, []);
+
+  // ------------------------------------------------------------ קובץ ההתקנה למסך הבית: "בדיקת תמלולים" נפתח ישר לכאן
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const theme = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const appTitle = document.querySelector<HTMLMetaElement>('meta[name="apple-mobile-web-app-title"]');
+    const old = { link: link?.getAttribute("href"), theme: theme?.content, title: document.title, appTitle: appTitle?.content };
+    link?.setAttribute("href", "/review.webmanifest");
+    if (theme) theme.content = "#1f2a44";
+    if (appTitle) appTitle.content = "בדיקת תמלולים";
+    document.title = "בדיקת תמלולים";
+    const touch = document.createElement("link");
+    touch.rel = "apple-touch-icon"; touch.href = "/review-192.png"; touch.dataset.review = "1";
+    document.head.appendChild(touch);
+    return () => {
+      if (link && old.link) link.setAttribute("href", old.link);
+      if (theme && old.theme) theme.content = old.theme;
+      if (appTitle && old.appTitle) appTitle.content = old.appTitle;
+      document.title = old.title;
+      touch.remove();
+    };
+  }, []);
+
+  // ------------------------------------------------------------ התחברות (בלי חיבור — לפי ההתחברות השמורה בטלפון)
+  useEffect(() => {
+    if (MOCK) return;
+    let alive = true;
+    supabase.auth.getSession().then(({ data }) => { if (alive) setAuth(data.session ? "in" : "out"); })
+      .catch(() => { if (alive) setAuth("out"); });
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setAuth(s ? "in" : "out"));
+    return () => { alive = false; sub.subscription.unsubscribe(); };
+  }, [MOCK]);
+
+  // ------------------------------------------------------------ הנגן
+  useEffect(() => {
+    const p = new ReviewPlayer({ rate: prefs.rate, boost: prefs.boost, clarity: prefs.clarity, repeat: prefs.repeat });
+    playerRef.current = p;
+    const off = p.onChange(() => setTick(t => (t + 1) % 1e9));
+    return () => { off(); p.destroy(); if (clipUrl.current) URL.revokeObjectURL(clipUrl.current); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ------------------------------------------------------------ חיבור, תיבת היציאה
+  const refreshPending = useCallback(async () => {
+    const list = await outbox.pending();
+    setPending(list.length);
+    setPendingIds(list.filter(o => o.kind !== "undo").map(o => o.item_id));
+  }, [outbox]);
+
+  const flush = useCallback(async () => {
+    if (DRY) return;
+    const r = await outbox.flush();
+    if (r.dropped.length) say(`תשובה לא נשמרה: ${r.dropped[0].reason}`, true, 5000);
+    await refreshPending();
+  }, [DRY, outbox, refreshPending, say]);
+
+  useEffect(() => {
+    void refreshPending();
+    const off = outbox.onChange(() => { void refreshPending(); });
+    const on = () => { setOnline(true); void flush(); };
+    const offl = () => setOnline(false);
+    window.addEventListener("online", on);
+    window.addEventListener("offline", offl);
+    return () => { off(); window.removeEventListener("online", on); window.removeEventListener("offline", offl); };
+  }, [outbox, flush, refreshPending]);
+
+  // ------------------------------------------------------------ טעינת המקומות: קודם מהטלפון, אחר כך מהענן
+  const load = useCallback(async (quiet = false) => {
+    if (MOCK) {
+      try { setItems(await fetchMockItems()); setCloudState("ok"); } catch (e) { setCloudState("error"); if (!quiet) say((e as Error).message, true, 6000); }
+      setLoaded(true);
+      return;
+    }
+    if (!navigator.onLine) { setLoaded(true); return; }
+    try {
+      const fresh = await fetchOpenItems();
+      setItems(fresh);
+      setCloudState("ok");
+      await kvSet(SNAP_KEY, fresh);
+      fetchConflicts().then(n => { setNotes(n); void kvSet(NOTES_KEY, n); }).catch(() => undefined);
+      // קטעים של מקומות שכבר לא בתור — נמחקים מהטלפון
+      void clipPrune(new Set(fresh.map(i => i.clip_path).filter(Boolean) as string[]));
+    } catch (e) {
+      if (e instanceof NotReady) setCloudState("notready");
+      else { setCloudState("error"); if (!quiet) say("אין חיבור לענן — עובדים עם מה שכבר בטלפון", true, 4000); }
+    } finally {
+      setLoaded(true);
+    }
+  }, [MOCK, say]);
+
+  useEffect(() => {
+    if (auth !== "in") return;
+    let alive = true;
+    (async () => {
+      if (!MOCK) {
+        const snap = await kvGet<ReviewItem[]>(SNAP_KEY);
+        if (alive && snap?.length) { setItems(snap); setLoaded(true); }
+        const n = await kvGet<ConflictNote[]>(NOTES_KEY);
+        if (alive && n) setNotes(n);
+      }
+      await load(true);
+      void flush();
+    })();
+    const iv = window.setInterval(() => { if (!document.hidden) { void flush(); void load(true); } }, 60000);
+    const vis = () => { if (!document.hidden) { void flush(); void load(true); } };
+    document.addEventListener("visibilitychange", vis);
+    return () => { alive = false; window.clearInterval(iv); document.removeEventListener("visibilitychange", vis); };
+  }, [auth, MOCK, load, flush]);
+
+  // רשימה חדשה → התור מתעדכן (בלי להקפיץ את השאלה הנוכחית)
+  const selected = useMemo(() => selectItems(items, recording, prefs.tier), [items, recording, prefs.tier]);
+  useEffect(() => {
+    if (!recording) return;
+    setQ(s => mergeItems(s, selected, pendingIds));
+  }, [selected, recording, pendingIds]);
+
+  const cur = currentItem(q);
+
+  // ------------------------------------------------------------ הורדה מראש של 30 הקטעים הבאים
+  useEffect(() => {
+    if (MOCK || !online || screen !== "question") return;
+    const ids = [q.current, ...q.order].filter(Boolean).slice(0, PREFETCH) as string[];
+    const paths = ids.map(id => q.byId[id]?.clip_path).filter(Boolean) as string[];
+    let stop = false;
+    void prefetchClips(paths, () => stop);
+    return () => { stop = true; };
+  }, [MOCK, online, screen, q.current, q.order, q.byId]);
+
+  // ------------------------------------------------------------ השמעה
+  const windowFor = useCallback((it: ReviewItem) => playWindow(
+    { t0: it.t0, t1: it.t1, clip_t0: it.clip_t0, clip_t1: it.clip_t1, hasClip: !it.audio_url },
+    prefs.audioB + extra.b, prefs.audioA + extra.a), [prefs.audioB, prefs.audioA, extra]);
+
+  const loadClip = useCallback(async (it: ReviewItem): Promise<boolean> => {
+    const p = playerRef.current!;
+    if (it.audio_url) { p.setSource(it.audio_url); setClipState("ready"); return true; }
+    if (!it.clip_path) { setClipState("missing"); return false; }
+    setClipState("loading");
+    const blob = await clipBlob(it.clip_path, navigator.onLine);
+    if (!blob) { setClipState("missing"); return false; }
+    if (clipUrl.current) URL.revokeObjectURL(clipUrl.current);
+    clipUrl.current = URL.createObjectURL(blob);
+    p.setSource(clipUrl.current);
+    setClipState("ready");
+    return true;
+  }, []);
+
+  const play = useCallback(async () => {
+    const it = currentItem(q);
+    const p = playerRef.current;
+    if (!it || !p) return;
+    const w = windowFor(it);
+    if (!w) { say("אין זמן למקום הזה", true); return; }
+    if (clipState !== "ready" && !(await loadClip(it))) { say("קטע השמע עוד לא הורד", true); return; }
+    await p.playWindow(w[0], w[1]);
+  }, [q, windowFor, clipState, loadClip, say]);
+
+  // שאלה חדשה → טוענים את הקטע, ומשמיעים לבד
+  useEffect(() => {
+    if (screen !== "question" || !cur) return;
+    let alive = true;
+    playerRef.current?.stop();
+    playerRef.current?.setLoop(false);
+    setClipState("none");
+    rootRef.current?.scrollTo({ top: 0 });
+    (async () => {
+      const ok = await loadClip(cur);
+      if (!alive || !ok || !prefs.auto || !unlocked.current) return;
+      const w = windowFor(cur);
+      if (w) await playerRef.current!.playWindow(w[0], w[1]);
+    })();
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, cur?.id]);
+
+  // "עוד לפני / אחרי" — משמיעים מחדש עם החלון הרחב
+  useEffect(() => {
+    if (extra.b || extra.a) void play();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [extra]);
+
+  // ------------------------------------------------------------ מעבר בין מסכים
+  const openRecording = (key: string) => {
+    setRecording(key);
+    setQ(mergeItems(emptyQueue(), selectItems(items, key, prefs.tier), pendingIds));
+    setScreen("start");
+  };
+  const begin = () => {
+    unlocked.current = true;
+    playerRef.current?.unlock();
+    const s = next(q);
+    setQ(s);
+    resetQuestion();
+    setScreen(s.current ? "question" : "done");
+  };
+  const resetQuestion = () => { setTyping(false); setTyped(""); setExpanded(false); setHit(null); setExtra({ b: 0, a: 0 }); };
+  const goNext = (s: QueueState) => {
+    resetQuestion();
+    setQ(s);
+    if (!s.current) { playerRef.current?.stop(); setScreen("done"); }
+  };
+
+  // ------------------------------------------------------------ תשובה, דילוג, ביטול
+  const answer = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number) => {
+    if (!cur) return;
+    if (idx != null) setHit(idx);
+    try { if (navigator.vibrate) navigator.vibrate(12); } catch { /* */ }
+    playerRef.current?.stop();
+    const op = makeAnswer({
+      item_id: cur.id, kind, chosen_text: kind === "pick" ? text : null, typed_text: kind === "typed" ? text : null,
+      certain: prefs.certain, names: reading?.names ?? [], old_key: cur.old_key, label: cur.place,
+    });
+    if (DRY) say("מצב ניסיון — התשובה לא נשמרה", false, 1200);
+    else await outbox.add(op);
+    window.setTimeout(() => goNext(answerCurrent(q, op.id)), 140);
+    if (!DRY) void flush();
+  };
+
+  const skip = () => goNext(skipCurrent(q));
+
+  const undo = async () => {
+    const { state, undone } = undoLast(q);
+    if (!undone) { say("אין מה לבטל"); return; }
+    if (!DRY && !(await outbox.withdraw(undone.answerId))) {
+      // התשובה כבר נשלחה: שולחים "ביטול" — המחשב יבטל את ההחלה (או שלא החיל עדיין, ואז אין מה לבטל)
+      await outbox.add(makeAnswer({ item_id: undone.itemId, kind: "undo", undo_of: undone.answerId, label: state.byId[undone.itemId]?.place }));
+      void flush();
+    }
+    resetQuestion();
+    setQ(state);
+    setScreen("question");
+    say("התשובה בוטלה");
+  };
+
+  // ------------------------------------------------------------ מקלדת (כשפותחים במחשב)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement)?.closest("input,textarea") || sheet || screen !== "question" || !cur) return;
+      if (e.key === " ") { e.preventDefault(); playerRef.current?.toggle(); }
+      else if (/^[1-9]$/.test(e.key)) { const r = cur.readings[+e.key - 1]; if (r) void answer("pick", r.text, r, +e.key - 1); }
+      else if (e.key === "u" || e.key === "ו") void undo();
+      else if (e.key === "r" || e.key === "ר") void play();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+
+  // ================================================================ תצוגה
+  const prog = progress(q);
+  const syncChip = () => {
+    if (auth !== "in") return null;
+    if (DRY) return <span className="rv-sync wait">{MOCK ? "ניסיון מהמחשב" : "ניסיון"}</span>;
+    if (pending) return <span className="rv-sync wait" title="תשובות שעוד לא הגיעו לענן — יישלחו לבד"><CloudOff className="i" />{pending} ממתינות לשליחה</span>;
+    if (!online) return <span className="rv-sync wait"><CloudOff className="i" />בלי חיבור</span>;
+    if (cloudState === "error") return <span className="rv-sync wait"><CloudOff className="i" />אין חיבור לענן</span>;
+    return <span className="rv-sync"><Cloud className="i" />מסונכרן</span>;
+  };
+
+  const top = (
+    <header className="rv-top">
+      <div className="rv-top-row">
+        {screen === "home"
+          ? <span className="rv-ib" aria-hidden="true"><Headphones className="i" /></span>
+          : <button className="rv-ib" type="button" aria-label="לכל ההקלטות" onClick={() => { playerRef.current?.stop(); setScreen("home"); setRecording(null); }}><ChevronRight className="i" /></button>}
+        <div className="rv-title">
+          <b>{screen === "home" ? "בדיקת תמלולים" : (cur?.item_title || q.byId[q.order[0]]?.item_title || "בדיקת תמלולים")}</b>
+          <span>{screen === "home" ? "שאלה אחת בכל פעם · מהחשודה ביותר" : (cur?.set_title || "")}</span>
+        </div>
+        <button className="rv-ib" type="button" aria-label="הגדרות השמעה ומראה" onClick={() => setSheet(screen === "question" ? "audio" : "look")}>
+          <SlidersHorizontal className="i" />
+        </button>
+      </div>
+      <div className="rv-prog">
+        {screen === "question" || screen === "done" ? <>
+          <b>{prog.pos} מתוך {prog.total}</b>
+          <span className="rv-track" role="progressbar" aria-valuemin={0} aria-valuemax={prog.total} aria-valuenow={prog.done} aria-label="התקדמות">
+            <i style={{ width: `${prog.total ? (100 * prog.done / prog.total).toFixed(1) : 0}%` }} />
+          </span>
+        </> : <span style={{ flex: 1 }} />}
+        {syncChip()}
+      </div>
+    </header>
+  );
+
+  const body = () => {
+    if (auth === "checking") return <div className="rv-card rv-muted"><Loader2 className="i" /> בודק התחברות…</div>;
+    if (auth === "out") return (
+      <div className="rv-card">
+        <h1 className="rv-h1" style={{ marginTop: 0 }}>צריך להתחבר</h1>
+        <p className="rv-lead">הבדיקה שמורה בחשבון שלך באתר. התחבר פעם אחת, ואחר כך היא תיפתח ישר גם בלי חיבור.</p>
+        <button className="rv-btn primary rv-big" type="button" onClick={() => navigate("/login")}><LogIn className="i" />כניסה לאתר</button>
+      </div>
+    );
+    if (screen === "home") return home();
+    if (screen === "start") return start();
+    if (screen === "done") return done();
+    return question();
+  };
+
+  const home = () => {
+    const recs = recordings(items);
+    return (
+      <div className="rv-q">
+        {DRY && <div className="rv-dry">{MOCK ? "מצב ניסיון מהשרת שבמחשב: התשובות לא יישמרו." : "מצב ניסיון: התשובות לא יישמרו."}</div>}
+        <h1 className="rv-h1">מה לבדוק?</h1>
+        <p className="rv-lead">בכל הקלטה — המקומות שבהם הכי סביר שהטקסט הנכון טועה, לפי הסדר. כל תשובה נשמרת בענן, והמחשב מחיל אותה כשהוא דלוק.</p>
+        {cloudState === "notready" && !items.length && <div className="rv-card">
+          <b>הבדיקה עוד לא הופעלה בענן.</b>
+          <p className="rv-muted rv-small" style={{ margin: "6px 0 0" }}>אחרי ההפעלה, המחשב יעלה לכאן את המקומות לבדיקה לבד.</p></div>}
+        {loaded && cloudState === "error" && !recs.length && <div className="rv-card">
+          <b>{MOCK ? "השרת שבמחשב לא עונה כרגע." : "אין חיבור לענן כרגע."}</b>
+          <p className="rv-muted rv-small" style={{ margin: "6px 0 10px" }}>{MOCK ? "מצב ניסיון עובד רק כשהמחשב דלוק והשרת שלו פועל." : "התשובות נשמרות בטלפון ויישלחו לבד כשהחיבור יחזור."}</p>
+          <button className="rv-btn" type="button" onClick={() => void load()}><RotateCcw className="i" />נסה שוב</button></div>}
+        {loaded && cloudState === "ok" && !recs.length && <div className="rv-card rv-muted">
+          {online ? "אין כרגע מקומות לבדיקה. המחשב מעלה מקומות חדשים כשהוא דלוק." : "אין חיבור, ואין עדיין מקומות שמורים בטלפון."}</div>}
+        {!loaded && <div className="rv-card rv-muted">טוען…</div>}
+        <div className="rv-list">
+          {recs.map(r => (
+            <button key={r.key} type="button" className="rv-rec" onClick={() => openRecording(r.key)}>
+              <h3>{r.title}</h3>
+              <div className="rv-muted rv-small">{r.setTitle}</div>
+              <div className="rv-counts">
+                <span>חשד חזק <b>{r.counts.a}</b></span><span>לא הוכרע <b>{r.counts.b}</b></span><span>חשד חלש <b>{r.counts.c}</b></span>
+              </div>
+            </button>
+          ))}
+        </div>
+        <button className="rv-btn ghost" type="button" style={{ marginTop: 16, width: "100%" }} onClick={() => navigate("/")}>
+          <ChevronRight className="i" />חזרה לאתר</button>
+        {notes.length > 0 && <div className="rv-notes">
+          <h3 className="rv-small rv-muted" style={{ margin: "10px 2px 0" }}>הערות מהמחשב</h3>
+          {notes.slice(0, 8).map(n => <div key={n.answer_id} className="rv-note"><AlertTriangle className="i" style={{ width: 16, height: 16, verticalAlign: -3 }} />{" "}
+            <b>{n.place || "מקום"}</b> — {n.note}</div>)}
+        </div>}
+      </div>
+    );
+  };
+
+  const start = () => {
+    const all = selectItems(items, recording, "");
+    const c = { a: 0, b: 0, c: 0 } as Record<Tier, number>;
+    all.forEach(i => { c[i.tier] += 1; });
+    const n = selected.filter(i => !pendingIds.includes(i.id)).length;
+    const chip = (v: Tier | "", t: string) => (
+      <button type="button" aria-pressed={prefs.tier === v} onClick={() => { setPrefs({ tier: v }); setQ(mergeItems(emptyQueue(), selectItems(items, recording, v), pendingIds)); }}>{t}</button>
+    );
+    return (
+      <div className="rv-q">
+        {DRY && <div className="rv-dry">מצב ניסיון: התשובות לא יישמרו ולא יירשמו.</div>}
+        <div className="rv-card">
+          <h1 className="rv-h1" style={{ marginTop: 0 }}>{all[0]?.item_title || ""}</h1>
+          <p className="rv-lead" style={{ margin: 0 }}>{n ? `${n} מקומות לבדיקה, מהחשוד ביותר. בכל אחד שומעים ובוחרים מה נאמר.` : "אין כרגע מקומות לבדיקה בהקלטה הזאת."}</p>
+          <div className="rv-counts" style={{ marginTop: 12 }}>
+            <span>חשד חזק (שירותים חיצוניים מסכימים נגד הטקסט הנכון) <b>{c.a}</b></span>
+            <span>עוד לא הוכרע בשמיעה <b>{c.b}</b></span><span>חשד חלש <b>{c.c}</b></span>
+          </div>
+          <h3 className="rv-small rv-muted" style={{ margin: "16px 0 8px" }}>אילו מקומות</h3>
+          <div className="rv-chips">{chip("", "הכול")}{chip("a", "חשד חזק")}{chip("b", "לא הוכרע")}{chip("c", "חשד חלש")}</div>
+          <button className="rv-btn primary rv-big" type="button" disabled={!n} onClick={begin}><Play className="i" />התחל</button>
+        </div>
+      </div>
+    );
+  };
+
+  const done = () => (
+    <div className="rv-q rv-card rv-done">
+      <CheckCircle2 className="i" />
+      <h1 className="rv-h1">סיימת את התור</h1>
+      <p className="rv-lead">ענית על {q.done} מקומות{pending ? ` · ${pending} עוד ממתינות לשליחה` : ""}.</p>
+      <div className="rv-row">
+        <button className="rv-btn" type="button" onClick={() => { void load(); const s = next(mergeItems({ ...q, skipped: [] }, selected, pendingIds)); goNext(s); if (s.current) setScreen("question"); }}>
+          <RotateCcw className="i" />לבדוק שוב את התור</button>
+        <button className="rv-btn" type="button" onClick={() => { setScreen("home"); setRecording(null); }}><List className="i" />הקלטה אחרת</button>
+      </div>
+      {q.history.length > 0 && <button className="rv-btn ghost" type="button" style={{ marginTop: 10, width: "100%" }} onClick={() => void undo()}>
+        <Undo2 className="i" />בטל את התשובה האחרונה</button>}
+    </div>
+  );
+
+  const question = () => {
+    if (!cur) return null;
+    const b = cur.context_before.slice(Math.max(0, cur.context_before.length - prefs.textB)).join(" ");
+    const a = cur.context_after.slice(0, prefs.textA).join(" ");
+    const { shown, hidden } = visibleReadings(cur.readings, expanded);
+    const room = marginsInClip({ t0: cur.t0, t1: cur.t1, clip_t0: cur.clip_t0, clip_t1: cur.clip_t1, hasClip: !cur.audio_url });
+    return (
+      <div className="rv-q" key={cur.id}>
+        <div className="rv-why">
+          <span className={`rv-tier ${cur.tier}`}>{TIER_LETTER[cur.tier]} · {TIER_NAME[cur.tier]}</span>
+          <span>{cur.why}</span>
+        </div>
+        <div className="rv-card rv-sent">
+          {b && <span className="ctx">{b} </span>}
+          <mark className={cur.place ? "" : "empty"}>{cur.place || " "}</mark>
+          {a && <span className="ctx"> {a}</span>}
+          <div className="rv-when">
+            <span><Clock className="i" style={{ width: 14, height: 14, verticalAlign: -2 }} /> {mmss(cur.t0)}{cur.t1 != null ? "–" + mmss(cur.t1) : ""}</span>
+            <span>{cur.kind === "listen" ? "מודגש: הנוסח הראשי" : "מודגש: מה שבטקסט הנכון עכשיו"}</span>
+          </div>
+        </div>
+        {clipState === "missing" && <div className="rv-note">{cur.t0 == null ? "אין זמן למקום הזה, ולכן אין קטע שמע." : "קטע השמע לא הורד עדיין (צריך חיבור פעם אחת)."}</div>}
+        <div className="rv-row" style={{ marginTop: 10 }}>
+          <button className="rv-btn ghost" type="button" disabled={prefs.audioB + extra.b >= room.before}
+            onClick={() => setExtra(x => ({ ...x, b: x.b + 1 }))}><Plus className="i" />עוד לפני</button>
+          <button className="rv-btn ghost" type="button" disabled={prefs.audioA + extra.a >= room.after}
+            onClick={() => setExtra(x => ({ ...x, a: x.a + 1 }))}><Plus className="i" />עוד אחרי</button>
+        </div>
+        <div className="rv-answers" role="group" aria-label="מה נאמר?">
+          {shown.map((r, i) => (
+            <button key={i} type="button" className={`rv-ans ${r.text ? "" : "empty"} ${hit === i ? "hit" : ""}`} onClick={() => void answer("pick", r.text, r, i)}>
+              <span className="n" aria-hidden="true">{i + 1}</span>
+              <span className="t"><b>{r.text || "(כלום — המילים לא נאמרו)"}</b><small>{readingLine(r)}</small></span>
+              {r.is_ref ? <span className="tag">בטקסט הנכון</span> : r.is_main ? <span className="tag">בנוסח הראשי</span> : null}
+            </button>
+          ))}
+          {hidden > 0 && <button className="rv-btn ghost" type="button" onClick={() => setExpanded(true)}><Plus className="i" />עוד {hidden} נוסחים</button>}
+        </div>
+        <button className="rv-cert" type="button" aria-pressed={prefs.certain} onClick={() => setPrefs({ certain: !prefs.certain })}>
+          <span><b>ודאי</b> <span className="rv-muted rv-small">— שמעתי ואין ספק</span></span><span className="sw" aria-hidden="true" />
+        </button>
+        <div className="rv-row">
+          <button className="rv-btn" type="button" onClick={() => { setTyping(true); setTyped(cur.place || ""); }}><Pencil className="i" />אחר — הקלד</button>
+          <button className="rv-btn" type="button" onClick={() => void answer("unclear", null)}><Ban className="i" />לא ברור</button>
+          <button className="rv-btn" type="button" onClick={skip}><SkipForward className="i" />דלג</button>
+        </div>
+        {typing && <div className="rv-type">
+          <label htmlFor="rv-typein" className="rv-small rv-muted">מה נאמר במקום המודגש? (רק המקום עצמו)</label>
+          <input id="rv-typein" type="text" dir="rtl" autoComplete="off" autoFocus value={typed} onChange={e => setTyped(e.target.value)}
+            onKeyDown={e => { if (e.key === "Enter" && typed.trim()) void answer("typed", typed.trim()); if (e.key === "Escape") setTyping(false); }} />
+          <div className="rv-row" style={{ marginTop: 0 }}>
+            <button className="rv-btn primary" type="button" disabled={!typed.trim()} onClick={() => void answer("typed", typed.trim())}><Check className="i" />שמור</button>
+            <button className="rv-btn" type="button" onClick={() => setTyping(false)}>ביטול</button>
+          </div>
+        </div>}
+      </div>
+    );
+  };
+
+  // ------------------------------------------------------------ פקדי ההשמעה למטה
+  const p = playerRef.current;
+  const dock = () => {
+    if (screen !== "question" || !cur || !p) return null;
+    const w = p.window ?? (windowFor(cur) as [number, number] | null);
+    const now = p.audio.currentTime;
+    const f = w ? clamp((now - w[0]) / Math.max(0.01, w[1] - w[0]), 0, 1) : 0;
+    const base = cur.audio_url ? 0 : (cur.clip_t0 ?? 0);
+    const seekAt = (e: React.PointerEvent<HTMLDivElement>) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      const fr = clamp((r.right - e.clientX) / r.width, 0, 1);            // מימין לשמאל
+      if (w) p.seekInWindow(w[0] + fr * (w[1] - w[0]));
+    };
+    return (
+      <footer className="rv-dock">
+        <div className="rv-dock-in">
+          <div className="rv-seek" role="slider" aria-label="המקום בהשמעה" aria-valuenow={Math.round(f * 100)} tabIndex={0}
+            onPointerDown={e => { if (!p.window) return; e.currentTarget.setPointerCapture(e.pointerId); seekAt(e); }}>
+            <div className="bar"><i style={{ width: `${f * 100}%` }} /></div>
+            <span className="knob" style={{ insetInlineStart: `${f * 100}%` }} />
+          </div>
+          <div className="rv-times"><span>{mmss(base + now)}</span><span>{w ? mmss(base + w[1]) : "0:00"}</span></div>
+          <div className="rv-ctrl">
+            <button className="rv-ib" type="button" aria-label="בטל את התשובה האחרונה" disabled={!q.history.length} onClick={() => void undo()}><Undo2 className="i" /></button>
+            <button className={`rv-chip ${p.settings.rate !== 1 ? "on" : ""}`} type="button" aria-label="מהירות: 0.8 או רגיל"
+              onClick={() => { const r = p.settings.rate === 1 ? 0.8 : 1; p.setRate(r); setPrefs({ rate: r }); }}>×{Math.round(p.settings.rate * 100) / 100}</button>
+            <div className="mid">
+              <button className="rv-ib" type="button" aria-label="השמע שוב מההתחלה" onClick={() => void play()}><RotateCcw className="i" /></button>
+              <button className="rv-ib big" type="button" aria-label="השמע או עצור" onClick={() => { unlocked.current = true; if (!p.window) void play(); else p.toggle(); }}>
+                {clipState === "loading" ? <Loader2 className="i" /> : p.playing ? <Pause className="i" /> : <Play className="i" />}</button>
+              <button className="rv-ib" type="button" aria-label="חזרה בלי סוף על המקום" aria-pressed={p.isLooping}
+                onClick={() => { const on = !p.isLooping; p.setLoop(on); if (on && !p.playing) void play(); }}><Repeat className="i" /></button>
+            </div>
+            <button className="rv-ib" type="button" aria-label="הגדרות השמעה" onClick={() => setSheet("audio")}><Volume2 className="i" /></button>
+          </div>
+        </div>
+      </footer>
+    );
+  };
+
+  // ------------------------------------------------------------ חלונית תחתונה
+  const sheetView = () => {
+    if (!sheet) return null;
+    const chips = <T extends number | string>(list: [T, string][], cur: T, set: (v: T) => void) => (
+      <div className="rv-chips">{list.map(([v, t]) => <button key={String(v)} type="button" aria-pressed={v === cur} onClick={() => set(v)}>{t}</button>)}</div>
+    );
+    const step = (label: string, val: string, dec: () => void, inc: () => void) => (
+      <div className="rv-step"><span>{label}</span><button type="button" aria-label="פחות" onClick={dec}>−</button><b>{val}</b><button type="button" aria-label="יותר" onClick={inc}>+</button></div>
+    );
+    const pl = playerRef.current!;
+    return <>
+      <div className="rv-sheet-back" onClick={() => setSheet(null)} />
+      <section className="rv-sheet" role="dialog" aria-modal="true" aria-label="הגדרות" onKeyDown={e => { if (e.key === "Escape") setSheet(null); }}>
+        <div className="rv-sheet-in">
+          <div className="grab" aria-hidden="true" />
+          {sheet === "audio" && <>
+            <h2><Volume2 className="i" />השמעה</h2>
+            <h3>מהירות</h3>
+            {chips(SPEEDS.map(r => [r, r === 1 ? "רגיל" : "×" + r] as [number, string]), pl.settings.rate, v => { pl.setRate(v); setPrefs({ rate: v }); })}
+            <h3>עוצמה</h3>
+            {chips(BOOSTS.map(b => [b, b === 1 ? "רגיל" : "×" + b] as [number, string]), pl.settings.boost, v => { pl.setBoost(v); setPrefs({ boost: v }); })}
+            <div className="rv-chips" style={{ marginTop: 8 }}>
+              <button type="button" aria-pressed={pl.settings.clarity} onClick={() => { pl.setClarity(!pl.settings.clarity); setPrefs({ clarity: !prefs.clarity }); }}>הבהרת דיבור</button>
+            </div>
+            <p className="rv-muted rv-small" style={{ margin: "6px 0 0" }}>מסנן רחש נמוך ומגביר את החלקים השקטים.</p>
+            <h3>כמה להשמיע מסביב למקום</h3>
+            {step("שניות לפני", prefs.audioB.toFixed(1), () => setPrefs({ audioB: clamp(prefs.audioB - 0.5, 0, 1.5) }), () => setPrefs({ audioB: clamp(prefs.audioB + 0.5, 0, 1.5) }))}
+            {step("שניות אחרי", prefs.audioA.toFixed(1), () => setPrefs({ audioA: clamp(prefs.audioA - 0.5, 0, 1.5) }), () => setPrefs({ audioA: clamp(prefs.audioA + 0.5, 0, 1.5) }))}
+            <h3>חזרה על כל מקום</h3>
+            {chips(REPEATS, pl.settings.repeat, v => { pl.setRepeat(v); setPrefs({ repeat: v }); })}
+            <h3>הקשר בטקסט</h3>
+            {step("מילים לפני", String(prefs.textB), () => setPrefs({ textB: clamp(prefs.textB - 1, 0, 12) }), () => setPrefs({ textB: clamp(prefs.textB + 1, 0, 12) }))}
+            {step("מילים אחרי", String(prefs.textA), () => setPrefs({ textA: clamp(prefs.textA - 1, 0, 12) }), () => setPrefs({ textA: clamp(prefs.textA + 1, 0, 12) }))}
+            <h3>כל שאלה</h3>
+            <div className="rv-chips"><button type="button" aria-pressed={prefs.auto} onClick={() => setPrefs({ auto: !prefs.auto })}>השמעה אוטומטית</button></div>
+          </>}
+          <h2><Palette className="i" />מראה</h2>
+          <div className="rv-chips">{THEMES.map(([k, n, c]) => (
+            <button key={k} type="button" aria-pressed={prefs.theme === k} onClick={() => setPrefs({ theme: k })}><span className="rv-swatch" style={{ background: c }} />{n}</button>
+          ))}</div>
+          {step("גודל הטקסט", String(prefs.size), () => setPrefs({ size: clamp(prefs.size - 2, 14, 34) }), () => setPrefs({ size: clamp(prefs.size + 2, 14, 34) }))}
+          <button className="rv-btn primary" type="button" style={{ width: "100%", marginTop: 18 }} onClick={() => setSheet(null)}>סגור</button>
+        </div>
+      </section>
+    </>;
+  };
+
+  return (
+    <div ref={rootRef} className="rv" dir="rtl" lang="he" data-rv-theme={prefs.theme} style={{ ["--rv-size" as string]: `${prefs.size}px` }} data-testid="review-app"
+      data-review-recording={recording ? recordingKey({ set_id: recording.split("/")[0], item_id: recording.split("/")[1] }) : ""}>
+      {top}
+      <main className="rv-main" aria-live="polite">{body()}</main>
+      {dock()}
+      {sheetView()}
+      {toast && <div className={`rv-toast ${toast.warn ? "warn" : ""}`} role="status">{toast.text}</div>}
+    </div>
+  );
+}

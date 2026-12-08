@@ -40,7 +40,7 @@ import {
 import { cn } from "@/lib/utils";
 import { useTestingCenterLink } from "@/hooks/useTestingCenterLink";
 import { usePhoneQuizLink } from "@/hooks/usePhoneQuizLink";
-import { ClipboardCheck, ExternalLink, Smartphone } from "lucide-react";
+import { ClipboardCheck, ExternalLink, Smartphone, Headphones } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Input } from "@/components/ui/input";
@@ -73,6 +73,8 @@ const navItems: NavItem[] = [
   { label: "עורך טקסט", icon: FileText, path: "/text-editor" },
   { label: "תרגום", icon: Languages, path: "/translation" },
   { label: "מעבדת תמלול", icon: FlaskConical, path: "/transcription-lab" },
+  // בדיקת הטקסט הנכון של הקלטות המבחן מהטלפון — דרך הענן, עובד גם כשהמחשב כבוי (08.12.2026)
+  { label: "בדיקת תמלולים", icon: Headphones, path: "/review" },
   { label: "זיהוי דוברים", icon: Users, path: "/diarization" },
   { label: "השוואות", icon: GitCompareArrows, path: "/compare" },
   { label: "מרכז אודיו וחיתוך", icon: Music, path: "/video-to-mp3" },

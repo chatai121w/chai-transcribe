@@ -114,6 +114,8 @@ const Translation = lazyWithLog('Translation', () => import("./pages/Translation
 const CompareReport     = lazyWithLog('CompareReport',     () => import("./pages/CompareReport"));
 const ComparisonsHub    = lazyWithLog('ComparisonsHub',    () => import("./pages/ComparisonsHub"));
 const TranscriptionLab  = lazyWithLog('TranscriptionLab',  () => import("./pages/TranscriptionLab"));
+// בדיקת תמלולים בטלפון (ענן) — ההתחברות נבדקת בתוך הדף, כדי שיעבוד גם בלי חיבור
+const Review            = lazyWithLog('Review',            () => import("./pages/Review"));
 
 // Lazy non-critical UI widgets — defer past first paint
 const SmartConsoleLazy = lazy(() => import("./components/SmartConsole").then(m => ({ default: m.SmartConsole })));
@@ -326,6 +328,7 @@ const App = () => {
                 <Route path="/loshon-kodesh-rules" element={<Navigate to="/personal-learning?tab=loshon-kodesh" replace />} />
                 <Route path="/personal-learning" element={<ProtectedRoute><PersonalLearning /></ProtectedRoute>} />
                 <Route path="/translation" element={<ProtectedRoute><Translation /></ProtectedRoute>} />
+                <Route path="/review" element={<Review />} />
                 <Route path="/asr-training" element={<Navigate to="/transcription-lab" replace />} />
                 <Route path="*" element={<NotFound />} />
               </Routes>
