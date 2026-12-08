@@ -20,6 +20,15 @@ for p in (os.path.join(ROOT, "scripts"), os.path.join(ROOT, "scripts", "lab")):
 import lab_routes  # noqa: E402
 
 REAL_REFS = os.path.join(ROOT, "benchmark_private", "references")
+BP = os.path.join(ROOT, "benchmark_private")
+
+# בדיקות שילוב: מספרים מדויקים מול נתוני המבחן האמיתיים, שיש רק במחשב (בגיטהאב אין benchmark_private).
+# הן רצות במחשב, ובגיטהאב מדלגות. בדיקות של התנהגות (ביטול, ביצוע שוב, ספירה ברקע) רצות בכל מקום,
+# על קטעים קטנים שנבנים בתיקייה זמנית (synthetic_plain למטה).
+needs_zilberman = pytest.mark.skipif(not os.path.exists(os.path.join(BP, "zilberman", "השוואה.json")),
+                                     reason="אין את נתוני שיעור זילברמן במחשב הזה")
+needs_gemara = pytest.mark.skipif(not os.path.exists(os.path.join(BP, "daf-yomi-unseen", "unseen_166834.txt")),
+                                  reason="אין את שיעורי הגמרא (3 דקות) במחשב הזה")
 
 
 def client(allowed=True):
@@ -81,6 +90,7 @@ def test_static_and_unknown():
 
 
 # ------------------------------------------------------------ זהות המספרים
+@needs_zilberman
 def test_board_parity_with_external_compare_and_prompt_lab():
     import external_compare as ec
     import prompt_lab
@@ -97,6 +107,7 @@ def test_board_parity_with_external_compare_and_prompt_lab():
     assert state["record"]["correct"] == hold["correct"] and state["record"]["known"] == got["words"]
 
 
+@needs_gemara
 def test_board_parity_gemara_3min():
     import external_compare as ec
     c = client()
@@ -106,6 +117,7 @@ def test_board_parity_gemara_3min():
     assert want["שרת-מהיר"] == (356, 409)
 
 
+@needs_zilberman
 def test_home_and_history_shape():
     c = client()
     home = c.get("/lab/api/home").get_json()
@@ -148,7 +160,29 @@ def temp_refs(tmp_path, monkeypatch):
     assert tree_hash(REAL_REFS) == before                                     # ההכרעות האמיתיות לא נגעו
 
 
-def test_undo_redo_and_log(temp_refs):
+@pytest.fixture
+def synthetic_plain(tmp_path, monkeypatch):
+    """שלושה קטעים קצרים של עברית רגילה והרצה שמורה אחת, באותו מבנה כמו benchmark_private/approved ו-server-checks.
+    כך בדיקות ההתנהגות של יומן ההכרעות רצות גם בגיטהאב, ולא רק במחשב שיש בו את 30 הקטעים."""
+    import external_compare as ec
+    bench, bp = tmp_path / "approved", tmp_path / "bp"
+    (bp / "server-checks").mkdir(parents=True)
+    bench.mkdir()
+    texts = {"קטע-א": "הוא הלך הביתה מוקדם היום", "קטע-ב": "היא אמרה שהיא תגיע מחר בבוקר",
+             "קטע-ג": "המורה הסבירה את השיעור לכל הכיתה"}
+    for name, text in texts.items():
+        (bench / f"{name}.json").write_text(json.dumps({"name": name, "text": text, "audio": name + ".wav",
+                                                         "seconds": 3.0}, ensure_ascii=False), encoding="utf-8")
+    heard = {"קטע-א": "הוא הלך הביתה מוקדם", "קטע-ב": "היא אמרה שהיא תגיע מחר בבוקר",
+             "קטע-ג": "המורה הסביר את השיעור לכל הכיתה"}
+    (bp / "server-checks" / "בדיקה.json").write_text(json.dumps(
+        {"clips": [{"name": n, "text": t, "correct": 0} for n, t in heard.items()]}, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(ec.rc, "BENCH_DIR", str(bench))
+    monkeypatch.setattr(ec, "BP", str(bp))
+    return list(texts)
+
+
+def test_undo_redo_and_log(temp_refs, synthetic_plain):
     import external_compare as ec
     import decisions
     clip = ec.list_items("plain-30")[1]["id"]
@@ -185,7 +219,7 @@ def test_undo_redo_and_log(temp_refs):
     assert first_line["span"] == {"ref_start": 0, "ref_end": 1, "spot": None}
 
 
-def test_undo_refuses_when_place_changed(temp_refs):
+def test_undo_refuses_when_place_changed(temp_refs, synthetic_plain):
     import external_compare as ec
     import reference_corrections as rcorr
     clip = ec.list_items("plain-30")[1]["id"]
@@ -197,7 +231,7 @@ def test_undo_refuses_when_place_changed(temp_refs):
     assert r.status_code == 400 and "השתנתה" in r.get_json()["error"]
 
 
-def test_fast_decision_and_background_rescore_equal_full(temp_refs, monkeypatch):
+def test_fast_decision_and_background_rescore_equal_full(temp_refs, synthetic_plain, monkeypatch):
     """ההחלטה חוזרת מהר; הספירה ברקע (אחרי כמה החלטות) נותנת בדיוק את הלוח של ספירה מלאה."""
     import time
     import external_compare as ec
@@ -223,6 +257,7 @@ def test_fast_decision_and_background_rescore_equal_full(temp_refs, monkeypatch)
     assert max(times) < 0.5, times
 
 
+@needs_zilberman
 def test_surface_kept_for_display_only(temp_refs):
     """נוסח שזהה לסרגל בספירה אבל שונה בכתיב: "הסרגל אושר", והכתיב נשמר לתצוגה."""
     c = client()
