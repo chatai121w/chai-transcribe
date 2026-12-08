@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 
 import { DashboardLayoutManager, type DashboardLayoutPreset, type DashboardStylePreset, type DashboardWidgetKey } from "@/components/dashboard/DashboardLayoutManager";
+import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
 
 type RecentViewMode = 'cards' | 'table' | 'rectangles' | 'grid';
 
@@ -634,7 +635,9 @@ const Dashboard = () => {
                                 />
                               </td>
                             )}
-                            <td className="px-3 py-2 text-right truncate max-w-[280px]">{title}</td>
+                            <td className="px-3 py-2 text-right max-w-[280px]">
+                              <span className="flex items-center gap-1 min-w-0"><TranscriptInfoButton transcript={t} /><span className="truncate">{title}</span></span>
+                            </td>
                             <td className="px-3 py-2 text-right">{t.engine}</td>
                             <td className="px-3 py-2 text-right">{formatDate(t.created_at)}</td>
                             <td className="px-3 py-2 text-right">{t.tags?.length || 0}</td>
@@ -678,6 +681,7 @@ const Dashboard = () => {
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
+                          <TranscriptInfoButton transcript={t} />
                           <Badge variant="outline" className="text-xs">{t.engine}</Badge>
                           {t.tags && t.tags.length > 0 && (
                             <Badge variant="secondary" className="text-xs">{t.tags.length} תגיות</Badge>

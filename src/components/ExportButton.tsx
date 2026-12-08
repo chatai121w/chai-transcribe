@@ -9,7 +9,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Download, FileText, File, Loader2, Braces, Archive } from "lucide-react";
+import { Download, FileText, File, Loader2, Braces, Archive, Music } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { useTranscriptFormatting } from "@/hooks/useTranscriptFormatting";
@@ -23,9 +23,13 @@ interface ExportButtonProps {
   wordTimings?: Array<{ word: string; start: number; end: number }>;
   compact?: boolean;
   className?: string;
+  /** סמל הורדה בלבד, בלי המילה "ייצוא" (לכרטיסים צפופים, למשל בניהול התמלולים) */
+  iconOnly?: boolean;
+  /** אם יש הקלטה שמורה: פריט נוסף בתפריט שמוריד את קובץ השמע עצמו */
+  onDownloadAudio?: () => void | Promise<void>;
 }
 
-export const ExportButton = ({ text, title = "תמלול", disabled, wordTimings, compact = false, className }: ExportButtonProps) => {
+export const ExportButton = ({ text, title = "תמלול", disabled, wordTimings, compact = false, className, iconOnly = false, onDownloadAudio }: ExportButtonProps) => {
   const [isExporting, setIsExporting] = useState(false);
   const formatter = useTranscriptFormatting();
 
@@ -198,16 +202,18 @@ export const ExportButton = ({ text, title = "תמלול", disabled, wordTimings
           variant="outline"
           size="sm"
           disabled={disabled || !text.trim() || isExporting}
-          className={cn(compact && "h-6 gap-1 px-2 text-[10px]", className)}
-          title="ייצוא התמלול"
+          className={cn(compact && "h-6 gap-1 px-2 text-[10px]", iconOnly && "h-7 w-7 p-0", className)}
+          title="הורדת התמלול — בחירת פורמט"
+          aria-label="הורדת התמלול"
           data-testid="export-transcript"
+          onClick={(e) => e.stopPropagation()}
         >
           {isExporting ? (
-            <Loader2 className={cn("animate-spin", compact ? "h-3 w-3" : "ml-2 h-4 w-4")} />
+            <Loader2 className={cn("animate-spin", compact || iconOnly ? "h-3.5 w-3.5" : "ml-2 h-4 w-4")} />
           ) : (
-            <Download className={cn(compact ? "h-3 w-3" : "ml-2 h-4 w-4")} />
+            <Download className={cn(compact || iconOnly ? "h-3.5 w-3.5" : "ml-2 h-4 w-4")} />
           )}
-          ייצוא
+          {!iconOnly && "ייצוא"}
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-64 text-right" style={{ direction: "rtl" }}>
@@ -244,6 +250,15 @@ export const ExportButton = ({ text, title = "תמלול", disabled, wordTimings
             <DropdownMenuItem onClick={exportToVTT}>
               <FileText className="w-4 h-4 ml-2" />
               ייצוא ל-VTT (כתוביות)
+            </DropdownMenuItem>
+          </>
+        )}
+        {onDownloadAudio && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => void onDownloadAudio()}>
+              <Music className="w-4 h-4 ml-2" />
+              הקלטת השמע (הקובץ המקורי)
             </DropdownMenuItem>
           </>
         )}

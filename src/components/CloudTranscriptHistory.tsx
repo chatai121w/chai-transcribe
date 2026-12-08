@@ -11,6 +11,7 @@ import type { CloudTranscript } from "@/hooks/useCloudTranscripts";
 import { semanticSearch } from "@/utils/semanticSearch";
 import { useFolderTree } from "@/hooks/useFolderTree";
 import { toast } from "@/hooks/use-toast";
+import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
 
 interface CloudTranscriptHistoryProps {
   transcripts: CloudTranscript[];
@@ -262,6 +263,7 @@ export const CloudTranscriptHistory = memo(({
         </Badge>
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-muted-foreground">{formatDate(entry.created_at)}</span>
+          <TranscriptInfoButton transcript={entry} />
         </div>
       </div>
 
@@ -468,7 +470,9 @@ export const CloudTranscriptHistory = memo(({
     const title = entry.title?.trim() || entry.text?.trim().slice(0, 80) || 'ללא כותרת';
     return (
       <tr key={entry.id} className="border-b border-border/50 hover:bg-muted/30 cursor-pointer" onClick={() => handleCardClick(entry)}>
-        <td className="p-2 text-sm font-medium max-w-64 truncate" title={title}>{title}</td>
+        <td className="p-2 text-sm font-medium max-w-64" title={title}>
+          <span className="flex items-center gap-1 min-w-0"><TranscriptInfoButton transcript={entry} /><span className="truncate">{title}</span></span>
+        </td>
         <td className="p-2"><Badge variant="outline" className="text-[10px]">{entry.engine}</Badge></td>
         <td className="p-2 text-xs text-muted-foreground whitespace-nowrap">{formatDate(entry.created_at)}</td>
         <td className="p-2 text-xs text-muted-foreground max-w-40 truncate">{entry.folder || 'ללא תיקיה'}</td>
