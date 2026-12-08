@@ -28,6 +28,8 @@ import {
   Eye, Filter, SortAsc, SortDesc, SlidersHorizontal, ListChecks, CheckCheck
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
+import { ExportButton } from "@/components/ExportButton";
+import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
 import type { CloudTranscript } from "@/hooks/useCloudTranscripts";
 import { getTranscriptDisplay, safeTranscriptString } from "@/lib/transcriptDisplay";
 
@@ -535,12 +537,19 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
                           <Checkbox checked={selectedIds.has(t.id)} onCheckedChange={() => toggleSelect(t.id)} aria-label={`בחר ${t.title || 'תמלול'}`} />
                         </td>
                       )}
-                      <td className="px-3 py-2 text-right max-w-[280px] truncate">{display.title}</td>
+                      <td className="px-3 py-2 text-right max-w-[280px]">
+                        <span className="flex items-center gap-1 min-w-0">
+                          <TranscriptInfoButton transcript={t} />
+                          <span className="truncate">{display.title}</span>
+                        </span>
+                      </td>
                       <td className="px-3 py-2 text-right">{safeTranscriptString(t.engine) || 'ללא מנוע'}</td>
                       <td className="px-3 py-2 text-right">{t.folder || 'ללא'}</td>
                       <td className="px-3 py-2 text-right whitespace-nowrap">{formatDate(t.created_at)}</td>
                       <td className="px-3 py-2 text-right">
                         <div className="flex items-center gap-1">
+                          <ExportButton text={t.edited_text || t.text || ""} title={display.title} wordTimings={t.word_timings || undefined}
+                            iconOnly onDownloadAudio={audioDownloader(t, display.title, onGetAudioUrl)} />
                           <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => navigate('/text-editor', { state: { text: t.edited_text || t.text, transcriptId: t.id, audioFilePath: t.audio_file_path } })}>
                             ערוך
                           </Button>
@@ -618,6 +627,28 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
     </Card>
   );
 };
+
+/** הורדת הקלטת השמע של תמלול שמור (מהענן או מהמחשב), בשם התמלול. null = אין הקלטה. */
+function audioDownloader(t: CloudTranscript, title: string, onGetAudioUrl?: (filePath: string) => Promise<string | null>) {
+  if (!t.audio_blob && !(t.audio_file_path && onGetAudioUrl)) return undefined;
+  return async () => {
+    try {
+      let blob: Blob | null = t.audio_blob ?? null;
+      if (!blob && t.audio_file_path && onGetAudioUrl) {
+        const url = await onGetAudioUrl(t.audio_file_path);
+        if (!url) throw new Error("אין קישור להקלטה");
+        blob = await (await fetch(url)).blob();
+      }
+      if (!blob) throw new Error("אין הקלטה");
+      const fromPath = (t.audio_file_path || "").split("?")[0].split(".").pop();
+      const ext = fromPath && fromPath.length <= 5 ? fromPath : (blob.type.split("/")[1] || "mp3");
+      const { saveAs } = await import("file-saver");
+      saveAs(blob, `${title || "שיעור"}.${ext}`);
+    } catch {
+      toast({ title: "הורדת ההקלטה נכשלה", variant: "destructive" });
+    }
+  };
+}
 
 // Extracted sub-component for each transcript item
 interface TranscriptItemProps {
@@ -773,6 +804,9 @@ const TranscriptItem = ({
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
           </Button>
+          <TranscriptInfoButton transcript={t} className="h-7 w-7 border bg-background/90" />
+          <ExportButton text={t.edited_text || t.text || ""} title={displayTitle} wordTimings={t.word_timings || undefined}
+            iconOnly className="rounded-full bg-background/90" onDownloadAudio={audioDownloader(t, displayTitle, onGetAudioUrl)} />
           {t.is_favorite && (
             <Star className="w-3.5 h-3.5 text-amber-500 fill-amber-500 shrink-0" />
           )}
