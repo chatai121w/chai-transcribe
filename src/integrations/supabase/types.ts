@@ -10,7 +10,7 @@ export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "14.5"
+    PostgrestVersion: "14.18"
   }
   public: {
     Tables: {
@@ -31,6 +31,7 @@ export type Database = {
           total_tokens: number
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           completion_tokens?: number
           cost_usd_snapshot?: number | null
@@ -75,6 +76,7 @@ export type Database = {
           user_id: string
           words: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: number
@@ -112,6 +114,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           category?: string
           confidence?: number
@@ -162,6 +165,7 @@ export type Database = {
           user_id: string
           wrong_text: string
         }
+        ComputedFields: never
         Insert: {
           ai_reason?: string | null
           confidence?: number
@@ -206,7 +210,7 @@ export type Database = {
         Row: {
           comparison_run_id: string | null
           created_at: string
-          details: Json
+          details: NonNullable<Json>
           event_type: string
           experiment_id: string
           id: string
@@ -216,10 +220,11 @@ export type Database = {
           stage: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           comparison_run_id?: string | null
           created_at?: string
-          details?: Json
+          details?: NonNullable<Json>
           event_type: string
           experiment_id: string
           id?: string
@@ -232,7 +237,7 @@ export type Database = {
         Update: {
           comparison_run_id?: string | null
           created_at?: string
-          details?: Json
+          details?: NonNullable<Json>
           event_type?: string
           experiment_id?: string
           id?: string
@@ -279,6 +284,7 @@ export type Database = {
           wer_a: number | null
           wer_b: number | null
         }
+        ComputedFields: never
         Insert: {
           audio_duration_ms?: number | null
           audio_filename?: string | null
@@ -335,7 +341,7 @@ export type Database = {
       }
       community_themes: {
         Row: {
-          colors: Json
+          colors: NonNullable<Json>
           created_at: string
           created_by: string | null
           element_overrides: Json | null
@@ -346,8 +352,9 @@ export type Database = {
           style: Json | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
-          colors: Json
+          colors: NonNullable<Json>
           created_at?: string
           created_by?: string | null
           element_overrides?: Json | null
@@ -359,7 +366,7 @@ export type Database = {
           updated_at?: string
         }
         Update: {
-          colors?: Json
+          colors?: NonNullable<Json>
           created_at?: string
           created_by?: string | null
           element_overrides?: Json | null
@@ -376,7 +383,7 @@ export type Database = {
         Row: {
           audio_duration_ms: number | null
           cer: number | null
-          config_snapshot: Json
+          config_snapshot: NonNullable<Json>
           corrections_count: number | null
           created_at: string
           elapsed_ms: number | null
@@ -398,10 +405,11 @@ export type Database = {
           user_verdict: string | null
           wer: number | null
         }
+        ComputedFields: never
         Insert: {
           audio_duration_ms?: number | null
           cer?: number | null
-          config_snapshot?: Json
+          config_snapshot?: NonNullable<Json>
           corrections_count?: number | null
           created_at?: string
           elapsed_ms?: number | null
@@ -426,7 +434,7 @@ export type Database = {
         Update: {
           audio_duration_ms?: number | null
           cer?: number | null
-          config_snapshot?: Json
+          config_snapshot?: NonNullable<Json>
           corrections_count?: number | null
           created_at?: string
           elapsed_ms?: number | null
@@ -465,6 +473,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           duration_ms?: number | null
@@ -513,6 +522,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           engine?: string
@@ -558,14 +568,15 @@ export type Database = {
           file_name: string | null
           id: string
           processing_time: number | null
-          segments: Json
+          segments: NonNullable<Json>
           speaker_count: number
-          speaker_names: Json
-          speakers: Json
+          speaker_names: NonNullable<Json>
+          speakers: NonNullable<Json>
           transcript_id: string | null
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           diarization_method?: string | null
@@ -574,10 +585,10 @@ export type Database = {
           file_name?: string | null
           id?: string
           processing_time?: number | null
-          segments?: Json
+          segments?: NonNullable<Json>
           speaker_count?: number
-          speaker_names?: Json
-          speakers?: Json
+          speaker_names?: NonNullable<Json>
+          speakers?: NonNullable<Json>
           transcript_id?: string | null
           updated_at?: string
           user_id: string
@@ -590,10 +601,10 @@ export type Database = {
           file_name?: string | null
           id?: string
           processing_time?: number | null
-          segments?: Json
+          segments?: NonNullable<Json>
           speaker_count?: number
-          speaker_names?: Json
-          speakers?: Json
+          speaker_names?: NonNullable<Json>
+          speakers?: NonNullable<Json>
           transcript_id?: string | null
           updated_at?: string
           user_id?: string
@@ -624,6 +635,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           color?: string | null
           created_at?: string
@@ -698,6 +710,7 @@ export type Database = {
           wer_after: number | null
           wer_before: number | null
         }
+        ComputedFields: never
         Insert: {
           adapter_path?: string | null
           base_model: string
@@ -778,6 +791,7 @@ export type Database = {
           status: string
           user_id: string | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           error_message?: string | null
@@ -811,6 +825,7 @@ export type Database = {
           id: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           avatar_url?: string | null
           created_at?: string
@@ -840,6 +855,7 @@ export type Database = {
           user_id: string
           view_count: number | null
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           expires_at?: string | null
@@ -876,6 +892,7 @@ export type Database = {
           key: string
           value: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string | null
           key: string
@@ -891,19 +908,20 @@ export type Database = {
       text_analysis_cache: {
         Row: {
           created_at: string
-          duplicates: Json
+          duplicates: NonNullable<Json>
           id: string
-          results: Json
+          results: NonNullable<Json>
           text_hash: string
           updated_at: string
           user_id: string
           word_count: number
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
-          duplicates?: Json
+          duplicates?: NonNullable<Json>
           id?: string
-          results?: Json
+          results?: NonNullable<Json>
           text_hash: string
           updated_at?: string
           user_id: string
@@ -911,9 +929,9 @@ export type Database = {
         }
         Update: {
           created_at?: string
-          duplicates?: Json
+          duplicates?: NonNullable<Json>
           id?: string
-          results?: Json
+          results?: NonNullable<Json>
           text_hash?: string
           updated_at?: string
           user_id?: string
@@ -939,6 +957,7 @@ export type Database = {
           user_id: string
           variants: string[]
         }
+        ComputedFields: never
         Insert: {
           approval_status?: string
           canonical_term: string
@@ -994,6 +1013,7 @@ export type Database = {
           word_count: number | null
           word_timings: Json | null
         }
+        ComputedFields: never
         Insert: {
           action_label?: string | null
           ai_usage_event_id?: string | null
@@ -1009,7 +1029,7 @@ export type Database = {
           transcription_job_id?: string | null
           user_id: string
           version_number?: number
-          word_count?: number | null
+          word_count?: never
           word_timings?: Json | null
         }
         Update: {
@@ -1027,7 +1047,7 @@ export type Database = {
           transcription_job_id?: string | null
           user_id?: string
           version_number?: number
-          word_count?: number | null
+          word_count?: never
           word_timings?: Json | null
         }
         Relationships: [
@@ -1079,6 +1099,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           completed_chunks?: number | null
           created_at?: string
@@ -1134,6 +1155,7 @@ export type Database = {
           user_id: string
           word_timings: Json | null
         }
+        ComputedFields: never
         Insert: {
           audio_file_path?: string | null
           category?: string | null
@@ -1203,6 +1225,7 @@ export type Database = {
           whisper_api_key: string | null
           whisper_server_url: string | null
         }
+        ComputedFields: never
         Insert: {
           assemblyai_key?: string | null
           assemblyai_keys_pool?: Json | null
@@ -1293,6 +1316,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           active_pronunciation_profile?: string
           compare_settings_json?: Json | null
@@ -1391,6 +1415,7 @@ export type Database = {
           updated_at: string
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           category?: string
           created_at?: string
@@ -1417,6 +1442,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           id?: string
           role: Database["public"]["Enums"]["app_role"]
@@ -1441,11 +1467,11 @@ export type Database = {
           job_kind: string
           last_error: string | null
           mode: string
-          output_files: Json
+          output_files: NonNullable<Json>
           overall_percent: number
           progress_pct: number
           resume_token: Json | null
-          stages: Json
+          stages: NonNullable<Json>
           status: string
           thumbnail_url: string | null
           title: string | null
@@ -1455,6 +1481,7 @@ export type Database = {
           user_id: string
           video_title: string | null
         }
+        ComputedFields: never
         Insert: {
           backend?: string | null
           completed_at?: string | null
@@ -1466,11 +1493,11 @@ export type Database = {
           job_kind?: string
           last_error?: string | null
           mode?: string
-          output_files?: Json
+          output_files?: NonNullable<Json>
           overall_percent?: number
           progress_pct?: number
           resume_token?: Json | null
-          stages?: Json
+          stages?: NonNullable<Json>
           status?: string
           thumbnail_url?: string | null
           title?: string | null
@@ -1491,11 +1518,11 @@ export type Database = {
           job_kind?: string
           last_error?: string | null
           mode?: string
-          output_files?: Json
+          output_files?: NonNullable<Json>
           overall_percent?: number
           progress_pct?: number
           resume_token?: Json | null
-          stages?: Json
+          stages?: NonNullable<Json>
           status?: string
           thumbnail_url?: string | null
           title?: string | null
@@ -1557,12 +1584,12 @@ export type Tables<
   DefaultSchemaTableNameOrOptions extends
     | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
         DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1586,11 +1613,11 @@ export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1611,11 +1638,11 @@ export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
     | keyof DefaultSchema["Tables"]
     | { schema: keyof DatabaseWithoutInternals },
-  TableName extends DefaultSchemaTableNameOrOptions extends {
+  TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1636,11 +1663,11 @@ export type Enums<
   DefaultSchemaEnumNameOrOptions extends
     | keyof DefaultSchema["Enums"]
     | { schema: keyof DatabaseWithoutInternals },
-  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+  EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
-    : never = never,
+    : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
@@ -1653,11 +1680,11 @@ export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
     | keyof DefaultSchema["CompositeTypes"]
     | { schema: keyof DatabaseWithoutInternals },
-  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+  CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
     ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
-    : never = never,
+    : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
