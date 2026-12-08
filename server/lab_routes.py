@@ -52,6 +52,7 @@ VIEWS = {
     "queue": ("תור בדיקה", ["lab-queue.js"]),
     "phone": ("בדיקה בטלפון", ["lab-queue.js"]),
     "scores": ("איזה מנוע צדק", ["lab-scores.js"]),
+    "eleven": ("בדיקת אילבן-לאבס", ["lab-eleven.js"]),
 }
 QUIZ_PAGE = os.path.join(STATIC, "quiz.html")
 
@@ -249,6 +250,10 @@ def create_blueprint(allowed, private_allowed=None):
     def scores_page():
         return page("scores")
 
+    @bp.route("/lab/eleven/")
+    def eleven_page():
+        return page("eleven")
+
     @bp.route("/lab/static/<path:filename>")
     def static_file(filename):
         resp = send_from_directory(STATIC, filename, max_age=0)
@@ -314,6 +319,27 @@ def create_blueprint(allowed, private_allowed=None):
     def api_scores():
         import scoreboard
         return safe(scoreboard.scoreboard)
+
+    # בדיקת אילבן-לאבס (scripts/lab/elevenlabs_test.py). רק מהמחשב הזה (השומר שלמעלה); המפתח לא חוזר לעולם.
+    @bp.route("/lab/api/eleven/status")
+    def eleven_status():
+        import elevenlabs_test
+        return safe(elevenlabs_test.status)
+
+    @bp.route("/lab/api/eleven/job")
+    def eleven_job():
+        import elevenlabs_test
+        return safe(elevenlabs_test.job)
+
+    @bp.route("/lab/api/eleven/key", methods=["POST"])
+    def eleven_key():
+        import elevenlabs_test
+        return safe(elevenlabs_test.save_key, request.get_json(silent=True) or {})
+
+    @bp.route("/lab/api/eleven/run", methods=["POST"])
+    def eleven_run():
+        import elevenlabs_test
+        return safe(elevenlabs_test.start, request.get_json(silent=True) or {})
 
     # ------------------------------------------------------------ נתונים: השוואה חיצונית ותיקוני סרגל
     @bp.route("/lab/api/ext/item")
