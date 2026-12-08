@@ -308,12 +308,25 @@ def correct_text_batch(client, model: str, system: str, text: str, max_tokens: i
             "chunks": len(chunks), "truncated": truncated, "dollars": dollars}
 
 
+# מחיר קריאה מהזיכרון, כחלק ממחיר הקלט. שונה לכל מודל (מחירון הממשק, נבדק 08.12.2026):
+# אופוס 5.5 וסונט 5.5 — 5%, פייבל 5.2 — 2.5%, וכל השאר (כולל הייקו 5.5) — 10%.
+# עד 08.12.2026 חושב 10% לכולם, וזה הכפיל את מחיר הקריאות של אופוס וסונט.
+CACHE_READ_SHARE = {
+    "claude-sonnet-5-5": 0.05,
+    "claude-opus-5-5": 0.05,
+    "claude-fable-5-2": 0.025,
+}
+CACHE_READ_SHARE_DEFAULT = 0.1
+CACHE_WRITE_SHARE = 1.25   # כתיבה לזיכרון לחמש דקות
+
+
 def usage_dollars(model: str, usage, discount: float = 1.0) -> float:
-    """העלות של תשובה אחת, כולל ההנחיה שנשמרה בזיכרון השרת (כתיבה 125%, קריאה 10%)."""
+    """העלות של תשובה אחת, כולל ההנחיה שנשמרה בזיכרון השרת (כתיבה 125%, קריאה לפי המודל)."""
     price_in, price_out = PRICES.get(model, (0.0, 0.0))
     written = getattr(usage, "cache_creation_input_tokens", 0) or 0
     read = getattr(usage, "cache_read_input_tokens", 0) or 0
-    went_in = (usage.input_tokens or 0) + written * 1.25 + read * 0.1
+    read_share = CACHE_READ_SHARE.get(model, CACHE_READ_SHARE_DEFAULT)
+    went_in = (usage.input_tokens or 0) + written * CACHE_WRITE_SHARE + read * read_share
     return (went_in * price_in + (usage.output_tokens or 0) * price_out) / 1_000_000 * discount
 
 

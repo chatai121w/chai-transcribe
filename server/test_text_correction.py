@@ -279,7 +279,20 @@ def test_the_batch_price_is_half_and_counts_the_cached_instruction():
     assert abs(full - (price_in + price_out)) < 1e-9
     assert abs(usage_dollars(model, _usage(1_000_000, 1_000_000), BATCH_DISCOUNT) - full / 2) < 1e-9
     cached = usage_dollars(model, _usage(0, 0, written=1_000_000, read=1_000_000))
-    assert abs(cached - price_in * 1.35) < 1e-9                    # כתיבה 125% וקריאה 10%
+    assert abs(cached - price_in * 1.275) < 1e-9                   # כתיבה 125% וקריאה 2.5% (פייבל 5.2)
+
+
+@pytest.mark.parametrize("model, read_dollars", [
+    ("claude-opus-5-5", 0.20),     # 5% מ-4 דולר
+    ("claude-sonnet-5-5", 0.10),   # 5% מ-2 דולר
+    ("claude-fable-5-2", 0.20),    # 2.5% מ-8 דולר
+    ("claude-haiku-5-5", 0.01),    # 10% מ-0.10 דולר
+])
+def test_reading_the_cached_instruction_costs_what_the_price_list_says(model, read_dollars):
+    """מחיר קריאה של מיליון יחידות מהזיכרון, לפי מחירון הממשק (08.12.2026).
+    עד היום חושב 10% לכל המודלים, וזה הכפיל את מחיר הקריאה של אופוס 5.5 ושל סונט 5.5."""
+    assert abs(usage_dollars(model, _usage(0, 0, read=1_000_000)) - read_dollars) < 1e-9
+    assert abs(usage_dollars(model, _usage(0, 0, written=1_000_000)) - PRICES[model][0] * 1.25) < 1e-9
 
 
 def test_every_chunk_is_sent_with_the_same_instruction_and_comes_back_by_its_name():
