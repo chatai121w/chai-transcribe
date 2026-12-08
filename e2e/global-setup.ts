@@ -42,11 +42,9 @@ export default async function globalSetup(config: FullConfig): Promise<void> {
       await page.waitForTimeout(1_500);
     }
 
-    // eslint-disable-next-line no-console
     console.log(`[חימום] שרת הפיתוח מוכן אחרי ${Math.round((Date.now() - started) / 1000)} שניות`);
   } catch (error) {
     // חימום שנכשל אינו סיבה לעצור את כל הבדיקות — הן פשוט יתחילו קרות
-    // eslint-disable-next-line no-console
     console.log(`[חימום] לא הושלם: ${error instanceof Error ? error.message : error}`);
   } finally {
     await browser.close();

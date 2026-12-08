@@ -91,7 +91,7 @@ const BrowserSetup = () => {
         setServerOnline(true);
         return true;
       }
-    } catch {}
+    } catch { /* לא קריטי: ממשיכים בלי */ }
     setServerOnline(false);
     return false;
   }, []);
@@ -111,7 +111,7 @@ const BrowserSetup = () => {
         }
         return data;
       }
-    } catch {}
+    } catch { /* לא קריטי: ממשיכים בלי */ }
     setTabStatus((s) => ({ ...s, scan: "error" }));
     return null;
   }, []);

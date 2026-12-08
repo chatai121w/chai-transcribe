@@ -165,7 +165,7 @@ const useCloudPreferencesImpl = () => {
           if (diarize !== null) prefs.diarize_enabled = diarize === '1';
           setPreferences(prefs);
         }
-      } catch {}
+      } catch { /* לא קריטי: ממשיכים בלי */ }
       setIsLoaded(true);
       return;
     }
@@ -333,10 +333,13 @@ const useCloudPreferencesImpl = () => {
         await db.preferences.update('current', { _dirty: false });
       } else if (!error) {
         // Create initial record
+        // as any — כמו בשאר הכתיבות בקובץ. שים לב: youtube_save_to_cloud אינו עמודה בטבלה
+        // (לא בסוגים ולא במיגרציות), ולכן ייתכן שהיצירה הראשונה הזאת נדחית בשרת והשורה נוצרת
+        // רק בשמירה הראשונה. לא שונה כאן כדי לא לשנות התנהגות (07.12.2026, עדכון supabase-js).
         await supabase.from('user_preferences').insert({
           user_id: user.id,
           ...DEFAULT_PREFERENCES,
-        });
+        } as any);
       }
       setIsLoaded(true);
     };
@@ -474,9 +477,9 @@ const useCloudPreferencesImpl = () => {
 
     const doUpsert = async () => {
       let customThemesParsed: unknown = [];
-      try { customThemesParsed = JSON.parse(updated.custom_themes); } catch {}
+      try { customThemesParsed = JSON.parse(updated.custom_themes); } catch { /* לא קריטי: ממשיכים בלי */ }
       let tabSettingsParsed: unknown = null;
-      try { if (updated.tab_settings_json) tabSettingsParsed = JSON.parse(updated.tab_settings_json); } catch {}
+      try { if (updated.tab_settings_json) tabSettingsParsed = JSON.parse(updated.tab_settings_json); } catch { /* לא קריטי: ממשיכים בלי */ }
 
       const { data: row, error } = await supabase
         .from('user_preferences')

@@ -53,6 +53,7 @@ import { buildReadingParagraphs, filterParagraphs } from "@/lib/readingParagraph
 import { SpeakerFilterBar } from "@/components/SpeakerFilterBar";
 import { SpeakerReadingView, READING_KEY_BASE } from "@/components/SpeakerReadingView";
 import { modelLabel, readPreferredModel } from "@/lib/transcriptionModels";
+import { OPENAI_RETIRED_FOR_TIMESTAMPS_MESSAGE, postOpenAiTranscription } from "@/lib/openaiTranscription";
 import {
   SPEAKER_MODELS, localEngineParams, pyannoteModelId, readPreferredSpeakerModel,
   writePreferredSpeakerModel, speakerModelInfo, unavailableNote, shouldWarmSpeakerEngine,
@@ -966,19 +967,15 @@ export const SpeakerDiarization = ({ serverUrl = "/whisper", initialAudioBlob, i
         }
       } else if (effectiveMode === 'openai') {
         if (!cloudApiKey.trim()) throw new Error("נדרש מפתח API של OpenAI");
-        const formData = new FormData();
-        formData.append("file", preparedFile);
-        formData.append("model", "whisper-1");
-        formData.append("language", "he");
-        formData.append("response_format", "verbose_json");
-        formData.append("timestamp_granularities[]", "segment");
-        formData.append("timestamp_granularities[]", "word");
         const startTime = Date.now();
-        const resp = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-          method: "POST",
-          headers: { Authorization: `Bearer ${cloudApiKey.trim()}` },
-          body: formData,
-        });
+        // זיהוי דוברים חייב חותמות זמן, ורק whisper-1 מחזיר אותן: אין מעבר אוטומטי ל-gpt-transcribe.
+        const attempt = await postOpenAiTranscription(
+          (url, init) => fetch(url, init), cloudApiKey.trim(), preparedFile, preparedFile.name || "audio",
+          { language: "he", legacyResponseFormat: "verbose_json", timestampGranularities: ["segment", "word"] },
+          false,
+        );
+        const resp = attempt.response;
+        if (attempt.legacyRetired) throw new Error(OPENAI_RETIRED_FOR_TIMESTAMPS_MESSAGE);
         if (!resp.ok) {
           const err = await resp.json().catch(() => ({ error: "OpenAI error" }));
           throw new Error(err.error?.message || `HTTP ${resp.status}`);

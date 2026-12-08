@@ -5,9 +5,10 @@ export async function buildTranscriptDocxBlob(text: string, title: string, dateT
   const bodyParagraphs = splitExportParagraphs(text).map((paragraphText) => new Paragraph({
     children: [new TextRun({ text: paragraphText, size: 24, font: 'David', rightToLeft: true })],
     bidirectional: true,
-    // Word mirrors left/right alignment inside bidi paragraphs. LEFT renders
-    // as the physical right edge when w:bidi is enabled.
-    alignment: AlignmentType.LEFT,
+    // יישור לימין, כמו שהעין רואה. מגרסה 9.9.0 ספריית docx עצמה הופכת ימין ושמאל בפסקה
+    // מימין לשמאל, וכותבת לקובץ w:jc="left" — שוורד מציג בצד הימני. עד 9.8 היה צריך לכתוב
+    // כאן LEFT. הקובץ שנוצר זהה בשתי הדרכים (נבדק 07.12.2026), והבדיקה נועלת אותו.
+    alignment: AlignmentType.RIGHT,
     spacing: { after: 280, line: 360 },
   }));
 
@@ -18,13 +19,13 @@ export async function buildTranscriptDocxBlob(text: string, title: string, dateT
         new Paragraph({
           children: [new TextRun({ text: title, bold: true, size: 32, font: 'David', color: '111111', rightToLeft: true })],
           bidirectional: true,
-          alignment: AlignmentType.LEFT,
+          alignment: AlignmentType.RIGHT,
           spacing: { after: 100 },
         }),
         new Paragraph({
           children: [new TextRun({ text: dateText, size: 20, color: '777777', font: 'David', rightToLeft: true })],
           bidirectional: true,
-          alignment: AlignmentType.LEFT,
+          alignment: AlignmentType.RIGHT,
           spacing: { after: 280 },
         }),
         ...bodyParagraphs,

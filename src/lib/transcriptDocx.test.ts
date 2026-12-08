@@ -17,5 +17,11 @@ describe('Word transcript export', () => {
     expect((xml.match(/<w:rtl\/>/g) || []).length).toBe(5);
     expect(xml).not.toContain('w:pStyle w:val="Heading1"');
     expect(xml).toContain('w:color w:val="111111"');
+    // כל קטע טקסט קובע לעצמו גופן לכל הכתבים (גם עברית), ולכן ערכת הנושא שספריית docx
+    // מוסיפה מגרסה 9.9 (Calibri) אינה משנה את המראה. נבדק 07.12.2026 במעבר מ-9.6 ל-9.16.
+    const runs = (xml.match(/<w:r>/g) || []).length;
+    expect(runs).toBe(5);
+    expect((xml.match(/<w:rFonts w:ascii="David" w:cs="David" w:eastAsia="David" w:hAnsi="David"\/>/g) || []).length).toBe(runs);
+    expect(xml).not.toMatch(/asciiTheme|cstheme|themeColor/);
   });
 });

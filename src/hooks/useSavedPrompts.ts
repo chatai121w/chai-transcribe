@@ -76,7 +76,6 @@ function setState(next: Partial<State>): void {
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
 // הטבלה אינה מופיעה בקובץ הטיפוסים שנוצר מהמסד
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 const table = () => (supabase as any).from('user_prompts');
 const COLUMNS = 'id,label,prompt,category';
 

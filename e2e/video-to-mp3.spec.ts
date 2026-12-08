@@ -244,9 +244,24 @@ test.describe('ממיר וידאו ואודיו', () => {
     await expect.poll(() => writes.some(({ body }) => body?.includes('תיקייה ראשית חדשה') && body.includes('"parent_id":null'))).toBe(true);
     await expect.poll(() => writes.some(({ body }) => body?.includes('תת תיקייה חדשה') && body.includes('cut-folder-target'))).toBe(true);
 
+    // הבקשות נרשמות ברגע שהן נשלחות, אבל העץ מתעדכן רק אחרי שהתשובה מטופלת (שורת השם
+    // החדשה נעלמת והתיקייה שנוצרה נכנסת). מיקום שנקרא באמצע המעבר הזה זז בשורה (40 פיקסלים)
+    // עד הגרירה, והגרירה מתחילה מהמקום הלא נכון. נמדד 07.12.2026: נכשל 9 מתוך 15. לכן
+    // מחכים שתיבת השם תיעלם ושהמיקומים יפסיקו לזוז, ורק אז קוראים אותם.
+    await expect(dialog.getByRole('textbox', { name: 'שם תת-תיקייה חדשה' })).toHaveCount(0);
     const dragHandle = dialog.getByRole('button', { name: 'גרור את תיקיית מקור' });
-    const dragBox = await dragHandle.boundingBox();
-    const dropBox = await targetRow.boundingBox();
+    const settledBox = async (locator: typeof dragHandle) => {
+      let previous = await locator.boundingBox();
+      await expect.poll(async () => {
+        const current = await locator.boundingBox();
+        const unchanged = JSON.stringify(current) === JSON.stringify(previous);
+        previous = current;
+        return unchanged;
+      }, { intervals: [250] }).toBe(true);
+      return previous;
+    };
+    const dragBox = await settledBox(dragHandle);
+    const dropBox = await settledBox(targetRow);
     expect(dragBox).not.toBeNull();
     expect(dropBox).not.toBeNull();
     await page.mouse.move(dragBox!.x + dragBox!.width / 2, dragBox!.y + dragBox!.height / 2);

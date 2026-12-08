@@ -105,7 +105,6 @@ async function cutAndSave(page: Page, caseName: string, expectedFiles: number) {
     const download = await downloadPromise;
     await download.saveAs(`${OUT_DIR}/${caseName}-${i + 1}.wav`);
   }
-  // eslint-disable-next-line no-console
   console.log(`[קבצים] ${caseName}: ${expectedFiles}`);
 }
 

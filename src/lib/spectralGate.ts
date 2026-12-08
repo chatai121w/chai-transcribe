@@ -146,10 +146,10 @@ export function createSpectralGate(
       try {
         input.disconnect(analyser);
         input.disconnect(bypassGain);
-        bandFilters.forEach(f => { try { f.disconnect(); } catch {} });
+        bandFilters.forEach(f => { try { f.disconnect(); } catch { /* לא קריטי: ממשיכים בלי */ } });
         gateGain.disconnect();
         bypassGain.disconnect();
-      } catch {}
+      } catch { /* לא קריטי: ממשיכים בלי */ }
     },
   };
 }

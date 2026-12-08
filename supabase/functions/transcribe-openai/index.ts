@@ -1,5 +1,10 @@
 import "https://deno.land/x/xhr@0.1.0/mod.ts";
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import {
+  OPENAI_LEGACY_MODEL,
+  postOpenAiTranscription,
+  type OpenAiTranscriptionOptions,
+} from "../_shared/openaiTranscription.ts";
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -49,20 +54,16 @@ serve(async (req) => {
     OPENAI_API_KEY = OPENAI_API_KEY || Deno.env.get('OPENAI_API_KEY');
     if (!OPENAI_API_KEY) throw new Error('OPENAI_API_KEY is not configured');
 
-    console.log('Sending to OpenAI Whisper API...', fileName);
+    console.log('Sending to OpenAI transcription API...', fileName);
 
-    const fd = new FormData();
-    fd.append('file', fileBlob!, fileName);
-    fd.append('model', 'whisper-1');
-    if (language) fd.append('language', language);
-    fd.append('response_format', 'verbose_json');
-    fd.append('timestamp_granularities[]', 'word');
-
-    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${OPENAI_API_KEY}` },
-      body: fd,
-    });
+    // whisper-1 כמו היום. אחרי הכיבוי (26.02.2027) עוברים לבד ל-gpt-transcribe, בלי חותמות זמן.
+    const options: OpenAiTranscriptionOptions = {
+      language,
+      legacyResponseFormat: 'verbose_json',
+      timestampGranularities: ['word'],
+    };
+    const attempt = await postOpenAiTranscription(fetch, OPENAI_API_KEY, fileBlob!, fileName, options, true);
+    const response = attempt.response;
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -93,8 +94,11 @@ serve(async (req) => {
       start: w.start,
       end: w.end,
     }));
+    const notice = attempt.model === OPENAI_LEGACY_MODEL
+      ? undefined
+      : 'OpenAI הפסיקה את whisper-1: התמלול נעשה ב-gpt-transcribe, בלי חותמות זמן למילים.';
 
-    return new Response(JSON.stringify({ text: result.text, wordTimings, language: result.language || language }), {
+    return new Response(JSON.stringify({ text: result.text, wordTimings, language: result.language || language, model: attempt.model, notice }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
   } catch (error) {

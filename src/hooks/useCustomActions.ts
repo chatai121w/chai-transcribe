@@ -81,11 +81,11 @@ export function useCustomActions() {
 
   // Persist on change
   useEffect(() => {
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(builtins)); } catch {}
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(builtins)); } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [builtins]);
 
   useEffect(() => {
-    try { localStorage.setItem(VIEW_MODE_KEY, viewMode); } catch {}
+    try { localStorage.setItem(VIEW_MODE_KEY, viewMode); } catch { /* לא קריטי: ממשיכים בלי */ }
   }, [viewMode]);
 
   const visibleActions = actions.filter(a => !a.hidden).sort((a, b) => a.order - b.order);
@@ -167,7 +167,7 @@ function loadActions(): CustomAction[] {
         return [...parsed, ...missing];
       }
     }
-  } catch {}
+  } catch { /* לא קריטי: ממשיכים בלי */ }
   return BUILTIN_ACTIONS.map(a => ({ ...a }));
 }
 

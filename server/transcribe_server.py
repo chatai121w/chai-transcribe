@@ -3617,12 +3617,35 @@ def yt_job_status(job_id):
         return jsonify(dict(job))
 
 
+def _contained_path(base: Path, *parts: str) -> "Path | None":
+    """נתיב בתוך base, או None אם אחד החלקים מנסה לצאת ממנו.
+
+    נחסמים: "..", חלק ריק או ".", נתיב מלא, כונן של חלונות (C:) ונתיב רשת (\\\\שרת).
+    הבדיקה נעשית בשני סוגי הנתיבים, כי במחשב חלונות Path(a) / "C:/x" שווה ל-"C:/x" בלבד,
+    ובנוסף מוודאים שהנתיב הסופי (אחרי קיצורי דרך) באמת נמצא בתוך base.
+    """
+    from pathlib import PurePosixPath, PureWindowsPath
+    for part in parts:
+        if part in ("", "."):
+            return None
+        for flavour in (PurePosixPath(part), PureWindowsPath(part)):
+            if flavour.is_absolute() or flavour.drive or flavour.root or ".." in flavour.parts:
+                return None
+    root = base.resolve()
+    target = base.joinpath(*parts).resolve()
+    if root not in target.parents:
+        return None
+    return target
+
+
 @app.route("/yt/file/<job_id>/<path:name>", methods=["GET"])
 def yt_job_file(job_id, name):
     from flask import send_file
     safe = name.replace("..", "").lstrip("/\\")
-    fpath = _YT_ROOT / job_id / safe
-    if not fpath.is_file():
+    # בעבר: _YT_ROOT / job_id / safe בלי בדיקה. "/yt/file/../x" קרא קובץ מחוץ לתיקייה,
+    # ובחלונות שם כמו "C:/Users/..." קרא כל קובץ במחשב. השרת מאזין לכל הרשת (0.0.0.0).
+    fpath = _contained_path(_YT_ROOT, job_id, safe)
+    if fpath is None or not fpath.is_file():
         return jsonify({"error": "File not found"}), 404
     # Editor/player fetches must remain in-app. Only explicit download links
     # request an attachment; otherwise browser download managers intercept the
@@ -3938,6 +3961,51 @@ def _build_copy_cut_command(input_path, output_path, start_sec, end_sec):
     return command
 
 
+def _send_then_delete(path, *, delete_paths=(), delete_dirs=(), **send_kwargs):
+    """שולח קובץ, ומוחק את הקבצים והתיקיות רק אחרי שהתשובה נשלחה ונסגרה.
+
+    send_file פותח את הקובץ כבר כשהתשובה נבנית, וסוגר אותו רק בסוף השליחה. מחיקה ב-after_this_request
+    או ב-finally קורית כשהקובץ עדיין פתוח: בלינוקס זה עובד, אבל בחלונות המחיקה נכשלת (הקובץ בשימוש),
+    השגיאה נבלעת, והקובץ נשאר בתיקיית הזמניים לתמיד. call_on_close רץ אחרי שהקובץ נסגר.
+    """
+    import shutil
+    from flask import send_file
+    response = send_file(path, **send_kwargs)
+
+    def _cleanup():
+        for leftover in delete_paths:
+            try:
+                os.unlink(leftover)
+            except OSError:
+                pass
+        for folder in delete_dirs:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    # תשובה של send_file עוברת לשרת ישירות (direct_passthrough), ולכן call_on_close לא רץ בה.
+    # עוטפים את הקובץ עצמו: השרת סוגר אותו בסוף השליחה (או בניתוק), ורק אז מוחקים.
+    response.response = _DeleteOnClose(response.response, _cleanup)
+    return response
+
+
+class _DeleteOnClose:
+    """עוטף את גוף התשובה: סוגר אותו, ואז מוחק. שרת WSGI חייב לקרוא ל-close בסוף כל תשובה."""
+
+    def __init__(self, inner, cleanup):
+        self._inner = inner
+        self._cleanup = cleanup
+
+    def __iter__(self):
+        return iter(self._inner)
+
+    def close(self):
+        try:
+            close = getattr(self._inner, "close", None)
+            if close is not None:
+                close()
+        finally:
+            self._cleanup()
+
+
 @app.route("/cut-audio", methods=["POST"])
 def cut_audio():
     """Cut an uploaded audio/video file into multiple segments in one upload."""
@@ -4018,14 +4086,8 @@ def cut_audio():
                 "files": manifest_files,
             }, ensure_ascii=False))
 
-        from flask import send_file, after_this_request
-
-        @after_this_request
-        def cleanup_cut(response):
-            shutil.rmtree(work_dir, ignore_errors=True)
-            return response
-
-        return send_file(archive_path, mimetype="application/zip", as_attachment=True, download_name="segments.zip")
+        return _send_then_delete(archive_path, delete_dirs=[work_dir], mimetype="application/zip",
+                                 as_attachment=True, download_name="segments.zip")
     except subprocess.TimeoutExpired:
         shutil.rmtree(work_dir, ignore_errors=True)
         return jsonify({"error": "Cutting timed out"}), 504
@@ -4074,21 +4136,12 @@ def merge_audio():
         result = subprocess.run(command, capture_output=True, timeout=1800)
         if result.returncode != 0 or not os.path.exists(output_path):
             details = result.stderr.decode("utf-8", errors="replace")[-800:]
+            # בעבר התיקייה נשארה בכונן עם כל הקטעים שהועלו, בכל מיזוג שנכשל.
+            shutil.rmtree(work_dir, ignore_errors=True)
             return jsonify({"error": "FFmpeg merge failed", "details": details}), 500
 
-        from flask import send_file, after_this_request
-
-        @after_this_request
-        def cleanup_merge(response):
-            shutil.rmtree(work_dir, ignore_errors=True)
-            return response
-
-        return send_file(
-            output_path,
-            mimetype="audio/mp4",
-            as_attachment=True,
-            download_name=output_name + ".m4a",
-        )
+        return _send_then_delete(output_path, delete_dirs=[work_dir], mimetype="audio/mp4",
+                                 as_attachment=True, download_name=output_name + ".m4a")
     except subprocess.TimeoutExpired:
         shutil.rmtree(work_dir, ignore_errors=True)
         return jsonify({"error": "Merging timed out"}), 504
@@ -4189,6 +4242,8 @@ def convert_mp3():
         f"size={os.path.getsize(input_path)} bytes"
     )
     staged_output_id = None
+    output_handed_off = False      # קובץ התוצאה נמסר לתשובה, שמוחקת אותו אחרי השליחה
+    stream_owns_files = False      # הזרם מוחק בעצמו גם את הקלט וגם את התוצאה
 
     try:
         import subprocess
@@ -4196,6 +4251,7 @@ def convert_mp3():
         # If client wants SSE streaming progress
         if "text/event-stream" in request.headers.get("Accept", ""):
             def generate():
+                proc = None
                 try:
                     _log.info(f"[{request_id}] convert-mp3 using SSE streaming")
                     proc = subprocess.Popen(
@@ -4260,12 +4316,20 @@ def convert_mp3():
                     )
                     yield f"data: {json.dumps({'progress': 100, 'done': True, 'file_size': file_size, 'download_id': stage_id})}\n\n"
                 finally:
-                    # Cleanup input only; output stays for download
-                    try:
-                        os.unlink(input_path)
-                    except OSError:
-                        pass
+                    # הדף נסגר באמצע: לא משאירים את ffmpeg רץ ברקע
+                    if proc is not None and proc.poll() is None:
+                        proc.kill()
+                    # הקלט נמחק תמיד; התוצאה נשארת רק אם נרשמה להורדה
+                    leftovers = [input_path] if staged_output_id is not None else [input_path, output_path]
+                    for leftover in leftovers:
+                        try:
+                            os.unlink(leftover)
+                        except OSError:
+                            pass
 
+            # מכאן הזרם אחראי לקבצים. בעבר ה-finally של הפונקציה מחק את הקלט כבר כאן, לפני
+            # ש-ffmpeg התחיל לקרוא אותו, ולכן כל המרה בזרם (זו שהאתר שולח תמיד) נכשלה.
+            stream_owns_files = True
             return Response(generate(), mimetype="text/event-stream",
                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
@@ -4284,10 +4348,10 @@ def convert_mp3():
                             "details": result.stderr.decode("utf-8", errors="replace")[-500:]}), 500
 
         output_name = Path(filename).stem + output_suffix
-
-        from flask import send_file
-        return send_file(output_path, mimetype=output_mimetype,
-                 as_attachment=True, download_name=output_name)
+        response = _send_then_delete(output_path, delete_paths=[output_path], mimetype=output_mimetype,
+                                     as_attachment=True, download_name=output_name)
+        output_handed_off = True
+        return response
     except subprocess.TimeoutExpired:
         _log.error(f"[{request_id}] convert-mp3 timeout (600s)")
         return jsonify({"error": "Conversion timed out (10 min limit)"}), 504
@@ -4297,9 +4361,13 @@ def convert_mp3():
     finally:
         # Keep staged output file alive for /convert-mp3/download/<stage_id>.
         # It will be deleted after download or by TTL cleanup thread.
-        paths_to_cleanup = [input_path]
-        if staged_output_id is None:
-            paths_to_cleanup.append(output_path)
+        # התשובה (קובץ או זרם) מוחקת בעצמה את מה שמסרו לה, אחרי שהיא נשלחה
+        if stream_owns_files:
+            paths_to_cleanup = []
+        elif output_handed_off:
+            paths_to_cleanup = [input_path]
+        else:
+            paths_to_cleanup = [input_path, output_path]
         for p in paths_to_cleanup:
             try:
                 os.unlink(p)
@@ -4314,24 +4382,14 @@ def convert_mp3_download(stage_id):
     if not info or not os.path.exists(info.get("path", "")):
         _log.warning(f"[convert-download] missing/expired stage_id={stage_id[:8]}...")
         return jsonify({"error": "File not found or expired"}), 404
-    from flask import send_file, after_this_request
-
     file_path = info["path"]
-
-    @after_this_request
-    def _cleanup_downloaded_file(response):
-        try:
-            os.unlink(file_path)
-        except OSError:
-            pass
-        return response
-
     _log.info(
         f"[convert-download] serving stage_id={stage_id[:8]}..., "
         f"filename={info.get('filename', 'output.mp3')}"
     )
-    return send_file(info["path"], mimetype=info.get("mimetype", "application/octet-stream"),
-                     as_attachment=True, download_name=info.get("filename", "output.mp3"))
+    return _send_then_delete(file_path, delete_paths=[file_path],
+                             mimetype=info.get("mimetype", "application/octet-stream"),
+                             as_attachment=True, download_name=info.get("filename", "output.mp3"))
 
 
 @app.route("/enhance-audio", methods=["POST"])
@@ -4375,6 +4433,7 @@ def enhance_audio():
     output_mimetype = output_cfg["mimetype"]
     ffmpeg_audio_args = output_cfg["ffmpeg_args"]
     output_path = input_path + f".enhanced{output_suffix}"
+    output_handed_off = False      # הקובץ נמסר לתשובה, שמוחקת אותו אחרי השליחה
 
     try:
         import subprocess
@@ -4431,13 +4490,10 @@ def enhance_audio():
                 }), 500
 
         output_name = f"{Path(filename).stem}.enhanced{output_suffix}"
-        from flask import send_file
-        return send_file(
-            output_path,
-            mimetype=output_mimetype,
-            as_attachment=True,
-            download_name=output_name,
-        )
+        response = _send_then_delete(output_path, delete_paths=[output_path], mimetype=output_mimetype,
+                                     as_attachment=True, download_name=output_name)
+        output_handed_off = True
+        return response
     except subprocess.TimeoutExpired:
         return jsonify({"error": "Enhancement timed out (10 min limit)"}), 504
     except Exception as e:
@@ -4445,7 +4501,7 @@ def enhance_audio():
         _log.error(f"enhance-audio error: {e}\n{traceback.format_exc()}")
         return jsonify({"error": str(e)}), 500
     finally:
-        for p in (input_path, output_path):
+        for p in (input_path,) if output_handed_off else (input_path, output_path):
             try:
                 os.unlink(p)
             except OSError:
