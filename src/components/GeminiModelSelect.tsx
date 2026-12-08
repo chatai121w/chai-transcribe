@@ -1,5 +1,6 @@
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { GeminiBadge } from "@/components/GeminiBadge";
+import { mergeWithPersonalModels } from "@/lib/personalGemini";
 
 /** Canonical Gemini model list used across the app (Lovable AI Gateway format). */
 export const GEMINI_MODELS: Array<{ value: string; label: string }> = [
@@ -56,7 +57,8 @@ export function GeminiModelSelect({ value, onChange, storageKey, className, comp
         <SelectValue />
       </SelectTrigger>
       <SelectContent dir="rtl">
-        {models.map((m) => (
+        {/* מנועים נוספים שהמפתח האישי רואה (נטענים בהגדרות) — עם הקידומת של הרשימה */}
+        {mergeWithPersonalModels(models, models[0]?.value.startsWith("google/") ? "google/" : "").map((m) => (
           <SelectItem key={m.value} value={m.value}>
             <GeminiBadge size={11} /> {m.label}
           </SelectItem>

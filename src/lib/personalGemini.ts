@@ -220,15 +220,108 @@ function waitForGeminiRetry(delayMs: number, signal?: AbortSignal): Promise<void
   });
 }
 
-export function getPersonalGeminiKey(): string {
+// ── שני מפתחות: חינמי ובתשלום (08.12.2026) ─────────────────────────
+// המפתח החינמי הוא המפתח הישן (נשמר גם בענן). המפתח בתשלום נשמר רק בדפדפן הזה.
+// כל מי שקורא ל-getPersonalGeminiKey מקבל את המפתח הפעיל — כך כל האתר עובר למפתח בתשלום בבחירה אחת.
+const LS_PAID_KEY = "gemini_api_key_paid";
+const LS_ACTIVE_SLOT = "gemini_active_key_slot"; // "free" | "paid"
+const LS_MODEL_CACHE = "personal_gemini_model_list"; // רשימת המנועים שהמפתח רואה, מגוגל
+
+export type GeminiKeySlot = "free" | "paid";
+
+export function getFreeGeminiKey(): string {
   try { return (localStorage.getItem(LS_KEY) || "").trim(); } catch { return ""; }
 }
 
+export function getPaidGeminiKey(): string {
+  try { return (localStorage.getItem(LS_PAID_KEY) || "").trim(); } catch { return ""; }
+}
+
+export function setPaidGeminiKey(key: string) {
+  try {
+    if (key.trim()) localStorage.setItem(LS_PAID_KEY, key.trim());
+    else localStorage.removeItem(LS_PAID_KEY);
+    localStorage.removeItem(LS_MODEL_CACHE);
+  } catch { /* noop */ }
+}
+
+/** איזה מפתח פעיל. ברירת מחדל: בתשלום אם קיים, אחרת החינמי. */
+export function getActiveGeminiKeySlot(): GeminiKeySlot {
+  try {
+    const stored = localStorage.getItem(LS_ACTIVE_SLOT);
+    if (stored === "free" || stored === "paid") return stored;
+  } catch { /* noop */ }
+  return getPaidGeminiKey() ? "paid" : "free";
+}
+
+export function setActiveGeminiKeySlot(slot: GeminiKeySlot) {
+  try {
+    localStorage.setItem(LS_ACTIVE_SLOT, slot);
+    localStorage.removeItem(LS_MODEL_CACHE);
+    localStorage.removeItem(LS_EXHAUSTED_UNTIL);
+  } catch { /* noop */ }
+}
+
+/** המפתח הפעיל. אם המפתח שנבחר ריק — המפתח השני, כדי שלא יישאר האתר בלי מפתח. */
+export function getPersonalGeminiKey(): string {
+  const free = getFreeGeminiKey();
+  const paid = getPaidGeminiKey();
+  return getActiveGeminiKeySlot() === "paid" ? (paid || free) : (free || paid);
+}
+
+/** שומר את המפתח החינמי (המפתח הישן; זה מה שנטען מהענן). */
 export function setPersonalGeminiKey(key: string) {
   try {
     if (key.trim()) localStorage.setItem(LS_KEY, key.trim());
     else localStorage.removeItem(LS_KEY);
+    localStorage.removeItem(LS_MODEL_CACHE);
   } catch { /* noop */ }
+}
+
+// ── כל המנועים שהמפתח רואה ───────────────────────────────────────
+const HIDDEN_MODEL = /image|tts|embedding|live|robotics|computer-use|customtools|nano-banana|aqa|learnlm|gemma/i;
+
+export interface ListedGeminiModel { id: string; label: string }
+
+/** הרשימה האחרונה שנטענה מגוגל (בלי בקשה לרשת). */
+export function getCachedPersonalGeminiModels(): ListedGeminiModel[] {
+  try {
+    const raw = localStorage.getItem(LS_MODEL_CACHE);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return Array.isArray(parsed?.models) ? parsed.models : [];
+  } catch { return []; }
+}
+
+/** מבקש מגוגל את רשימת המנועים שהמפתח רואה ושומר אותה. מנועים שאינם יוצרים טקסט (תמונה, קול מוקרא) מוסתרים. */
+export async function fetchPersonalGeminiModels(key = getPersonalGeminiKey()): Promise<ListedGeminiModel[]> {
+  if (!key) return [];
+  const all: Array<{ name?: string; displayName?: string; supportedGenerationMethods?: string[] }> = [];
+  let token = "";
+  for (let page = 0; page < 10; page++) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models?pageSize=200${token ? `&pageToken=${encodeURIComponent(token)}` : ""}`;
+    const response = await fetch(url, { headers: { "x-goog-api-key": key } });
+    if (!response.ok) throw new Error(`רשימת המנועים נכשלה (${response.status})`);
+    const json = await response.json();
+    all.push(...(json.models || []));
+    token = json.nextPageToken || "";
+    if (!token) break;
+  }
+  const models = all
+    .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map((m) => ({ id: String(m.name || "").replace(/^models\//, ""), label: m.displayName || String(m.name || "") }))
+    .filter((m) => /^gemini-/i.test(m.id) && !HIDDEN_MODEL.test(m.id));
+  try { localStorage.setItem(LS_MODEL_CACHE, JSON.stringify({ at: Date.now(), models })); } catch { /* noop */ }
+  return models;
+}
+
+/** מוסיף לרשימה קבועה את המנועים שהמפתח רואה ושאינם בה. prefix = "google/" ברשימות של מסלול התמלול. */
+export function mergeWithPersonalModels<T extends { value: string; label: string }>(list: T[], prefix = ""): Array<{ value: string; label: string }> {
+  if (!getPersonalGeminiKey()) return list;
+  const have = new Set(list.map((m) => m.value.replace(/^google\//, "")));
+  const extra = getCachedPersonalGeminiModels()
+    .filter((m) => !have.has(m.id))
+    .map((m) => ({ value: prefix + m.id, label: `${m.label} (מפתח אישי)` }));
+  return [...list, ...extra];
 }
 
 export function isPersonalGeminiEnabled(): boolean {
