@@ -153,6 +153,31 @@ def decide(set_id: str, item_id: str, entry: dict | None, remove_id: str | None 
     return before, after, removed
 
 
+def apply_change(set_id: str, item_id: str, remove_ids: list[str], add: list[dict]) -> tuple[dict, dict, list]:
+    """ביטול או ביצוע שוב של החלטה (מרכז הבדיקות): מוחק החלטות לפי id ומחזיר החלטות שלמות כמו שהיו.
+
+    בטוח: אם החלטה שצריך למחוק כבר לא קיימת, או שהחלטה שחוזרת חופפת להחלטה אחרת שנמצאת עכשיו בסרגל —
+    לא נכתב דבר, ונזרקת שגיאה (המקום השתנה מאז). כל שינוי מעלה את גרסת הסרגל באחד.
+    """
+    before = load(set_id, item_id)
+    current = [dict(c) for c in before["corrections"]]
+    ids = {c.get("id") for c in current}
+    missing = [i for i in remove_ids if i not in ids]
+    if missing:
+        raise KeyError("ההחלטה כבר השתנתה מאז (אולי בדף אחר), ולכן אי אפשר לבטל או לבצע שוב")
+    removed = [c for c in current if c.get("id") in set(remove_ids)]
+    current = [c for c in current if c.get("id") not in set(remove_ids)]
+    for entry in add:
+        if any(_overlaps(c, entry) for c in current):
+            raise ValueError("במקום הזה יש עכשיו החלטה אחרת, ולכן אי אפשר להחזיר את הקודמת")
+        current.append(dict(entry))
+    current.sort(key=lambda c: (c.get("spot") if c.get("spot") is not None else c["ref_start"], c["ref_end"]))
+    after = {"version": int(before.get("version", 0)) + 1, "corrections": current,
+             "about": before.get("about") or "תיקוני ייחוס מכלי ההשוואה החיצונית. הסרגל המקורי לא השתנה; התיקונים מולבשים עליו בזמן הקריאה."}
+    _write(set_id, item_id, after)
+    return before, after, removed
+
+
 def set_certain(set_id: str, item_id: str, cid: str, certain: bool) -> dict:
     """ודאות אינה משנה את הספירה — לכן גרסת הסרגל לא עולה."""
     state = load(set_id, item_id)

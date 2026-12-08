@@ -399,14 +399,14 @@ def cost_estimate() -> dict:
     return {"average": round(sum(past) / len(past), 2), "max": round(max(past), 2), "runs": len(past)}
 
 
-def check_spending(planned_runs: int, raised_cap: float | None = None) -> dict:
+def check_spending(planned_runs: int, raised_cap: float | None = None, each: float | None = None) -> dict:
     """מסרב אם ההוצאה של היום ועוד ההרצות המתוכננות יעברו את התקרה.
 
     התקרה היא 5 דולר ביום. אפשר להגדיל אותה רק במפורש (raised_cap מהדף), אף פעם לא להקטין מתחת ל-5
     בלי כוונה — ערך קטן מ-5 פשוט מחמיר.
     """
     cap = DAILY_CAP if raised_cap in (None, "", 0) else float(raised_cap)
-    each = cost_estimate()["max"]
+    each = cost_estimate()["max"] if each is None else float(each)
     spent = spent_today()
     planned = round(each * planned_runs, 2)
     if spent + planned > cap + 1e-9:
@@ -513,6 +513,262 @@ def describe_change(start: str, additions: str, full_edit: bool) -> str:
     if additions.strip():
         text += " תוספות: " + additions.strip()[:400]
     return text
+
+
+# ---------------------------------------------------------------- שני שלבים: ניסוי ואישור (08.12.2026)
+#
+# שלב א — ניסוי: ההנחיה רצה על שיעור זילברמן (run_variant, למעלה).
+# שלב ב — אישור: אותה הנחיה בדיוק רצה על הקלטה אחרת שיש לה טקסט נכון מלא (11 השיעורים, או 3 הדקות של
+# הגמרא), כדי לראות שהשיפור אינו רק התאמה לשיעור אחד. הספירה — בדיוק כמו בלוח של אותה הקלטה
+# (external_compare.Scorer), והפסיקה מול השיא של התיקון באותה הקלטה (ואם אין עדיין תיקון — מול המנוע לבד).
+#
+# מצב לכל גרסת הנחיה (טביעה של הטקסט שנשלח): "לא נבדק" / "עבר ניסוי" / "עבר אישור" / "נפסל".
+# הכלל כתוב גם בדף:
+#   ניסוי נפסל  — כל ההרצות על זילברמן מתחת לשיא (כמו journal_verdict). ניסוי עבר — לפחות הרצה אחת לא מתחת לשיא.
+#   אישור נפסל  — כל הרצות האישור מתחת לשיא של ההקלטה. אישור עבר — לפחות הרצה אחת לא מתחת לשיא.
+#   נפסל        — ניסוי נפסל, אישור נפסל, או סימון ידני ("נפסל" ביומן השלבים).
+#   עבר אישור   — עבר ניסוי וגם עבר אישור.  עבר ניסוי — עבר ניסוי, ואישור עוד לא נעשה.
+
+CONFIRM = os.path.join(LAB, "confirm")            # <מבחן>__<הקלטה>/<חותמת>-<שם>/
+STAGES = os.path.join(LAB, "stages.jsonl")        # סימונים ידניים בלבד (רק מוסיפים)
+CONFIRM_SETS = ("daf-yomi", "gemara-3min")         # הקלטות עם טקסט נכון מלא
+STAGE_EXPERIMENT, STAGE_CONFIRM = "ניסוי", "אישור"
+NOT_TESTED, PASSED_EXPERIMENT, PASSED_CONFIRM, REJECTED = "לא נבדק", "עבר ניסוי", "עבר אישור", "נפסל"
+
+
+def prompt_sha(text: str) -> str:
+    """טביעה של גרסת ההנחיה: אותו טקסט (בלי רווחים בקצוות) — אותה גרסה."""
+    import hashlib
+    return hashlib.sha1((text or "").strip().encode("utf-8")).hexdigest()[:12]
+
+
+def _ec():
+    import external_compare
+    return external_compare
+
+
+def confirm_targets() -> list[dict]:
+    """כל ההקלטות שאפשר להריץ עליהן אישור."""
+    ec = _ec()
+    return [{"set": s, "set_title": ec.SETS[s]["title"], "item": it["id"], "title": it["title"]}
+            for s in CONFIRM_SETS for it in ec.list_items(s)]
+
+
+def confirm_bases(set_id: str, item_id: str) -> dict:
+    """התמלולים של המנוע לבד על ההקלטה (שאפשר לשלוח לתיקון), והשיא של התיקון בה."""
+    ec = _ec()
+    if set_id not in CONFIRM_SETS:
+        raise ValueError("אפשר להריץ אישור רק על הקלטה עם טקסט נכון מלא")
+    item_id = ec.resolve_item(set_id, item_id)
+    sc = ec.Scorer(set_id, item_id)
+    rows = [{"name": r["name"], "correct": r["correct"], "words": r["words"], "percent": r["percent"],
+             "overlap": bool(r["overlap"]), "text_words": len((r.get("text") or "").split())}
+            for r in sc.rows if r["track"] == record_judge.ENGINE_TRACK and r.get("text") and r["words"] == sc.total
+            and r["kind"] == "ours"]
+    rows.sort(key=lambda r: (r["overlap"], -r["correct"]))
+    holders = ec.board(set_id, item_id)["holders"]
+    return {"set": set_id, "item": item_id, "bases": rows, "words": sc.total,
+            "correction_record": holders.get(record_judge.CORRECTION_TRACK),
+            "engine_record": holders.get(record_judge.ENGINE_TRACK)}
+
+
+def confirm_cost(base_words: int) -> float:
+    """עלות משוערת: ההרצה היקרה ביותר במעבדה, לפי היחס בין אורך התמלול לאורך התמלול של זילברמן."""
+    zil = max(1, len(base_text().split()))
+    return round(cost_estimate()["max"] * max(1.0, base_words / zil), 2)
+
+
+def run_confirmation(prompt_text: str, set_id: str, item_id: str, base_name: str, model: str = DEFAULT_MODEL,
+                     label: str = "הנחיה", raised_cap: float | None = None, extra_meta: dict | None = None,
+                     poster=None, check_spend: bool = True, register: bool = True) -> dict:
+    """הרצת אישור אחת: תיקון של התמלול שנבחר בהקלטה אחרת, שמירה, ספירה ופסיקה. poster — לבדיקות בלבד."""
+    ec = _ec()
+    if not prompt_text.strip():
+        raise ValueError("ההנחיה ריקה")
+    if set_id not in CONFIRM_SETS:
+        raise ValueError("אפשר להריץ אישור רק על הקלטה עם טקסט נכון מלא")
+    item_id = ec.resolve_item(set_id, item_id)
+    sc = ec.Scorer(set_id, item_id)
+    base = next((r for r in sc.rows if r["name"] == base_name and r.get("text")
+                 and r["track"] == record_judge.ENGINE_TRACK), None)
+    if base is None:
+        raise ValueError("לא נמצא תמלול בשם הזה בהקלטה")
+    source = base["text"]
+    if check_spend:
+        check_spending(1, raised_cap, each=confirm_cost(len(source.split())))
+    holders = ec.board(set_id, item_id)["holders"]
+    against = holders.get(record_judge.CORRECTION_TRACK)
+    against_kind = "השיא של התיקון בהקלטה"
+    if against is None:
+        against = {"name": base["name"], "correct": base["correct"], "percent": base["percent"]}
+        against_kind = "המנוע לבד (אין עדיין תיקון בהקלטה)"
+    began = time.time()
+    body = (poster or post_claude_edit)(source, prompt_text, model) or {}
+    seconds = round(time.time() - began, 1)
+    text = body.get("text") or ""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    parent = os.path.join(CONFIRM, f"{set_id}__{item_id}")
+    folder = os.path.join(parent, f"{stamp}-{safe_label(label)}")
+    suffix = 2
+    while os.path.exists(folder):
+        folder = os.path.join(parent, f"{stamp}-{safe_label(label)}-{suffix}")
+        suffix += 1
+    os.makedirs(folder)
+    io.open(os.path.join(folder, "prompt.txt"), "w", encoding="utf-8").write(prompt_text)
+    io.open(os.path.join(folder, "output.txt"), "w", encoding="utf-8").write(text)
+    meta = {"label": label, "stage": STAGE_CONFIRM, "set": set_id, "item": item_id, "base": base["name"],
+            "base_overlap": bool(base["overlap"]),
+            "prompt_sha": prompt_sha(prompt_text), "model": body.get("model") or model, "dollars": body.get("dollars"),
+            "chunks": body.get("chunks"), "truncated": body.get("truncated"), "tokens": body.get("tokens"),
+            "seconds": seconds, "stamp": stamp}
+    meta.update(extra_meta or {})
+    _write_json(os.path.join(folder, "meta.json"), meta)
+    add_to_ledger(label + " (אישור)", body.get("dollars") or 0, folder)
+    if not text.strip():
+        raise RuntimeError("השרת החזיר טקסט ריק")
+    got = sc.score(text, None, allow_switch=False)
+    score = {"correct": got["correct"], "words": got["words"], "errors": got["words"] - got["correct"],
+             "percent": round(100.0 * got["correct"] / got["words"], 2) if got["words"] else 0.0}
+    judgement = record_judge.judge_one(score["correct"], score["words"], against["correct"])
+    judgement.update(against=against["name"], against_kind=against_kind, against_percent=against.get("percent"),
+                     base=base["name"], base_correct=base["correct"], base_percent=base["percent"])
+    _write_json(os.path.join(folder, "score.json"), dict(score, judgement=judgement))
+    if register:
+        _register_confirmation(set_id, item_id, folder, text, meta, score)
+    return {"id": os.path.basename(folder), "folder": folder, "meta": meta, "score": score, "judgement": judgement,
+            "sentence": confirm_sentence(judgement)}
+
+
+def confirm_sentence(j: dict) -> str:
+    delta = j.get("delta")
+    if delta is None:
+        return "מדידה ראשונה בהקלטה."
+    word = f"{delta} מילים נכונות יותר" if delta > 0 else (f"{-delta} מילים נכונות פחות" if delta < 0 else "בדיוק כמו")
+    return f"{j['verdict']}: {word} מ{j['against_kind']} ({j['against']}). גבול הרעש: {j['noise']} מילים."
+
+
+def _register_confirmation(set_id: str, item_id: str, folder: str, text: str, meta: dict, score: dict) -> None:
+    """רישום במאגר של מרכז הבדיקות, בסרגל של המאגר (scripts/lab/scorers.py)."""
+    lab_dir = os.path.join(HERE, "scripts", "lab")
+    if lab_dir not in sys.path:
+        sys.path.insert(0, lab_dir)
+    import registry as reg
+    import scorers
+    canon = reg.canonical_set(set_id)
+    s = scorers.Scorers().score_text(canon, item_id, text)
+    ref_version = s.pop("reference_version")
+    reg.Registry().add({
+        "set": canon, "item": item_id, "candidate": "מעבדת ההנחיות: " + os.path.basename(folder), "kind": "correction",
+        "model": meta.get("model"), "prompt": {"name": meta.get("label"), "sha": meta.get("prompt_sha")},
+        "base": meta.get("base"), "cost": meta.get("dollars"), "created_at": reg.now_iso(),
+        "text": {"path": os.path.relpath(os.path.join(folder, "output.txt"), HERE).replace("\\", "/")},
+        "text_sha": scorers.sha(text.encode("utf-8")), "reference_version": ref_version, "score": s,
+        "origin": {"location": "prompt-lab-confirm", "file": os.path.relpath(folder, HERE).replace("\\", "/")},
+        "overlap_risk": bool(meta.get("base_overlap")),
+    })
+
+
+def list_confirm_runs() -> list[dict]:
+    """כל הרצות האישור, מהישנה לחדשה, כל אחת עם הפסיקה שנשמרה בזמן ההרצה."""
+    out = []
+    for folder in sorted(glob.glob(os.path.join(CONFIRM, "*", "*"))):
+        meta = _read_json(os.path.join(folder, "meta.json"), {}) or {}
+        saved = _read_json(os.path.join(folder, "score.json"))
+        if not saved or not meta.get("set"):
+            continue
+        out.append({"id": os.path.basename(folder), "folder": folder, "meta": meta, "score": saved,
+                    "judgement": saved.get("judgement") or {}})
+    return out
+
+
+def read_stages() -> list[dict]:
+    rows = []
+    if os.path.exists(STAGES):
+        for line in io.open(STAGES, encoding="utf-8"):
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+    return rows
+
+
+def mark_stage(version: str, status: str, note: str = "") -> dict:
+    """סימון ידני של גרסה (כרגע: נפסל). נרשם ביומן השלבים, שרק מוסיפים אליו."""
+    if not re.fullmatch(r"[0-9a-f]{12}", version or ""):
+        raise ValueError("גרסה לא מוכרת")
+    if status != REJECTED:
+        raise ValueError("אפשר לסמן ידנית רק נפסל")
+    row = {"stamp": time.strftime("%Y-%m-%d %H:%M:%S"), "version": version, "status": status,
+           "note": (note or "")[:500], "manual": True}
+    os.makedirs(LAB, exist_ok=True)
+    with io.open(STAGES, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return row
+
+
+def _stage_state(verdicts: list[str]) -> str:
+    if not verdicts:
+        return NOT_TESTED
+    return "נפסל" if all(v == record_judge.BELOW for v in verdicts) else "עבר"
+
+
+def version_status(exp_verdicts: list[str], conf_verdicts: list[str], manual_reject: bool) -> dict:
+    exp, conf = _stage_state(exp_verdicts), _stage_state(conf_verdicts)
+    if manual_reject or exp == "נפסל" or conf == "נפסל":
+        status = REJECTED
+    elif exp == "עבר" and conf == "עבר":
+        status = PASSED_CONFIRM
+    elif exp == "עבר":
+        status = PASSED_EXPERIMENT
+    else:
+        status = NOT_TESTED
+    return {"status": status, "experiment_state": exp, "confirm_state": conf, "manual_reject": manual_reject}
+
+
+def versions(runs: list[dict] | None = None) -> list[dict]:
+    """כל גרסאות ההנחיה (לפי טביעת הטקסט שנשלח), עם הרצות הניסוי, הרצות האישור והמצב."""
+    runs = list_runs() if runs is None else runs
+    by: dict[str, dict] = {}
+
+    def slot(sha: str, label: str) -> dict:
+        return by.setdefault(sha, {"version": sha, "labels": [], "experiment": [], "confirm": []})
+
+    for r in runs:
+        try:
+            sha = prompt_sha(io.open(os.path.join(r["folder"], "prompt.txt"), encoding="utf-8").read())
+        except OSError:
+            continue
+        v = slot(sha, r["meta"].get("label") or r["id"])
+        v["labels"].append(r["meta"].get("label") or r["id"])
+        v["experiment"].append({"id": r["id"], "verdict": "מחזיק בשיא" if r.get("is_record") else r.get("verdict"),
+                                "raw_verdict": r.get("verdict"), "percent": r["score"]["percent"],
+                                "correct": r["score"]["correct"], "known": r["score"]["known"]})
+    for c in list_confirm_runs():
+        sha = c["meta"].get("prompt_sha") or ""
+        v = slot(sha, c["meta"].get("label") or c["id"])
+        v["labels"].append(c["meta"].get("label") or c["id"])
+        j = c["judgement"]
+        v["confirm"].append({"id": c["id"], "set": c["meta"].get("set"), "item": c["meta"].get("item"),
+                             "base": c["meta"].get("base"), "verdict": j.get("verdict"), "percent": c["score"].get("percent"),
+                             "correct": c["score"].get("correct"), "words": c["score"].get("words"),
+                             "against": j.get("against"), "against_kind": j.get("against_kind"),
+                             "delta": j.get("delta"), "noise": j.get("noise"), "dollars": c["meta"].get("dollars")})
+    manual = {}
+    for row in read_stages():
+        if row.get("status") == REJECTED:
+            manual[row["version"]] = row
+    out = []
+    for v in by.values():
+        exp = [e["raw_verdict"] for e in v["experiment"] if e.get("raw_verdict")]
+        # מי שמחזיק בשיא עבר את הניסוי גם אם נשפט פעם "מתחת לשיא" (לא יקרה), ולכן: מחזיק = עבר
+        if any(e["verdict"] == "מחזיק בשיא" for e in v["experiment"]):
+            exp = exp + [record_judge.NEW_RECORD]
+        conf = [c["verdict"] for c in v["confirm"] if c.get("verdict")]
+        v.update(version_status(exp, conf, v["version"] in manual))
+        v["manual"] = manual.get(v["version"])
+        v["labels"] = list(dict.fromkeys(v["labels"]))
+        out.append(v)
+    return out
 
 
 # ---------------------------------------------------------------- שורת הפקודה

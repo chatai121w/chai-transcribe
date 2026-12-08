@@ -186,7 +186,8 @@ def _auth_and_rate_limit():
             return jsonify({"error": "Invalid or missing API key", "hint": "Set X-API-Key header"}), 401
 
     # Rate limit on POST endpoints (transcription, model loading, etc.)
-    if request.method == "POST":
+    # מרכז הבדיקות (/lab/api/) לא נספר: כל הכרעה בדף ההקלטה היא בקשה, ושם מותר רק מהמחשב הזה ממילא.
+    if request.method == "POST" and not request.path.startswith("/lab/api/"):
         ip = request.remote_addr or "unknown"
         if not _check_rate_limit(ip):
             return jsonify({"error": "Rate limit exceeded", "limit": f"{_rate_limit_max} requests per {_rate_limit_window}s"}), 429
@@ -6628,6 +6629,15 @@ def main():
         print("  🎧 Listen-compare pages registered (/listen/*)")
     except Exception as e:
         print(f"  ⚠️ Listen-compare pages not loaded: {e}")
+
+    # מרכז הבדיקות: כתובת אחת ומראה אחד לכל הבדיקות (08.12.2026). רק מהמחשב הזה.
+    try:
+        from lab_routes import register_lab_routes  # type: ignore
+        from text_correction import comes_from_this_computer  # type: ignore
+        register_lab_routes(app, allowed=lambda req: comes_from_this_computer(req.remote_addr, req.headers))
+        print("  🧪 Testing center registered (/lab/*)")
+    except Exception as e:
+        print(f"  ⚠️ Testing center not loaded: {e}")
     print()
 
 

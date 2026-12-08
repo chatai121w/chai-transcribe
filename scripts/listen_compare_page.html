@@ -287,6 +287,7 @@ select#order{height:34px;border-radius:999px;padding:0 10px}
 .pill .i{margin:0!important}
 .pill:hover,.pill.open{box-shadow:0 0 0 4px var(--ihalo)}
 .pill.boosted{border-color:var(--iglyph)}
+.pill.on{background:var(--accent);border-color:var(--accent);color:#fff}.pill.on [data-ic],.pill.on svg{color:#fff}
 /* ---- חלוניות קטנות (מהירות, עוצמה, ערכת צבעים) ---- */
 .pop{position:fixed;z-index:35;width:max-content;min-width:250px;max-width:min(380px,94vw);background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:16px;box-shadow:0 16px 44px rgba(0,0,0,.2);padding:12px 14px 14px}
 .pop[hidden]{display:none}
@@ -368,6 +369,7 @@ label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-heig
  <span class="ctxbox" id="topctx" title="כמה מילים לפני ואחרי המקום — בטקסט ובהשמעה, בכל התצוגות"></span>
  <button class="pill" id="spdbtn" title="מהירות ההשמעה" aria-haspopup="true"><span data-ic="gauge"></span><span id="spdlabel">×1.00</span></button>
  <button class="pill" id="volbtn" title="הגברת עוצמה והבהרת דיבור" aria-haspopup="true"><span data-ic="volume"></span><span id="vollabel">עוצמה רגילה</span></button>
+ <button class="pill" id="loopbtn" title="השמעה בלולאה: המקום הנוכחי חוזר שוב ושוב, עם הפסקה קצרה, עד שעוצרים" aria-pressed="false"><span data-ic="undo"></span>השמעה בלולאה</button>
 </div>
 <div id="filebanner" class="filebanner" hidden><span data-ic="warn"></span> הדף פתוח מקובץ, ולכן ההחלטות שמורות רק בתוך הדפדפן.
  <button id="gosafe" class="confirm">עבור לשמירה אוטומטית במחשב</button></div>
@@ -384,6 +386,7 @@ label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-heig
  <span class="hsep"></span>
  <span class="hgroup">
   <button id="sumbtn" class="tbtn" title="כמה כל נוסח צדק, לפי ההכרעות שלך"><span data-ic="chart"></span>סיכום</button>
+  <a id="labback" class="tbtn" hidden title="חזרה לדף ההקלטה במרכז הבדיקות"><span data-ic="next"></span>למרכז הבדיקות</a>
   <a id="extbtn" class="tbtn" hidden target="_blank" rel="noopener" title="להדביק או להעלות תמלול שנעשה במקום אחר, ולהשוות אותו למנועים שלנו על אותה הקלטה"><span data-ic="layers"></span>השוואה לתמלול חיצוני</a>
   <button id="applybtn" class="tbtn" title="בונה את הטקסט הסופי מהנוסח המתוקן, רק עם המקומות שכבר הוכרעו"><span data-ic="doc"></span>החל על הטקסט</button>
  </span>
@@ -429,6 +432,7 @@ const ICONS = {
   next: '<path d="M14.5 6l-6 6 6 6"/>',
   prev: '<path d="M9.5 6l6 6-6 6"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="M19.5 19.5l-4-4"/>',
+  clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   copy: '<rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6a1.5 1.5 0 0 0-1.5-1.5H6A1.5 1.5 0 0 0 4.5 6v8A1.5 1.5 0 0 0 6 15.5h2.5"/>',
   edit: '<path d="M4.5 19.5h4l10-10-4-4-10 10z"/><path d="M13 7l4 4"/>',
   note: '<path d="M5 4.5h14v11l-4 4H5z"/><path d="M15 19.5v-4h4"/><path d="M8.5 9h7M8.5 12.5h4"/>',
@@ -468,9 +472,23 @@ function windowOf(spot) {
 const byId = {}; DATA.spots.forEach(s => byId[s.id] = s);
 const player = document.getElementById("player");
 let stopAt = null;
-player.addEventListener("timeupdate", () => { if (stopAt !== null && player.currentTime >= stopAt) { player.pause(); stopAt = null; } });
+/* השמעה בלולאה (08.12.2026): כשמגיעים לסוף הקטע — הפסקה קצרה, ושוב מתחילתו, עד שעוצרים */
+let loopOn = false, loopTimer = null;
+try { loopOn = localStorage.getItem(PREF + ":loop") === "1"; } catch (e) {}
+function cancelLoop() { if (loopTimer) { clearTimeout(loopTimer); loopTimer = null; } }
+player.addEventListener("timeupdate", () => {
+  if (stopAt !== null && player.currentTime >= stopAt) {
+    const end = stopAt, start = playWin ? playWin[0] : Math.max(0, end - 3);
+    player.pause(); stopAt = null;
+    if (loopOn && end > start) {
+      cancelLoop();
+      loopTimer = setTimeout(() => { loopTimer = null; player.currentTime = start; stopAt = end; player.play().catch(() => {}); }, 600);
+    }
+  }
+});
 let playWin = null, lastPlayed = null;
 function play(spot) {
+  cancelLoop();
   lastPlayed = spot;
   const [from, to] = windowOf(spot); playWin = [from, to];
   player.currentTime = from; stopAt = to;
@@ -589,9 +607,10 @@ function order() {
   if (showFilter === "done") list = list.filter(s => isDone(s.id));
   return list;
 }
-function acts(text, before = "", after = "") {
+function acts(text, before = "", after = "", at = null) {
   const t = esc(text), full = esc([before, text, after].filter(Boolean).join(" "));
-  return `<span class="acts"><span class="ic" role="button" data-copytext="${full}" title="העתק את השורה">${I("copy")}</span><span class="ic" role="button" data-edittext="${t}" data-before="${esc(before)}" data-after="${esc(after)}" title="העבר את השורה לשדה 'אחר' ותקן רק מה שצריך">${I("edit")}</span></span>`;
+  const timed = at != null ? `<span class="ic" role="button" data-copytext="${esc("[" + mmss(at) + "] " + [before, text, after].filter(Boolean).join(" "))}" title="העתק עם זמן: [דקות:שניות] והשורה">${I("clock")}</span>` : "";
+  return `<span class="acts"><span class="ic" role="button" data-copytext="${full}" title="העתק את השורה">${I("copy")}</span>${timed}<span class="ic" role="button" data-edittext="${t}" data-before="${esc(before)}" data-after="${esc(after)}" title="העבר את השורה לשדה 'אחר' ותקן רק מה שצריך">${I("edit")}</span></span>`;
 }
 /* ---------- מי כתב כל שורה: תווית קצרה + סמל פרטים מלאים (08.12.2026) ---------- */
 const ENGINE_INFO = DATA.engine_info || {};
@@ -653,12 +672,16 @@ document.addEventListener("click", e => {
   if (!pop.hidden && (e.target.closest("[data-wclose]") || !e.target.closest("#winfopop"))) { pop.hidden = true; if (e.target.closest("[data-wclose]")) { e.stopPropagation(); e.preventDefault(); } }
 }, true);
 document.addEventListener("keydown", e => { if (e.key === "Escape") document.getElementById("winfopop").hidden = true; });
-/* קישור לדף ההשוואה לתמלול חיצוני של אותה הקלטה (scripts/external_compare_server.py, פתחה 3125) */
+/* קישור לדף ההקלטה במרכז הבדיקות (באותו שרת: /lab/item/...), וקישור חזרה למרכז הבדיקות (08.12.2026) */
 (() => {
-  const f = location.protocol.startsWith("http") ? decodeURIComponent(location.pathname).replace(/\/+$/, "").split("/").pop() : (DATA.folder || "");
+  const web = location.protocol.startsWith("http");
+  const f = web ? decodeURIComponent(location.pathname).replace(/\/+$/, "").split("/").pop() : (DATA.folder || "");
   const ext = /^clean-gemara-/.test(f) ? `clean-gemara/${encodeURIComponent(f)}` : /^zilberman/.test(f) ? "zilberman/lesson" : "";
+  const base = web ? "" : "http://127.0.0.1:3000";
   const a = document.getElementById("extbtn");
-  if (ext && a) { a.href = `http://127.0.0.1:3125/item/${ext}`; a.hidden = false; }
+  if (ext && a) { a.href = `${base}/lab/item/${ext}/#add`; a.hidden = false; }
+  const back = document.getElementById("labback");
+  if (back) { back.href = ext ? `${base}/lab/item/${ext}/#listen` : `${base}/lab/`; back.hidden = false; }
 })();
 /* ---------- מהמעבדה (05.12.2026): סוג שגיאה, הערת בודק, אישור לאימון, הכרעה מרוכזת ---------- */
 const ERROR_TYPES = [["asr-word", "שגיאת זיהוי"], ["torah-term", "מונח תורני"], ["aramaic", "ארמית"], ["name", "שם תנא/אמורא"],
@@ -1054,9 +1077,9 @@ function cardHtml(spot) {
   let h = `<div class="top">${miniPlayer(spot)}<span class="num">מקום ${spot.id + 1}</span></div>`;
   const mc = spot.ctx[SHOW] || spot.ctx[DATA.main] || [spot.before, spot.after];
   const mv = variantOf(spot, SHOW);
-  h += `<div class="ctxline"><div class="ctx">${wh(tail(mc[0], ctxB), spot, "לפני")} <b class="hl">…</b> ${wh(head(mc[1], ctxA), spot, "אחרי")}</div>${acts(mv ? mv.text : "", tail(mc[0], ctxB), head(mc[1], ctxA))}</div><div class="opts">`;
+  h += `<div class="ctxline"><div class="ctx">${wh(tail(mc[0], ctxB), spot, "לפני")} <b class="hl">…</b> ${wh(head(mc[1], ctxA), spot, "אחרי")}</div>${acts(mv ? mv.text : "", tail(mc[0], ctxB), head(mc[1], ctxA), spotTimes(spot)[0])}</div><div class="opts">`;
   spot.variants.forEach((v, i) => {
-    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "<i>(כלום — המילים לא נאמרו)</i>"}</span>${whoTag(spot.id, i, v.who, "who")}${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA))}</label>`;
+    h += `<label class="opt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "<i>(כלום — המילים לא נאמרו)</i>"}</span>${whoTag(spot.id, i, v.who, "who")}${acts(v.text, tail(mc[0], ctxB), head(mc[1], ctxA), spotTimes(spot)[0])}</label>`;
   });
   return h + "</div>" + extraControls(spot);
 }
@@ -1073,7 +1096,7 @@ function colsHtml(spot) {
     const v = variantOf(spot, name); if (!v) return;
     const c = spot.ctx[name] || ["", ""];
     const twin = seen[v.text]; seen[v.text] = seen[v.text] || name;
-    h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}<h4>${esc(name)}</h4>
+    h += `<div class="col ${saved[spot.id] === v.text ? "on" : ""}" data-name="${esc(name)}">${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA), spotTimes(spot)[0])}<h4>${esc(name)}</h4>
       <span class="ctx">${wh(tail(c[0], ctxB), spot, "לפני: " + name)}</span> <b class="hl">${v.text ? wh(v.text, spot, "נוסח: " + name) : "∅"}</b> <span class="ctx">${wh(head(c[1], ctxA), spot, "אחרי: " + name)}</span>
       ${twin ? `<div class="same">זהה ל${esc(twin)}</div>` : ""}</div>`;
   });
@@ -1204,7 +1227,7 @@ function focusHtml(spot) {
     const c = spot.ctx[v.who[0]] || [spot.before, spot.after];
     h += `<button class="fopt ${saved[spot.id] === v.text ? "on" : ""}" data-i="${i}"><span class="k">${n + 1}</span><span>
       <span class="c">${wh(tail(c[0], ctxB), spot, "לפני: " + v.who[0])}</span> <b>${v.text ? wh(v.text, spot, "נוסח: " + v.who[0]) : "∅ (לא נאמר)"}</b> <span class="c">${wh(head(c[1], ctxA), spot, "אחרי: " + v.who[0])}</span>
-      </span>${fBlind ? "" : whoTag(spot.id, i, v.who)}${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA))}</button>`;
+      </span>${fBlind ? "" : whoTag(spot.id, i, v.who)}${acts(v.text, tail(c[0], ctxB), head(c[1], ctxA), spotTimes(spot)[0])}</button>`;
   });
   const custom = isCustom(spot) ? saved[spot.id] : "";
   const mm = saved[spot.id] === "unclear" && !!meta.mismatch[spot.id];
@@ -1664,18 +1687,29 @@ pseek.addEventListener("pointerup", e => {
 });
 pseek.addEventListener("pointercancel", () => { dragging = false; paintPlayer(); });
 document.getElementById("pplay").onclick = () => {
-  if (!player.paused) { player.pause(); return; }
+  if (loopTimer) { cancelLoop(); return; }
+  if (!player.paused) { cancelLoop(); player.pause(); return; }
   if (stopAt !== null && player.currentTime >= stopAt - 0.05) stopAt = null;
   player.play().catch(() => {});
 };
 document.getElementById("pstop").onclick = () => {
-  player.pause();
+  cancelLoop(); player.pause();
   const w = curWindow();
   player.currentTime = w ? w[0] : 0; stopAt = w ? w[1] : null;
   if (w) { const s = view === "focus" && fSpot ? fSpot : lastPlayed; lastPlayed = s; playWin = w; }
   paintPlayer(); playLabels();
 };
 player.addEventListener("timeupdate", () => { if (!dragging) paintPlayer(); });
+function paintLoop() {
+  const b = document.getElementById("loopbtn");
+  b.setAttribute("aria-pressed", loopOn ? "true" : "false"); b.classList.toggle("boosted", loopOn); b.classList.toggle("on", loopOn);
+}
+document.getElementById("loopbtn").onclick = () => {
+  loopOn = !loopOn; if (!loopOn) cancelLoop();
+  try { localStorage.setItem(PREF + ":loop", loopOn ? "1" : "0"); } catch (e) {}
+  paintLoop();
+};
+paintLoop();
 player.addEventListener("loadedmetadata", () => paintPlayer());
 player.addEventListener("seeked", () => { if (!dragging) paintPlayer(); });
 paintPlayer(); playLabels();
