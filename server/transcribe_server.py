@@ -3617,12 +3617,35 @@ def yt_job_status(job_id):
         return jsonify(dict(job))
 
 
+def _contained_path(base: Path, *parts: str) -> "Path | None":
+    """נתיב בתוך base, או None אם אחד החלקים מנסה לצאת ממנו.
+
+    נחסמים: "..", חלק ריק או ".", נתיב מלא, כונן של חלונות (C:) ונתיב רשת (\\\\שרת).
+    הבדיקה נעשית בשני סוגי הנתיבים, כי במחשב חלונות Path(a) / "C:/x" שווה ל-"C:/x" בלבד,
+    ובנוסף מוודאים שהנתיב הסופי (אחרי קיצורי דרך) באמת נמצא בתוך base.
+    """
+    from pathlib import PurePosixPath, PureWindowsPath
+    for part in parts:
+        if part in ("", "."):
+            return None
+        for flavour in (PurePosixPath(part), PureWindowsPath(part)):
+            if flavour.is_absolute() or flavour.drive or flavour.root or ".." in flavour.parts:
+                return None
+    root = base.resolve()
+    target = base.joinpath(*parts).resolve()
+    if root not in target.parents:
+        return None
+    return target
+
+
 @app.route("/yt/file/<job_id>/<path:name>", methods=["GET"])
 def yt_job_file(job_id, name):
     from flask import send_file
     safe = name.replace("..", "").lstrip("/\\")
-    fpath = _YT_ROOT / job_id / safe
-    if not fpath.is_file():
+    # בעבר: _YT_ROOT / job_id / safe בלי בדיקה. "/yt/file/../x" קרא קובץ מחוץ לתיקייה,
+    # ובחלונות שם כמו "C:/Users/..." קרא כל קובץ במחשב. השרת מאזין לכל הרשת (0.0.0.0).
+    fpath = _contained_path(_YT_ROOT, job_id, safe)
+    if fpath is None or not fpath.is_file():
         return jsonify({"error": "File not found"}), 404
     # Editor/player fetches must remain in-app. Only explicit download links
     # request an attachment; otherwise browser download managers intercept the
