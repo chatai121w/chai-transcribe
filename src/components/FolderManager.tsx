@@ -30,6 +30,7 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { ExportButton } from "@/components/ExportButton";
 import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
+import { TranscriptDownloadPanel } from "@/components/TranscriptDownloadPanel";
 import type { CloudTranscript } from "@/hooks/useCloudTranscripts";
 import { getTranscriptDisplay, safeTranscriptString } from "@/lib/transcriptDisplay";
 
@@ -629,21 +630,31 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
 };
 
 /** הורדת הקלטת השמע של תמלול שמור (מהענן או מהמחשב), בשם התמלול. null = אין הקלטה. */
-function audioDownloader(t: CloudTranscript, title: string, onGetAudioUrl?: (filePath: string) => Promise<string | null>) {
+function audioFileGetter(t: CloudTranscript, title: string, onGetAudioUrl?: (filePath: string) => Promise<string | null>) {
   if (!t.audio_blob && !(t.audio_file_path && onGetAudioUrl)) return undefined;
   return async () => {
+    let blob: Blob | null = t.audio_blob ?? null;
+    if (!blob && t.audio_file_path && onGetAudioUrl) {
+      const url = await onGetAudioUrl(t.audio_file_path);
+      if (!url) throw new Error("אין קישור להקלטה");
+      blob = await (await fetch(url)).blob();
+    }
+    if (!blob) return null;
+    const fromPath = (t.audio_file_path || "").split("?")[0].split(".").pop();
+    const ext = fromPath && fromPath.length <= 5 ? fromPath : (blob.type.split("/")[1] || "mp3");
+    return { name: `${title || "שיעור"}.${ext}`, blob };
+  };
+}
+
+function audioDownloader(t: CloudTranscript, title: string, onGetAudioUrl?: (filePath: string) => Promise<string | null>) {
+  const get = audioFileGetter(t, title, onGetAudioUrl);
+  if (!get) return undefined;
+  return async () => {
     try {
-      let blob: Blob | null = t.audio_blob ?? null;
-      if (!blob && t.audio_file_path && onGetAudioUrl) {
-        const url = await onGetAudioUrl(t.audio_file_path);
-        if (!url) throw new Error("אין קישור להקלטה");
-        blob = await (await fetch(url)).blob();
-      }
-      if (!blob) throw new Error("אין הקלטה");
-      const fromPath = (t.audio_file_path || "").split("?")[0].split(".").pop();
-      const ext = fromPath && fromPath.length <= 5 ? fromPath : (blob.type.split("/")[1] || "mp3");
+      const file = await get();
+      if (!file) throw new Error("אין הקלטה");
       const { saveAs } = await import("file-saver");
-      saveAs(blob, `${title || "שיעור"}.${ext}`);
+      saveAs(file.blob, file.name);
     } catch {
       toast({ title: "הורדת ההקלטה נכשלה", variant: "destructive" });
     }
@@ -763,6 +774,9 @@ const TranscriptItem = ({
                 ))}
               </div>
             )}
+
+            <TranscriptDownloadPanel text={t.edited_text || t.text || ""} title={displayTitle}
+              wordTimings={t.word_timings || undefined} getAudio={audioFileGetter(t, displayTitle, onGetAudioUrl)} />
 
             <div className="border-t pt-3 grid grid-cols-2 md:grid-cols-3 gap-2">
               {t.audio_file_path && onGetAudioUrl && (

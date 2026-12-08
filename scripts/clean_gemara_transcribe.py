@@ -36,7 +36,14 @@ def main() -> int:
         os.makedirs(folder, exist_ok=True)
         audio = os.path.join(folder, "audio.mp3")
         if not os.path.exists(audio):
-            shutil.copyfile(os.path.join(BASE, "audio", lesson + ".mp3"), audio)
+            # המרה לקצב קבוע: בקובץ בקצב משתנה הדפדפן קופץ לנקודה בקירוב בלבד, ובדף השמיעה
+            # נשמע קטע אחר מהמילים (נתפס בשיעור הרב דהן, 08.12.2026). הזמנים של המנועים לא משתנים.
+            src = os.path.join(BASE, "audio", lesson + ".mp3")
+            if shutil.which("ffmpeg"):
+                subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", src,
+                                "-c:a", "libmp3lame", "-b:a", "128k", audio], check=True)
+            else:
+                shutil.copyfile(src, audio)
         for model, label in ENGINES:
             target = os.path.join(folder, label + ".json")
             if os.path.exists(target):
