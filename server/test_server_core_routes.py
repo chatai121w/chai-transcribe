@@ -25,6 +25,7 @@ import unittest
 import wave
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import transcribe_server as server
@@ -407,6 +408,124 @@ class SensitiveRoutesTest(_ServerCase):
             self.assertEqual(server._model_cache, {})
             timer.assert_called_once()
             timer.return_value.start.assert_called_once()
+
+
+class _FakeEngine:
+    """מנוע מדומה: מחזיר מקטעים קבועים, וזוכר עם אילו הגדרות קראו לו."""
+
+    def __init__(self, fail_first_with: Exception | None = None, fail_always_with: Exception | None = None):
+        self.calls = []
+        self.fail_first_with = fail_first_with
+        self.fail_always_with = fail_always_with
+
+    def transcribe(self, path, **kwargs):
+        self.calls.append({"path": path, **kwargs})
+        if self.fail_always_with is not None:
+            raise self.fail_always_with
+        if self.fail_first_with is not None and len(self.calls) == 1:
+            raise self.fail_first_with
+        words = [SimpleNamespace(word=" שלום", start=0.1234, end=0.5678, probability=0.98765),
+                 SimpleNamespace(word=" עולם ", start=0.6, end=1.0, probability=0.9)]
+        segments = [SimpleNamespace(text=" שלום עולם ", words=words),
+                    SimpleNamespace(text=" ושוב ", words=None)]
+        return iter(segments), SimpleNamespace(duration=2.5, language="he")
+
+
+class TranscribeRouteTest(_TempFolderCase):
+    """‎/transcribe‎ עם מנוע מדומה: התוצאה, המטמון, השגיאות, ומחיקת הקבצים הזמניים."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine = _FakeEngine()
+        self.loads = []
+        self._cache = patch.multiple(server, _result_cache={}, _result_cache_ts={})
+        self._cache.start()
+        self.addCleanup(self._cache.stop)
+        stubs = [
+            patch.object(server, "load_model", side_effect=lambda model_id, compute_type_override=None:
+                         self.loads.append(model_id) or self.engine),
+            patch.object(server, "_fit_whisper_prompt_budget", side_effect=lambda m, p, h: (p, h)),
+            patch.object(server.engine_report, "machine_pressure", return_value={}),
+            patch.object(server, "_record_metric"),
+        ]
+        for stub in stubs:
+            stub.start()
+            self.addCleanup(stub.stop)
+
+    def post(self, **form):
+        data = {"file": (io.BytesIO(make_wav(0.5)), "שיעור.wav"), "language": "he", **form}
+        return self.client.post("/transcribe", data=data, content_type="multipart/form-data")
+
+    def test_no_file_is_refused(self):
+        self.assertEqual(self.client.post("/transcribe", data={}).status_code, 400)
+
+    def test_the_result_joins_segments_and_rounds_word_timings(self):
+        response = self.post(model="ivrit-ai/whisper-large-v3-turbo-ct2")
+        self.assertEqual(response.status_code, 200, response.data[:300])
+        body = response.get_json()
+        self.assertEqual(body["text"], "שלום עולם ושוב")
+        self.assertEqual(body["wordTimings"], [
+            {"word": "שלום", "start": 0.123, "end": 0.568, "probability": 0.988},
+            {"word": "עולם", "start": 0.6, "end": 1.0, "probability": 0.9},
+        ])
+        self.assertEqual(body["duration"], 2.5)
+        self.assertEqual(body["language"], "he")
+        self.assertIn("run_report", body)
+        call = self.engine.calls[0]
+        self.assertTrue(call["word_timestamps"])
+        self.assertEqual(call["language"], "he")
+        self.assertEqual(call["temperature"], 0.0)
+        self.assertEqual(self.leftovers(), [], "קובץ ההעלאה נשאר בכונן")
+
+    def test_auto_language_is_sent_as_no_language(self):
+        self.post(language="auto")
+        self.assertIsNone(self.engine.calls[0]["language"])
+
+    def test_an_identical_request_comes_from_the_cache(self):
+        first = self.post()
+        second = self.post()
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(second.get_json().get("cache_hit"))
+        self.assertEqual(len(self.engine.calls), 1)
+        self.assertEqual(second.get_json()["text"], first.get_json()["text"])
+
+    def test_a_request_with_different_decoding_is_not_served_from_the_cache(self):
+        self.post(no_condition_on_previous="1")
+        self.post(no_condition_on_previous="0")
+        self.post(beam_size="1")
+        self.post(compression_ratio_threshold="2.8")
+        self.post(vad_filter="0")
+        self.post(initial_prompt="שיעור בגמרא")
+        self.assertEqual(len(self.engine.calls), 6, "תוצאה של הגדרות אחרות חזרה מהמטמון")
+        self.assertEqual([call["condition_on_previous_text"] for call in self.engine.calls[:2]], [False, True])
+
+    def test_a_result_affected_by_load_is_not_cached(self):
+        with patch.object(server.engine_report, "run_report", return_value={"status": "affected"}):
+            self.post()
+            self.post()
+        self.assertEqual(len(self.engine.calls), 2)
+
+    def test_a_corrupt_file_is_400_without_leaking_paths(self):
+        self.engine.fail_always_with = RuntimeError("Invalid data found when processing input: /tmp/secret/x.wav")
+        response = self.post()
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json(), {"error": "Invalid or corrupt audio file"})
+        self.assertEqual(self.leftovers(), [])
+
+    def test_an_engine_failure_is_500_and_cleans_up(self):
+        self.engine.fail_always_with = RuntimeError("CUDA out of memory at /home/user/model")
+        response = self.post()
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.get_json(), {"error": "Transcription failed"})
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_flash_attention_failure_reloads_and_retries(self):
+        self.engine.fail_first_with = RuntimeError("Flash attention is not supported on this device")
+        with patch.object(server, "_reload_model_without_flash", return_value=self.engine) as reload:
+            response = self.post()
+        self.assertEqual(response.status_code, 200)
+        reload.assert_called_once()
+        self.assertEqual(response.get_json()["text"], "שלום עולם ושוב")
 
 
 if __name__ == "__main__":
