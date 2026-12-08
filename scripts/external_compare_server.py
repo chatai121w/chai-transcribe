@@ -31,6 +31,7 @@ ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
 ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}"}
 MAX_BODY = 25 * 1024 * 1024          # 25 מגה לבקשה
 MAX_TEXT = 3_000_000                 # תווים
+MAX_SMALL = 64 * 1024                # החלטות על הסרגל והשוואה לפי בחירה
 SAVE_LOCK = threading.Lock()
 
 
@@ -55,10 +56,12 @@ def item_payload(set_id: str, item_id: str) -> dict:
     item_id = ec.resolve_item(set_id, item_id)
     meta = ec.SETS[set_id]
     title = next(x["title"] for x in ec.list_items(set_id) if x["id"] == item_id)
+    sc = ec.Scorer(set_id, item_id)
     return {"set": set_id, "item": item_id, "title": title, "set_title": meta["title"], "about": meta["about"],
             "method": meta["method"], "unit": meta["unit"], "overlap": meta["overlap"],
-            "overlap_why": meta["overlap_why"], "ours": ec.ours_table(set_id, item_id),
-            "history": _history(set_id, item_id)}
+            "overlap_why": meta["overlap_why"], "ours": ec.ours_table(set_id, item_id, sc),
+            "history": _history(set_id, item_id), "ref": ec.ref_status(set_id, item_id, sc),
+            "candidates": ec.candidates(set_id, item_id, sc), "notes": list(sc.notes)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -113,6 +116,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, sets_payload()); return
             if parts == ["api", "item"]:
                 self._json(200, item_payload(q["set"][0], q["item"][0])); return
+            if parts == ["api", "ref"]:
+                self._json(200, ec.ref_status(q["set"][0], q["item"][0])); return
             if parts == ["api", "history-entry"]:
                 sid, iid = q["set"][0], ec.resolve_item(q["set"][0], q["item"][0])
                 name = q["file"][0]
@@ -178,11 +183,16 @@ class Handler(BaseHTTPRequestHandler):
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
             self._json(415, {"error": "רק ג'ייסון"}); return
         length = int(self.headers.get("Content-Length") or 0)
+        path = urlparse(self.path).path
         if length <= 0 or length > MAX_BODY:
             self._json(413, {"error": "הבקשה גדולה מדי (עד 25 מגה)"}); return
+        if path.startswith("/api/ref/") or path == "/api/multi":
+            if length > MAX_SMALL:
+                self._json(413, {"error": "הבקשה גדולה מדי"}); return
         try:
             body = json.loads(self.rfile.read(length).decode("utf-8"))
-            path = urlparse(self.path).path
+            if not isinstance(body, dict):
+                raise ValueError("בקשה לא תקינה")
             if path == "/api/parse":
                 self._json(200, self._parse(body)); return
             if path == "/api/score":
@@ -191,8 +201,32 @@ class Handler(BaseHTTPRequestHandler):
                 sid, iid = body["set"], body["item"]
                 parsed = ec.parse_input(self._text(body))
                 res = ec.score(sid, iid, parsed["text"], body.get("source") or "", bool(body.get("overlap")),
-                               parsed["segments"], examples_vs=body.get("vs"))
+                               parsed["segments"], examples_vs=body.get("vs"), k=0 if body.get("all") else 10)
                 self._json(200, res["examples"]); return
+            if path == "/api/ref/decide":
+                sid, iid = body["set"], ec.resolve_item(body["set"], body["item"])
+                if body.get("dry_run"):
+                    raise ValueError("מצב ניסיון: החלטות על הסרגל לא נשמרות")
+                with SAVE_LOCK:
+                    self._json(200, ec.decide_reference(sid, iid, body)); return
+            if path == "/api/ref/certain":
+                sid, iid = body["set"], ec.resolve_item(body["set"], body["item"])
+                if body.get("dry_run"):
+                    raise ValueError("מצב ניסיון: החלטות על הסרגל לא נשמרות")
+                with SAVE_LOCK:
+                    self._json(200, ec.set_certain(sid, iid, str(body["id"]), bool(body.get("certain")),
+                                                   str(body.get("session") or ""))); return
+            if path == "/api/ref/session-end":
+                sid, iid = body["set"], ec.resolve_item(body["set"], body["item"])
+                with SAVE_LOCK:
+                    logged = ec.end_session(sid, iid, str(body.get("session") or ""))
+                self._json(200, {"logged": bool(logged)}); return
+            if path == "/api/multi":
+                sid, iid = body["set"], ec.resolve_item(body["set"], body["item"])
+                names = body.get("names")
+                if not isinstance(names, list) or len(names) > 60 or not all(isinstance(n, str) and len(n) < 200 for n in names):
+                    raise ValueError("רשימת נוסחים לא תקינה")
+                self._json(200, ec.multi_places(sid, iid, names)); return
         except (KeyError, ValueError) as err:
             self._json(400, {"error": str(err).strip("'")}); return
         except Exception as err:          # תקלה — מוחזרת לדף, לא מפילה את השרת
@@ -253,6 +287,7 @@ ICONS = {
     "warn": '<path d="M12 4 2 20h20z"/><path d="M12 10v4M12 17v.5"/>',
     "back": '<path d="m9 6 6 6-6 6"/>',
     "list": '<path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',
+    "play": '<path d="M9 7v10l8-5z"/>',
 }
 
 PAGE = r"""<!doctype html><html dir="rtl" lang="he"><head><meta charset="utf-8">
@@ -310,6 +345,38 @@ button.lite{background:#fff;color:var(--navy);border:1px solid var(--navy);borde
 .setcard summary{cursor:pointer;list-style:none}.setcard summary::-webkit-details-marker{display:none}
 .dry{background:#fbefec;border:1px solid var(--bad);color:var(--bad);border-radius:8px;padding:8px 12px;margin-bottom:14px}
 audio{width:100%;margin-top:8px}
+.tools{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin:4px 0 10px}
+select.flt{font-size:14px;padding:4px 6px;border:1px solid var(--navy);border-radius:8px;background:#fff}
+li.pc{position:relative}li.pc.decided{border-color:var(--gold);box-shadow:inset -3px 0 0 var(--gold)}li.pc.busy{opacity:.6;pointer-events:none}
+li.pc .top{display:flex;gap:8px;align-items:center;margin-bottom:2px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
+button.dec{background:#fff;color:var(--navy);border:1px solid var(--line);border-radius:999px;padding:2px 12px;font-size:13.5px;cursor:pointer}
+button.dec:hover{border-color:var(--navy)}button.dec.cur{background:var(--navy);color:#fff;border-color:var(--navy)}
+button.play{display:inline-flex;align-items:center;gap:2px;background:#fff;border:1px solid var(--navy);color:var(--navy);border-radius:999px;padding:0 10px 0 4px;font-size:13px;cursor:pointer}
+button.play svg.i{width:16px;height:16px;margin:0}
+button.lite.mini{padding:2px 10px;font-size:13px}
+button.seal{display:inline-flex;align-items:center;gap:3px;background:#fff;border:1px solid transparent;border-radius:999px;padding:1px 8px 1px 4px;font-size:13px;color:var(--muted);cursor:pointer}
+button.seal:hover{border-color:var(--gold2)}button.seal:disabled{opacity:.35;cursor:default}
+svg.sealsvg{width:22px;height:22px;flex:none}svg.sealsvg .ring{fill:#fff;stroke:var(--navy);stroke-width:1.4}
+svg.sealsvg .tick{fill:none;stroke:var(--gold);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+button.seal.on{color:var(--navy);font-weight:600;border-color:var(--gold)}button.seal.on .ring{fill:var(--gold)}button.seal.on .tick{stroke:#fff}
+.badge.cert{border-color:var(--navy);color:var(--navy);background:#fff}.badge.cert svg.sealsvg{width:15px;height:15px}
+.badge.cert svg.sealsvg .ring{fill:var(--gold)}.badge.cert svg.sealsvg .tick{stroke:#fff}
+.badge.bad{border-color:var(--bad);color:var(--bad);background:#fbefec}.badge.big{font-size:15px;padding:3px 14px}
+.state{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;padding:6px 10px;border-radius:8px;background:#f5f1e6;font-size:14px}
+.state.chg{background:#eef6ef}.state.unc{background:#f3f3f3}.state .lite{margin-inline-start:auto}
+.typed{display:flex;gap:6px;margin-top:8px}.typed input{flex:1;padding:6px 10px;font-size:15px}
+.rds{margin-top:6px;display:grid;gap:4px}.rd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:3px 6px;border-radius:6px}
+.rd.cur{background:#eef1f7;box-shadow:inset -3px 0 0 var(--navy)}.rd .rtext{font-weight:600}.rd .names{color:var(--muted);font-size:12.5px}
+.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px}
+label.cand{display:flex;gap:8px;align-items:flex-start;border:1px solid var(--line);border-radius:8px;padding:6px 10px;background:#fff;cursor:pointer;font-size:14.5px}
+label.cand input{margin-top:5px;accent-color:var(--navy)}
+.refline{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.sumbox{border:1px solid var(--navy);border-radius:10px;padding:10px 14px;margin:12px 0;background:#fff}.sumbox h3{margin-top:0}
+.sums{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:6px 0 8px}@media(max-width:760px){.sums{grid-template-columns:repeat(2,1fr)}}
+.sm{border:1px solid var(--line);border-radius:8px;padding:6px 10px;display:flex;flex-direction:column;background:#faf8f2}
+.sm b{font:700 24px/1.1 "David","Times New Roman",serif;color:var(--navy)}.sm.ok b{color:var(--good)}.sm.no b{color:var(--bad)}.sm.muted b{color:var(--muted)}
+.sumbox .small{margin-top:4px}
 .hidden{display:none}
 </style></head><body>
 <header><div class="in"><svg class="i" viewBox="0 0 24 24" style="width:34px;height:34px">__ICON_scale__</svg>
@@ -378,14 +445,6 @@ function verdictBox(v, words, unit) {
   return `<div class="verdict ${cls}">${I(cls === "new" ? "trophy" : cls === "below" ? "x" : "scale")}
     <div><b class="v">${esc(v.verdict)}</b> <span class="muted">מול השיא של כל הזמנים בהקלטה — ${esc(v.track)}</span><br>${holder}</div></div>`;
 }
-function exList(list, total, kind) {
-  if (!list || !list.length) return `<p class="muted">אין מקומות כאלה.</p>`;
-  return `<p class="muted small">${num(total)} מקומות בסך הכול; מוצגים ${list.length}, מפוזרים לאורך ההקלטה.</p><ul class="ex">` + list.map(p => `<li>
-    ${p.spot ? `<span class="muted small">מקום ${p.spot}${p.start != null ? ` · ${Math.floor(p.start / 60)}:${String(Math.floor(p.start % 60)).padStart(2, "0")}` : ""}</span><br>` : ""}
-    <span class="ctx">${esc(p.before)}</span> <span class="tr">${esc(p.truth) || "(בלי מילים)"}</span> <span class="ctx">${esc(p.after)}</span>
-    <div class="who"><span class="${kind === "they" ? "ok" : "no"}">${I(kind === "they" ? "check" : "x")}הם:</span><span>${esc(p.theirs)}</span>
-    <span class="${kind === "they" ? "no" : "ok"}">${I(kind === "they" ? "x" : "check")}אנחנו:</span><span>${esc(p.ours)}</span></div></li>`).join("") + "</ul>";
-}
 function showResult(res, fromHistory) {
   const box = document.getElementById("result");
   box.classList.remove("hidden");
@@ -408,25 +467,300 @@ function showResult(res, fromHistory) {
     ${(res.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("")}
     <h3>${I("list")}כל הנוסחים על ההקלטה הזאת — מהטוב לחלש</h3><div id="restable">${engineTable(engines, res.unit, 15)}</div>
     <p class="muted small">שיטת הספירה: ${esc(res.method || "")} "שיא" לפי כלל השופט של הפרויקט: מדידה שעלתה רק בתוך הרעש אינה מחליפה את השיא.</p>
-    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><b>הדוגמאות — מול:</b></div>
+    <div id="sumbox"></div>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><b>הנוסח שלנו להשוואה:</b></div>
       <div><select id="vs" style="font-size:15px;padding:6px;border:1px solid var(--navy);border-radius:8px;max-width:100%">
-      ${engines.filter(r => r.kind !== "external-now").map(r => `<option ${r.name === (res.examples || {}).vs ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></div></div>
-    <div class="grid2" id="exbox" style="margin-top:12px"></div>
+      ${vsOptions(engines, (res.examples || {}).vs)}</select></div></div>
+    <div id="exbox" style="margin-top:12px"></div>
     ${res.saved ? `<p class="muted small">נשמר בהיסטוריה: ${esc(res.saved)} · נרשם ביומן הלקחים.</p>` : ""}`;
   wireAll(document.getElementById("restable"), engines, res.unit);
   drawExamples(res.examples || {});
   const sel = document.getElementById("vs");
-  sel.disabled = !LAST_TEXT || !!fromHistory;
-  sel.onchange = async () => {
-    document.getElementById("exbox").innerHTML = `<p class="muted">מחשב…</p>`;
-    try { drawExamples(await api("/api/examples", {set: ITEM.set, item: ITEM.item, text: LAST_TEXT, vs: sel.value, source: LAST_SOURCE})); }
-    catch (e) { document.getElementById("exbox").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
-  };
+  sel.disabled = !LAST_TEXT;
+  sel.onchange = () => refreshExamples(EX_ALL);
+  document.getElementById("exbox").onclick = onCardClick;
+  if (fromHistory && LAST_TEXT) refreshExamples(false);      // דוגמאות שנשמרו בעבר — מחושבות מחדש עם מקום בסרגל
+}
+/* ---------- מקומות: החלטות על הסרגל ---------- */
+const SESSION = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const SEAL = `<svg class="sealsvg" viewBox="0 0 24 24" aria-hidden="true"><path class="ring" d="M12 2.2l2.3 1.7 2.9-.3 1.1 2.7 2.5 1.5-.7 2.8 1.2 2.6-2.2 1.9-.3 2.9-2.8.7L12 21.8l-2.3-1.7-2.9.3-1.1-2.7-2.5-1.5.7-2.8L2.7 10.8l2.2-1.9.3-2.9 2.8-.7z"/><path class="tick" d="m8.4 12.3 2.5 2.5 4.8-5"/></svg>`;
+const DEC_HE = {theirs: "הם צדקו", ours: "אנחנו צדקנו", both_wrong: "שניהם טועים", unclear: "לא ברור", pick: "נבחר נוסח", typed: "אף אחד — נכתב נכון", ref: "הסרגל צדק"};
+let REF = {corrections: [], counts: {}, version: 0, timed: false}, CHANGED = 0, PENDING_CERT = {};
+let EX = null, EX_ALL = false, EX_FILTER = "all";
+let MULTI = null, MULTI_FILTER = "all", MULTI_SHOWN = 20;
+const LISTS = {they: [], we: [], both: [], multi: []};
+const FILTERS = [["all", "הכול"], ["open", "לא סומנו"], ["done", "סומנו"], ["certain", "ודאיים"], ["likely", "סבירים"]];
+const keyText = s => String(s || "").replace(/[\u0591-\u05C7"'״׳.,:;?!()\[\]\-–—]/g, "").replace(/[ךםןףץ]/g, c => ({"ך":"כ","ם":"מ","ן":"נ","ף":"פ","ץ":"צ"}[c])).replace(/\s+/g, " ").trim();
+function corrFor(p) {
+  return REF.corrections.find(c => p.spot_id != null ? c.spot === p.spot_id
+    : (c.spot == null && c.ref_start < p.ref_end && p.ref_start < c.ref_end));
+}
+const placeKey = p => p.spot_id != null ? "s" + p.spot_id : p.ref_start + "-" + p.ref_end;
+function passFilter(p, f) {
+  const c = corrFor(p);
+  if (f === "open") return !c;
+  if (f === "done") return !!c;
+  if (f === "certain") return !!c && !!c.certain;
+  if (f === "likely") return !!c && !c.certain && !c.excluded;
+  return true;
+}
+const fmtTime = t => t == null ? "" : Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+function filterSelect(id, cur) {
+  return `<label class="small">סינון: <select id="${id}" class="flt">${FILTERS.map(([v, t]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${t}</option>`).join("")}</select></label>`;
+}
+function sealBtn(p, c) {
+  const on = c ? !!c.certain : !!PENDING_CERT[placeKey(p)];
+  return `<button class="seal ${on ? "on" : ""}" data-act="cert" aria-pressed="${on}" ${c && c.excluded ? "disabled" : ""}
+    title="סמן כוודאי: שמעתי ואין ספק">${SEAL}<span>${on ? "ודאי" : "ודאי?"}</span></button>`;
+}
+function stateLine(c) {
+  if (!c) return "";
+  const what = c.excluded ? "המקום יצא מהספירה" : c.confirmed ? "הסרגל אושר כמו שהוא" : `בסרגל עכשיו: <b>${esc(c.new) || "(בלי מילים)"}</b>`;
+  return `<div class="state ${c.excluded ? "unc" : c.confirmed ? "conf" : "chg"}">${I("check")}<span><b>${esc(DEC_HE[c.decision] || "הוחלט")}</b> — ${what}
+    ${c.certain ? `<span class="badge cert">${SEAL}ודאי</span>` : c.excluded ? "" : `<span class="badge">סביר</span>`}
+    ${c.stale ? `<span class="badge bad">לא תואם לסרגל הנוכחי — לא הולבש</span>` : ""}</span>
+    <button class="lite mini" data-act="undo">בטל החלטה</button></div>`;
+}
+function placeHead(p) {
+  const play = p.t0 != null ? `<button class="play" data-act="play" title="השמע את המקום">${I("play")}<span>השמע</span></button>` : "";
+  return `<div class="top">${play}${p.spot ? `<span class="muted small">מקום ${p.spot}</span>` : ""}${p.t0 != null ? `<span class="muted small">${fmtTime(p.t0)}</span>` : ""}
+    ${p.known === false ? `<span class="badge" title="המקום עדיין לא הוכרע בשמיעה, ולכן אינו נספר. החלטה כאן תכניס אותו לספירה.">לא נספר כרגע</span>` : ""}</div>
+    <div><span class="ctx">${esc(p.before)}</span> <span class="tr">${esc(p.truth) || "(בלי מילים)"}</span> <span class="ctx">${esc(p.after)}</span></div>`;
+}
+const typedBox = () => `<div class="typed hidden"><input type="text" maxlength="300" placeholder="כתוב את המילים הנכונות למקום הזה (רק המקום המודגש)">
+  <button class="lite mini" data-act="typed-save">שמור</button><button class="lite mini" data-act="typed-cancel">ביטול</button></div>`;
+function exCard(p, list, i) {
+  const c = corrFor(p), cur = c ? c.decision : "", they = list === "they", both = list === "both";
+  const can = p.ref_start != null;
+  const mark = ok => `<span class="${ok ? "ok" : "no"}">${I(ok ? "check" : "x")}`;
+  return `<li class="pc ${c ? "decided" : ""}" data-list="${list}" data-i="${i}">${placeHead(p)}
+    <div class="who">${mark(they)}הם:</span><span>${esc(p.theirs)}</span>
+    ${mark(!they && !both)}אנחנו:</span><span>${esc(p.ours)}</span></div>
+    ${can ? `<div class="acts">
+      <button class="dec ${cur === "theirs" ? "cur" : ""}" data-act="theirs">הם צדקו</button>
+      <button class="dec ${cur === "ours" ? "cur" : ""}" data-act="ours">אנחנו צדקנו</button>
+      ${both ? `<button class="dec ${cur === "ref" ? "cur" : ""}" data-act="ref" title="המילים המודגשות של הסרגל הן הנכונות">הסרגל צדק</button>` : ""}
+      <button class="dec ${cur === "both_wrong" || cur === "typed" ? "cur" : ""}" data-act="open-typed">${both ? "אף אחד — כתוב נכון" : "שניהם טועים"}</button>
+      <button class="dec ${cur === "unclear" ? "cur" : ""}" data-act="unclear">לא ברור</button>${sealBtn(p, c)}</div>${typedBox()}` : ""}
+    ${stateLine(c)}</li>`;
+}
+function multiCard(p, i) {
+  const c = corrFor(p), curKey = c && !c.excluded ? keyText(c.confirmed ? p.truth : c.new) : null;
+  const refKey = keyText(p.truth);
+  const rows = p.readings.map((g, gi) => `<div class="rd ${curKey != null && keyText(g.text) === curKey ? "cur" : ""}">
+      <button class="dec" data-act="pick" data-g="${gi}">זה הנכון</button>
+      <span class="rtext">${esc(g.text) || "(בלי מילים)"}</span>
+      ${keyText(g.text) === refKey ? `<span class="badge navy">כמו בסרגל</span>` : ""}
+      <span class="names">${g.names.map(esc).join(" · ")}</span></div>`).join("");
+  return `<li class="pc ${c ? "decided" : ""}" data-list="multi" data-i="${i}">${placeHead(p)}
+    <div class="rds">${rows}</div>
+    <div class="acts"><button class="dec ${c && c.decision === "typed" ? "cur" : ""}" data-act="open-typed">אף אחד — כתוב נכון</button>
+      <button class="dec ${c && c.decision === "unclear" ? "cur" : ""}" data-act="unclear">לא ברור</button>${sealBtn(p, c)}</div>${typedBox()}
+    ${stateLine(c)}</li>`;
+}
+function listBlock(list, kind, filter) {
+  const items = LISTS[list].map((p, i) => [p, i]).filter(([p]) => passFilter(p, filter));
+  const total = {they: EX.they_right_total, we: EX.we_right_total, both: EX.both_wrong_total}[list] || 0;
+  if (!LISTS[list].length) return `<p class="muted">אין מקומות כאלה.</p>`;
+  const done = LISTS[list].filter(p => corrFor(p)).length;
+  return `<p class="muted small">${num(total)} מקומות בסך הכול; מוצגים ${num(LISTS[list].length)}${EX_ALL ? "" : ", מפוזרים לאורך ההקלטה"}.
+     סומנו ${num(done)}. ${filter !== "all" ? `בסינון: ${num(items.length)}.` : ""}</p>
+    <ul class="ex">${items.map(([p, i]) => exCard(p, list, i)).join("")}</ul>`;
+}
+function vsOptions(engines, cur) {
+  const spots = ITEM && ITEM.set === "clean-gemara";
+  let list = (ITEM && ITEM.candidates || []).filter(c => !(c.kind === "external-submitted" && (spots || (LAST_SOURCE && c.name.startsWith(LAST_SOURCE + " (הוגש")))));
+  if (!list.length) list = engines.filter(r => r.kind !== "external-now");
+  return list.map(r => `<option value="${esc(r.name)}" ${r.name === cur ? "selected" : ""}>${esc(r.name)}${r.percent != null ? " · " + pct(r.percent) : ""}${r.kind === "ours" ? "" : " · " + esc(KIND[r.kind] || "")}</option>`).join("");
 }
 function drawExamples(ex) {
-  document.getElementById("exbox").innerHTML = `<div><h3>${I("check")}כאן הם צדקו ואנחנו טעינו</h3>${exList(ex.they_right, ex.they_right_total, "they")}</div>
-    <div><h3>${I("x")}כאן אנחנו צדקנו והם טעו</h3>${exList(ex.we_right, ex.we_right_total, "we")}</div>`;
+  EX = ex; LISTS.they = ex.they_right || []; LISTS.we = ex.we_right || []; LISTS.both = ex.both_wrong || [];
+  renderEx();
 }
+function summaryBox(ex) {
+  const s = ex.summary;
+  if (!s) return "";
+  const spots = s.unit === "spots", u = spots ? "מקומות" : "מילים";
+  const nc = spots ? "מקומות שעדיין לא הוכרעו בשמיעה, או שסומנו לא ברור"
+    : ITEM.set === "zilberman" ? "מקומות שעדיין לא הוכרעו בשמיעה, מקומות שסומנו לא ברור" : "מקומות שסומנו לא ברור";
+  const cell = (n, t, cls) => `<div class="sm ${cls}"><b>${num(n)}</b><span>${t}</span></div>`;
+  return `<div class="sumbox"><h3>${I("scale")}מה נספר ומה לא</h3>
+    <div class="sums">${cell(s.both_right, "שניהם נכונים", "")}${cell(s.only_them, "רק הם נכונים", "ok")}${cell(s.only_us, "רק אנחנו נכונים", "ok")}
+      ${cell(s.both_wrong, "שניהם טועים", "no")}${cell(s.not_counted, "לא נספרו", "muted")}</div>
+    <div class="small">מתוך ${num(s.total)} ${u} ${spots ? "בדף השמיעה של השיעור" : "בסרגל"}${s.until ? ` (הסרגל מכסה רק את ${Math.round(s.until / 60)} הדקות הראשונות של ההקלטה; מה שאחריהן אינו נספר כלל)` : ""}.
+      "לא נספרו": ${nc}. הספירה היא מול הסרגל הנוכחי (גרסה ${num(ex.version || 0)}).</div>
+    <div class="small">מושווה מול הנוסח שלנו: <b>${esc(ex.vs || "—")}</b>${ex.vs_percent != null ? ` (${pct(ex.vs_percent)}${ex.vs_track ? ", " + esc(ex.vs_track) : ""})` : ""}
+      ${ex.vs_default ? " — זה המנוע הטוב ביותר שלנו במסלול \"מנוע לבדו\", ולא התיקון שמחזיק בשיא. אפשר לבחור נוסח אחר למטה." : " — נבחר ידנית."}</div>
+    <div class="small muted">הבדלי כתיב שהנירמול מסיר — פיסוק, ניקוד, מרכאות ואותיות סופיות — אינם נחשבים הבדל ואינם מופיעים כאן.
+      ${spots ? "" : "הציון למעלה סופר גם מילים מיותרות, ולכן הוא יכול להיות מעט נמוך מסכום הנכונים כאן."}</div></div>`;
+}
+function renderEx() {
+  const box = document.getElementById("exbox");
+  if (!box || !EX) return;
+  const more = (EX.they_right_total || 0) > LISTS.they.length || (EX.we_right_total || 0) > LISTS.we.length
+    || (EX.both_wrong_total || 0) > LISTS.both.length;
+  const sb = document.getElementById("sumbox");
+  if (sb) sb.innerHTML = summaryBox(EX);
+  box.innerHTML = `<div class="tools">${filterSelect("exflt", EX_FILTER)}
+      ${more && LAST_TEXT ? `<button class="lite" id="exall">הצג את כל המקומות (${num((EX.they_right_total || 0) + (EX.we_right_total || 0) + (EX.both_wrong_total || 0))})</button>` : ""}
+      <span class="muted small">המקומות נמצאו מול הסרגל המקורי, כדי שכל מקום יישאר במקומו אחרי ההחלטה. ההחלטה מוצגת על הכרטיס.</span></div>
+    <div class="grid2"><div><h3>${I("check")}כאן הם צדקו ואנחנו טעינו</h3>${listBlock("they", "they", EX_FILTER)}</div>
+    <div><h3>${I("x")}כאן אנחנו צדקנו והם טעו</h3>${listBlock("we", "we", EX_FILTER)}</div></div>
+    <h3>${I("warn")}כאן שניהם טועים</h3><div class="muted small">גם הם וגם הנוסח שלנו שונים מהסרגל. כאן כדאי במיוחד לבדוק אם הסרגל עצמו טעה.</div>
+    ${listBlock("both", "both", EX_FILTER)}`;
+  document.getElementById("exflt").onchange = e => { EX_FILTER = e.target.value; renderEx(); };
+  const all = document.getElementById("exall");
+  if (all) all.onclick = () => refreshExamples(true);
+}
+async function refreshExamples(all) {
+  const sel = document.getElementById("vs"), box = document.getElementById("exbox");
+  if (!LAST_TEXT || !box) return;
+  box.insertAdjacentHTML("afterbegin", `<p class="muted" id="exwait">מחשב…</p>`);
+  try {
+    const ex = await api("/api/examples", {set: ITEM.set, item: ITEM.item, text: LAST_TEXT, vs: sel ? sel.value : null, source: LAST_SOURCE, all: !!all});
+    EX_ALL = !!all; drawExamples(ex);
+  } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+}
+
+/* ---------- השמעת מקום ---------- */
+let CLIP = null, CLIP_END = null;
+function playWindow(t0, t1) {
+  if (t0 == null) return;
+  if (!CLIP) {
+    CLIP = new Audio(`/audio/${encodeURIComponent(ITEM.set)}/${encodeURIComponent(ITEM.item)}`);
+    CLIP.preload = "metadata";
+    CLIP.addEventListener("timeupdate", () => { if (CLIP_END != null && CLIP.currentTime >= CLIP_END) { CLIP.pause(); CLIP_END = null; } });
+  }
+  const start = Math.max(0, t0 - 1.0);
+  CLIP_END = (t1 == null ? t0 + 3 : t1) + 0.8;
+  const go = () => { CLIP.currentTime = start; CLIP.play().catch(() => {}); };
+  if (CLIP.readyState >= 1) go(); else { CLIP.addEventListener("loadedmetadata", go, {once: true}); CLIP.load(); }
+}
+
+/* ---------- שמירת החלטה ---------- */
+function findPlace(li) { return LISTS[li.dataset.list][+li.dataset.i]; }
+async function onCardClick(ev) {
+  const b = ev.target.closest("button[data-act]");
+  if (!b) return;
+  const li = b.closest("li.pc");
+  if (!li) return;
+  const p = findPlace(li), act = b.dataset.act, c = corrFor(p), list = li.dataset.list;
+  if (act === "play") { playWindow(p.t0, p.t1); return; }
+  const typed = li.querySelector(".typed");
+  if (act === "open-typed") {
+    typed.classList.remove("hidden");
+    const inp = typed.querySelector("input");
+    inp.value = c && !c.excluded ? c.new : p.truth; inp.focus(); return;
+  }
+  if (act === "typed-cancel") { typed.classList.add("hidden"); return; }
+  if (DRY) { alert("מצב ניסיון: החלטות על הסרגל לא נשמרות."); return; }
+  if (act === "cert") {
+    if (!c) { PENDING_CERT[placeKey(p)] = !PENDING_CERT[placeKey(p)]; rerenderAll(); return; }
+    await send(li, "/api/ref/certain", {id: c.id, certain: !c.certain, session: SESSION}, false); return;
+  }
+  if (act === "undo") { if (c) await send(li, "/api/ref/decide", {decision: "undo", id: c.id, session: SESSION}, true); return; }
+  let decision = act, text = "";
+  if (act === "theirs") text = p.theirs_text || "";
+  else if (act === "ours") text = p.ours_text || "";
+  else if (act === "pick") text = p.readings[+b.dataset.g].text;
+  else if (act === "ref") text = p.truth;
+  else if (act === "typed-save") { decision = list === "multi" || list === "both" ? "typed" : "both_wrong"; text = typed.querySelector("input").value; }
+  else if (act !== "unclear") return;
+  const source = list === "multi" ? "השוואה לפי בחירה: " + (MULTI ? MULTI.names.join(", ") : "")
+                                  : "השוואה חיצונית: " + (LAST_SOURCE || "שירות חיצוני");
+  await send(li, "/api/ref/decide", {decision, new: text, ref_start: p.ref_start, ref_end: p.ref_end,
+    spot_id: p.spot_id, certain: !!PENDING_CERT[placeKey(p)], source, session: SESSION}, true);
+}
+async function send(li, path, body, recount) {
+  li.classList.add("busy");
+  const wait = document.createElement("div");
+  wait.className = "muted small"; wait.textContent = recount ? "שומר וסופר מחדש את כל הנוסחים…" : "שומר…";
+  li.appendChild(wait);
+  try {
+    const res = await api(path, {set: ITEM.set, item: ITEM.item, dry_run: DRY, ...body});
+    REF = {...REF, corrections: res.corrections, counts: res.counts, version: res.version};
+    if (recount) { CHANGED++; REF.last = {board_before: res.board_before, board_after: res.board_after, diff: res.diff, message: res.message}; }
+    rerenderAll();
+  } catch (e) { li.classList.remove("busy"); wait.className = "err"; wait.textContent = e.message; }
+}
+function rerenderAll() { renderEx(); renderMulti(); renderRef(); }
+
+/* ---------- כרטיס הסרגל ---------- */
+function renderRef() {
+  const box = document.getElementById("refbox");
+  if (!box) return;
+  const n = REF.counts || {};
+  const last = REF.last;
+  let boardHtml = "";
+  if (last && last.diff) {
+    const tracks = Object.keys(Object.assign({}, last.board_before.holders, last.board_after.holders));
+    boardHtml = `<div class="note"><b>${esc(last.message || "")}</b> ${last.stamp ? `<span class="muted small">(${esc(last.stamp)})</span>` : ""}
+      מילים נספרות: ${num(last.board_before.words)} ← ${num(last.board_after.words)}. הציונים לפני ואחרי נספרו כל אחד מול הסרגל שלו בלבד.</div>
+      ${tracks.map(t => { const a = (last.board_before.holders || {})[t], b = (last.board_after.holders || {})[t];
+        return `<div class="small">${I("trophy")}<b>${esc(t)}</b>: השיא לפני — ${a ? esc(a.name) + " " + pct(a.percent) : "—"};
+          השיא אחרי — ${b ? "<b>" + esc(b.name) + "</b> " + pct(b.percent) : "—"}</div>`; }).join("")}
+      <div id="diffbox" style="margin-top:8px">${diffTable(last.diff, 12)}</div>`;
+  }
+  box.innerHTML = `<div class="refline"><span class="badge navy big">גרסת הסרגל: ${num(REF.version || 0)}</span>
+      <span>${num(n.total || 0)} החלטות: <b>${num(n.certain || 0)} ודאיים</b>, ${num(n.likely || 0)} סבירים,
+      ${num(n.excluded || 0)} לא ברורים (יצאו מהספירה); מתוכן ${num(n.changed || 0)} שינו מילים ו-${num(n.confirmed || 0)} אישרו את הסרגל.</span>
+      ${CHANGED ? `<button class="lite" id="endsess">סיים את הסבב ורשום ביומן הלקחים</button>` : ""}</div>${boardHtml}`;
+  const end = document.getElementById("endsess");
+  if (end) end.onclick = async () => {
+    try { const r = await api("/api/ref/session-end", {set: ITEM.set, item: ITEM.item, session: SESSION});
+      end.outerHTML = `<span class="ok small">${r.logged ? "נרשם ביומן הלקחים." : "אין מה לרשום."}</span>`; CHANGED = 0; }
+    catch (e) { end.insertAdjacentHTML("afterend", `<span class="err">${esc(e.message)}</span>`); }
+  };
+  const all = document.querySelector("#diffbox [data-all]");
+  if (all) all.onclick = () => { document.getElementById("diffbox").innerHTML = diffTable(last.diff, 0); };
+}
+function diffTable(rows, limit) {
+  const shown = limit ? rows.slice(0, limit) : rows;
+  return `<table><tr><th>נוסח</th><th>מסלול</th><th>לפני</th><th>אחרי</th><th>שינוי</th></tr>${shown.map(r => `<tr>
+    <td>${esc(r.name)}</td><td class="small muted">${esc(r.track || "")}</td>
+    <td>${r.before_percent == null ? "—" : pct(r.before_percent) + ` <span class="small muted">(${num(r.before_correct)} מתוך ${num(r.before_words)})</span>`}</td>
+    <td><b>${pct(r.percent)}</b> <span class="small muted">(${num(r.correct)} מתוך ${num(r.words)})</span></td>
+    <td class="${(r.delta_percent || 0) > 0 ? "ok" : (r.delta_percent || 0) < 0 ? "no" : ""}">${r.delta_percent == null ? "—" : (r.delta_percent > 0 ? "+" : "") + r.delta_percent.toFixed(2)}</td></tr>`).join("")}</table>
+    ${limit && rows.length > limit ? `<button class="lite" style="margin-top:6px" data-all>הצג את כל ${rows.length} הנוסחים</button>` : ""}`;
+}
+
+/* ---------- השוואה לפי בחירה ---------- */
+function candsHtml(cands) {
+  if (!cands.length) return `<p class="muted">אין נוסחים להשוואה.</p>`;
+  return `<div class="cands">${cands.map((c, i) => `<label class="cand"><input type="checkbox" value="${esc(c.name)}" ${i < 2 ? "checked" : ""}>
+    <span>${esc(c.name)}<br><span class="small muted">${KIND[c.kind] || ""} · ${esc(c.track || "")} · ${pct(c.percent)}</span></span></label>`).join("")}</div>
+    <div class="row" style="align-items:center"><div style="flex:0 0 auto"><button class="go" id="multigo">${I("list")}הצג מקומות שונים</button></div>
+    <div id="multierr" class="err"></div></div>`;
+}
+async function runMulti() {
+  const names = [...document.querySelectorAll(".cand input:checked")].map(x => x.value);
+  const err = document.getElementById("multierr"), go = document.getElementById("multigo");
+  err.textContent = "";
+  if (names.length < 2) { err.textContent = "צריך לסמן לפחות שני נוסחים."; return; }
+  go.disabled = true;
+  try { MULTI = await api("/api/multi", {set: ITEM.set, item: ITEM.item, names}); MULTI_SHOWN = 20;
+    REF = {...REF, corrections: MULTI.corrections, counts: MULTI.counts, version: MULTI.version}; renderMulti(); }
+  catch (e) { err.textContent = e.message; }
+  go.disabled = false;
+}
+function renderMulti() {
+  const box = document.getElementById("multiout");
+  if (!box || !MULTI) return;
+  LISTS.multi = MULTI.places;
+  const items = MULTI.places.map((p, i) => [p, i]).filter(([p]) => passFilter(p, MULTI_FILTER));
+  const done = MULTI.places.filter(p => corrFor(p)).length;
+  const shown = items.slice(0, MULTI_SHOWN);
+  box.innerHTML = `<div class="tools"><b>${num(MULTI.places.length)} מקומות שונים, ${num(done)} הוכרעו</b>
+      ${filterSelect("mflt", MULTI_FILTER)}<span class="muted small">לפי סדר הזמן בהקלטה. נוסחים זהים מקובצים יחד.</span></div>
+    ${items.length ? `<ul class="ex">${shown.map(([p, i]) => multiCard(p, i)).join("")}</ul>` : `<p class="muted">אין מקומות בסינון הזה.</p>`}
+    ${items.length > shown.length ? `<div class="row"><button class="lite" id="mmore">הצג עוד 20</button>
+      <button class="lite" id="mall">הצג את כל המקומות (${num(items.length)})</button></div>` : ""}`;
+  document.getElementById("mflt").onchange = e => { MULTI_FILTER = e.target.value; MULTI_SHOWN = 20; renderMulti(); };
+  const more = document.getElementById("mmore"), all = document.getElementById("mall");
+  if (more) more.onclick = () => { MULTI_SHOWN += 20; renderMulti(); };
+  if (all) all.onclick = () => { MULTI_SHOWN = 1e9; renderMulti(); };
+}
+
 function historyHtml(hist) {
   if (!hist.length) return `<p class="muted">עדיין לא הוגש תמלול חיצוני להקלטה הזאת.</p>`;
   return `<table><tr><th>מתי</th><th>שירות</th><th>נכונות</th><th>אחוז</th><th>מול השיא</th><th></th></tr>${hist.map(h => `<tr>
@@ -457,10 +791,26 @@ async function item() {
     <label class="cb"><input type="checkbox" id="overlap" ${d.overlap ? "checked" : ""}><span><b>ייתכן שהשירות התאמן על ההקלטה הזאת</b><br>
       <span class="muted small">${esc(d.overlap_why)} תוצאה מסומנת מוצגת כרגיל, אבל אינה נכנסת לשיא.</span></span></label>
     <div id="err" class="err"></div></div>
+  <div class="card" id="refcard"><h2>${I("scale")}הסרגל של ההקלטה</h2>
+    <div class="muted small">כשמתברר שהסרגל עצמו טעה (למשל כשכל המנועים שלנו טעו יחד במילה שאף פעם לא נשמעה), מחליטים על המקום
+      בכרטיסים למטה. ההחלטות נשמרות בנפרד; הסרגל המקורי לא משתנה. אחרי כל החלטה כל הנוסחים של ההקלטה נספרים מחדש מול הסרגל
+      המתוקן, והשיא נקבע מחדש עליו בלבד — ציונים מסרגל ישן ומסרגל חדש אינם מתערבבים.</div>
+    ${(d.notes || []).map(n => `<div class="note">${esc(n)}</div>`).join("")}
+    <div id="refbox" style="margin-top:10px"></div></div>
   <div class="card hidden" id="result"></div>
   <div class="card"><h2>${I("list")}המנועים שלנו על ההקלטה הזאת</h2><div class="muted small">${esc(d.method)}</div>
     <div id="ours" style="margin-top:10px">${d.ours.words ? engineTable(d.ours.rows, d.unit, 12) : `<p class="muted">עדיין אין מקומות שהוכרעו — אין ציון.</p>`}</div></div>
+  <div class="card"><h2>${I("list")}השוואה לפי בחירה</h2>
+    <div class="muted small">מסמנים שניים או יותר מכל הנוסחים של ההקלטה (המנועים שלנו, התיקונים, מעבדת ההנחיות והגשות חיצוניות),
+      ורואים את כל המקומות שבהם הם שונים זה מזה — עם הנוסח של הסרגל, השמעה, והחלטה שנשמרת באותו קובץ תיקונים של הסרגל.</div>
+    <div id="multipick" style="margin-top:10px">${candsHtml(d.candidates || [])}</div>
+    <div id="multiout" style="margin-top:12px"></div></div>
   <div class="card"><h2>${I("clock")}הגשות קודמות</h2><div id="hist">${historyHtml(d.history)}</div></div>`;
+  REF = d.ref || REF;
+  renderRef();
+  const mg = document.getElementById("multigo");
+  if (mg) mg.onclick = runMulti;
+  document.getElementById("multiout").onclick = onCardClick;
   wireAll(document.getElementById("ours"), d.ours.rows, d.unit);
   wireHistory();
   const drop = document.getElementById("drop"), file = document.getElementById("file");
@@ -475,7 +825,8 @@ function wireHistory() {
   document.querySelectorAll("[data-h]").forEach(b => b.onclick = async () => {
     try {
       const e = await api(`/api/history-entry?set=${encodeURIComponent(ITEM.set)}&item=${encodeURIComponent(ITEM.item)}&file=${encodeURIComponent(b.dataset.h)}`);
-      LAST_TEXT = ""; showResult(e.result, e.stamp); document.getElementById("result").scrollIntoView({behavior: "smooth"});
+      LAST_TEXT = e.text || ""; LAST_SOURCE = e.source || ""; EX_ALL = false;
+      showResult(e.result, e.stamp); document.getElementById("result").scrollIntoView({behavior: "smooth"});
     } catch (err) { document.getElementById("err").textContent = err.message; }
   });
 }
@@ -511,6 +862,11 @@ async function submit() {
   } catch (e) { err.textContent = e.message; }
   go.disabled = false; go.innerHTML = I("scale") + "השווה";
 }
+window.addEventListener("pagehide", () => {
+  if (!CHANGED || !ITEM) return;
+  fetch("/api/ref/session-end", {method: "POST", keepalive: true, headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({set: ITEM.set, item: ITEM.item, session: SESSION})}).catch(() => {});
+});
 (VIEW === "home" ? home() : item()).catch(e => { main.innerHTML = `<div class="card err">${esc(e.message)}</div>`; });
 </script></body></html>"""
 PAGE = PAGE.replace("__ICONS__", json.dumps(ICONS, ensure_ascii=False)).replace("__ICON_scale__", ICONS["scale"])

@@ -74,6 +74,7 @@ PAST_RUNS = [
 
 _REF_LOCK = threading.Lock()
 _REF: list | None = None
+_REF_STAMP = None
 
 
 class SpendingRefused(RuntimeError):
@@ -83,11 +84,18 @@ class SpendingRefused(RuntimeError):
 # ---------------------------------------------------------------- ספירה
 
 def reference() -> list[tuple[str, bool]]:
-    """טקסט הייחוס של ההכרעות בשמיעה — אותו אחד ש---known-only משתמש בו."""
-    global _REF
+    """טקסט הייחוס של ההכרעות בשמיעה — אותו אחד ש---known-only משתמש בו.
+
+    כולל תיקוני ייחוס (reference_corrections), שמולבשים בתוך known_reference. הזיכרון מתרענן כשקובץ
+    התיקונים משתנה, כדי שלא ייספר מול סרגל ישן.
+    """
+    global _REF, _REF_STAMP
+    import reference_corrections
+    stamp = reference_corrections.stamp_for_folder(OLD_DIR)
     with _REF_LOCK:
-        if _REF is None:
+        if _REF is None or stamp != _REF_STAMP:
             _REF = rr.known_reference(OLD_DIR, UNTIL)
+            _REF_STAMP = stamp
         return _REF
 
 
