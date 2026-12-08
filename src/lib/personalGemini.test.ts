@@ -147,3 +147,15 @@ describe("שני מפתחות: חינמי ובתשלום", () => {
     expect(merged.map((x) => x.value)).toEqual(["google/gemini-2.5-flash", "google/gemini-3.8-flash"]);
   });
 });
+
+describe("רשימת המנועים לא נמחקת בשמירה חוזרת של אותו מפתח", () => {
+  it("שמירה של אותו מפתח משאירה את הרשימה; מפתח אחר מוחק אותה", async () => {
+    const m = await import("./personalGemini");
+    store.gemini_api_key = "AIza-free";
+    store.personal_gemini_model_list = JSON.stringify({ at: 1, models: [{ id: "gemini-3.8-flash", label: "3.8" }] });
+    m.setPersonalGeminiKey("AIza-free");
+    expect(m.getCachedPersonalGeminiModels()).toHaveLength(1);
+    m.setPersonalGeminiKey("AIza-other");
+    expect(m.getCachedPersonalGeminiModels()).toHaveLength(0);
+  });
+});

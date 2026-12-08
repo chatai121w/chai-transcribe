@@ -239,9 +239,10 @@ export function getPaidGeminiKey(): string {
 
 export function setPaidGeminiKey(key: string) {
   try {
+    const changed = key.trim() !== getPaidGeminiKey();
     if (key.trim()) localStorage.setItem(LS_PAID_KEY, key.trim());
     else localStorage.removeItem(LS_PAID_KEY);
-    localStorage.removeItem(LS_MODEL_CACHE);
+    if (changed) localStorage.removeItem(LS_MODEL_CACHE);
   } catch { /* noop */ }
 }
 
@@ -272,9 +273,11 @@ export function getPersonalGeminiKey(): string {
 /** שומר את המפתח החינמי (המפתח הישן; זה מה שנטען מהענן). */
 export function setPersonalGeminiKey(key: string) {
   try {
+    // הרשימה נמחקת רק כשהמפתח באמת השתנה: ההגדרות שומרות מחדש את המפתח מהענן בכל כניסה
+    const changed = key.trim() !== getFreeGeminiKey();
     if (key.trim()) localStorage.setItem(LS_KEY, key.trim());
     else localStorage.removeItem(LS_KEY);
-    localStorage.removeItem(LS_MODEL_CACHE);
+    if (changed) localStorage.removeItem(LS_MODEL_CACHE);
   } catch { /* noop */ }
 }
 

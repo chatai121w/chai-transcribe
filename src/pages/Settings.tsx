@@ -154,6 +154,10 @@ const Settings = () => {
 
     // Load personal Gemini prefs (localStorage first, cloud overrides in loadKeysFromCloud)
     setGeminiKey(getFreeGeminiKey()); // השדה הזה הוא של המפתח החינמי, גם כשהפעיל הוא בתשלום
+    // רשימת כל המנועים שהמפתח רואה נטענת לבד, אם עוד לא נטענה
+    if (getPersonalGeminiKey() && getCachedPersonalGeminiModels().length === 0) {
+      fetchPersonalGeminiModels().then(setGeminiModelList).catch(() => { /* הכפתור "טען" נשאר לניסיון ידני */ });
+    }
     setUsePersonalGeminiState(isPersonalGeminiEnabled());
     setGeminiModelState(getPersonalGeminiModel());
     setGeminiFallbackState(isPersonalGeminiFallbackEnabled());
