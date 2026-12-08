@@ -7,6 +7,7 @@ import type { RepairReport } from '@/lib/diarizationNotes';
 import { getApiKey } from '@/lib/keyCrypto';
 import { fetchLocalServer, isLoopbackUrl, normalizeServerUrl } from '@/lib/serverConfig';
 import { getLauncherHealth } from '@/lib/localServerLauncher';
+import { dafHintForUpload } from '@/lib/dafHint';
 import {
   describeJob, forgetJob, isWorthResuming, jobStreamUrl, readRememberedJob,
   rememberJob, updateJobProgress, type JobSnapshot,
@@ -406,6 +407,8 @@ export const useLocalServer = () => {
     try {
       const form = new FormData();
       form.append('file', file, file.name);
+      // מסכת ודף לרמז על שמות החכמים (גם כשהשם בלועזית, כמו arachin20)
+      form.append('daf_hint', dafHintForUpload(file.name));
       if (model) form.append('model', model);
       form.append('language', language);
 
@@ -562,6 +565,8 @@ export const useLocalServer = () => {
     } else {
       form.append('file', file, file.name);
     }
+    // כשהקובץ הועלה מראש (stage_id) השרת לא רואה את שם הקובץ, ולכן הרמז נשלח במפורש
+    form.append('daf_hint', dafHintForUpload(file.name));
     if (model) form.append('model', model);
     form.append('language', language);
     if (resumeFrom) {
@@ -725,7 +730,7 @@ export const useLocalServer = () => {
     if (audioSessionId) form.append('audio_session_id', audioSessionId);
     else form.append('file', file, file.name);
     // שם הקובץ גם כשהקובץ עצמו כבר בשרת: ממנו השרת מזהה מסכת ודף לרמז על שמות החכמים
-    form.append('daf_hint', file.name);
+    form.append('daf_hint', dafHintForUpload(file.name));
     if (model) form.append('model', model);
     form.append('language', language);
     if (resumeFrom) {

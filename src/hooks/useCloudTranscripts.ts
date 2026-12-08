@@ -7,6 +7,9 @@ import { isExpectedNavigationAbort } from '@/lib/navigationAbort';
 import { db, isDbAvailable } from '@/lib/localDb';
 import { isAudioStillUsed } from '@/lib/sharedAudio';
 import { useRefreshAfterAbsence } from '@/hooks/useRefreshAfterAbsence';
+import { toast as sonnerToast } from 'sonner';
+import { DeferredDeleteQueue, UNDO_DELETE_MS, hideItems, restoreItems } from '@/lib/deferredDelete';
+import { transcriptMetaTagsForNewRecording } from '@/lib/transcriptMeta';
 import {
   getLocalTranscripts,
   saveTranscriptLocally,
@@ -121,6 +124,116 @@ function transcriptsEqual(a: CloudTranscript[], b: CloudTranscript[]): boolean {
   return true;
 }
 
+// ─── מחיקה עם ביטול (ראה deferredDelete) ───
+
+/** התמלולים שהוסתרו וממתינים למחיקה, כדי שהמחיקה האמיתית תדע מה היה בהם (שמע, מקומי בלבד) */
+const pendingDeleteSnapshots = new Map<string, CloudTranscript>();
+
+function safeLocalStorage() {
+  try { return typeof localStorage === 'undefined' ? null : localStorage; } catch { return null; }
+}
+
+/** המחיקה האמיתית של תמלול אחד: בענן, במחשב, וההקלטה אם אף תמלול אחר לא משתמש בה. */
+async function deleteTranscriptForReal(id: string, known?: CloudTranscript): Promise<void> {
+  let existing: CloudTranscript | undefined = known ?? state.transcripts.find((t) => t.id === id);
+  if (!existing && await isDbAvailable()) {
+    existing = (await db.transcripts.get(id)) as unknown as CloudTranscript | undefined;
+  }
+  if (existing?.local_only) {
+    if (await isDbAvailable()) await db.transcripts.delete(id);
+    setState({ transcripts: state.transcripts.filter((transcript) => transcript.id !== id) });
+    return;
+  }
+
+  removedDuringOlderPages.add(id);
+  olderPageIds.delete(id);
+  // סימון "נמחק" במחשב: אם הענן לא זמין עכשיו, הסנכרון ישלים את המחיקה אחר כך
+  await deleteTranscriptLocally(id);
+  setState({ transcripts: state.transcripts.filter(t => t.id !== id) });
+
+  let audioPath = existing?.audio_file_path ?? null;
+  if (!existing) {
+    const { data } = await supabase.from('transcripts').select('audio_file_path').eq('id', id).maybeSingle();
+    audioPath = data?.audio_file_path ?? null;
+  }
+
+  const { error } = await supabase
+    .from('transcripts')
+    .delete()
+    .eq('id', id);
+
+  if (!error && await isDbAvailable()) {
+    await db.transcripts.delete(id);
+  }
+  if (error) throw error;
+
+  // ההקלטה נמחקת רק אחרי שהתמלול נמחק, ורק אם שום תמלול אחר אינו משתמש בה: עותק של
+  // תמלול מחובר לאותו קובץ שמע, ומחיקת העותק מחקה גם את ההקלטה של המקור.
+  if (audioPath && !(await isAudioStillUsed(audioPath))) {
+    await supabase.storage.from('permanent-audio').remove([audioPath]);
+  }
+}
+
+async function commitTranscriptDeletes(ids: string[]): Promise<void> {
+  let failed = 0;
+  for (const id of ids) {
+    const snapshot = pendingDeleteSnapshots.get(id);
+    pendingDeleteSnapshots.delete(id);
+    try {
+      await deleteTranscriptForReal(id, snapshot);
+    } catch (error) {
+      failed++;
+      debugLog.error('Cloud', 'Error deleting transcript', error instanceof Error ? error.message : String(error));
+    }
+  }
+  if (failed > 0) {
+    toast({
+      title: 'המחיקה מהענן לא הושלמה',
+      description: 'השיעור סומן למחיקה במחשב, והמחיקה תושלם כשהחיבור לענן יחזור',
+      variant: 'destructive',
+    });
+  }
+}
+
+const deleteQueue = new DeferredDeleteQueue({
+  delayMs: UNDO_DELETE_MS,
+  storage: safeLocalStorage(),
+  commit: commitTranscriptDeletes,
+  announce: ({ count, undo }) => {
+    sonnerToast(count === 1 ? 'השיעור נמחק' : `${count} שיעורים נמחקו`, {
+      duration: UNDO_DELETE_MS,
+      action: {
+        label: 'בטל',
+        onClick: () => {
+          if (undo()) sonnerToast('השיעור הוחזר', { duration: 2500 });
+        },
+      },
+    });
+  },
+});
+
+/** תמלולים שממתינים למחיקה לא מוצגים, גם כשהם מגיעים שוב מהענן או מהמחשב */
+function withoutPendingDeletes<T extends { id: string }>(rows: T[]): T[] {
+  return rows.some((row) => deleteQueue.isPending(row.id)) ? rows.filter((row) => !deleteQueue.isPending(row.id)) : rows;
+}
+
+let resumedDeletesFor: string | null = null;
+
+/** מסתיר מיד ומתזמן מחיקה אמיתית עם אפשרות ביטול */
+function requestDeferredDelete(userId: string, ids: string[]) {
+  const fresh = ids.filter((id) => id && !deleteQueue.isPending(id));
+  if (fresh.length === 0) return;
+  const hidden = hideItems(state.transcripts, fresh);
+  hidden.removed.forEach(({ item }) => pendingDeleteSnapshots.set(item.id, item));
+  setState({ transcripts: hidden.list });
+  deleteQueue.request(userId, fresh, () => {
+    // אם הגיע עדכון מהענן בזמן ההמתנה, חוזרת הגרסה המעודכנת — באותו מקום
+    const latest = hidden.removed.map((removed) => ({ ...removed, item: pendingDeleteSnapshots.get(removed.item.id) ?? removed.item }));
+    latest.forEach(({ item }) => pendingDeleteSnapshots.delete(item.id));
+    setState({ transcripts: restoreItems(state.transcripts, latest) });
+  });
+}
+
 // ─── טעינת הרשימה מהענן בעמודים — ההחלטות עצמן ב-cloudTranscriptPages ───
 
 async function fetchCloudPage(cursor: string | null): Promise<CloudTranscript[]> {
@@ -160,7 +273,7 @@ async function loadOlderPagesInBackground(userId: string, firstPage: CloudTransc
     addPage: async (page) => {
       // עמוד של משתמש אחר (או אחרי שהתחילה טעינה חדשה) אינו נרשם ואינו מוצג
       if (olderPageIdsOwner !== userId) return;
-      const kept = page.filter(row => !removedDuringOlderPages.has(row.id));
+      const kept = page.filter(row => !removedDuringOlderPages.has(row.id) && !deleteQueue.isPending(row.id));
       kept.forEach(row => olderPageIds.add(row.id));
       // ממזגים אל הרשימה כפי שהיא עכשיו, כדי לא לדרוס עדכון חי או שמירה שקרו בינתיים
       const next = appendOlderPage(state.transcripts, kept, removedDuringOlderPages);
@@ -193,8 +306,9 @@ async function doFetch(userId: string, force = false) {
     try {
       // 1) Local DB first (instant)
       const local = await getLocalTranscripts(userId);
-      if (local.length > 0 && !transcriptsEqual(state.transcripts, local as CloudTranscript[])) {
-        setState({ transcripts: local as CloudTranscript[] });
+      const localVisible = withoutPendingDeletes(local as CloudTranscript[]);
+      if (localVisible.length > 0 && !transcriptsEqual(state.transcripts, localVisible)) {
+        setState({ transcripts: localVisible });
         debugLog.info('Cloud', `Loaded ${local.length} transcripts from local DB`);
       }
 
@@ -211,10 +325,10 @@ async function doFetch(userId: string, force = false) {
       const firstPageList = [...localOnly, ...withPendingLocalEdits(cloud, local)]
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
       // טעינה חוזרת של העמוד הראשון בלבד: מה שעמודים ישנים כבר הוסיפו למסך נשאר
-      const visibleTranscripts = startOlderPages
+      const visibleTranscripts = withoutPendingDeletes(startOlderPages
         ? firstPageList
         : keepOlderRowsOnReload(firstPageList, state.transcripts, cloudWindowStart,
-            olderPageIdsOwner === userId ? olderPageIds : new Set<string>());
+            olderPageIdsOwner === userId ? olderPageIds : new Set<string>()));
       if (!transcriptsEqual(state.transcripts, visibleTranscripts)) {
         setState({ transcripts: visibleTranscripts });
       }
@@ -275,6 +389,7 @@ function startRealtime(userId: string) {
       { event: 'INSERT', schema: 'public', table: 'transcripts' },
       async (payload) => {
         const newItem = payload.new as CloudTranscript;
+        if (deleteQueue.isPending(newItem.id)) return;
         if (state.transcripts.some(t => t.id === newItem.id)) return;
         setState({ transcripts: [newItem, ...state.transcripts] });
         await storeCloudTranscripts([newItem as unknown as CloudTranscriptRow]);
@@ -283,6 +398,11 @@ function startRealtime(userId: string) {
       { event: 'UPDATE', schema: 'public', table: 'transcripts' },
       async (payload) => {
         const updated = payload.new as CloudTranscript;
+        if (deleteQueue.isPending(updated.id)) {
+          // אם המחיקה תבוטל, יחזור העדכון האחרון
+          pendingDeleteSnapshots.set(updated.id, updated);
+          return;
+        }
         const cur = state.transcripts.find(t => t.id === updated.id);
         if (cur && cur.updated_at === updated.updated_at) return;
         setState({ transcripts: state.transcripts.map(t => t.id === updated.id ? updated : t) });
@@ -320,6 +440,11 @@ export const useCloudTranscripts = () => {
   useEffect(() => {
     if (!isAuthenticated || !user) return;
     mountedCount++;
+    if (resumedDeletesFor !== user.id) {
+      // מחיקות שנשארו פתוחות כשהדף נסגר בפעם הקודמת — מושלמות עכשיו
+      resumedDeletesFor = user.id;
+      deleteQueue.resumeStored(user.id);
+    }
     doFetch(user.id);
     startRealtime(user.id);
     return () => {
@@ -468,6 +593,8 @@ export const useCloudTranscripts = () => {
 
     try {
       const autoTitle = title || text.substring(0, 60).replace(/\n/g, ' ') + '...';
+      // חתימת ההקלטה (לזיהוי הקלטה שכבר תומללה) ומסכת ודף משם הקובץ — בתוך התגיות
+      const metaTags = await transcriptMetaTagsForNewRecording(audioFile, title);
       const now = new Date().toISOString();
       const localId = crypto.randomUUID();
       const localRecord = {
@@ -476,7 +603,7 @@ export const useCloudTranscripts = () => {
         text,
         engine,
         title: autoTitle,
-        tags: [] as string[],
+        tags: metaTags,
         notes: '',
         folder: folder || '',
         category: '',
@@ -498,7 +625,7 @@ export const useCloudTranscripts = () => {
           text,
           engine,
           title: autoTitle,
-          tags: [],
+          tags: metaTags,
           notes: '',
           folder: folder || '',
           word_timings: wordTimings || null,
@@ -679,37 +806,32 @@ export const useCloudTranscripts = () => {
     }
   }, []);
 
+  /**
+   * מחיקה עם ביטול: התמלול נעלם מיד, מופיעה הודעה עם "בטל", והמחיקה האמיתית (ענן ומחשב)
+   * נעשית רק אחרי שהזמן עובר. כמה מחיקות באותו רגע (בחירה מרובה) הן קבוצה אחת.
+   */
   const deleteTranscript = useCallback(async (id: string) => {
+    if (!user) {
+      await deleteTranscriptForReal(id).catch((error) => {
+        debugLog.error('Cloud', 'Error deleting transcript', error instanceof Error ? error.message : String(error));
+      });
+      return;
+    }
+    requestDeferredDelete(user.id, [id]);
+  }, [user]);
+
+  const deleteTranscripts = useCallback(async (ids: string[]) => {
+    if (!user) return;
+    requestDeferredDelete(user.id, ids);
+  }, [user]);
+
+  /**
+   * מחיקה מיידית בלי ביטול — רק לפעולות פנימיות שבהן התמלול כבר הוחלף בעותק אחר
+   * (החלפה בשם זהה, העברה לכונן הענן). לא ללחיצה של המשתמש על "מחק".
+   */
+  const deleteTranscriptNow = useCallback(async (id: string) => {
     try {
-      const existing = state.transcripts.find((transcript) => transcript.id === id);
-      if (existing?.local_only) {
-        await db.transcripts.delete(id);
-        setState({ transcripts: state.transcripts.filter((transcript) => transcript.id !== id) });
-        return;
-      }
-
-      removedDuringOlderPages.add(id);
-      olderPageIds.delete(id);
-      await deleteTranscriptLocally(id);
-
-      // Optimistic
-      setState({ transcripts: state.transcripts.filter(t => t.id !== id) });
-
-      const { error } = await supabase
-        .from('transcripts')
-        .delete()
-        .eq('id', id);
-
-      if (!error) {
-        await db.transcripts.delete(id);
-      }
-      if (error) throw error;
-
-      // ההקלטה נמחקת רק אחרי שהתמלול נמחק, ורק אם שום תמלול אחר אינו משתמש בה: עותק של
-      // תמלול מחובר לאותו קובץ שמע, ומחיקת העותק מחקה גם את ההקלטה של המקור.
-      if (existing?.audio_file_path && !(await isAudioStillUsed(existing.audio_file_path))) {
-        await supabase.storage.from('permanent-audio').remove([existing.audio_file_path]);
-      }
+      await deleteTranscriptForReal(id);
     } catch (error) {
       debugLog.error('Cloud', 'Error deleting transcript', error instanceof Error ? error.message : String(error));
       toast({
@@ -720,32 +842,10 @@ export const useCloudTranscripts = () => {
     }
   }, []);
 
+  /** "נקה הכל": כמו מחיקה מרובה של כל מה שמוצג, עם אותה אפשרות ביטול */
   const deleteAll = useCallback(async () => {
     if (!user) return;
-    try {
-      const audioPaths = state.transcripts
-        .filter(t => t.audio_file_path)
-        .map(t => t.audio_file_path!);
-
-      const { error } = await supabase
-        .from('transcripts')
-        .delete()
-        .eq('user_id', user.id);
-
-      if (error) throw error;
-
-      if (audioPaths.length > 0) {
-        await supabase.storage.from('permanent-audio').remove(audioPaths);
-      }
-
-      if (await isDbAvailable()) {
-        await db.transcripts.where('user_id').equals(user.id).delete();
-      }
-
-      setState({ transcripts: [] });
-    } catch (error) {
-      debugLog.error('Cloud', 'Error deleting all transcripts', error instanceof Error ? error.message : String(error));
-    }
+    requestDeferredDelete(user.id, state.transcripts.map((t) => t.id));
   }, [user]);
 
   const stats = useMemo(() => ({
@@ -761,6 +861,8 @@ export const useCloudTranscripts = () => {
     saveLocalTranscript,
     updateTranscript,
     deleteTranscript,
+    deleteTranscripts,
+    deleteTranscriptNow,
     deleteAll,
     fetchTranscripts,
     getAudioUrl,

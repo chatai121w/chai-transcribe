@@ -14,6 +14,8 @@ import { TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { GuidedTabs, TabGuideButton } from "@/components/guide/GuidedTabs";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { toast } from "@/hooks/use-toast";
+import { toast as sonnerToast } from "sonner";
+import { findExistingTranscriptForRecording } from "@/lib/duplicateRecording";
 import { repairNote, transcriptionDoneMessage } from "@/lib/diarizationNotes";
 import { supabase } from "@/integrations/supabase/client";
 import { useLocalTranscription } from "@/hooks/useLocalTranscription";
@@ -693,6 +695,45 @@ const Index = () => {
     return Number.isFinite(value) && value >= 0 ? value : 0;
   };
 
+  // ההתראה "ההקלטה הזו כבר תומללה" בודקת את הרשימה העדכנית, לא את זו שהייתה כשהקובץ נבחר
+  const transcriptsForDuplicateRef = useRef(transcripts);
+  transcriptsForDuplicateRef.current = transcripts;
+
+  /** התראה לא חוסמת: התמלול ממשיך כרגיל, ואפשר לפתוח את התמלול הקיים */
+  const notifyIfAlreadyTranscribed = async (file: File) => {
+    try {
+      const existing = await findExistingTranscriptForRecording(file, transcriptsForDuplicateRef.current, {
+        localAudioRows: async () => {
+          try {
+            const rows = await db.transcripts.filter((row) => !!row.audio_blob && row.audio_blob.size === file.size).toArray();
+            return rows.map((row) => ({ id: row.id, audio_blob: row.audio_blob ?? null }));
+          } catch {
+            return [];
+          }
+        },
+      });
+      if (!existing) return;
+      const when = existing.created_at ? new Date(existing.created_at).toLocaleDateString('he-IL') : '';
+      sonnerToast('ההקלטה הזו כבר תומללה', {
+        id: `duplicate-recording-${existing.id}`,
+        description: [existing.title?.trim(), when && `תומלל ב-${when}`].filter(Boolean).join(' · '),
+        duration: 15000,
+        action: {
+          label: 'פתח את התמלול הקיים',
+          onClick: () => navigate('/text-editor', { state: {
+            text: existing.edited_text || existing.text,
+            wordTimings: existing.word_timings || undefined,
+            transcriptId: existing.id,
+            audioFilePath: existing.audio_file_path || undefined,
+          } }),
+        },
+        cancel: { label: 'המשך בכל זאת', onClick: () => undefined },
+      });
+    } catch (err) {
+      debugLog.warn('DuplicateRecording', `duplicate check skipped: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   const handleFileSelect = async (file: File) => {
     debugLog.info('handleFileSelect', `🎬 ENTER: ${file.name} | size=${file.size} | type=${file.type} | engine=${engine} | bgTask.isRunning=${bgTask.isRunning}`);
     currentFileRef.current = file;
@@ -714,6 +755,8 @@ const Index = () => {
       });
       return;
     }
+
+    void notifyIfAlreadyTranscribed(file);
 
     // Preserve media URL for playback
     if (audioUrl) URL.revokeObjectURL(audioUrl);
@@ -2851,8 +2894,8 @@ const Index = () => {
           isLoading={isCloudLoading}
           onSelect={(text) => setTranscriptFromEngine(text)}
           onClearAll={() => {
-            deleteAll();
-            toast({ title: "ההיסטוריה נמחקה" });
+            // ההודעה עם כפתור הביטול מוצגת מתוך המחיקה עצמה
+            void deleteAll();
           }}
           onDelete={deleteTranscript}
           onUpdate={(id, updates) => updateTranscript(id, updates)}

@@ -10,6 +10,7 @@ import type { FolderNode } from '@/hooks/useFolderTree';
 import type { CloudTranscript } from '@/hooks/useCloudTranscripts';
 import { cn } from '@/lib/utils';
 import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
+import { visibleTags } from "@/lib/transcriptMeta";
 
 const NATIVE_DRAG_START_EVENT = 'fm-native-drag-start';
 const NATIVE_DRAG_TARGET_EVENT = 'fm-native-drag-target';
@@ -317,7 +318,7 @@ const TranscriptCard = ({ t, isSel, isCut, onClick, onOpenTranscript, onDelete, 
           <div className="text-xs text-muted-foreground truncate flex items-center gap-1">
             <TranscriptInfoButton transcript={t} className="h-5 w-5" />
             {new Date(t.updated_at).toLocaleDateString('he-IL')} · {t.engine || 'תמלול'}
-            {t.tags?.length > 0 && ` · ${t.tags.length} תגיות`}
+            {visibleTags(t.tags).length > 0 && ` · ${visibleTags(t.tags).length} תגיות`}
           </div>
         </div>
       </div>

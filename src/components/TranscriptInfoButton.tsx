@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { visibleTags } from "@/lib/transcriptMeta";
 import type { CloudTranscript } from "@/hooks/useCloudTranscripts";
 
 /**
@@ -62,8 +63,8 @@ export function TranscriptInfoDetails({ transcript: t }: { transcript: Transcrip
       <Row label="תיקייה">{t.folder || "ללא תיקייה"}</Row>
       <Row label="קטגוריה">{t.category || "ללא"}</Row>
       <Row label="תגיות">
-        {t.tags && t.tags.length ? (
-          <span className="flex flex-wrap gap-1">{t.tags.map((tag) => <Badge key={tag} variant="secondary" className="text-xs">{tag}</Badge>)}</span>
+        {visibleTags(t.tags).length ? (
+          <span className="flex flex-wrap gap-1">{visibleTags(t.tags).map((tag) => <Badge key={tag} variant="secondary" className="text-xs">{tag}</Badge>)}</span>
         ) : "אין"}
       </Row>
       <Row label="מועדף">{t.is_favorite ? "כן" : "לא"}</Row>

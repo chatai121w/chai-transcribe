@@ -57,6 +57,8 @@ export const FileManager = () => {
     transcripts,
     updateTranscript,
     deleteTranscript,
+    deleteTranscripts,
+    deleteTranscriptNow,
     ensureTranscriptAudioUploaded,
   } = useCloudTranscripts();
 
@@ -198,11 +200,13 @@ export const FileManager = () => {
 
   const doDeleteSelected = async () => {
     if (selected.size === 0) return;
-    if (!confirm(`למחוק ${selected.size} פריטים?`)) return;
-    for (const id of selected) {
-      const f = folders.find(x => x.id === id);
-      if (f) await deleteFolder(id);
-      else await deleteTranscript(id);
+    const folderIds = [...selected].filter((id) => folders.some((x) => x.id === id));
+    const transcriptIds = [...selected].filter((id) => !folderIds.includes(id));
+    // תמלולים נמחקים עם אפשרות ביטול (הודעה אחת לכולם), ולכן בלי שאלת אישור.
+    // מחיקת תיקייה עדיין סופית, ולכן רק עליה נשאלת שאלה.
+    if (transcriptIds.length > 0) await deleteTranscripts(transcriptIds);
+    if (folderIds.length > 0 && confirm(`למחוק ${folderIds.length} תיקיות?`)) {
+      for (const id of folderIds) await deleteFolder(id);
     }
     setSelected(new Set());
   };
@@ -518,7 +522,7 @@ export const FileManager = () => {
     if (existing) {
       const resolution = askConflictResolution(title);
       if (resolution === 'skip') return false;
-      if (resolution === 'replace') await deleteTranscript(existing.id);
+      if (resolution === 'replace') await deleteTranscriptNow(existing.id);
       if (resolution === 'rename') {
         for (let i = 1; i < 500; i++) {
           const candidate = indexedName(title, i);
@@ -627,7 +631,7 @@ export const FileManager = () => {
       if (item.kind === 'transcript') {
         const uploaded = await uploadTranscriptToDriveWithConflicts(targetFolder, item.id);
         if (!uploaded) return;
-        if (action === 'move') await deleteTranscript(item.id);
+        if (action === 'move') await deleteTranscriptNow(item.id);
         toast({ title: action === 'move' ? '✅ הועבר ל-Drive' : '✅ הועתק ל-Drive' });
         return;
       }
@@ -890,7 +894,7 @@ export const FileManager = () => {
                 onSelect={onSelect}
                 onOpenFolder={setCurrentFolderId}
                 onOpenTranscript={(transcript, target) => void handleOpenTranscript(transcript, target)}
-                onDeleteTranscript={async (id) => { if (confirm('למחוק תמלול זה?')) await deleteTranscript(id); }}
+                onDeleteTranscript={async (id) => { await deleteTranscript(id); }}
                 onRenameTranscript={handleRenameTranscript}
                 onPlayTranscript={handlePlayTranscript}
                 onToggleFavorite={(t) => updateTranscript(t.id, { is_favorite: !t.is_favorite })}

@@ -1,4 +1,5 @@
 import { readRunReport, withRunMark, type RunReport } from "@/lib/runReport";
+import { dafHintForUpload } from '@/lib/dafHint';
 import { computeCER, computeOrthographicCER, computeOrthographicWER, computeTermRecall, computeWER, lenRatio } from '@/lib/asrMetrics';
 import { recordRun } from '@/lib/comparisonRuns';
 import { getServerUrl } from '@/lib/serverConfig';
@@ -181,6 +182,7 @@ async function runLocalServer(
   const form = new FormData();
   form.append('file', options.file, options.file.name);
   form.append('language', options.language || 'he');
+  form.append('daf_hint', dafHintForUpload(options.file.name));
   if (options.model) form.append('model', options.model);
   if (hotwords) form.append('hotwords', hotwords);
   if (options.loshonKodesh && options.useKnowledge) {

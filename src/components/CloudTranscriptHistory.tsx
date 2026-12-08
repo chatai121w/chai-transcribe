@@ -12,6 +12,9 @@ import { semanticSearch } from "@/utils/semanticSearch";
 import { useFolderTree } from "@/hooks/useFolderTree";
 import { toast } from "@/hooks/use-toast";
 import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
+import { DafChip } from "@/components/DafChip";
+import { transcriptDaf, visibleTags } from "@/lib/transcriptMeta";
+import { BookOpen } from "lucide-react";
 
 interface CloudTranscriptHistoryProps {
   transcripts: CloudTranscript[];
@@ -66,6 +69,7 @@ export const CloudTranscriptHistory = memo(({
   const [engineFilter, setEngineFilter] = useState<string>("all");
   const [dateFilter, setDateFilter] = useState<string>("all");
   const [folderFilter, setFolderFilter] = useState<string>(initialFolderFilter || "all");
+  const [tractateFilter, setTractateFilter] = useState<string>("all");
   const [showFilters, setShowFilters] = useState(false);
   const [useSemanticSearch, setUseSemanticSearch] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
@@ -89,6 +93,17 @@ export const CloudTranscriptHistory = memo(({
     [...new Set(transcripts.map(t => t.engine))],
     [transcripts]
   );
+
+  // המסכת של כל תמלול (שנשמרה, או שמזוהה מהכותרת), לסינון
+  const tractateById = useMemo(() => {
+    const map = new Map<string, string>();
+    transcripts.forEach((t) => {
+      const daf = transcriptDaf(t);
+      if (daf) map.set(t.id, daf.tractate);
+    });
+    return map;
+  }, [transcripts]);
+  const tractates = useMemo(() => [...new Set(tractateById.values())].sort((a, b) => a.localeCompare(b, 'he')), [tractateById]);
 
   // Get unique folders from transcript metadata
   const historyFolders = useMemo(() =>
@@ -130,7 +145,8 @@ export const CloudTranscriptHistory = memo(({
       const matchesDate = !dateThreshold || new Date(t.created_at) >= dateThreshold;
       const matchesFolder = folderFilter === "all" || 
         (folderFilter === "__none__" ? (!t.folder || t.folder.trim() === '') : t.folder === folderFilter);
-      return (useSemanticSearch ? true : matchesSearch) && matchesEngine && matchesDate && matchesFolder;
+      const matchesTractate = tractateFilter === "all" || tractateById.get(t.id) === tractateFilter;
+      return (useSemanticSearch ? true : matchesSearch) && matchesEngine && matchesDate && matchesFolder && matchesTractate;
     });
 
     // Apply semantic search reranking
@@ -141,7 +157,7 @@ export const CloudTranscriptHistory = memo(({
     }
 
     return result;
-  }, [transcripts, searchQuery, engineFilter, dateFilter, folderFilter, useSemanticSearch]);
+  }, [transcripts, searchQuery, engineFilter, dateFilter, folderFilter, tractateFilter, tractateById, useSemanticSearch]);
 
   if (transcripts.length === 0 && !isLoading) return null;
 
@@ -200,7 +216,7 @@ export const CloudTranscriptHistory = memo(({
     onUpdate(id, { tags: (transcript.tags || []).filter(t => t !== tagToRemove) });
   };
 
-  const activeFilters = (engineFilter !== "all" ? 1 : 0) + (dateFilter !== "all" ? 1 : 0) + (folderFilter !== "all" ? 1 : 0);
+  const activeFilters = (engineFilter !== "all" ? 1 : 0) + (dateFilter !== "all" ? 1 : 0) + (folderFilter !== "all" ? 1 : 0) + (tractateFilter !== "all" ? 1 : 0);
 
   const handleCreateFolder = async () => {
     const name = newFolderName.trim();
@@ -261,7 +277,8 @@ export const CloudTranscriptHistory = memo(({
         <Badge variant="outline" className="text-[10px] font-medium px-2 py-0.5">
           {entry.engine}
         </Badge>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+          <DafChip transcript={entry} onSaveTags={(tags) => onUpdate(entry.id, { tags })} />
           <span className="text-[11px] text-muted-foreground">{formatDate(entry.created_at)}</span>
           <TranscriptInfoButton transcript={entry} />
         </div>
@@ -421,9 +438,9 @@ export const CloudTranscriptHistory = memo(({
         </div>
       )}
 
-      {entry.tags && entry.tags.length > 0 && (
+      {visibleTags(entry.tags).length > 0 && (
         <div className="flex flex-wrap gap-1 mt-2">
-          {entry.tags.map((tag, tagIndex) => (
+          {visibleTags(entry.tags).map((tag, tagIndex) => (
             <Badge key={tagIndex} variant="secondary" className="text-xs">
               {tag}
               <X
@@ -476,6 +493,9 @@ export const CloudTranscriptHistory = memo(({
         <td className="p-2"><Badge variant="outline" className="text-[10px]">{entry.engine}</Badge></td>
         <td className="p-2 text-xs text-muted-foreground whitespace-nowrap">{formatDate(entry.created_at)}</td>
         <td className="p-2 text-xs text-muted-foreground max-w-40 truncate">{entry.folder || 'ללא תיקיה'}</td>
+        <td className="p-2" onClick={(event) => event.stopPropagation()}>
+          <DafChip transcript={entry} onSaveTags={(tags) => onUpdate(entry.id, { tags })} />
+        </td>
         <td className="p-2" onClick={(event) => event.stopPropagation()}>
           <div className="flex items-center justify-end gap-1">
             <Button size="icon" variant="ghost" className="h-7 w-7" title="ערוך" onClick={() => handleCardClick(entry)}><Edit className="h-3.5 w-3.5" /></Button>
@@ -632,8 +652,21 @@ export const CloudTranscriptHistory = memo(({
             </SelectContent>
           </Select>
 
+          <Select value={tractateFilter} onValueChange={setTractateFilter}>
+            <SelectTrigger className="w-[140px] h-8 text-xs" aria-label="סינון לפי מסכת">
+              <BookOpen className="w-3 h-3 ml-1" />
+              <SelectValue placeholder="כל המסכתות" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">כל המסכתות</SelectItem>
+              {tractates.map((name) => (
+                <SelectItem key={name} value={name}>{name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
           {activeFilters > 0 && (
-            <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setEngineFilter("all"); setDateFilter("all"); setFolderFilter("all"); }}>
+            <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => { setEngineFilter("all"); setDateFilter("all"); setFolderFilter("all"); setTractateFilter("all"); }}>
               <X className="w-3 h-3 ml-1" />
               נקה סינון
             </Button>
@@ -698,6 +731,7 @@ export const CloudTranscriptHistory = memo(({
                       <th className="p-2 font-medium">מנוע</th>
                       <th className="p-2 font-medium">תאריך</th>
                       <th className="p-2 font-medium">תיקיה</th>
+                      <th className="p-2 font-medium">מסכת ודף</th>
                       <th className="p-2 font-medium text-left">פעולות</th>
                     </tr>
                   </thead>

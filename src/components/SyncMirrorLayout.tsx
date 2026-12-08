@@ -37,6 +37,9 @@ import { normalizeWord } from "@/lib/replaceAllWords";
 import { Slider } from "@/components/ui/slider";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { getAllTerms, VOCABULARY_CHANGED_EVENT } from "@/utils/customVocabulary";
+import { DICTIONARY_HIGHLIGHT_KEY, buildDictionaryIndex, dictionaryMatchTitle, findDictionaryMatches } from "@/lib/dictionaryHighlight";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Edit3, AlignRight, Link, Unlink, Type, Save, Copy, Eye, EyeOff, Sparkles, Minus, Rows3, Zap, Cpu, LineChart, ChevronDown, Brain, History, Bookmark, GitCompare, GitCompareArrows, FolderInput, Lock, Unlock, AlignJustify, Anchor, MoreHorizontal, LocateFixed, Columns2, Square, Info,
@@ -602,6 +605,30 @@ export const SyncMirrorLayout = ({
   const leftWords = useMemo(() => displayTimings.map((wt) => wt.word), [displayTimings]);
   const marking = useTextMarking(leftWords, onWordReplace);
 
+  // ── סימון מילים מהמילון האישי (תצוגה בלבד — הטקסט לא משתנה) ──────────────
+  const [dictHighlightOn, setDictHighlightOn] = useState<boolean>(() => {
+    try { return localStorage.getItem(DICTIONARY_HIGHLIGHT_KEY) !== '0'; } catch { return true; }
+  });
+  const toggleDictHighlight = useCallback((next: boolean) => {
+    setDictHighlightOn(next);
+    try { localStorage.setItem(DICTIONARY_HIGHLIGHT_KEY, next ? '1' : '0'); } catch { /* לא קריטי */ }
+  }, []);
+  const [vocabularyEntries, setVocabularyEntries] = useState(() => getAllTerms());
+  useEffect(() => {
+    const reload = () => setVocabularyEntries(getAllTerms());
+    window.addEventListener(VOCABULARY_CHANGED_EVENT, reload);
+    window.addEventListener('storage', reload);
+    return () => {
+      window.removeEventListener(VOCABULARY_CHANGED_EVENT, reload);
+      window.removeEventListener('storage', reload);
+    };
+  }, []);
+  const dictionaryIndex = useMemo(() => buildDictionaryIndex(vocabularyEntries), [vocabularyEntries]);
+  const dictionaryMatches = useMemo(
+    () => (dictHighlightOn ? findDictionaryMatches(leftWords, dictionaryIndex) : null),
+    [dictHighlightOn, leftWords, dictionaryIndex],
+  );
+
   // ── Word replace helper (used by WordContextMenu) ───────────────────────
   const [dictionaryVersion, setDictionaryVersion] = useState(0);
 
@@ -1086,6 +1113,7 @@ export const SyncMirrorLayout = ({
           const wordApproved = side === "left" && isWordApproved(wt.word);
           const highlightStyle = side === "left" ? getWordHighlightStyle(wt.word) : undefined;
           const wordHasIssue = hasIssue && !wordApproved;
+          const dictMatch = side === "left" && !wordHasIssue ? dictionaryMatches?.get(globalIdx) : undefined;
           const { localIssueMap, resultMap } = marking;
           const localSuggestions = side === "left" && wordHasIssue
             ? (localIssueMap.get(globalIdx) ?? [])
@@ -1119,6 +1147,7 @@ export const SyncMirrorLayout = ({
               data-word-start={wt.start}
               data-word-end={wt.end}
               data-readonly={readOnly || undefined}
+              data-dictionary-term={dictMatch ? dictMatch.kind : undefined}
               style={highlightStyle}
               className={clsx(
                 // transition-colors, not transition-all: the browser has to watch
@@ -1137,6 +1166,8 @@ export const SyncMirrorLayout = ({
                 isSearchActive && "bg-yellow-400 dark:bg-yellow-600 rounded-sm",
                 isSearchMatch && "bg-yellow-200 dark:bg-yellow-800 rounded-sm",
                 wordHasIssue && "underline decoration-red-500 decoration-wavy underline-offset-2",
+                dictMatch?.kind === "term" && "underline decoration-dotted decoration-sky-500/80 underline-offset-4 bg-sky-500/[0.06]",
+                dictMatch?.kind === "variant" && "underline decoration-dotted decoration-amber-500 underline-offset-4 bg-amber-500/10",
                 wasManuallyCorrected && "bg-emerald-100 text-emerald-900 ring-1 ring-emerald-400/70 dark:bg-emerald-950/60 dark:text-emerald-100",
                 trustedSuggestion && !wasManuallyCorrected && "bg-red-100 text-red-900 ring-1 ring-red-400/80 hover:bg-red-200 dark:bg-red-950/60 dark:text-red-100",
               )}
@@ -1176,6 +1207,8 @@ export const SyncMirrorLayout = ({
                 ? `תוקן ידנית: ${correctionOriginal} ← ${correctionResult}`
                 : trustedSuggestion
                   ? `לחץ לתיקון: ${wt.word} ← ${trustedSuggestion.text === '__DELETE__' ? 'מחיקה' : trustedSuggestion.text} | ${trustedSuggestion.reason}`
+                : dictMatch
+                  ? dictionaryMatchTitle(dictMatch)
                 : !hasAudioTimings
                   ? 'אין תזמון אודיו מאומת למילה זו'
                 : isAnchor
@@ -1228,7 +1261,7 @@ export const SyncMirrorLayout = ({
     marking.getWordMarkingStyle, marking.localIssueMap, marking.resultMap,
     searchMatchSet, activeSearchGlobalIdx,
     userAnchors, manualCorrectionByIndex, hasAudioTimings,
-    applyWordReplace, onWordClick, dictionaryVersion, isReadOnlyWord,
+    applyWordReplace, onWordClick, dictionaryVersion, isReadOnlyWord, dictionaryMatches,
     // textStyle is deliberately absent: it is rebuilt on every render and would
     // invalidate this memo continuously. The rows do not read it — the column
     // that contains them carries the typography.
@@ -1695,6 +1728,20 @@ export const SyncMirrorLayout = ({
                       </button>
                     </div>
                   )}
+
+                  {/* סימון מילים מהמילון האישי */}
+                  <div className="flex items-center justify-between gap-2">
+                    <Label htmlFor="dictionary-highlight-toggle" className="text-xs text-muted-foreground leading-tight">
+                      סימון מילים מהמילון האישי
+                      <span className="block text-[10px] opacity-80">קו מנוקד מתחת למונח; במעבר עכבר — הכתיב הנכון והסוג. הטקסט לא משתנה.</span>
+                    </Label>
+                    <Switch
+                      id="dictionary-highlight-toggle"
+                      checked={dictHighlightOn}
+                      onCheckedChange={toggleDictHighlight}
+                      aria-label="סימון מילים מהמילון האישי"
+                    />
+                  </div>
 
                   {/* Font family */}
                   <div className="flex flex-col gap-1.5">

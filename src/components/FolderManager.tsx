@@ -33,6 +33,8 @@ import { TranscriptInfoButton } from "@/components/TranscriptInfoButton";
 import { TranscriptDownloadPanel } from "@/components/TranscriptDownloadPanel";
 import type { CloudTranscript } from "@/hooks/useCloudTranscripts";
 import { getTranscriptDisplay, safeTranscriptString } from "@/lib/transcriptDisplay";
+import { DafChip } from "@/components/DafChip";
+import { transcriptDaf, visibleTags } from "@/lib/transcriptMeta";
 
 const CATEGORIES = [
   { value: "meeting", label: "ישיבה", icon: Briefcase },
@@ -80,6 +82,7 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
+  const [selectedTractate, setSelectedTractate] = useState<string | null>(null);
   const [showFavoritesOnly, setShowFavoritesOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [newFolderName, setNewFolderName] = useState("");
@@ -112,9 +115,20 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
   }, [transcripts, customFolders]);
 
   const allTags = useMemo(() => {
-    const s = new Set(transcripts.flatMap(t => t.tags || []));
+    const s = new Set(transcripts.flatMap(t => visibleTags(t.tags)));
     return Array.from(s).sort();
   }, [transcripts]);
+
+  // המסכת של כל תמלול (שנשמרה, או שמזוהה מהכותרת), לסינון
+  const tractateById = useMemo(() => {
+    const map = new Map<string, string>();
+    transcripts.forEach((t) => {
+      const daf = transcriptDaf(t);
+      if (daf) map.set(t.id, daf.tractate);
+    });
+    return map;
+  }, [transcripts]);
+  const allTractates = useMemo(() => [...new Set(tractateById.values())].sort((a, b) => a.localeCompare(b, 'he')), [tractateById]);
 
   // Filter & sort
   const filteredTranscripts = useMemo(() => {
@@ -123,6 +137,7 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
     if (selectedFolder !== null) result = result.filter(t => (t.folder || '') === selectedFolder);
     if (selectedCategory) result = result.filter(t => t.category === selectedCategory);
     if (selectedTag) result = result.filter(t => t.tags?.includes(selectedTag));
+    if (selectedTractate) result = result.filter(t => tractateById.get(t.id) === selectedTractate);
     if (searchQuery) {
       const q = searchQuery.toLowerCase();
       result = result.filter(t =>
@@ -144,7 +159,7 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
       return sortAsc ? cmp : -cmp;
     });
     return result;
-  }, [transcripts, showFavoritesOnly, selectedFolder, selectedCategory, selectedTag, searchQuery, sortKey, sortAsc]);
+  }, [transcripts, showFavoritesOnly, selectedFolder, selectedCategory, selectedTag, selectedTractate, tractateById, searchQuery, sortKey, sortAsc]);
 
   const unfolderedCount = transcripts.filter(t => !t.folder).length;
 
@@ -277,7 +292,7 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
         content += `מנוע: ${t.engine}\n`;
         content += `תאריך: ${new Date(t.created_at).toLocaleString('he-IL')}\n`;
         if (t.category) content += `קטגוריה: ${getCategoryLabel(t.category)}\n`;
-        if (t.tags?.length) content += `תגיות: ${t.tags.join(', ')}\n`;
+        if (visibleTags(t.tags).length) content += `תגיות: ${visibleTags(t.tags).join(', ')}\n`;
         if (t.notes) content += `הערות: ${t.notes}\n`;
         content += `\n---\n\n${t.text}`;
         folder.file(`${name}.txt`, content);
@@ -505,6 +520,20 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
           </div>
         )}
 
+        {/* סינון לפי מסכת */}
+        {allTractates.length > 0 && (
+          <div className="flex flex-wrap gap-1 items-center" data-testid="tractate-filter">
+            <span className="text-xs text-muted-foreground">מסכתות:</span>
+            {allTractates.map(name => (
+              <Badge key={name} variant={selectedTractate === name ? "default" : "outline"}
+                className="cursor-pointer text-xs" onClick={() => setSelectedTractate(selectedTractate === name ? null : name)}>
+                {name}
+                {selectedTractate === name && <X className="w-2 h-2 mr-1" />}
+              </Badge>
+            ))}
+          </div>
+        )}
+
         {/* Transcript list */}
         <ScrollArea className={transcriptListHeightClass}>
           {viewMode === 'table' ? (
@@ -542,6 +571,7 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
                         <span className="flex items-center gap-1 min-w-0">
                           <TranscriptInfoButton transcript={t} />
                           <span className="truncate">{display.title}</span>
+                          <DafChip transcript={t} onSaveTags={(tags) => onUpdate(t.id, { tags })} className="shrink-0" />
                         </span>
                       </td>
                       <td className="px-3 py-2 text-right">{safeTranscriptString(t.engine) || 'ללא מנוע'}</td>
@@ -602,6 +632,7 @@ export const FolderManager = ({ transcripts, onUpdate, onDelete, onGetAudioUrl }
                   onAddTag={() => addTag(t.id, t.tags || [])}
                   onRemoveTag={(tag) => removeTag(t.id, t.tags || [], tag)}
                   onCancelAddTag={() => setAddingTagId(null)}
+                  onSaveTags={(tags) => onUpdate(t.id, { tags })}
                   onNavigateEdit={() => navigate('/text-editor', { state: { text: t.edited_text || t.text, transcriptId: t.id, audioFilePath: t.audio_file_path } })}
                   onNavigateDiarization={() => navigate('/diarization', { state: { text: t.edited_text || t.text, transcriptId: t.id, audioFilePath: t.audio_file_path } })}
                   onDelete={() => onDelete(t.id)}
@@ -689,6 +720,7 @@ interface TranscriptItemProps {
   onAddTag: () => void;
   onRemoveTag: (tag: string) => void;
   onCancelAddTag: () => void;
+  onSaveTags: (tags: string[]) => void;
   onNavigateEdit: () => void;
   onNavigateDiarization: () => void;
   onDelete: () => void;
@@ -706,7 +738,7 @@ const TranscriptItem = ({
   t, isSelected, selectionMode, onToggleSelect, onToggleFavorite, onCategoryChange,
   editingTitleId, editingTitle, onStartEditTitle, onEditTitleChange, onSaveTitle, onCancelEditTitle,
   editingNotesId, editingNotes, onStartEditNotes, onEditNotesChange, onSaveNotes, onCancelEditNotes,
-  addingTagId, newTagInput, allTags, onStartAddTag, onNewTagChange, onAddTag, onRemoveTag, onCancelAddTag,
+  addingTagId, newTagInput, allTags, onStartAddTag, onNewTagChange, onAddTag, onRemoveTag, onCancelAddTag, onSaveTags,
   onNavigateEdit, onNavigateDiarization, onDelete, movingId, setMovingId, folders, onMoveToFolder, onGetAudioUrl,
   formatDate, getCategoryLabel, viewMode
 }: TranscriptItemProps) => {
@@ -767,9 +799,9 @@ const TranscriptItem = ({
               </p>
             </div>
 
-            {t.tags && t.tags.length > 0 && (
+            {visibleTags(t.tags).length > 0 && (
               <div className="flex flex-wrap gap-1">
-                {t.tags.map((tag, i) => (
+                {visibleTags(t.tags).map((tag, i) => (
                   <Badge key={i} variant="secondary" className="text-xs">{tag}</Badge>
                 ))}
               </div>
@@ -888,7 +920,8 @@ const TranscriptItem = ({
 
       {/* Tags */}
       <div className="flex flex-wrap gap-1 mb-2">
-        {t.tags?.map((tag, i) => (
+        <DafChip transcript={t} onSaveTags={onSaveTags} />
+        {visibleTags(t.tags).map((tag, i) => (
           <Badge key={i} variant="secondary" className="text-xs gap-1 group">
             {tag}
             <button onClick={() => onRemoveTag(tag)} className="opacity-0 group-hover:opacity-100 transition-opacity">
