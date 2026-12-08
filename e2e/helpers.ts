@@ -1,8 +1,28 @@
 import { test as base, type APIRequestContext, type Page, type Route } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 // ─── Supabase API mock helpers ───────────────────────────────────────────────
 
-const SUPABASE_HOST = 'pycryoyipkymaqorgpjy.supabase.co';
+/**
+ * כתובת הענן שהאתר מדבר איתה, מאותו מקום שממנו האתר קורא אותה (.env.local ואז .env).
+ * עד 08.12.2026 הכתובת הייתה קבועה כאן. לאבבל העביר את האתר לכתובת אחרת, והבדיקות
+ * הפסיקו לתפוס את הבקשות — ונכשלו כל בדיקות ההתחברות והנתונים.
+ */
+function supabaseUrl(): string {
+  if (process.env.VITE_SUPABASE_URL) return process.env.VITE_SUPABASE_URL;
+  for (const file of ['.env.local', '.env']) {
+    try {
+      const match = readFileSync(resolve(process.cwd(), file), 'utf8').match(/^VITE_SUPABASE_URL\s*=\s*"?([^"\r\n]+)"?/m);
+      if (match) return match[1].trim();
+    } catch { /* אין קובץ כזה */ }
+  }
+  return 'https://pycryoyipkymaqorgpjy.supabase.co';
+}
+
+export const SUPABASE_HOST = new URL(supabaseUrl()).host;
+/** המפתח שבו ספריית ההתחברות שומרת את ההתחברות: sb-<החלק הראשון של שם השרת>-auth-token */
+export const SUPABASE_AUTH_STORAGE_KEY = `sb-${SUPABASE_HOST.split('.')[0]}-auth-token`;
 
 /** Fake user returned by auth mocks */
 export const MOCK_USER = {
@@ -214,7 +234,7 @@ export async function mockSupabase(page: Page, options?: {
  * This bypasses the login flow entirely.
  */
 export async function injectAuthSession(page: Page) {
-  await page.addInitScript(() => {
+  await page.addInitScript((storageKey) => {
     const session = {
       access_token: 'mock-access-token',
       refresh_token: 'mock-refresh-token',
@@ -230,7 +250,6 @@ export async function injectAuthSession(page: Page) {
         created_at: new Date().toISOString(),
       },
     };
-    const storageKey = 'sb-pycryoyipkymaqorgpjy-auth-token';
     localStorage.setItem(storageKey, JSON.stringify(session));
 
     /**
@@ -241,7 +260,7 @@ export async function injectAuthSession(page: Page) {
      * אחד, לכל הבדיקות.
      */
     localStorage.setItem('tabGuide.disabledAll', '1');
-  });
+  }, SUPABASE_AUTH_STORAGE_KEY);
 }
 
 /**
