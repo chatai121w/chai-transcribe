@@ -4843,6 +4843,9 @@ def _alignment_segments(text, approximate_timings, duration, max_segment_seconds
             and isinstance(item.get("end"), (int, float))
             for item in approximate_timings
         )
+        # תזמונים שחורגים מאורך השמע (למשל אחרי חיתוך) יצרו מקטע שמתחיל אחרי שהוא נגמר,
+        # ו-whisperx קיבל קטע שמע ריק. במקרה כזה מיישרים על כל השמע, כמו בלי תזמונים.
+        and all(float(item["start"]) <= duration + 1.0 for item in approximate_timings)
     )
     if not valid_timings:
         return [{"start": 0.0, "end": round(duration, 3), "text": " ".join(words)}]
@@ -4865,9 +4868,11 @@ def _alignment_segments(text, approximate_timings, duration, max_segment_seconds
         )
         if not should_split:
             continue
+        seg_start = round(min(max(0.0, segment_start - 0.6), duration), 3)
+        seg_end = round(min(duration, max(segment_end + 0.6, segment_start + 0.1)), 3)
         segments.append({
-            "start": round(max(0.0, segment_start - 0.6), 3),
-            "end": round(min(duration, max(segment_end + 0.6, segment_start + 0.1)), 3),
+            "start": seg_start,
+            "end": max(seg_start, seg_end),
             "text": " ".join(words[start_index:index]),
         })
         start_index = index
