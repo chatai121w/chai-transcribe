@@ -12,15 +12,32 @@
   משימה מוכרת ולא מוכרת       משימה שאינה קיימת עונה 404, לא נופלת ולא ממציאה מצב.
 
   מצב השרת                    ‎/health‎, ‎/models‎, ‎/presets‎, ‎/memory‎ עונים בלי מנוע טעון.
+
+  חיתוך ומיזוג לא משאירים     כל בקשה פותחת תיקיית עבודה עם הקבצים שהועלו. היא חייבת
+  קבצים בכונן                 להימחק גם כשהבקשה נכשלת. מיזוג שנכשל השאיר אותה (תוקן).
 """
 import io
+import json
 import os
+import shutil
 import tempfile
 import unittest
+import wave
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 import transcribe_server as server
+
+
+class _ServerCase(unittest.TestCase):
+    """מגביל הקצב של השרת (30 בקשות בדקה) משותף לכל הבדיקות שרצות יחד. בלי איפוס,
+    הבדיקות כאן "אוכלות" את המכסה של בדיקות אחרות, ואלה מקבלות 429 בלי קשר למה שהן בודקות."""
+
+    def setUp(self):
+        server._rate_limit_store.clear()
+        self.addCleanup(server._rate_limit_store.clear)
+        super().setUp()
 
 
 class ContainedPathTest(unittest.TestCase):
@@ -66,10 +83,11 @@ class ContainedPathTest(unittest.TestCase):
         self.assertIsNone(server._contained_path(self.root, "job1", "link.mp3"))
 
 
-class YoutubeFileRouteTest(unittest.TestCase):
+class YoutubeFileRouteTest(_ServerCase):
     """‎/yt/file‎ מגיש רק קבצים מתיקיית ההורדות של המשימה."""
 
     def setUp(self):
+        super().setUp()
         self._folder = tempfile.TemporaryDirectory()
         self.temp = Path(self._folder.name)
         self.root = self.temp / "lovable_yt"
@@ -110,10 +128,11 @@ class YoutubeFileRouteTest(unittest.TestCase):
         self.assertEqual(self.client.get("/yt/file/unknown/a.mp3").status_code, 404)
 
 
-class StagedFileTest(unittest.TestCase):
+class StagedFileTest(_ServerCase):
     """קובץ שהועלה מראש, ותוצאת המרה שיורדת פעם אחת."""
 
     def setUp(self):
+        super().setUp()
         self.client = server.app.test_client()
         self._saved = dict(server._staged_files)
 
@@ -165,10 +184,11 @@ class StagedFileTest(unittest.TestCase):
         self.assertEqual(self.client.get("/convert-mp3/download/gone").status_code, 404)
 
 
-class TranscribeJobRoutesTest(unittest.TestCase):
+class TranscribeJobRoutesTest(_ServerCase):
     """המשימות שהדף שואל עליהן כשהוא נפתח, ועצירה של משימה."""
 
     def setUp(self):
+        super().setUp()
         self.client = server.app.test_client()
 
     def test_unknown_jobs_are_404(self):
@@ -192,10 +212,11 @@ class TranscribeJobRoutesTest(unittest.TestCase):
             server._transcribe_jobs.cancel(job_id)
 
 
-class ServerStateRoutesTest(unittest.TestCase):
+class ServerStateRoutesTest(_ServerCase):
     """מה שהדף בודק כדי לדעת שהשרת חי ומה טעון בו, בלי מנוע טעון."""
 
     def setUp(self):
+        super().setUp()
         self.client = server.app.test_client()
 
     def test_health_answers_without_a_loaded_engine(self):
@@ -224,6 +245,124 @@ class ServerStateRoutesTest(unittest.TestCase):
         response = self.client.get("/memory")
         self.assertEqual(response.status_code, 200)
         self.assertIn("transcriptionModels", response.get_json())
+
+
+def make_wav(seconds: float = 1.0, rate: int = 16000) -> bytes:
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes(b"\x00\x01" * int(rate * seconds))
+    return buffer.getvalue()
+
+
+class _TempFolderCase(_ServerCase):
+    """כל תיקיית עבודה של השרת נפתחת בתיקייה של הבדיקה, כדי לראות מה נשאר אחרי הבקשה."""
+
+    def setUp(self):
+        super().setUp()
+        self._folder = tempfile.TemporaryDirectory()
+        self.temp = self._folder.name
+        self._patch = patch.object(tempfile, "tempdir", self.temp)
+        self._patch.start()
+        self.client = server.app.test_client()
+
+    def tearDown(self):
+        self._patch.stop()
+        self._folder.cleanup()
+
+    def leftovers(self):
+        return sorted(os.listdir(self.temp))
+
+
+class CutAudioTest(_TempFolderCase):
+    """‎/cut-audio‎: קטעים מקובץ אחד, בקובץ zip אחד."""
+
+    def post(self, segments, name="שיעור.wav", payload=None):
+        data = {"file": (io.BytesIO(payload if payload is not None else make_wav(3.0)), name)}
+        if segments is not None:
+            data["segments"] = segments if isinstance(segments, str) else json.dumps(segments)
+        with patch.object(server, "_check_ffmpeg", return_value=True):
+            return self.client.post("/cut-audio", data=data, content_type="multipart/form-data")
+
+    def test_bad_requests_are_refused_before_any_work(self):
+        cases = [
+            ("bad json", "{not json", "שיעור.wav", 400),
+            ("no segments", [], "שיעור.wav", 400),
+            ("too many", [{"startSec": 0, "endSec": 1}] * 201, "שיעור.wav", 400),
+            ("missing end", [{"startSec": 0}], "שיעור.wav", 400),
+            ("end before start", [{"startSec": 2, "endSec": 1}], "שיעור.wav", 400),
+            ("negative start", [{"startSec": -1, "endSec": 1}], "שיעור.wav", 400),
+            ("over 12 hours", [{"startSec": 0, "endSec": 12 * 3600 + 1}], "שיעור.wav", 400),
+            ("unknown format", [{"startSec": 0, "endSec": 1}], "שיעור.exe", 415),
+        ]
+        for label, segments, name, status in cases:
+            with self.subTest(label):
+                self.assertEqual(self.post(segments, name).status_code, status)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_no_file_and_no_ffmpeg(self):
+        with patch.object(server, "_check_ffmpeg", return_value=True):
+            self.assertEqual(self.client.post("/cut-audio", data={}).status_code, 400)
+        with patch.object(server, "_check_ffmpeg", return_value=False):
+            self.assertEqual(self.client.post("/cut-audio", data={}).status_code, 503)
+
+    def test_a_failed_cut_leaves_nothing_on_disk(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("אין ffmpeg")
+        response = self.post([{"startSec": 0, "endSec": 1}], payload=b"not audio at all")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_cut_returns_every_segment_and_cleans_up(self):
+        if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+            self.skipTest("אין ffmpeg")
+        response = self.post([{"startSec": 0, "endSec": 1, "index": 7}, {"startSec": 1.5, "endSec": 2.5}])
+        self.assertEqual(response.status_code, 200, response.data[:300])
+        archive = zipfile.ZipFile(io.BytesIO(response.data))
+        manifest = json.loads(archive.read("manifest.json"))
+        self.assertEqual([item["name"] for item in manifest["files"]], ["segment-001.wav", "segment-002.wav"])
+        self.assertEqual([item["segmentIndex"] for item in manifest["files"]], [7, 1])
+        self.assertAlmostEqual(manifest["durationSec"], 3.0, delta=0.1)
+        response.close()
+        self.assertEqual(self.leftovers(), [])
+
+
+class MergeAudioTest(_TempFolderCase):
+    """‎/merge-audio‎: כמה קטעים לקובץ אחד, לפי הסדר."""
+
+    def post(self, clips, output_name=None):
+        data = {"files": [(io.BytesIO(payload), name) for name, payload in clips]}
+        if output_name is not None:
+            data["outputName"] = output_name
+        with patch.object(server, "_check_ffmpeg", return_value=True):
+            return self.client.post("/merge-audio", data=data, content_type="multipart/form-data")
+
+    def test_bad_requests_are_refused(self):
+        self.assertEqual(self.post([("a.wav", make_wav())]).status_code, 400)
+        self.assertEqual(self.post([("a.wav", make_wav()), ("b.exe", b"x")]).status_code, 415)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_a_failed_merge_leaves_nothing_on_disk(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("אין ffmpeg")
+        response = self.post([("a.wav", b"not audio"), ("b.wav", b"garbage")])
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(self.leftovers(), [], "תיקיית המיזוג נשארה בכונן עם הקטעים שהועלו")
+
+    def test_merge_returns_one_file_with_a_safe_name_and_cleans_up(self):
+        if not shutil.which("ffmpeg"):
+            self.skipTest("אין ffmpeg")
+        response = self.post([("a.wav", make_wav(1.0)), ("b.wav", make_wav(1.0))], output_name="../שיעור ד: חלק א")
+        self.assertEqual(response.status_code, 200, response.data[:300])
+        self.assertEqual(response.mimetype, "audio/mp4")
+        disposition = response.headers.get("Content-Disposition", "")
+        self.assertIn("attachment", disposition)
+        self.assertNotIn("..", disposition)
+        self.assertGreater(len(response.data), 1000)
+        response.close()
+        self.assertEqual(self.leftovers(), [])
 
 
 if __name__ == "__main__":

@@ -4097,6 +4097,8 @@ def merge_audio():
         result = subprocess.run(command, capture_output=True, timeout=1800)
         if result.returncode != 0 or not os.path.exists(output_path):
             details = result.stderr.decode("utf-8", errors="replace")[-800:]
+            # בעבר התיקייה נשארה בכונן עם כל הקטעים שהועלו, בכל מיזוג שנכשל.
+            shutil.rmtree(work_dir, ignore_errors=True)
             return jsonify({"error": "FFmpeg merge failed", "details": details}), 500
 
         from flask import send_file, after_this_request
