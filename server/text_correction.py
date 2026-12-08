@@ -137,12 +137,14 @@ def split_into_chunks(text: str, target_words: int) -> list[str]:
 
 
 def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int,
-                  sleep=time.sleep) -> tuple[str, int, int, bool]:
+                  sleep=time.sleep, meter=None) -> tuple[str, int, int, bool]:
     """כמו _correct_chunk_once, ועם ניסיון חוזר כשהחיבור נפל באמצע (03.12.2026): הזרימה של
-    קטע ארוך נמשכת דקות, ונפילה רגעית בתוכה לא נוסתה שוב בכלל — והפילה את כל התיקון."""
+    קטע ארוך נמשכת דקות, ונפילה רגעית בתוכה לא נוסתה שוב בכלל — והפילה את כל התיקון.
+    meter: מונה צריכה (UsageMeter) שסופר גם את הזיכרון ואת העלות בדולר. לא משנה את הטקסט."""
     for attempt in range(CHUNK_ATTEMPTS):
         try:
-            return _correct_chunk_once(client, model, system, chunk, max_tokens)
+            extra = {"meter": meter} if meter is not None else {}
+            return _correct_chunk_once(client, model, system, chunk, max_tokens, **extra)
         except Exception as error:
             if not is_transient(error) or attempt == CHUNK_ATTEMPTS - 1:
                 raise
@@ -150,7 +152,22 @@ def correct_chunk(client, model: str, system: str, chunk: str, max_tokens: int,
     raise RuntimeError("לא התקבלה תשובה")
 
 
-def _correct_chunk_once(client, model: str, system: str, chunk: str, max_tokens: int) -> tuple[str, int, int, bool]:
+def system_block(system: str, ttl: str | None = None) -> list[dict]:
+    """ההנחיה כחלק אחד שנשמר בזיכרון השרת של קלוד (08.12.2026).
+
+    ההנחיה זהה בכל הקטעים של אותו שיעור, ולכן רק הקטע הראשון משלם עליה מחיר מלא (ועוד רבע);
+    השאר קוראים אותה מהזיכרון ב-5% מהמחיר באופוס ובסונט. ttl=None — זיכרון לחמש דקות
+    (התיקון המיידי, שבו הקטעים נשלחים בבת אחת); "1h" — לשעה (העיבוד הלא דחוף, שבו קטעים
+    מאותו שיעור עלולים להיות מעובדים בהפרש של יותר מחמש דקות).
+    """
+    marker = {"type": "ephemeral"}
+    if ttl and ttl != "5m":
+        marker["ttl"] = ttl
+    return [{"type": "text", "text": system, "cache_control": marker}]
+
+
+def _correct_chunk_once(client, model: str, system: str, chunk: str, max_tokens: int,
+                        meter=None) -> tuple[str, int, int, bool]:
     """שולח קטע אחד ומחזיר (הטקסט, יחידות נכנסות, יחידות יוצאות, האם נקטע).
 
     התשובה מתקבלת בזרימה, כי קטע ארוך עלול לחרוג מזמן ההמתנה של בקשה רגילה.
@@ -161,7 +178,7 @@ def _correct_chunk_once(client, model: str, system: str, chunk: str, max_tokens:
     הייתה נספרת כמאות השמטות ונראית כאילו התיקון הרע.
     """
     pieces: list[str] = []
-    cached_system = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    cached_system = system_block(system)
     final = None
     for index in range(THINKING_SHAPES.get(model, 0), len(THINKING_SHAPES_LIST)):
         shape = THINKING_SHAPES_LIST[index]
@@ -180,6 +197,8 @@ def _correct_chunk_once(client, model: str, system: str, chunk: str, max_tokens:
     if final is None:
         raise RuntimeError("לא התקבלה תשובה")
     usage = final.usage
+    if meter is not None:
+        meter.add(model, usage)
     if getattr(final, "stop_reason", None) == "max_tokens":
         return chunk, usage.input_tokens, usage.output_tokens, True
     return "".join(pieces).strip(), usage.input_tokens, usage.output_tokens, False
@@ -188,13 +207,14 @@ def _correct_chunk_once(client, model: str, system: str, chunk: str, max_tokens:
 RETRY_CUT_MAX_TOKENS = 32000   # תקרה לניסיון השני של קטע שנקטע (06.12.2026)
 
 
-def retry_cut(client, model: str, system: str, message: str, max_tokens: int) -> tuple[str, int, int, bool]:
+def retry_cut(client, model: str, system: str, message: str, max_tokens: int,
+              meter=None) -> tuple[str, int, int, bool]:
     """קטע שנקטע בתקרת האורך נשלח שוב פעם אחת, במסלול הרגיל ועם תקרה כפולה (06.12.2026).
 
     בלי זה קטע שנקטע נשאר בלי תיקון בשקט: בשיעור אשכנזי אחד זה קרה פעמיים ביום אחד, ועלה
     כ-200 מילים נכונות (נראה כמו נסיגה של חצי נקודה ב-11 השיעורים). מחזיר כמו correct_chunk.
     """
-    return correct_chunk(client, model, system, message, max(max_tokens * 2, RETRY_CUT_MAX_TOKENS))
+    return correct_chunk(client, model, system, message, max(max_tokens * 2, RETRY_CUT_MAX_TOKENS), meter=meter)
 
 
 def witness_messages(chunks: list[str], second_text: str, third_text: str = "") -> list[str]:
@@ -214,26 +234,28 @@ def witness_messages(chunks: list[str], second_text: str, third_text: str = "") 
 
 def correct_text(client, model: str, system: str, text: str, target_words: int = CHUNK_WORDS,
                  workers: int = 4, max_tokens: int = CHUNK_MAX_TOKENS, second_text: str = "",
-                 third_text: str = "") -> dict:
+                 third_text: str = "", meter=None) -> dict:
     """מתקן תמלול שלם, קטע אחר קטע. מחזיר את הטקסט, הצריכה, ומספר הקטעים שנקטעו.
 
     second_text: תמלול של אותה הקלטה ממנוע אחר. כשהוא ניתן, כל קטע נשלח יחד עם הקטע
     המקביל לו, והמתקן נעזר בו כעד נוסף. התוצאה היא תמיד התמלול הראשי המתוקן בלבד.
     """
+    meter = meter if meter is not None else UsageMeter()
     chunks = split_into_chunks(text, target_words)
     messages = witness_messages(chunks, second_text, third_text)
     with_second = bool((second_text or "").strip())
     results: list[str] = [""] * len(chunks)
     went_in = came_out = truncated = 0
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        jobs = {pool.submit(correct_chunk, client, model, system, message, max_tokens): index
+        jobs = {pool.submit(correct_chunk, client, model, system, message, max_tokens, meter=meter): index
                 for index, message in enumerate(messages)}
         for job in concurrent.futures.as_completed(jobs):
             index = jobs[job]
             fixed, tokens_in, tokens_out, cut = job.result()
             if cut:
                 try:
-                    fixed, more_in, more_out, cut = retry_cut(client, model, system, messages[index], max_tokens)
+                    fixed, more_in, more_out, cut = retry_cut(client, model, system, messages[index], max_tokens,
+                                                              meter=meter)
                     tokens_in += more_in
                     tokens_out += more_out
                 except Exception:         # ניסיון חוזר שנכשל לא מפיל את כל התיקון; הקטע נשאר כמו שהיה
@@ -248,7 +270,8 @@ def correct_text(client, model: str, system: str, text: str, target_words: int =
             came_out += tokens_out
             truncated += bool(cut)
     return {"text": " ".join(part for part in results if part), "tokens_in": went_in,
-            "tokens_out": came_out, "chunks": len(chunks), "truncated": truncated}
+            "tokens_out": came_out, "chunks": len(chunks), "truncated": truncated,
+            "cache_read": meter.cache_read, "cache_write": meter.cache_write, "dollars": meter.dollars}
 
 
 BATCH_DISCOUNT = 0.5       # עיבוד לא דחוף עולה חצי, לפי המחירון הרשמי
@@ -270,9 +293,11 @@ def correct_text_batch(client, model: str, system: str, text: str, max_tokens: i
         # הקטע הראשון בדרך הרגילה: כך השרת לומד איזו צורת חשיבה המודל מקבל, והקטעים שבעיבוד
         # הלא דחוף נשלחים בצורה הנכונה. בלי זה הם נדחו כולם, והמקור חזר בשקט (נמצא ב-03.12.2026).
         key, _system, message = jobs.pop(0)
-        fixed, tokens_in, tokens_out, cut = correct_chunk(client, model, system, message, max_tokens)
+        first = UsageMeter()
+        fixed, tokens_in, tokens_out, cut = correct_chunk(client, model, system, message, max_tokens, meter=first)
         done[key] = {"text": fixed or message, "tokens_in": tokens_in, "tokens_out": tokens_out,
-                     "truncated": cut, "dollars": cost_in_dollars(model, tokens_in, tokens_out)}
+                     "truncated": cut, "dollars": first.dollars,
+                     "cache_read": first.cache_read, "cache_write": first.cache_write}
     if jobs:
         extra = {}
         if on_batch_created:
@@ -286,14 +311,18 @@ def correct_text_batch(client, model: str, system: str, text: str, max_tokens: i
     for index, message in enumerate(messages):
         part = done[f"part-{index}"]
         if part.get("truncated") and not part.get("failed"):
+            again = UsageMeter()
             try:
-                fixed, more_in, more_out, cut = retry_cut(client, model, system, message, max_tokens)
+                fixed, more_in, more_out, cut = retry_cut(client, model, system, message, max_tokens, meter=again)
             except Exception:             # ניסיון חוזר שנכשל לא מפיל את כל העיבוד שכבר שולם
                 continue
             part.update(text=fixed, truncated=cut, tokens_in=part.get("tokens_in", 0) + more_in,
                         tokens_out=part.get("tokens_out", 0) + more_out,
-                        dollars=part.get("dollars", 0.0) + cost_in_dollars(model, more_in, more_out))
+                        dollars=part.get("dollars", 0.0) + again.dollars,
+                        cache_read=part.get("cache_read", 0) + again.cache_read,
+                        cache_write=part.get("cache_write", 0) + again.cache_write)
     results, went_in, came_out, truncated, dollars = [], 0, 0, 0, 0.0
+    cache_read = cache_write = 0
     for index, chunk in enumerate(chunks):
         part = done[f"part-{index}"]
         cut = bool(part.get("truncated"))
@@ -305,8 +334,11 @@ def correct_text_batch(client, model: str, system: str, text: str, max_tokens: i
         came_out += part.get("tokens_out", 0)
         truncated += cut
         dollars += part.get("dollars", 0.0)
+        cache_read += part.get("cache_read", 0)
+        cache_write += part.get("cache_write", 0)
     return {"text": " ".join(item for item in results if item), "tokens_in": went_in, "tokens_out": came_out,
-            "chunks": len(chunks), "truncated": truncated, "dollars": dollars}
+            "chunks": len(chunks), "truncated": truncated, "dollars": dollars,
+            "cache_read": cache_read, "cache_write": cache_write}
 
 
 # מחיר קריאה מהזיכרון, כחלק ממחיר הקלט. שונה לכל מודל (מחירון הממשק, נבדק 08.12.2026):
@@ -318,22 +350,126 @@ CACHE_READ_SHARE = {
     "claude-fable-5-2": 0.025,
 }
 CACHE_READ_SHARE_DEFAULT = 0.1
-CACHE_WRITE_SHARE = 1.25   # כתיבה לזיכרון לחמש דקות
+CACHE_WRITE_SHARE = 1.25     # כתיבה לזיכרון לחמש דקות
+CACHE_WRITE_SHARE_1H = 2.0   # כתיבה לזיכרון לשעה (מחירון הממשק)
+BATCH_CACHE_TTL = "1h"       # בעיבוד הלא דחוף הקטעים מעובדים לאורך עד שעה, ולכן זיכרון לשעה
+CACHE_MIN_TOKENS = 512       # הנחיה קצרה מזה אינה נשמרת בזיכרון כלל (מודלי 5.5 ו-5.2)
 
 
-def usage_dollars(model: str, usage, discount: float = 1.0) -> float:
-    """העלות של תשובה אחת, כולל ההנחיה שנשמרה בזיכרון השרת (כתיבה 125%, קריאה לפי המודל)."""
-    price_in, price_out = PRICES.get(model, (0.0, 0.0))
+def _cache_writes(usage, ttl: str | None = None) -> tuple[int, int]:
+    """כמה יחידות נכתבו לזיכרון לחמש דקות ולשעה. הממשק מפרט את זה בשדה cache_creation;
+    כשהפירוט חסר — לפי הזמן שביקשנו."""
     written = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    detail = getattr(usage, "cache_creation", None)
+    if detail is not None:
+        five = getattr(detail, "ephemeral_5m_input_tokens", 0) or 0
+        hour = getattr(detail, "ephemeral_1h_input_tokens", 0) or 0
+        if five or hour:
+            return five, hour
+    return (0, written) if ttl == "1h" else (written, 0)
+
+
+def usage_dollars(model: str, usage, discount: float = 1.0, ttl: str | None = None) -> float:
+    """העלות של תשובה אחת, כולל ההנחיה שנשמרה בזיכרון השרת (כתיבה 125% לחמש דקות או 200%
+    לשעה, קריאה לפי המודל)."""
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))
+    five, hour = _cache_writes(usage, ttl)
     read = getattr(usage, "cache_read_input_tokens", 0) or 0
     read_share = CACHE_READ_SHARE.get(model, CACHE_READ_SHARE_DEFAULT)
-    went_in = (usage.input_tokens or 0) + written * CACHE_WRITE_SHARE + read * read_share
+    went_in = ((usage.input_tokens or 0) + five * CACHE_WRITE_SHARE + hour * CACHE_WRITE_SHARE_1H
+               + read * read_share)
     return (went_in * price_in + (usage.output_tokens or 0) * price_out) / 1_000_000 * discount
+
+
+class UsageMeter:
+    """סוכם את הצריכה של כמה תשובות: יחידות רגילות, קריאה מהזיכרון, כתיבה לזיכרון, ודולרים.
+    בטוח לשימוש מכמה תהליכונים במקביל (הקטעים נשלחים ארבעה בבת אחת)."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.tokens_in = self.tokens_out = self.cache_read = self.cache_write = 0
+        self.dollars = 0.0
+
+    def add(self, model: str, usage, discount: float = 1.0, ttl: str | None = None) -> None:
+        five, hour = _cache_writes(usage, ttl)
+        with self._lock:
+            self.tokens_in += usage.input_tokens or 0
+            self.tokens_out += usage.output_tokens or 0
+            self.cache_read += getattr(usage, "cache_read_input_tokens", 0) or 0
+            self.cache_write += five + hour
+            self.dollars += usage_dollars(model, usage, discount, ttl)
+
+
+def _rough_tokens(text: str) -> int:
+    """הערכה גסה כשאין אפשרות לספור אצל קלוד: יחידה לכל שתי אותיות (מעט יותר מהאמת בעברית,
+    כדי שהתקרה תיבדק בזהירות)."""
+    return max(1, len(text or "") // 2)
+
+
+OUTPUT_GUESS_FACTOR = 1.1    # התשובה המתוקנת באורך התמלול הראשי בערך, ועוד מעט
+
+
+def estimate_cost(client, model: str, system: str, messages: list[str], witnesses: int = 0,
+                  discount: float = 1.0, ttl: str | None = None) -> dict:
+    """העלות הצפויה לפני שליחה, לפי ספירת יחידות אצל קלוד (ספירה אינה עולה כסף).
+
+    שתי ספירות בלבד: ההנחיה עם כל הקטעים יחד, וההנחיה לבדה. כך יודעים כמה עולה ההנחיה
+    (נכתבת לזיכרון פעם אחת ונקראת בשאר הקטעים) וכמה עולים הקטעים עצמם. התשובה מוערכת
+    כאורך התמלול הראשי בקטעים (בלי העדים). כשהספירה נכשלת — הערכה גסה לפי אורך הטקסט.
+    """
+    counted = True
+    try:
+        counter = client.messages.count_tokens
+        joined = "\n\n".join(messages)
+        total = int(counter(model=model, system=system,
+                            messages=[{"role": "user", "content": joined}]).input_tokens)
+        base = int(counter(model=model, system=system,
+                           messages=[{"role": "user", "content": "."}]).input_tokens)
+    except Exception:
+        counted = False
+        base = _rough_tokens(system)
+        total = base + sum(_rough_tokens(message) for message in messages)
+    count = max(1, len(messages))
+    system_tokens = max(0, base)
+    body = max(0, total - base)
+    out_guess = int(body / (1 + max(0, witnesses)) * OUTPUT_GUESS_FACTOR)
+    if system_tokens >= CACHE_MIN_TOKENS:
+        written, read, plain = system_tokens, system_tokens * (count - 1), body
+    else:
+        written, read, plain = 0, 0, body + system_tokens * count
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))
+    write_share = CACHE_WRITE_SHARE_1H if ttl == "1h" else CACHE_WRITE_SHARE
+    read_share = CACHE_READ_SHARE.get(model, CACHE_READ_SHARE_DEFAULT)
+    dollars = ((plain + written * write_share + read * read_share) * price_in
+               + out_guess * price_out) / 1_000_000 * discount
+    without_cache = ((body + system_tokens * count) * price_in + out_guess * price_out) / 1_000_000 * discount
+    return {"dollars": round(dollars, 4), "without_cache_dollars": round(without_cache, 4),
+            "tokens_in": body + system_tokens * count, "system_tokens": system_tokens,
+            "tokens_out_guess": out_guess, "requests": count, "counted": counted}
+
+
+DEFAULT_MAX_DOLLARS = 5.0    # תקרה לבקשת תיקון אחת; משנים במשתנה הסביבה CLAUDE_EDIT_MAX_DOLLARS
+
+
+def max_dollars(requested=None) -> float:
+    """התקרה לבקשה אחת: מהסביבה (או 5 דולר). האתר יכול רק להוריד אותה, לא להעלות."""
+    try:
+        cap = float(os.environ.get("CLAUDE_EDIT_MAX_DOLLARS", "") or DEFAULT_MAX_DOLLARS)
+    except ValueError:
+        cap = DEFAULT_MAX_DOLLARS
+    try:
+        asked = float(requested) if requested is not None else None
+    except (TypeError, ValueError):
+        asked = None
+    if asked is not None and asked > 0:
+        cap = min(cap, asked)
+    return cap
 
 
 def correct_in_batch(client, model: str, jobs: list[tuple[str, str, str]], max_tokens: int = CHUNK_MAX_TOKENS,
                      sleep=time.sleep, poll_seconds: float = 30, say=None,
-                     on_created=None, resume_id: str | None = None) -> dict[str, dict]:
+                     on_created=None, resume_id: str | None = None,
+                     cache_ttl: str | None = BATCH_CACHE_TTL) -> dict[str, dict]:
     """מתקן הרבה קטעים בעיבוד לא דחוף, בחצי מחיר. jobs: (מזהה, הנחיה, קטע).
 
     אותו מודל, אותה הנחיה ואותן הגדרות כמו בתיקון המיידי; ההבדל היחיד הוא שהתשובות
@@ -348,7 +484,7 @@ def correct_in_batch(client, model: str, jobs: list[tuple[str, str, str]], max_t
     requests_list = [
         Request(custom_id=key, params=MessageCreateParamsNonStreaming(
             model=model, max_tokens=max_tokens,
-            system=[{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}],
+            system=system_block(system, cache_ttl),
             messages=[{"role": "user", "content": chunk}], **shape))
         for key, system, chunk in jobs
     ]
@@ -397,13 +533,22 @@ def correct_in_batch(client, model: str, jobs: list[tuple[str, str, str]], max_t
         message = item.result.message
         text = "".join(block.text for block in message.content if block.type == "text").strip()
         cut = getattr(message, "stop_reason", None) == "max_tokens"
+        usage = message.usage
         results[key] = {"text": original[key] if cut or not text else text,
-                        "tokens_in": message.usage.input_tokens, "tokens_out": message.usage.output_tokens,
-                        "truncated": cut, "dollars": usage_dollars(model, message.usage, BATCH_DISCOUNT)}
+                        "tokens_in": usage.input_tokens, "tokens_out": usage.output_tokens,
+                        "truncated": cut, "dollars": usage_dollars(model, usage, BATCH_DISCOUNT, cache_ttl),
+                        "cache_read": getattr(usage, "cache_read_input_tokens", 0) or 0,
+                        "cache_write": sum(_cache_writes(usage, cache_ttl))}
     for key in original:                       # קטע שלא חזר כלל נשאר כמו שהיה
         results.setdefault(key, {"text": original[key], "tokens_in": 0, "tokens_out": 0, "truncated": True,
                                  "dollars": 0.0, "failed": "missing"})
     return results
+
+
+def usage_meta(result: dict) -> dict:
+    """הצריכה לתשובה לאתר ולספר החשבונות של מעבדת ההנחיות: רגיל, יוצא, קריאה וכתיבה לזיכרון."""
+    return {"in": result.get("tokens_in", 0), "out": result.get("tokens_out", 0),
+            "cache_read": result.get("cache_read", 0), "cache_write": result.get("cache_write", 0)}
 
 
 def cost_in_dollars(model: str, went_in: int, came_out: int) -> float:
@@ -512,7 +657,7 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
                 raise RuntimeError("התקבלה תשובה ריקה")
             save_job(job_id, {"status": "done", "text": result["text"], "model": model,
                               "chunks": result["chunks"], "truncated": result["truncated"],
-                              "dollars": round(result["dollars"], 4)})
+                              "tokens": usage_meta(result), "dollars": round(result["dollars"], 4)})
         except Exception as error:      # שגיאה מהממשק: מפתח פסול, עומס, יתרה
             save_job(job_id, {"status": "failed", "error": f"הפנייה לקלוד נכשלה: {str(error)[:300]}"})
         finally:
@@ -592,38 +737,56 @@ def register_text_correction_routes(app, key_is_enforced=lambda: False) -> None:
         except MissingKey as error:
             return jsonify({"error": str(error), "missing_key": True}), 503
 
-        if bool(data.get("batch")) and chunked:
+        client = clients.get(key) or make_client(key)
+        clients[key] = client
+        batch = bool(data.get("batch")) and chunked
+
+        # לפני ששולחים: ספירת יחידות (בחינם) והערכת עלות, וסירוב אם היא מעל התקרה (08.12.2026)
+        if chunked:
+            planned = witness_messages(split_into_chunks(text, CHUNK_WORDS), second_text, third_text)
+        else:
+            planned = [text]
+        witnesses = (1 if second_text else 0) + (1 if third_text else 0)
+        estimate = estimate_cost(client, model, system, planned, witnesses=witnesses,
+                                 discount=BATCH_DISCOUNT if batch else 1.0,
+                                 ttl=BATCH_CACHE_TTL if batch else None)
+        cap = max_dollars(data.get("max_dollars"))
+        estimate["cap_dollars"] = cap
+        if estimate["dollars"] > cap:
+            return jsonify({"error": f"העלות הצפויה ({estimate['dollars']:.2f} דולר) גבוהה מהתקרה "
+                                     f"({cap:.2f} דולר). לא נשלח דבר לקלוד. אפשר לקצר את הטקסט, "
+                                     f"או להגדיל את התקרה במחשב (CLAUDE_EDIT_MAX_DOLLARS).",
+                            "over_cap": True, "estimate": estimate}), 402
+
+        if batch:
             # חצי מחיר: העבודה רצה ברקע, והאתר שואל מדי פעם אם הסתיימה (03.12.2026)
-            client = clients.get(key) or make_client(key)
-            clients[key] = client
             job_id = uuid.uuid4().hex
             save_job(job_id, {"status": "running", "model": model})
             active_jobs.add(job_id)
             threading.Thread(target=run_job, args=(job_id, client, model, system, text, second_text, third_text),
                              daemon=True).start()
-            return jsonify({"job": job_id, "status": "running"}), 202
+            return jsonify({"job": job_id, "status": "running", "estimate": estimate}), 202
 
         try:
-            client = clients.get(key) or make_client(key)
-            clients[key] = client
             if chunked and second_text:
                 result = correct_text(client, model, system, text, max_tokens=WITNESS_MAX_TOKENS,
                                       second_text=second_text, third_text=third_text)
             elif chunked:
                 result = correct_text(client, model, system, text)
             else:
-                fixed, went_in, came_out, cut = correct_chunk(client, model, system, text, WHOLE_MAX_TOKENS)
+                meter = UsageMeter()
+                fixed, went_in, came_out, cut = correct_chunk(client, model, system, text, WHOLE_MAX_TOKENS,
+                                                              meter=meter)
                 if cut:
                     return jsonify({"error": "התשובה נקטעה בגלל אורכה. נסה טקסט קצר יותר."}), 502
                 result = {"text": fixed, "tokens_in": went_in, "tokens_out": came_out,
-                          "chunks": 1, "truncated": 0}
+                          "chunks": 1, "truncated": 0, "cache_read": meter.cache_read,
+                          "cache_write": meter.cache_write, "dollars": meter.dollars}
         except Exception as error:      # שגיאה מהממשק: מפתח פסול, עומס, יתרה
             return jsonify({"error": f"הפנייה לקלוד נכשלה: {str(error)[:300]}"}), 502
 
         if not result["text"]:
             return jsonify({"error": "התקבלה תשובה ריקה"}), 502
-        dollars = cost_in_dollars(model, result["tokens_in"], result["tokens_out"])
         return jsonify({"text": result["text"], "model": model, "chunks": result["chunks"],
-                        "truncated": result["truncated"],
-                        "tokens": {"in": result["tokens_in"], "out": result["tokens_out"]},
-                        "dollars": round(dollars, 4)})
+                        "truncated": result["truncated"], "tokens": usage_meta(result),
+                        "dollars": round(result["dollars"], 4), "estimate": estimate})

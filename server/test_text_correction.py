@@ -183,7 +183,7 @@ def test_a_long_transcript_is_cut_into_chunks_and_put_back_in_order(app):
     body = response.get_json()
     assert body["chunks"] > 1
     assert body["text"] == text.replace("אברייסה", "הברייתא")
-    assert body["tokens"] == {"in": 100 * body["chunks"], "out": 50 * body["chunks"]}
+    assert body["tokens"] == {"in": 100 * body["chunks"], "out": 50 * body["chunks"], "cache_read": 0, "cache_write": 0}
     assert body["dollars"] > 0
 
 
@@ -238,6 +238,8 @@ def test_an_error_from_the_service_is_reported_without_crashing(monkeypatch):
 from types import SimpleNamespace  # noqa: E402
 
 from text_correction import BATCH_DISCOUNT, PRICES, correct_in_batch, usage_dollars  # noqa: E402
+
+NO_CACHE_TOKENS = {"in": 1, "out": 1, "cache_read": 0, "cache_write": 0}
 
 
 def _usage(went_in=1000, came_out=1000, written=0, read=0):
@@ -303,7 +305,9 @@ def test_every_chunk_is_sent_with_the_same_instruction_and_comes_back_by_its_nam
     assert out["a--0"]["text"] == "תיקון ראשון" and out["b--1"]["text"] == "תיקון שני"
     assert len(batches.sent) == 2 and len(naps) == 1                # המתין סיבוב אחד עד שהעיבוד הסתיים
     params = batches.sent[0]["params"]
-    assert params["system"][0]["text"] == "הנחיה" and params["system"][0]["cache_control"] == {"type": "ephemeral"}
+    # בעיבוד הלא דחוף ההנחיה נשמרת בזיכרון לשעה: הקטעים מעובדים לאורך עד שעה (08.12.2026)
+    assert params["system"][0]["text"] == "הנחיה"
+    assert params["system"][0]["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
     assert params["messages"] == [{"role": "user", "content": "קטע א"}]
     assert out["a--0"]["dollars"] > 0
 
@@ -431,7 +435,7 @@ def test_batch_request_returns_a_job_and_the_result_is_kept(app, monkeypatch, tm
             break
         _time.sleep(0.05)
     assert state == {"status": "done", "text": "טקסט מתוקן", "model": "claude-opus-5-5", "chunks": 1,
-                     "truncated": 0, "dollars": 0.01}
+                     "truncated": 0, "dollars": 0.01, "tokens": NO_CACHE_TOKENS}
 
 
 def test_a_job_that_finishes_while_its_state_is_read_keeps_its_result(app, monkeypatch, tmp_path):
@@ -470,7 +474,7 @@ def test_a_job_that_finishes_while_its_state_is_read_keeps_its_result(app, monke
     assert first["status"] in ("running", "done")
     second = client.get(f"/claude-edit/job/{job}", environ_base={"REMOTE_ADDR": "127.0.0.1"}).get_json()
     assert second == {"status": "done", "text": "טקסט מתוקן", "model": "claude-opus-5-5", "chunks": 1,
-                      "truncated": 0, "dollars": 0.01}
+                      "truncated": 0, "dollars": 0.01, "tokens": NO_CACHE_TOKENS}
 
 
 def test_job_lookup_is_local_only_and_validates_the_id(app):
@@ -482,7 +486,7 @@ def test_job_lookup_is_local_only_and_validates_the_id(app):
 def test_batch_learns_the_thinking_shape_with_one_live_chunk_first(monkeypatch):
     monkeypatch.setattr(tc, "THINKING_SHAPES", {})
     live, batched = [], []
-    monkeypatch.setattr(tc, "correct_chunk", lambda c, m, s, message, mt: (live.append(message) or ("חי", 1, 1, False)))
+    monkeypatch.setattr(tc, "correct_chunk", lambda c, m, s, message, mt, **_: (live.append(message) or ("חי", 1, 1, False)))
     def fake_batch(client, model, jobs, max_tokens):
         batched.extend(key for key, _, _ in jobs)
         return {key: {"text": "באצווה", "tokens_in": 1, "tokens_out": 1, "truncated": False, "dollars": 0.1} for key, _, _ in jobs}
@@ -536,7 +540,7 @@ def test_a_real_error_while_waiting_is_not_retried():
 
 def test_a_chunk_whose_connection_dropped_is_sent_again(monkeypatch):
     calls, naps = [], []
-    def once(client, model, system, chunk, max_tokens):
+    def once(client, model, system, chunk, max_tokens, **_):
         calls.append(chunk)
         if len(calls) == 1:
             raise APIConnectionError("Connection error.")
@@ -548,7 +552,7 @@ def test_a_chunk_whose_connection_dropped_is_sent_again(monkeypatch):
 
 def test_a_chunk_with_a_real_error_is_not_sent_again(monkeypatch):
     calls = []
-    def once(client, model, system, chunk, max_tokens):
+    def once(client, model, system, chunk, max_tokens, **_):
         calls.append(chunk)
         raise ValueError("בקשה פגומה")
     monkeypatch.setattr(tc, "_correct_chunk_once", once)
@@ -636,3 +640,135 @@ def test_resume_reads_the_existing_batch_instead_of_paying_again():
     tc.correct_in_batch(client, "claude-opus-5-5", [("part-0", "הנחיה", "קטע")], on_created=ids.append,
                         sleep=lambda _s: None)
     assert created == [1] and ids == ["new"]
+
+
+# ── חיסכון בעלות: זיכרון להנחיה, ספירה לפני שליחה ותקרה (08.12.2026) ──────────
+
+class CacheStream(FakeStream):
+    """תשובה מדומה שמדווחת גם על קריאה וכתיבה לזיכרון, כמו הממשק האמיתי."""
+
+    def __init__(self, text, written, read):
+        super().__init__(text)
+        self._final.usage = SimpleNamespace(input_tokens=100, output_tokens=50,
+                                            cache_creation_input_tokens=written, cache_read_input_tokens=read)
+
+
+class CountingClient(FakeClient):
+    """לקוח מדומה שיודע גם לספור יחידות (בלי רשת). הקטע הראשון כותב לזיכרון, השאר קוראים."""
+
+    def __init__(self, tokens_per_char=1, system_tokens=2000):
+        super().__init__()
+        self.counted = []
+        self.per_char, self.system_tokens = tokens_per_char, system_tokens
+        self.messages = SimpleNamespace(stream=self._stream, count_tokens=self._count)
+
+    def _count(self, model, system, messages):
+        self.counted.append(messages)
+        body = messages[0]["content"]
+        return SimpleNamespace(input_tokens=self.system_tokens + len(body) * self.per_char)
+
+    def _stream(self, **kwargs):
+        self.calls.append(kwargs)
+        source = kwargs["messages"][0]["content"]
+        first = len(self.calls) == 1
+        return CacheStream(source.replace("אברייסה", "הברייתא"), 2000 if first else 0, 0 if first else 2000)
+
+
+def _app_with(monkeypatch, fake):
+    monkeypatch.setattr(tc, "api_key", lambda: "sk-ant-test")
+    monkeypatch.setattr(tc, "make_client", lambda key: fake)
+    monkeypatch.setattr(tc, "THINKING_SHAPES", {})
+    application = Flask(__name__)
+    tc.register_text_correction_routes(application)
+    return application
+
+
+LONG = " ".join(f"משפט מספר {number} על אברייסה." for number in range(400))
+
+
+def test_the_instruction_is_marked_for_the_cache_on_every_chunk(app):
+    post(app, {**GOOD, "text": LONG})
+    assert len(app.fake.calls) > 1
+    for call in app.fake.calls:
+        assert call["system"] == [{"type": "text", "text": "תקן", "cache_control": {"type": "ephemeral"}}]
+
+
+def test_the_meter_does_not_change_the_corrected_text():
+    plain = tc.correct_text(FakeClient(), "claude-opus-5-5", "תקן", LONG)
+    meter = tc.UsageMeter()
+    measured = tc.correct_text(FakeClient(), "claude-opus-5-5", "תקן", LONG, meter=meter)
+    assert measured["text"] == plain["text"] == LONG.replace("אברייסה", "הברייתא")
+    assert meter.tokens_in == 100 * measured["chunks"] and meter.tokens_out == 50 * measured["chunks"]
+
+
+def test_the_answer_reports_cache_tokens_and_dollars_that_include_them(monkeypatch):
+    fake = CountingClient()
+    body = post(_app_with(monkeypatch, fake), {**GOOD, "text": LONG}).get_json()
+    chunks = body["chunks"]
+    assert body["text"] == LONG.replace("אברייסה", "הברייתא")
+    assert body["tokens"] == {"in": 100 * chunks, "out": 50 * chunks,
+                              "cache_write": 2000, "cache_read": 2000 * (chunks - 1)}
+    price_in, price_out = PRICES["claude-opus-5-5"]
+    expected = (100 * chunks * price_in + 50 * chunks * price_out + 2000 * 1.25 * price_in
+                + 2000 * (chunks - 1) * 0.05 * price_in) / 1_000_000
+    assert abs(body["dollars"] - round(expected, 4)) < 1e-4
+    assert body["estimate"]["counted"] is True and body["estimate"]["system_tokens"] == 2001  # ההנחיה ועוד נקודה אחת
+    assert len(fake.counted) == 2                     # שתי ספירות בלבד לכל השיעור
+
+
+def test_a_request_over_the_cap_is_refused_before_anything_is_sent(monkeypatch):
+    monkeypatch.setenv("CLAUDE_EDIT_MAX_DOLLARS", "0.5")
+    fake = CountingClient(tokens_per_char=200)        # שיעור "ענק": הרבה יחידות לכל אות
+    response = post(_app_with(monkeypatch, fake), {**GOOD, "text": LONG})
+    assert response.status_code == 402
+    body = response.get_json()
+    assert body["over_cap"] and body["estimate"]["dollars"] > body["estimate"]["cap_dollars"] == 0.5
+    assert "התקרה" in body["error"]
+    assert fake.calls == []                           # לא נשלח שום תיקון
+
+
+def test_a_batch_request_over_the_cap_starts_no_job(monkeypatch, tmp_path):
+    monkeypatch.setattr(tc, "JOBS_DIR", str(tmp_path))
+    fake = CountingClient(tokens_per_char=200)
+    response = post(_app_with(monkeypatch, fake), {**GOOD, "text": LONG, "batch": True, "max_dollars": 0.01})
+    assert response.status_code == 402
+    assert list(tmp_path.iterdir()) == [] and fake.calls == []
+
+
+def test_the_site_can_lower_the_cap_but_not_raise_it(monkeypatch):
+    monkeypatch.setenv("CLAUDE_EDIT_MAX_DOLLARS", "2")
+    assert tc.max_dollars() == 2.0
+    assert tc.max_dollars(0.5) == 0.5
+    assert tc.max_dollars(100) == 2.0
+    assert tc.max_dollars("לא מספר") == 2.0
+    monkeypatch.delenv("CLAUDE_EDIT_MAX_DOLLARS")
+    assert tc.max_dollars() == tc.DEFAULT_MAX_DOLLARS
+
+
+def test_the_estimate_counts_the_instruction_once_and_reads_it_from_the_cache_after():
+    fake = CountingClient(system_tokens=1000)
+    estimate = tc.estimate_cost(fake, "claude-opus-5-5", "תקן", ["א" * 100, "ב" * 100, "ג" * 100])
+    assert estimate["system_tokens"] == 1001 and estimate["requests"] == 3
+    assert estimate["dollars"] < estimate["without_cache_dollars"]
+    short = tc.estimate_cost(CountingClient(system_tokens=100), "claude-opus-5-5", "תקן", ["א" * 100] * 3)
+    assert short["dollars"] == short["without_cache_dollars"]   # הנחיה קצרה מדי לא נשמרת בזיכרון
+
+
+def test_without_a_counter_the_estimate_falls_back_to_text_length():
+    estimate = tc.estimate_cost(FakeClient(), "claude-opus-5-5", "תקן", ["א" * 1000])
+    assert estimate["counted"] is False and estimate["tokens_in"] >= 500
+
+
+def test_an_hour_long_cache_write_costs_double_and_batch_reports_cache_fields():
+    hour = SimpleNamespace(input_tokens=0, output_tokens=0, cache_creation_input_tokens=1_000_000,
+                           cache_read_input_tokens=0,
+                           cache_creation=SimpleNamespace(ephemeral_5m_input_tokens=0,
+                                                          ephemeral_1h_input_tokens=1_000_000))
+    assert abs(usage_dollars("claude-opus-5-5", hour) - 8.0) < 1e-9          # 200% מ-4 דולר
+    no_detail = _usage(0, 0, written=1_000_000)
+    assert abs(usage_dollars("claude-opus-5-5", no_detail, ttl="1h") - 8.0) < 1e-9
+    message = SimpleNamespace(content=[SimpleNamespace(type="text", text="תוקן")], stop_reason="end_turn",
+                              usage=_usage(10, 10, written=500, read=300))
+    client, _ = _client([SimpleNamespace(custom_id="a", result=SimpleNamespace(type="succeeded", message=message))], 1)
+    out = correct_in_batch(client, "claude-opus-5-5", [("a", "הנחיה", "קטע")], sleep=lambda s: None)
+    assert out["a"]["cache_write"] == 500 and out["a"]["cache_read"] == 300
