@@ -4,6 +4,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { db, isDbAvailable } from '@/lib/localDb';
 import { getLocalPreferences, pushDirtyPreferences, savePreferencesLocally } from '@/lib/syncEngine';
 import { debugLog } from '@/lib/debugLogger';
+import { BALANCED_BEAM_SIZE, BEAM_UPGRADE_FLAG, upgradedBeamSize } from '@/lib/beamUpgrade';
 
 export interface UserPreferences {
   font_size: number;
@@ -66,7 +67,7 @@ const DEFAULT_PREFERENCES: UserPreferences = {
   cuda_preset: 'balanced',
   cuda_fast_mode: true,
   cuda_compute_type: 'int8_float16',
-  cuda_beam_size: 1,
+  cuda_beam_size: BALANCED_BEAM_SIZE,
   cuda_no_condition_prev: true,
   cuda_vad_aggressive: false,
   cuda_hotwords: '',
@@ -84,9 +85,12 @@ const DEFAULT_PREFERENCES: UserPreferences = {
 };
 
 const useCloudPreferencesImpl = () => {
-  const { user } = useAuth();
+  const { user, isLoading: authLoading } = useAuth();
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_PREFERENCES);
   const [isLoaded, setIsLoaded] = useState(false);
+  // נטען סופית (גם מהענן, אם מחוברים) — רק אחרי זה מותר להעביר הגדרות ישנות
+  // בשביל מי הטעינה הסתיימה ('anon' = לא מחובר) — ההעברה רצה רק כשזה תואם למשתמש הנוכחי
+  const [settledFor, setSettledFor] = useState<string | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const saveRevisionRef = useRef(0);
@@ -167,6 +171,7 @@ const useCloudPreferencesImpl = () => {
         }
       } catch { /* לא קריטי: ממשיכים בלי */ }
       setIsLoaded(true);
+      setSettledFor('anon');
       return;
     }
 
@@ -201,6 +206,7 @@ const useCloudPreferencesImpl = () => {
           // the newer local snapshot instead of replacing it with stale cloud data.
           void pushDirtyPreferences(user.id);
           setIsLoaded(true);
+          setSettledFor(user.id);
           return;
         }
         // ── Conflict resolution: prefer local theme if it changed AFTER cloud's updated_at
@@ -342,6 +348,7 @@ const useCloudPreferencesImpl = () => {
         } as any);
       }
       setIsLoaded(true);
+      setSettledFor(user.id);
     };
 
     load();
@@ -653,6 +660,25 @@ const useCloudPreferencesImpl = () => {
       return updated;
     });
   }, [queueSave]);
+
+  // העברה חד-פעמית (09.12.2026): "מאוזן" עם רוחב 1 עובר לרוחב 5 — ראו src/lib/beamUpgrade.ts
+  const prefsRef = useRef(preferences);
+  prefsRef.current = preferences;
+  useEffect(() => {
+    if (authLoading || !settledFor || settledFor !== (user?.id ?? 'anon')) return;
+    try {
+      if (localStorage.getItem(BEAM_UPGRADE_FLAG)) return;
+      localStorage.setItem(BEAM_UPGRADE_FLAG, '1');
+    } catch {
+      return;
+    }
+    const next = upgradedBeamSize(prefsRef.current.cuda_preset, prefsRef.current.cuda_beam_size);
+    if (next) {
+      localStorage.setItem('cuda_beam_size', String(next));
+      updatePreferences({ cuda_beam_size: next });
+      debugLog.info('CloudPreferences', 'Beam size upgraded to 5 (measured 09.12.2026)', {});
+    }
+  }, [settledFor, authLoading, user, updatePreferences]);
 
   const patchTabSettings = useCallback((patch: Record<string, unknown>) => {
     setPreferences(prev => {

@@ -117,7 +117,27 @@ def add_key(body: dict) -> dict:
 
 
 def is_quota_error(status_code: int, text: str) -> bool:
-    return status_code == 429 or "RESOURCE_EXHAUSTED" in (text or "")
+    """האם המכסה *היומית* של המפתח נגמרה. הגבלת קצב לדקה אינה סוף המכסה — ראו rate_limit_wait.
+
+    09.12.2026: כל 429 נחשב "נגמר להיום", ושני המפתחות סומנו כגמורים אחרי 7 ו-5 בקשות בלבד,
+    כשבפועל גוגל רק ביקשה להאט. גוגל כותבת בתשובה איזו הגבלה נפגעה (PerDay או PerMinute).
+    """
+    if not (status_code == 429 or "RESOURCE_EXHAUSTED" in (text or "")):
+        return False
+    return rate_limit_wait(status_code, text) is None
+
+
+def rate_limit_wait(status_code: int, text: str) -> float | None:
+    """כמה שניות לחכות אם זו רק הגבלת קצב לדקה; None אם זו לא הגבלת קצב (או שזו המכסה היומית)."""
+    text = text or ""
+    if not (status_code == 429 or "RESOURCE_EXHAUSTED" in text):
+        return None
+    if "PerDay" in text:
+        return None
+    if "PerMinute" not in text:
+        return None                      # לא ברור איזו הגבלה — נוהגים כמו קודם: נגמר להיום
+    m = re.search(r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', text)
+    return min(float(m.group(1)) + 2.0, 90.0) if m else 30.0
 
 
 def call(fn, on_switch=None):

@@ -64,3 +64,13 @@ def test_add_key_appends_without_overwrite(tmp_path, monkeypatch):
     r2 = g.add_key({"key": "NEW" + "n" * 30})
     assert not r2["added"] and len(g.keys()) == 2
     assert "OLD" in kf.read_text(encoding="utf-8")
+
+
+def test_a_per_minute_limit_is_not_the_end_of_the_day():
+    # 09.12.2026: שני המפתחות סומנו "נגמר להיום" אחרי 7 ו-5 בקשות, כשגוגל רק ביקשה להאט
+    minute = '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerMinutePerProjectPerModel-FreeTier"}]},{"retryDelay": "17s"}]}}'
+    day = '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"violations":[{"quotaId":"GenerateRequestsPerDayPerProjectPerModel-FreeTier"}]},{"retryDelay": "17s"}]}}'
+    assert g.rate_limit_wait(429, minute) == 19.0 and not g.is_quota_error(429, minute)
+    assert g.rate_limit_wait(429, day) is None and g.is_quota_error(429, day)
+    assert g.is_quota_error(429, "") and g.rate_limit_wait(429, "") is None     # לא ברור — כמו קודם
+    assert not g.is_quota_error(200, "ok") and g.rate_limit_wait(200, "ok") is None

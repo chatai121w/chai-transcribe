@@ -212,11 +212,16 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
     setCloudSaveMode(cloudPrefs.cuda_cloud_save as 'immediate' | 'text-only' | 'skip');
   }, [cloudLoaded, cloudPrefs]);
 
+  // רוחב החיפוש עשוי להשתנות אחרי הטעינה (העברה חד-פעמית ל-5, 09.12.2026) — שהבחירה במסך תתעדכן
+  useEffect(() => {
+    if (cloudLoaded) setBeamSize(cloudPrefs.cuda_beam_size);
+  }, [cloudLoaded, cloudPrefs.cuda_beam_size]);
+
   const applyPreset = useCallback((p: 'fast' | 'balanced' | 'accurate') => {
     setPreset(p);
     const presets = {
       fast:     { fastMode: true,  beamSize: 1, computeType: 'int8_float16', noConditionPrev: true,  vadAggressive: true  },
-      balanced: { fastMode: true,  beamSize: 1, computeType: 'int8_float16', noConditionPrev: true,  vadAggressive: false },
+      balanced: { fastMode: true,  beamSize: 5, computeType: 'int8_float16', noConditionPrev: true,  vadAggressive: false }, // רוחב 5: נמדד 09.12.2026
       accurate: { fastMode: false, beamSize: 5, computeType: 'float16',      noConditionPrev: false, vadAggressive: false },
     };
     const cfg = presets[p];
@@ -984,7 +989,7 @@ export const TranscriptionEngine = memo(({ selected, onChange, sourceLanguage, o
                     <SelectItem value="1">1 — מהיר ביותר</SelectItem>
                     <SelectItem value="2">2</SelectItem>
                     <SelectItem value="3">3</SelectItem>
-                    <SelectItem value="5">5 — איכות מקסימלית</SelectItem>
+                    <SelectItem value="5">5 — מומלץ (נמדד: הכי מדויק)</SelectItem>
                   </SelectContent>
                 </Select>
                 <p className="text-[10px] text-muted-foreground text-right">beam גבוה = דיוק גבוה אבל איטי יותר</p>
