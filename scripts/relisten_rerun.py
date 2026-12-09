@@ -95,7 +95,9 @@ def ruler_rules(old_dir: str) -> list[dict]:
         to = reference_words(rule.get("to") or "")
         sources = [w[0] for w in (reference_words(x) for x in rule.get("from") or []) if len(w) == 1]
         if len(to) == 1 and sources:
-            out.append({"id": rule.get("id"), "from": sources, "to": to[0], "prefixes": rule.get("prefixes", True)})
+            after = [w[0] for w in (reference_words(a) for a in rule.get("after") or []) if len(w) == 1]
+            out.append({"id": rule.get("id"), "from": sources, "to": to[0], "prefixes": rule.get("prefixes", True),
+                        **({"after": after} if after else {})})
     return out
 
 
@@ -149,7 +151,8 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
             value, _fixes = split_custom(value, refs[key])
         text = value if known else " ".join(main[spot["a"]:spot["b"]])
         if rules and value is None and key not in bulk:
-            forms = {" ".join(replace_rules.apply_word(norm(w), rules) for w in str(v["text"]).split() if norm(w))
+            before = norm(main[spot["a"] - 1]) if spot["a"] > 0 else None      # לכללים עם תנאי "רק אחרי המילה..."
+            forms = {replace_rules.apply_text(" ".join(norm(w) for w in str(v["text"]).split() if norm(w)), rules, before)[0]
                      for v in spot["variants"]}
             known = len(forms) == 1                                # כל הנוסחים זהים אחרי הכלל: המקום נפתר
         words = [(norm(w), known) for w in str(text).split() if norm(w)]
@@ -213,8 +216,11 @@ def _with_rules(reference: list[tuple[str, bool]], verified: list[bool], rules: 
     if not rules:
         return reference
     import replace_rules
-    return [(word if seen else replace_rules.apply_word(word, rules), known)
-            for (word, known), seen in zip(reference, verified)]
+    out, prev = [], None
+    for (word, known), seen in zip(reference, verified):
+        out.append((word if seen else replace_rules.apply_word(word, rules, prev), known))
+        prev = word                                                 # המילה שלפני, כפי שהיא כתובה בסרגל
+    return out
 
 
 def score_known(reference: list[tuple[str, bool]], text_words: list[str]) -> tuple[int, int]:

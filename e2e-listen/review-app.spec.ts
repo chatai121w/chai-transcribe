@@ -811,3 +811,36 @@ test('התמלול המלא במחשב: לחיצה רגילה בעכבר על מ
   await expect(page.getByTestId('rv-tinput')).toHaveValue('את');
   await ctx.close();
 });
+
+test('כלל עם תנאי: "רק אחרי יד" — צוללת הופכת לסולדת רק כשלפניה יד; במקום אחר היא נשארת', async ({ page }) => {
+  // בקשת המשתמש מ-09.12, 18:25: "יד סולדת, זה המושג. כשיש יד, ואחרי זה צודדת — זה סולדת"
+  const YAD = [
+    place('r:10-11', 10, 'אמר', 'אומר', 'שאין היד צוללת', 'בו ועוד'),            // "צוללת" אחרי "היד", בהקשר
+    place('r:20-21', 20, 'צוללת', 'סולדת', 'כשאין היד', 'בו כלל'),               // המקום עצמו אחרי "היד": הכלל יפתור אותו
+    place('r:30-31', 30, 'צוללת', 'צולדת', 'ראו שם', 'גדולה בים'),               // "צוללת" בלי "יד" לפניה: נשאר
+  ];
+  await fakeQueue(page, YAD);
+  await openRecording(page);
+  expect(await count(page)).toBe(3);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-place')).toHaveText('אמר');
+  await page.getByTestId('rv-ctx').nth(2).tap();                             // "צוללת", אחרי "היד"
+  await page.getByTestId('rv-cinput').fill('סולדת');
+  await page.getByTestId('rv-call').tap();
+  await expect(page.getByTestId('rv-cafter')).toContainText('רק אחרי "היד"');
+  await page.getByTestId('rv-cafter').tap();
+  await expect(page.getByTestId('rv-chint')).toContainText('רק אחרי "היד": צוללת ← סולדת');
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.locator('.rv-toast')).toContainText('אחרי היד: צוללת ← סולדת');
+  await page.getByRole('button', { name: 'לכל ההקלטות' }).click();
+  await page.locator('.rv-rec').first().click();
+  expect(await count(page)).toBe(2);                                         // המקום שאחרי "היד" נפתר; זה שבלי "יד" נשאר
+  await page.getByTestId('rv-rules-open').tap();
+  await expect(page.getByTestId('rv-rule')).toContainText('אחרי היד: צוללת ← סולדת');
+  // כלל עם תנאי גם ממסך הכללים
+  await page.getByTestId('rv-rule-from').fill('צודדת');
+  await page.getByTestId('rv-rule-to').fill('סולדת');
+  await page.getByTestId('rv-rule-after').fill('היד');
+  await page.getByTestId('rv-rule-add').tap();
+  await expect(page.getByTestId('rv-rule')).toHaveCount(2);
+});

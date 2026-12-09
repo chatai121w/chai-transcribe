@@ -1192,10 +1192,10 @@ function rIsTarget(plain, rules) {
 }
 /** כלל חדש שממשיך כלל ישן ("תטוא ← תתוא", ואחר כך "תתוא ← תתואה"): הישן מוביל ליעד הסופי. כמו במחשב ובטלפון. */
 function rEffective(rules) {
-  const by = new Map(); rules.forEach(r => r.from.forEach(f => by.set(f, r)));
+  const by = new Map(); rules.forEach(r => { if (!(r.after && r.after.length)) r.from.forEach(f => by.set(f, r)); });
   return rules.map(r => {
     let fin = r.to; const seen = new Set();
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < (r.after && r.after.length ? 0 : 6); i++) {
       const key = fin.replace(R_INNER, ""), nxt = by.get(key);
       if (!nxt || nxt === r || seen.has(key)) break;
       seen.add(key); fin = nxt.to;
@@ -1203,9 +1203,26 @@ function rEffective(rules) {
     return fin === r.to ? r : Object.assign({}, r, { to: fin });
   });
 }
-function ruleWord(word, rules = RULES) {
+/** כלל עם תנאי "רק אחרי המילה..." (למשל "יד": "יד צוללת" ← "יד סולדת") חל רק כשהמילה הקודמת מתאימה, עם או בלי אותיות שימוש. */
+function rPrefixed(longer, shorter) {
+  if (longer === shorter) return true;
+  if (shorter.length < 2 || !longer.endsWith(shorter)) return false;
+  const head = longer.slice(0, longer.length - shorter.length);
+  return head.length <= 3 && [...head].every(ch => R_PREFIX.includes(ch));
+}
+function rPrevOk(rule, prev) {
+  if (!(rule.after && rule.after.length)) return true;
+  const p = rCore(prev || "");
+  return !!p && rule.after.some(a => rPrefixed(p, a) || rPrefixed(a, p));
+}
+/** מחיל את הכללים על רשימת מילים, כשכל מילה יודעת מה המילה שלפניה. */
+function ruleWords(words, rules = RULES, prev = null) {
+  let before = prev;
+  return words.map(w => { const n = ruleWord(w, rules, before); before = w; return n; });
+}
+function ruleWord(word, rules = RULES, prev = null) {
   const m = R_EDGE.exec(word || ""); if (!m || !rules.length) return word;
-  rules = rEffective(rules);
+  rules = rEffective(rules).filter(r => rPrevOk(r, prev));
   const plain = m[2].replace(R_INNER, "");
   if (!plain || rIsTarget(plain, rules)) return word;
   for (const r of rules) if (r.from.includes(plain)) return m[1] + r.to + m[3];
@@ -1221,7 +1238,8 @@ function ruleWord(word, rules = RULES) {
 /** מקום שעוד לא הוכרע, שכל הנוסחים שלו נעשים זהים אחרי הכללים: הכלל פתר אותו, והוא לא נשאל. */
 function ruleSolved(spot, rules = RULES) {
   if (!rules.length || isDone(spot.id) || spot.variants.length < 2) return false;
-  const keys = new Set(spot.variants.map(v => String(v.text || "").split(/\s+/).map(w => rCore(ruleWord(w, rules))).filter(Boolean).join(" ")));
+  const before = String(spot.before || "").split(/\s+/).filter(Boolean).pop() || null;      // המילה שלפני המקום
+  const keys = new Set(spot.variants.map(v => ruleWords(String(v.text || "").split(/\s+/).filter(Boolean), rules, before).map(rCore).filter(Boolean).join(" ")));
   return keys.size === 1;
 }
 function paintRules() {
@@ -1259,8 +1277,10 @@ function paintRuleHint() {
   if (d.cut) document.getElementById("rulestriptext").textContent = `האות "${d.cut}" בתחילת המילה אינה חלק ממנה (${d.a.slice(1)} ← ${d.t.slice(1)})`;
   const src = d.from.map(rCore).filter(Boolean).map(w => d.strip ? w.slice(1) : w), to = d.strip ? d.t.slice(1) : d.t;
   if (!src.length || !to) { hint.textContent = ""; return; }
-  const trial = [...RULES, { id: "trial", from: src, to, prefixes: d.prefixes }];
-  const words = DATA.base_words.filter(w => ruleWord(w, trial) !== ruleWord(w)).length;
+  const after = document.getElementById("ruleafter").value.split(/[\s,،]+/).map(rCore).filter(Boolean);
+  const trial = [...RULES, { id: "trial", from: src, to, prefixes: d.prefixes, after }];
+  const now = ruleWords(DATA.base_words), then = ruleWords(DATA.base_words, trial);
+  const words = now.filter((w, i) => w !== then[i]).length;
   const solved = DATA.spots.filter(s => ruleSolved(s, trial)).length - DATA.spots.filter(s => ruleSolved(s)).length;
   hint.textContent = `${src.join(", ")} ← ${to} · ${words} מילים בטקסט יוחלפו · ${solved} מקומות ירדו מהרשימה`;
 }
@@ -1271,10 +1291,11 @@ function openRules() {
       <li>מילה שהמנוע טועה בה שוב ושוב: קובעים פעם אחת מה היא באמת, והיא מוחלפת בכל השיעור הזה בלבד.</li>
       <li>הכלל חל על הטקסט הסופי ועל הטקסט שמולו נמדד הדיוק, חוץ ממילים שהכרעת או תיקנת בעצמך.</li>
       <li>מקום שכל הנוסחים שלו נעשים זהים אחרי הכלל מסומן "נפתר בכלל החלפה" ולא נשאל. ביטול הכלל מחזיר הכול.</li></ul></div>
-    <div id="rulelist">${RULES.length ? RULES.map(r => `<div class="rulerow" data-rule="${esc(r.id)}"><span><b>${esc(r.from.join(", "))}</b> ← <b>${esc(r.to)}</b>${r.prefixes === false ? " · בלי אות בתחילת המילה" : ""}</span><button data-del="${esc(r.id)}">${I("ban")}בטל</button></div>`).join("") : `<p class="hint" id="norules">עדיין אין כללים בשיעור הזה.</p>`}</div>
+    <div id="rulelist">${RULES.length ? RULES.map(r => `<div class="rulerow" data-rule="${esc(r.id)}"><span>${r.after && r.after.length ? `אחרי ${esc(r.after.join(", "))}: ` : ""}<b>${esc(r.from.join(", "))}</b> ← <b>${esc(r.to)}</b>${r.prefixes === false ? " · בלי אות בתחילת המילה" : ""}</span><button data-del="${esc(r.id)}">${I("ban")}בטל</button></div>`).join("") : `<p class="hint" id="norules">עדיין אין כללים בשיעור הזה.</p>`}</div>
     <div class="ruleform">
       <label>מה כתוב בטעות (אפשר כמה צורות, עם פסיק ביניהן)<input type="text" id="rulefrom" autocomplete="off" placeholder="גדרה, גדירה"></label>
       <label>מה צריך להיות<input type="text" id="ruleto" autocomplete="off" placeholder="קדירה"></label>
+      <label>רק אחרי המילה (לא חובה)<input type="text" id="ruleafter" autocomplete="off" placeholder="יד"></label>
       <label class="chk"><input type="checkbox" id="rulepre" checked>גם כשיש אות בתחילת המילה (הגדרה ← הקדירה)</label>
       <label class="chk" id="rulestripbox" hidden><input type="checkbox" id="rulestrip"><span id="rulestriptext"></span></label>
       <p id="rulehint"></p>
@@ -1282,11 +1303,12 @@ function openRules() {
     <div class="extra"><button class="confirm" id="ruleadd">${I("check")}הוסף כלל</button><button data-close>סגור</button></div>`;
   box.querySelector("[data-close]").onclick = () => { document.getElementById("sheet").hidden = true; };
   box.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (await sendRule({ remove: b.dataset.del })) openRules(); });
-  ["rulefrom", "ruleto", "rulepre", "rulestrip"].forEach(id => { const el = document.getElementById(id); el.oninput = paintRuleHint; el.onchange = paintRuleHint; });
+  ["rulefrom", "ruleto", "ruleafter", "rulepre", "rulestrip"].forEach(id => { const el = document.getElementById(id); el.oninput = paintRuleHint; el.onchange = paintRuleHint; });
   const add = async () => {
     const d = ruleDraft();
     if (!d.from.length || !d.to) { alertBox("כתוב את המילה השגויה ואת המילה הנכונה"); return; }
-    if (await sendRule({ from: d.from, to: d.to, prefixes: d.prefixes, strip: d.strip })) openRules();
+    const after = document.getElementById("ruleafter").value.split(/[\s,،]+/).map(w => w.trim()).filter(Boolean);
+    if (await sendRule({ from: d.from, to: d.to, prefixes: d.prefixes, strip: d.strip, after })) openRules();
   };
   document.getElementById("ruleadd").onclick = add;
   document.getElementById("ruleto").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
@@ -1342,10 +1364,11 @@ function buildFinal() {
   repl.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const out = []; let at = 0, overlapped = 0, ruled = 0;
   // כללי ההחלפה של השיעור חלים על כל מילה שלא הכרעת בעצמך; מה שכתבת או בחרת ביד נשאר כמו שהוא
-  const viaRules = w => { if (!RULES.length) return w; const n = ruleWord(w); if (n !== w) ruled++; return n; };
+  let prevWord = null;                                              // המילה שלפני, לכללים עם תנאי "רק אחרי המילה..."
+  const viaRules = w => { const n = RULES.length ? ruleWord(w, RULES, prevWord) : w; prevWord = w; if (n !== w) ruled++; return n; };
   repl.forEach(([s0, e0, text]) => {
     if (s0 < at) { overlapped++; return; }
-    out.push(...words.slice(at, s0).map(viaRules)); if (text) out.push(text); at = e0;
+    out.push(...words.slice(at, s0).map(viaRules)); if (text) { out.push(text); prevWord = String(text).split(/\s+/).filter(Boolean).pop() || prevWord; } at = e0;
   });
   out.push(...words.slice(at).map(viaRules));
   return { text: out.join(" ").replace(/\s+/g, " ").trim(), changed: repl.length - overlapped, skipped: skipped + overlapped, ruled };

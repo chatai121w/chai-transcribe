@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeRules, applyText, applyToItem, applyToItems, applyWord, coversRule, isTarget, normalizePair, opNames, sharedPrefix, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
+import { activeRules, applyText, applyToItem, applyToItems, applyWord, coversRule, isTarget, normalizePair, opNames, prevOk, sharedPrefix, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
 import type { Reading, ReviewItem } from "./types";
 
 const KEDERA: Rule = { id: "a", from: ["גדרה", "גדירה", "קדרה"], to: "קדירה", prefixes: true };
@@ -141,5 +141,21 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
     expect(applyToItem(single, [KEDERA])).not.toBeNull();
     expect(coversRule(KEDERA, { id: "x", from: ["גדירה"], to: "קדירה", prefixes: true })).toBe(true);
     expect(coversRule(KEDERA, { id: "x", from: ["אחרת"], to: "קדירה", prefixes: true })).toBe(false);
+  });
+
+  it("כלל עם תנאי \"רק אחרי יד\": חל אחרי יד, היד, שהיד; לא חל במקום אחר; ו\"היד לשלוט\" נשאר", () => {
+    const yad: Rule = { id: "y", from: ["צוללת", "צודדת", "תולדת"], to: "סולדת", prefixes: true, after: ["יד"] };
+    const text = "שאין היד צוללת בו, אבל הצוללת טבעה. כשהיד תולדת, וזו תולדת האש. היד לשלוט, ויד צודדת.";
+    expect(applyText(text, [yad])).toEqual({ text: "שאין היד סולדת בו, אבל הצוללת טבעה. כשהיד סולדת, וזו תולדת האש. היד לשלוט, ויד סולדת.", count: 3 });
+    expect(applyWord("צוללת", [yad])).toBe("צוללת");
+    expect(applyWord("צוללת", [yad], "היד")).toBe("סולדת");
+    expect([prevOk(yad, "והיד,"), prevOk(yad, "יד"), prevOk(yad, "ידיים"), prevOk(yad, null)]).toEqual([true, true, false, false]);
+    // בתור: המילה שלפני המקום היא חלק מההקשר
+    const q = item("y1", [rd("צוללת", ["המנוע"]), rd("סולדת", ["מילאי"])], { context_before: ["שאין", "היד"], context_after: ["בו"] });
+    expect(applyToItem(q, [yad])).toBeNull();                                  // שני הנוסחים מתאחדים: המקום נפתר
+    const far = item("y2", [rd("צוללת", ["המנוע"]), rd("סולדת", ["מילאי"])], { context_before: ["וזו", "הייתה"] });
+    expect(applyToItem(far, [yad])).not.toBeNull();                            // בלי "יד" לפני: הכלל לא חל
+    expect(coversRule(yad, { id: "l", from: ["צוללת"], to: "סולדת", prefixes: true })).toBe(false);          // בלי תנאי: כלל אחר
+    expect(coversRule(yad, { id: "l", from: ["צוללת"], to: "סולדת", prefixes: true, after: ["יד"] })).toBe(true);
   });
 });

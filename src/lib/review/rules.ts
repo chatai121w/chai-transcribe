@@ -16,6 +16,8 @@ export interface Rule {
   prefixes: boolean;
   /** נוצר בטלפון ועוד לא אושר מהמחשב. */
   pending?: boolean;
+  /** תנאי (09.12.2026): הכלל חל רק כשהמילה הקודמת היא אחת מאלה, עם או בלי אותיות שימוש ("יד" ← גם "היד", "שהיד"). */
+  after?: string[];
 }
 
 /** השורה המיוחדת של כל הקלטה בענן, שאליה נשלחים תיקוני מילה וכללי החלפה. */
@@ -103,17 +105,31 @@ export function normalizePair(sources: string[], target: string, strip?: boolean
   return { from: out, to };
 }
 
+const prefixed = (longer: string, shorter: string): boolean => {
+  if (longer === shorter) return true;
+  if (shorter.length < 2 || !longer.endsWith(shorter)) return false;
+  const head = longer.slice(0, longer.length - shorter.length);
+  return head.length <= MAX_PREFIX && [...head].every(ch => PREFIX_LETTERS.includes(ch));
+};
+
+/** כלל עם תנאי "רק אחרי המילה..." חל רק כשהמילה הקודמת מתאימה; כלל בלי תנאי חל תמיד. כמו במחשב. */
+export function prevOk(rule: Rule, prev?: string | null): boolean {
+  if (!rule.after?.length) return true;
+  const p = core(prev || "");
+  return !!p && rule.after.some(a => prefixed(p, a) || prefixed(a, p));
+}
+
 /**
  * הכללים כפי שהם חלים בפועל: כלל חדש שאחת הצורות השגויות שלו היא הצורה ה"נכונה" של כלל ישן — הישן מוביל ליעד הסופי
  * ("תטוא ← תתוא" ואחר כך "תתוא ← תתואה": שתיהן נעשות "תתואה").
  */
 export function effective(rules: Rule[]): Rule[] {
   const bySource = new Map<string, Rule>();
-  for (const r of rules) for (const f of r.from) bySource.set(f, r);
+  for (const r of rules) if (!r.after?.length) for (const f of r.from) bySource.set(f, r);      // כלל עם תנאי אינו חלק משרשרת
   return rules.map(r => {
     let final = r.to;
     const seen = new Set<string>();
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < (r.after?.length ? 0 : 6); i++) {
       const key = final.replace(INNER, "");
       const nxt = bySource.get(key);
       if (!nxt || nxt === r || seen.has(key)) break;
@@ -125,12 +141,12 @@ export function effective(rules: Rule[]): Rule[] {
 }
 
 /** מחיל את הכללים על מילה אחת (עם הפיסוק שלה). */
-export function applyWord(word: string, rules: Rule[]): string {
+export function applyWord(word: string, rules: Rule[], prev?: string | null): string {
   const m = EDGE.exec(word || "");
   if (!m) return word;
   const [, lead, body, tail] = m;
   const plain = body.replace(INNER, "");
-  rules = effective(rules);
+  rules = effective(rules).filter(r => prevOk(r, prev));
   if (!plain || isTarget(plain, rules)) return word;
   for (const rule of rules) if (rule.from.includes(plain)) return lead + rule.to + tail;
   for (const rule of rules) {
@@ -142,11 +158,12 @@ export function applyWord(word: string, rules: Rule[]): string {
 }
 
 /** מחיל את הכללים על טקסט שלם: רווחים נשמרים. */
-export function applyText(text: string, rules: Rule[]): { text: string; count: number } {
+export function applyText(text: string, rules: Rule[], prev?: string | null): { text: string; count: number } {
   if (!rules.length || !text) return { text, count: 0 };
-  let count = 0;
+  let count = 0, before = prev;
   const out = text.replace(/\S+/g, w => {
-    const n = applyWord(w, rules);
+    const n = applyWord(w, rules, before);
+    before = w;
     if (n !== w) count++;
     return n;
   });
@@ -163,8 +180,9 @@ const keyOf = (text: string) => text.split(/\s+/).map(core).filter(Boolean).join
 export function applyToItem(item: ReviewItem, rules: Rule[]): ReviewItem | null {
   if (!rules.length) return item;
   const merged = new Map<string, Reading>();
+  const last = item.context_before[item.context_before.length - 1];      // המילה שלפני המקום, לכללים עם תנאי
   for (const r of item.readings) {
-    const text = applyText(r.text || "", rules).text;
+    const text = applyText(r.text || "", rules, last).text;
     const key = keyOf(text);
     const g = merged.get(key);
     if (!g) { merged.set(key, { ...r, text, names: [...r.names], families: [...r.families] }); continue; }
@@ -176,8 +194,9 @@ export function applyToItem(item: ReviewItem, rules: Rule[]): ReviewItem | null 
   }
   if (merged.size <= 1 && item.readings.length > 1) return null;      // רק מקום שהכלל באמת איחד בו נוסחים
   return {
-    ...item, readings: [...merged.values()], place: applyText(item.place || "", rules).text,
-    context_before: item.context_before.map(w => applyWord(w, rules)), context_after: item.context_after.map(w => applyWord(w, rules)),
+    ...item, readings: [...merged.values()], place: applyText(item.place || "", rules, last).text,
+    context_before: item.context_before.map((w, k) => applyWord(w, rules, k ? item.context_before[k - 1] : null)),
+    context_after: item.context_after.map((w, k) => applyWord(w, rules, k ? item.context_after[k - 1] : (item.place || "").split(/\s+/).filter(Boolean).pop() ?? null)),
     orig: item.orig ?? { before: item.context_before, after: item.context_after, place: item.place },
   };
 }
@@ -210,7 +229,10 @@ export function seenCount(items: ReviewItem[], rule: Rule): number {
 
 /** הכללים מהשורה המיוחדת שבענן: כל כלל נוסע כ"נוסח" (text = הנכון, names = השגויות, key = מזהה, is_main = אותיות שימוש). */
 export function rulesFromReadings(readings: Reading[]): Rule[] {
-  return (readings || []).filter(r => r.key && r.text).map(r => ({ id: r.key, from: [...r.names], to: r.text, prefixes: r.is_main !== false }));
+  return (readings || []).filter(r => r.key && r.text).map(r => {
+    const after = (r as Reading & { after?: string[] }).after;
+    return { id: r.key, from: [...r.names], to: r.text, prefixes: r.is_main !== false, ...(after?.length ? { after: [...after] } : {}) };
+  });
 }
 
 /**
@@ -226,6 +248,7 @@ export function activeRules(cloud: Rule[], local: Rule[], removed: string[]): Ru
 /** האם הכלל covers מכיל את הכלל rule: אותו מזהה, או אותה צורה נכונה וכל הצורות השגויות שלו (המחשב מאחד כללים כאלה). */
 export const coversRule = (covers: Rule, rule: Rule): boolean => {
   if (covers.id === rule.id) return true;
+  if ([...(covers.after ?? [])].sort().join(" ") !== [...(rule.after ?? [])].sort().join(" ")) return false;     // תנאי אחר: כלל אחר
   if (covers.to === rule.to && rule.from.every(f => covers.from.includes(f))) return true;
   // עותק מקומי מגרסה ישנה ("הגדרה ← הקדירה") מול הכלל כפי שהמחשב שומר אותו היום ("גדרה ← קדירה")
   const n = rule.prefixes ? normalizePair(rule.from, rule.to) : { from: rule.from, to: rule.to };

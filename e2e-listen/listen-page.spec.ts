@@ -423,3 +423,19 @@ test('כללי החלפה לכל השיעור: נוצרים בדף, מחליפי
   await page.click('#ruleadd');
   await expect(page.locator('.rulerow')).toHaveCount(1);
 });
+
+test('כלל החלפה עם תנאי "רק אחרי המילה": מחליף רק את המילה שבאה אחריה', async ({ page }) => {
+  const w = await ev<string[]>(page, 'DATA.base_words.slice(0, 6)');
+  await page.click('#rulesbtn');
+  await page.fill('#rulefrom', w[3]);
+  await page.fill('#ruleto', 'מוחלפת');
+  await page.fill('#ruleafter', 'מילהאחרת');                                  // המילה שלפני אינה זו: הכלל לא יחול
+  await expect(page.locator('#rulehint')).toContainText('0 מילים בטקסט יוחלפו');
+  await page.fill('#ruleafter', w[2]);                                         // המילה שבאמת באה לפניה
+  await expect(page.locator('#rulehint')).toContainText('1 מילים בטקסט יוחלפו');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toContainText(`אחרי ${w[2]}:`);
+  expect(await ev(page, 'buildFinal().text.split(" ").slice(2, 4).join(" ")')).toBe(`${w[2]} מוחלפת`);
+  expect(await ev(page, `ruleWord(${JSON.stringify(w[3])})`)).toBe(w[3]);       // בלי המילה שלפני: לא נוגעים
+  expect(JSON.parse(fs.readFileSync(path.join(FOLDER, 'כללי-החלפה.json'), 'utf-8')).rules[0].after).toEqual([w[2]]);
+});

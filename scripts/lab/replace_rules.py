@@ -115,6 +115,28 @@ def normalize_pair(sources: list[str], target: str, strip: bool | None = None) -
     return out, to
 
 
+def _prefixed(longer: str, shorter: str) -> bool:
+    """longer היא shorter עם עד שלוש אותיות שימוש לפניה ("והיד" / "יד")."""
+    if longer == shorter:
+        return True
+    if len(shorter) < 2 or not longer.endswith(shorter):
+        return False
+    head = longer[:len(longer) - len(shorter)]
+    return len(head) <= MAX_PREFIX and all(ch in PREFIX_LETTERS for ch in head)
+
+
+def prev_ok(rule: dict, prev: str | None) -> bool:
+    """כלל עם תנאי "רק אחרי המילה..." (09.12.2026, המשתמש: "כשיש יד, ואחרי זה צודדת — זה סולדת") חל רק כשהמילה
+    הקודמת היא אחת ממילות התנאי, עם או בלי אותיות שימוש ("יד", "היד", "שהיד"). כלל בלי תנאי חל תמיד."""
+    after = rule.get("after") or []
+    if not after:
+        return True
+    if not prev:
+        return False
+    p = core(prev)
+    return bool(p) and any(_prefixed(p, a) or _prefixed(a, p) for a in after)
+
+
 def effective(rules: list[dict]) -> list[dict]:
     """הכללים כפי שהם חלים בפועל (09.12.2026): כלל חדש שאחת הצורות השגויות שלו היא הצורה ה"נכונה" של כלל ישן —
     הכלל הישן מוביל ליעד הסופי. המשתמש יצר "תטוא ← תתוא" ואחר כך "תתוא ← תתואה": עכשיו גם "תטוא" וגם "תתוא"
@@ -122,12 +144,14 @@ def effective(rules: list[dict]) -> list[dict]:
     active = [r for r in rules if not r.get("removed")]
     by_source: dict = {}
     for r in active:
+        if r.get("after"):
+            continue                                                # כלל עם תנאי אינו חלק משרשרת
         for f in r.get("from") or []:
             by_source[f] = r
     out = []
     for r in active:
         final, seen = r.get("to") or "", set()
-        for _ in range(6):
+        for _ in range(0 if r.get("after") else 6):
             key = _INNER.sub("", final)
             nxt = by_source.get(key)
             if nxt is None or nxt is r or key in seen:
@@ -138,11 +162,12 @@ def effective(rules: list[dict]) -> list[dict]:
     return out
 
 
-def apply_word(word: str, rules: list[dict]) -> str:
-    """מחיל את הכללים על מילה אחת (עם הפיסוק שלה). מחזיר את המילה כמו שהיא אם אף כלל לא תופס."""
+def apply_word(word: str, rules: list[dict], prev: str | None = None) -> str:
+    """מחיל את הכללים על מילה אחת (עם הפיסוק שלה). מחזיר את המילה כמו שהיא אם אף כלל לא תופס.
+    prev: המילה שלפניה בטקסט — לכללים עם תנאי "רק אחרי המילה..."."""
     lead, body, tail = _EDGE.match(word or "").groups()
     plain = _INNER.sub("", body)
-    rules = effective(rules)
+    rules = [r for r in effective(rules) if prev_ok(r, prev)]
     if not plain or is_target(plain, rules):
         return word
     for rule in rules:
@@ -164,16 +189,18 @@ def apply_word(word: str, rules: list[dict]) -> str:
     return word
 
 
-def apply_text(text: str, rules: list[dict]) -> tuple[str, int]:
+def apply_text(text: str, rules: list[dict], prev: str | None = None) -> tuple[str, int]:
     """מחיל את הכללים על טקסט שלם. מחזיר (הטקסט החדש, כמה מילים הוחלפו). רווחים ושורות נשמרים."""
     active = [r for r in rules if not r.get("removed")]
     if not active or not text:
         return text, 0
     count = 0
+    before = prev                                                   # המילה שלפני, לכללים עם תנאי "רק אחרי המילה..."
 
     def swap(match):
-        nonlocal count
-        new = apply_word(match.group(0), active)
+        nonlocal count, before
+        new = apply_word(match.group(0), active, before)
+        before = match.group(0)
         if new != match.group(0):
             count += 1
         return new
@@ -222,7 +249,7 @@ def renormalize(folder: str) -> list[dict]:
     for r in rules:
         if r.get("removed"):
             continue
-        key = (r.get("to"), bool(r.get("prefixes", True)))
+        key = (r.get("to"), bool(r.get("prefixes", True)), tuple(sorted(r.get("after") or [])))
         first = seen.get(key)
         if first is None:
             seen[key] = r
@@ -258,13 +285,14 @@ def _save(folder: str, rules: list[dict]) -> None:
 
 
 def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via: str = "desktop",
-        rule_id: str | None = None, asis: bool = False) -> dict:
+        rule_id: str | None = None, asis: bool = False, after: list[str] | None = None) -> dict:
     """מוסיף כלל. כלל עם אותו מזהה (שליחה חוזרת מהטלפון) לא נוסף שוב. צורות שכבר בכלל אחר עם אותו יעד מתאחדות אליו."""
     # asis: מי ששלח כבר החליט (הטלפון או דף השמיעה, שבהם המשתמש רואה מתג) — הכלל נשמר כפי שהגיע.
     # בלי asis (גרסה ישנה של האפליקציה, או שורת הפקודה): ה' הידיעה המשותפת יורדת לבד.
     sources, target = normalize_pair(list(sources or []), target, strip=False if (asis or not prefixes) else None)
     if not sources or not target:
         raise ValueError("כלל החלפה צריך לפחות צורה שגויה אחת, וצורה נכונה ששונה ממנה")
+    after = sorted({core(a) for a in (after or []) if core(a)})     # תנאי: רק אחרי אחת מהמילים האלה
     rules = load(folder, include_removed=True)
     if rule_id:
         hit = next((r for r in rules if r.get("id") == rule_id or any(m.get("id") == rule_id for m in r.get("merged") or [])), None)
@@ -273,14 +301,15 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     # צורה שגויה שכבר שייכת לכלל אחר עם צורה נכונה אחרת: הכלל החדש קובע, והצורה יוצאת מהישן
     for other in rules:
-        if other.get("removed") or other.get("to") == target:
+        if other.get("removed") or other.get("to") == target or sorted(other.get("after") or []) != after:
             continue
         left = [s for s in other.get("from") or [] if s not in sources]
         if len(left) != len(other.get("from") or []):
             other["from"], other["updated"] = left, now
             if not left:
                 other["removed"] = now
-    same = next((r for r in rules if not r.get("removed") and r.get("to") == target and bool(r.get("prefixes", True)) == prefixes), None)
+    same = next((r for r in rules if not r.get("removed") and r.get("to") == target and bool(r.get("prefixes", True)) == prefixes
+                 and sorted(r.get("after") or []) == after), None)
     if same:
         added = [s for s in sources if s not in same["from"]]
         same["from"] = same["from"] + added
@@ -291,6 +320,8 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
         return same
     rule = {"id": rule_id or uuid.uuid4().hex[:12], "from": sources, "to": target, "prefixes": bool(prefixes),
             "via": via, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
+    if after:
+        rule["after"] = after
     rules.append(rule)
     _save(folder, rules)
     return rule

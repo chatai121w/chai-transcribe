@@ -273,7 +273,7 @@ def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) 
     for q in items:
         merged: dict = {}
         for r in q.get("readings") or []:
-            text = replace_rules.apply_text(r.get("text") or "", rules)[0]
+            text = replace_rules.apply_text(r.get("text") or "", rules, (q.get("before") or [None])[-1])[0]
             key = " ".join(c for c in (replace_rules.core(w) for w in text.split()) if c)     # כמו בטלפון: סימן שעומד לבד לא נספר
             g = merged.get(key)
             if g is None:
@@ -838,7 +838,7 @@ def full_text(set_id: str, item_id: str) -> dict:
             counts["heard"] += 1
             units.append([word, heard_at[i], "h", "", 1])
         else:
-            ruled = replace_rules.apply_word(word, rules) if rules else word
+            ruled = replace_rules.apply_word(word, rules, show[i - 1] if i else None) if rules else word
             if ruled != word:
                 counts["rule"] += 1
                 units.append([ruled, word, "r", "", 1])
@@ -935,16 +935,19 @@ def add_rule(body: dict, via: str = "desktop") -> dict:
     target = _clean(body.get("to"))
     if any(len(x.split()) != 1 for x in sources + [target]):
         raise ValueError("כלל החלפה הוא של מילה אחת במילה אחת")
+    after = body.get("after") if isinstance(body.get("after"), list) else []
+    after = [_clean(a) for a in after[:6] if _clean(a) and len(_clean(a).split()) == 1]     # תנאי: רק אחרי אחת מהמילים האלה
     before = build(set_id, item_id)["total"]
     if body.get("dry_run"):
         clean_from, clean_to = replace_rules.normalize_pair(sources, target)
-        trial = {"id": "trial", "from": clean_from, "to": clean_to, "prefixes": body.get("prefixes", True) is not False}
+        trial = {"id": "trial", "from": clean_from, "to": clean_to, "prefixes": body.get("prefixes", True) is not False,
+                 "after": [replace_rules.core(a) for a in after]}
         stats: dict = {}
         with_rules(build(set_id, item_id)["items"], [trial], stats)
         return {"dry_run": True, "kind": "rule", "saved": False, "rule": trial, "resolved": stats.get("rule", 0)}
     ticket = _before_ruler_change(set_id, item_id)
     rule = replace_rules.add(folder, sources, target, prefixes=body.get("prefixes", True) is not False, via=via,
-                             rule_id=str(body.get("id") or "")[:60] or None, asis=bool(body.get("asis")))
+                             rule_id=str(body.get("id") or "")[:60] or None, asis=bool(body.get("asis")), after=after)
     with _CACHE_LOCK:
         _CACHE.pop((set_id, item_id), None)
     _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),

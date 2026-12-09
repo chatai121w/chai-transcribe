@@ -174,3 +174,24 @@ def test_renormalize_existing_rules_keeps_what_was_typed_and_merges(tmp_path):
     assert {c["id"] for c in changes} == {"a", "c"} and rr.revision(folder) == 4
     assert rr.remove(folder, "c") is not None or True                         # המזהה של הכלל שאוחד עדיין מוכר לביטול
     assert rr.renormalize(str(tmp_path / "ריק")) == []
+
+
+def test_rule_with_a_condition_applies_only_after_that_word(tmp_path):
+    """09.12.2026 — המשתמש: "יד סולדת, זה המושג. כשיש יד, ואחרי זה צודדת — זה סולדת". כלל עם תנאי "רק אחרי המילה יד":
+    חל אחרי "יד", "היד", "שהיד"; לא חל במקום אחר; ו"היד לשלוט" נשאר."""
+    folder = str(tmp_path)
+    rule = rr.add(folder, ["צוללת", "צודדת", "תולדת"], "סולדת", after=["יד"])
+    assert rule["after"] == ["יד"] and rule["from"] == ["צוללת", "צודדת", "תולדת"]
+    rules = rr.load(folder)
+    text = "שאין היד צוללת בו, אבל הצוללת טבעה. כשהיד תולדת, וזו תולדת האש. היד לשלוט, ויד צודדת."
+    assert rr.apply_text(text, rules) == ("שאין היד סולדת בו, אבל הצוללת טבעה. כשהיד סולדת, וזו תולדת האש. היד לשלוט, ויד סולדת.", 3)
+    assert rr.apply_word("צוללת", rules) == "צוללת" and rr.apply_word("צוללת", rules, "היד") == "סולדת"      # בלי המילה שלפני: לא נוגעים
+    assert rr.apply_text("צוללת בו", rules, prev="היד")[0] == "סולדת בו"                                     # המילה שלפני הקטע
+    assert rr.prev_ok(rule, "והיד,") and rr.prev_ok(rule, "יד") and not rr.prev_ok(rule, "ידיים") and not rr.prev_ok(rule, None)
+    # כלל רגיל לאותה מילה נכונה נשאר כלל נפרד, ולא מתאחד עם הכלל שיש לו תנאי
+    plain = rr.add(folder, ["צולדת"], "סולדת")
+    assert plain["id"] != rule["id"] and "after" not in plain and len(rr.load(folder)) == 2
+    more = rr.add(folder, ["סודרת"], "סולדת", after=["היד"])                                                  # תנאי אחר: כלל אחר
+    assert more["id"] not in (rule["id"], plain["id"])
+    same = rr.add(folder, ["סוללת"], "סולדת", after=["יד"])                                                   # אותו תנאי: מתאחד
+    assert same["id"] == rule["id"] and "סוללת" in same["from"]
