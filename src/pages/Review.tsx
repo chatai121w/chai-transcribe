@@ -1003,7 +1003,8 @@ export default function Review() {
               {stages.map(s => { const left = openIn(s), isOpen = openStage === s.key; return (
                 <div key={s.key} className={`rv-stage ${isOpen ? "open" : ""}`} data-testid="rv-stage">
                   <button type="button" className="rv-stage-head" aria-expanded={isOpen} onClick={() => setOpenStage(isOpen ? null : s.key)}>
-                    <b>{stageTitle(s)}</b><small>{stageLine(s, left)}</small><small className="rv-muted">{when(s)}</small>
+                    <b>{stageTitle(s)}</b><small>{stageLine(s, left)}</small>
+                    <small className="rv-muted">{when(s)}{s.tagged ? "" : " · נבדק לפני שהשלבים נרשמו, ולכן מקובץ לפי שעת הבדיקה"}</small>
                   </button>
                   {isOpen && <div className="rv-stage-body">
                     <div className="rv-row">
