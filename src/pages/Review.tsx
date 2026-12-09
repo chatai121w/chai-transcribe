@@ -188,6 +188,8 @@ export default function Review() {
   useEffect(() => { try { localStorage.setItem("review-ft-clean", cleanView ? "1" : "0"); } catch { /* */ } }, [cleanView]);
   /** המקום (מספר המילה) של התיקון האחרון שנעשה מהתמלול המלא. */
   const [lastFix, setLastFix] = useState<number | null>(null);
+  /** תשובות שניתנו עכשיו בתור הבדיקה, לפי מקום: כדי שהתמלול המלא לא ימשיך להציג את המקום כפתוח (נמצא בביקורת 09.12). */
+  const [queueAnswers, setQueueAnswers] = useState<Record<string, { key: string; text: string; rec: string }>>({});
   /** תצוגה של המקומות שעוד לא הוכרעו בלבד (09.12.2026, המשתמש: "איפה הקשים, למה לא רואה אותם"). */
   const [openOnly, setOpenOnly] = useState(false);
   useEffect(() => { setLastFix(null); }, [recording]);
@@ -587,7 +589,13 @@ export default function Review() {
     onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault(),
   });
   /** הטקסט המלא כפי שהוא מוצג: מה שהמחשב שלח, ומעליו מה שתוקן או אושר בטלפון ועוד מחכה. */
-  const shownText = useMemo(() => (textChunks && recording ? expandText(textChunks, recording, textFixes) : []), [textChunks, recording, textFixes]);
+  const shownText = useMemo(() => {
+    const chunks = textChunks && recording ? expandText(textChunks, recording, textFixes) : [];
+    // מקום שנענה עכשיו בתור הבדיקה: גם בתמלול המלא הוא כבר לא "פתוח" (עד שהמחשב שולח את הטקסט המעודכן)
+    const done = new Map(Object.values(queueAnswers).filter(a => a.rec === recording).map(a => [a.key, a.text]));
+    if (!done.size) return chunks;
+    return chunks.map(c => ({ ...c, units: c.units.map(u => (u.kind === "o" && done.has(u.id) ? { ...u, kind: "p" as const, was: u.text, text: done.get(u.id) ?? u.text } : u)) }));
+  }, [textChunks, recording, textFixes, queueAnswers]);
   /** נגיעה במילה בתמלול המלא (09.12.2026, בקשת המשתמש): הנגן קופץ למעלה ומשמיע את המקום, עם כל האפשרויות של הנגן הרגיל. */
   const listenUnit = (u: TextUnit) => {
     if (!recording) return;
@@ -612,6 +620,8 @@ export default function Review() {
         : u.id ? items.find(i => recordingKey(i) === recording && i.status === "open" && baseKey(i.place_key) === u.id) : undefined;
       if (item && !mine?.spot && (pendingIds.includes(item.id) || sessionDone[item.id])) {
         say("כבר ענית על המקום הזה. לשינוי: הלשונית \"נבדקו\"", true, 4200); return; }
+      if (!item && (mine?.spot || Object.values(queueAnswers).some(a => a.rec === recording && a.key === u.id))) {
+        say("כבר ענית על המקום הזה. הטקסט יתעדכן בסנכרון הבא; לשינוי: הלשונית \"נבדקו\"", true, 4600); return; }
       if (!item) { say("המקום הזה עוד לא הוכרע, ועוד לא הגיע לטלפון. נסה שוב בעוד כמה דקות, או ענה עליו בלשונית \"לבדיקה\"", true, 4600); return; }
       setTxtPop({ unit: u, text: u.text, item });
       return;
@@ -861,6 +871,7 @@ export default function Review() {
   /** מושך חזרה תשובה שמחכה במקום (המתג כבוי): אם עוד לא נשלחה — מוחקים אותה; אם נשלחה — שולחים "ביטול". */
   /** רושם ביטול ברשימת "נבדקו" של הסבב, ומוריד את התשובה ממצב העריכה. */
   const logUndo = (answerId: string, itemId: string) => {
+    setQueueAnswers(m => { if (!m[itemId]) return m; const c = { ...m }; delete c[itemId]; return c; });
     setSessionLog(l => [...l, { id: newId(), item_id: itemId, kind: "undo", chosen_text: null, typed_text: null, certain: false, undo_of: answerId,
       answered_at: new Date().toISOString(), status: "local", item: null }]);
     setEditMode(m => { if (!m || !m.answers[itemId]) return m; const answers = { ...m.answers }; delete answers[itemId]; return { ...m, answers }; });
@@ -907,6 +918,7 @@ export default function Review() {
     if (DRY) say("מצב ניסיון — התשובה לא נשמרה", false, 1200);
     else await outbox.add(op);
     setSessionDone(m => ({ ...m, [cur.id]: { set_id: cur.set_id, item_id: cur.item_id, t0: cur.t0 } }));
+    if (kind !== "unclear") setQueueAnswers(m => ({ ...m, [cur.id]: { key: baseKey(cur.place_key), text: text || "", rec: recordingKey(cur) } }));
     // ללשונית "נבדקו": התשובה, המקום שלה, והשלב (קטע הדקות שבחור עכשיו, או השלב שעורכים)
     const shownText = kind === "unclear" ? "לא ברור" : (text || "(כלום — המילים לא נאמרו)");
     setSessionLog(l => [...l, { id: op.id, item_id: cur.id, kind, chosen_text: op.chosen_text, typed_text: op.typed_text, certain: op.certain, undo_of: null,
@@ -1439,7 +1451,7 @@ export default function Review() {
     );
     if (startTab === "text") {
       // 09.12.2026 (בקשת המשתמש): כל התמלול מתחילתו עד סופו, עם כל התיקונים; לחיצה על מילה (בטלפון: לחיצה ארוכה) מתקנת אותה
-      const chunks = textChunks && recording ? expandText(textChunks, recording, textFixes) : [];
+      const chunks = shownText;                                      // כולל מה שתוקן או נענה בטלפון ועוד מחכה למחשב
       const tc = textCounts(chunks);
       return (
         <div className="rv-q">

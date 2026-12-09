@@ -167,6 +167,8 @@ def item_row(q: dict, it: dict, priority: int) -> dict:
         readings[0]["sev"] = {"level": int(sev["level"]), "label": sev["label"], "why": sev["why"], "rank": int(sev["rank"])}
     # סימונים לאפליקציה, באותה דרך: "הטקסט שלנו לבד" (ראשונים בתור) ו"במדגם האקראי"
     flags: dict = {k: True for k in ("alone", "sample") if it.get(k)}
+    if it.get("partial") is not None:                                # מילים שנשארו במקום שתוקן בחלקו: כלל לא מוריד את השאלה
+        flags["partial"] = True
     if it.get("suggest"):                                            # כלל של "אחוזים גבוהים" מציע כאן את המילה הזאת
         flags["rule"] = str(it["suggest"])[:120]
     if it.get("fixed"):                                              # מילות הקשר שכבר תוקנו ביד (או הוחרגו מכלל)
@@ -222,7 +224,7 @@ def conflict_note(err, wanted: str | None) -> str:
     other = cur.get("new")
     where = f"\"{other}\"" if other not in (None, "", "unclear") else ("\"לא ברור\"" if other == "unclear" else "")
     msg = "המקום כבר הוכרע במחשב" + (f" כ-{where}" if where else "") + ". נשארה ההכרעה הראשונה, והתשובה מהטלפון לא הוחלה."
-    if "זז" in str(err):
+    if "זז" in str(err) or "השתנה מאז שהוצג" in str(err):          # המקום לא נמצא (ולא "כבר הוכרע")
         msg = "המקום זז בטקסט הנכון ולא נמצא. התשובה מהטלפון לא הוחלה."
     return msg
 

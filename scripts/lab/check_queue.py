@@ -253,23 +253,28 @@ def ctx_fixes(corrs: list[dict], s: int, e: int, before: list[str], after: list[
     נכנסת רק מילה שבאמת כתובה באותו מרחק בהקשר שמוצג — אחרת לא מסמנים כלום."""
     out = []
     for c in corrs:
-        if c.get("spot") is not None or int(c["ref_end"]) - int(c["ref_start"]) != 1:
+        if c.get("spot") is not None:
             continue
-        idx, old = int(c["ref_start"]), to_words(c.get("old") or "")
-        if len(old) != 1:
-            continue
-        if s - reach <= idx < s:
-            side, d = "before", s - idx
-            shown = before[-d] if d <= len(before) else None
-        elif e <= idx < e + reach:
-            side, d = "after", idx - e + 1
-            shown = after[d - 1] if d <= len(after) else None
-        else:
-            continue
-        if shown is None or to_words(shown) != old:
+        first, last = int(c["ref_start"]), int(c["ref_end"])
+        old = to_words(c.get("old") or "")
+        if len(old) != last - first or not old:
             continue
         keep = bool(c.get("confirmed"))
-        out.append({"side": side, "d": d, "old": shown, "new": shown if keep else (c.get("new") or ""), "id": c.get("id"), "keep": keep})
+        # תיקון של כמה מילים (09.12.2026, אחרי ביקורת: ההקשר הציג את המילים הישנות): המילה הראשונה נושאת את כל הטקסט החדש,
+        # והשאר מסומנות ריקות, עם אותו מזהה. כך הטלפון מציג את ההקשר כפי שהוא כתוב עכשיו, בלי שינוי בצורת הנתונים.
+        for k, idx in enumerate(range(first, last)):
+            if s - reach <= idx < s:
+                side, d = "before", s - idx
+                shown = before[-d] if d <= len(before) else None
+            elif e <= idx < e + reach:
+                side, d = "after", idx - e + 1
+                shown = after[d - 1] if d <= len(after) else None
+            else:
+                continue
+            if shown is None or to_words(shown) != [old[k]]:
+                continue
+            new = shown if keep else ((c.get("new") or "") if k == 0 or last - first == 1 else "")
+            out.append({"side": side, "d": d, "old": shown, "new": new, "id": c.get("id"), "keep": keep})
     return out
 
 
@@ -296,7 +301,9 @@ def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) 
             g["external"] = len(g["families"])
             g["is_ref"] = bool(g.get("is_ref") or r.get("is_ref"))
             g["is_main"] = bool(g.get("is_main") or r.get("is_main"))
-        if len(merged) <= 1 and len(q.get("readings") or []) > 1:      # רק מקום שהכלל באמת איחד בו נוסחים
+        # רק מקום שהכלל באמת איחד בו נוסחים. שאלה על מילים שנשארו במקום שתוקן בחלקו לא יורדת גם אז: המילים שלה אינן
+        # ידועות עד שאדם מכריע, ובלי השאלה הן היו נשארות שוב בלי הכרעה ובלי ספירה (נמצא בביקורת 09.12).
+        if len(merged) <= 1 and len(q.get("readings") or []) > 1 and not q.get("partial"):
             if stats is not None:
                 stats["rule"] = stats.get("rule", 0) + 1
             continue
@@ -529,22 +536,25 @@ def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
 # 09.12.2026 (אושר בידי המשתמש: "כן תבצע את ההמלצה שלך") — מקום שמיעה פתוח שתוקנה בו רק מילה אחת ביד יצא מהתור כולו,
 # ושאר המילים שלו נשארו בלי הכרעה ובלי שאלה (19 מקומות ו-73 מילים בשיעור זילברמן, והלוח הראה "הכול נבדק").
 # עכשיו המילים שנשארו חוזרות לתור כשאלות רגילות של "מקום בטקסט": מקום יוצא מהתור רק כשכל המילים שלו הוכרעו.
-PARTIAL_PLACES = False          # יופעל אחרי בדיקות וביקורת
+PARTIAL_PLACES = True           # הופעל 10.12.2026 אחרי בדיקות וביקורת (אושר בידי המשתמש)
 
 
-def partial_runs(set_id: str, folder: str, state: dict, corrs: list[dict], n: int) -> list[tuple[int, int, int]]:
+def partial_runs(set_id: str, folder: str, state: dict, corrs: list[dict], n: int, applied: list[dict] | None = None) -> list[tuple[int, int, int]]:
     """רצפי המילים שעוד לא הוכרעו בתוך מקום שמיעה פתוח שכבר תוקן חלק ממנו ביד: (מספר המקום, התחלה, סוף).
-    רצף ארוך נחתך לחלקים של עד MAX_SPAN מילים. מקום פתוח בלי שום תיקון אינו כאן: הוא נשאל כמקום שמיעה שלם."""
+    רצף ארוך נחתך לחלקים של עד MAX_SPAN מילים. מקום פתוח בלי שום תיקון אינו כאן: הוא נשאל כמקום שמיעה שלם.
+    corrs: כל תיקוני היד (לפיהם _listen_items מוציא את המקום מהתור). applied: התיקונים שבאמת חלים — רק הם "מכסים" מילים;
+    תיקון שהפסיק לחול (הסרגל זז מתחתיו) אינו מכסה, והמילים שלו נשאלות."""
     decided = state.get("decisions") or {}
-    taken = [(int(c["ref_start"]), int(c["ref_end"])) for c in corrs if c.get("spot") is None]
+    every = [(int(c["ref_start"]), int(c["ref_end"])) for c in corrs if c.get("spot") is None]
+    taken = every if applied is None else [(int(c["ref_start"]), int(c["ref_end"])) for c in applied if c.get("spot") is None]
     out = []
     for sid, (a, b) in sorted(_spot_spans(set_id, folder, state).items(), key=lambda x: x[1]):
         b = min(b, n)
         if decided.get(str(sid)) is not None or b <= a:
             continue
+        if not any(x < b and a < y for x, y in every):
+            continue                                                # מקום בלי שום תיקון: נשאל כמקום שמיעה שלם
         covered = [any(x <= k < y for x, y in taken) for k in range(a, b)]
-        if not any(covered):
-            continue
         k = 0
         while k < len(covered):
             if covered[k]:
@@ -558,6 +568,54 @@ def partial_runs(set_id: str, folder: str, state: dict, corrs: list[dict], n: in
     return out
 
 
+def _fixed_place(ref: list[str], a: int, b: int, applied: list[dict], to_words) -> list[tuple[str, int | None]]:
+    """המילים של מקום שמיעה כפי שהן כתובות עכשיו, אחרי תיקוני היד: (מילה, המקום שלה בסרגל המקורי — או None למילה של תיקון)."""
+    starts = {int(c["ref_start"]): c for c in applied if c.get("spot") is None}
+    inside = [(int(c["ref_start"]), int(c["ref_end"])) for c in applied if c.get("spot") is None]
+    out, k = [], a
+    while k < b:
+        c = starts.get(k)
+        if c is not None:
+            words = ref[k:int(c["ref_end"])] if c.get("confirmed") or c.get("excluded") else to_words(c.get("new") or "")
+            out += [(w, None) for w in words]
+            k = max(k + 1, int(c["ref_end"]))
+        elif any(x <= k < y for x, y in inside):                 # תיקון שהתחיל לפני המקום
+            k += 1
+        else:
+            out.append((ref[k], k))
+            k += 1
+    return out
+
+
+def _reading_in_place(c, a: int, b: int, s: int, e: int, target: list[tuple[str, int | None]]) -> tuple[str, str]:
+    """מה שהנוסח כתב מול הרצף [s, e) שבתוך המקום [a, b) — אחרי שהמילים שכבר תוקנו ביד במקום נלקחות בחשבון.
+
+    בלי זה (נמצא בביקורת 09.12) המילים של הנוסח חולקו בין מילות המקום לפי מיקום בלבד, ורצף קיבל חתיכה שרירותית:
+    למילה "גם" שאחרי "הרב קביעי" (שכבר תוקן ל"הרע"ק איגר") הוצע הנוסח "איגר", ובחירה בו הייתה כותבת "איגר איגר".
+    כאן מיישרים את כל מה שהנוסח כתב במקום מול הטקסט המתוקן של המקום, ולוקחים רק מה שעומד מול מילות הרצף.
+    נוסח שלא כתב שם כלום מוצג כ"לא נאמר"."""
+    _name, norm_w, surf, lo, hi = c
+    i1, i2 = min(lo[a:b]), max(hi[a:b])
+    mine, shown = norm_w[i1:i2], surf[i1:i2]
+    want = [w for w, _ in target]
+    in_run = [o is not None and s <= o < e for _w, o in target]
+    take = [False] * len(mine)
+    for tag, x1, x2, y1, y2 in difflib.SequenceMatcher(None, mine, want, autojunk=False).get_opcodes():
+        if tag == "equal":
+            for k in range(x2 - x1):
+                take[x1 + k] = in_run[y1 + k]
+        elif tag == "replace":                                   # גוש שונה: מחלקים לפי מיקום יחסי, אבל רק בתוך הגוש הזה
+            for k in range(x1, x2):
+                y = y1 + min(y2 - y1 - 1, (k - x1) * (y2 - y1) // (x2 - x1))
+                take[k] = in_run[y]
+        elif tag == "delete":                                    # מילים שהנוסח הוסיף: שייכות לרצף רק כשהוא משני הצדדים שלהן
+            left, right = (in_run[y1 - 1] if y1 > 0 else False), (in_run[y1] if y1 < len(want) else False)
+            for k in range(x1, x2):
+                take[k] = left and right
+    picked = [k for k, t in enumerate(take) if t]
+    return " ".join(mine[k] for k in picked), " ".join(shown[k] for k in picked)
+
+
 def _partial_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state) -> list[dict]:
     """שאלה רגילה ("מקום בטקסט") לכל רצף מילים שנשאר בלי הכרעה במקום שתוקן רק בחלקו. התשובה נשמרת כתיקון של הטקסט
     הנכון, כמו בכל מקום בטקסט: בחירה במה שכתוב מאשרת אותו, ונוסח אחר או כתיבה מתקנים."""
@@ -565,9 +623,15 @@ def _partial_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state) ->
     cands = [c for c in al["cands"] if c[0] in rows]
     times = sc.times
     out = []
-    for sid, s, e in partial_runs(set_id, folder, state, corrs, n):
+    own = [c for c in corrs if c.get("spot") is None]
+    to_words = ec._to_words(sc)
+    applied = rcorr.apply(ref, None, own, to_words)["applied"]
+    spans = _spot_spans(set_id, folder, state)
+    for sid, s, e in partial_runs(set_id, folder, state, corrs, n, applied):
         ref_key = " ".join(ref[s:e])
-        groups = _group({c[0]: _reading(c, s, e) for c in cands}, fams)
+        a, b = spans[sid]
+        target = _fixed_place(ref, a, min(b, n), applied, to_words)
+        groups = _group({c[0]: _reading_in_place(c, a, min(b, n), s, e, target) for c in cands}, fams)
         readings = _public_readings(groups, ref_key, " ".join(show[s:e]))
         other = sum(len(g["names"]) for g in groups if g["key"] != ref_key)
         t0, t1 = (times[s][0], times[e - 1][1]) if times and e - 1 < len(times) else (None, None)
@@ -941,7 +1005,7 @@ def full_text(set_id: str, item_id: str) -> dict:
     corrs = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None]
     live = {int(c["ref_start"]): c for c in rcorr.apply(ref, None, corrs, to_words)["applied"]}
     # רצף מילים שנשאר בלי הכרעה במקום שתוקן בחלקו: הוא שאלה בתור (r:התחלה-סוף), וכאן יחידה אחת עם אותו מזהה
-    asked = {s: e for _sid, s, e in partial_runs(set_id, folder, state, corrs, n)} if folder and PARTIAL_PLACES else {}
+    asked = {s: e for _sid, s, e in partial_runs(set_id, folder, state, corrs, n, list(live.values()))} if folder and PARTIAL_PLACES else {}
     counts = {"fixed": 0, "confirmed": 0, "unclear": 0, "rule": 0, "open": 0, "heard": 0}
     chunks, units, start, i = [], [], 0, 0
 
@@ -980,13 +1044,15 @@ def full_text(set_id: str, item_id: str) -> dict:
         word = show[i]
         run_end = asked.get(i)
         if run_end and i in open_at and not any(k in live for k in range(i, run_end)):
-            text = " ".join(show[i:run_end])
+            raw = " ".join(show[i:run_end])
+            # מוצג כמו הנוסחים של השאלה בתור: אחרי הכללים הוודאיים. המילים המקוריות נשמרות לזיהוי המקום
+            text = " ".join(replace_rules.apply_words(show[i:run_end], rules, show[i - 1] if i else None, show[run_end] if run_end < n else None)) if rules else raw
             counts["open"] += 1
-            units.append([text, text, "o", f"r:{i}-{run_end}", run_end - i])
+            units.append([text, raw, "o", f"r:{i}-{run_end}", run_end - i])
             i = run_end
             continue
         whole = open_from.get(i)
-        if whole and not any(k in live for k in range(i, whole[1])):
+        if whole and not any(k in live for k in range(i, whole[1])) and not any(i <= x < whole[1] for x in asked):
             sid, e = whole                                          # מקום פתוח שלם: יחידה אחת, עם המזהה שלו בתור
             text = " ".join(show[i:e])
             counts["open"] += 1
@@ -1236,7 +1302,7 @@ def _relocate(ref: list[str], s: int, e: int, old_key: str) -> tuple[int, int]:
     hits = [st for d in range(1, 80) for st in (s + d, s - d) if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words]
     # מקום של מילה אחת (למשל שאלה שכלל פתח על מילה שחוזרת הרבה): כשיש בסביבה יותר ממופע אחד של אותה מילה אי אפשר
     # לדעת לאיזה מהם התכוונה התשובה, ולכן היא לא מוחלת — והשאלה תוצג שוב (תוקן 09.12 אחרי ביקורת: קודם נבחר הקרוב).
-    if hits and (n > 1 or len(hits) == 1):
+    if len(hits) == 1:                                              # גם לרצף של כמה מילים: רק כשאין ספק לאן הוא זז
         return hits[0], hits[0] + n
     raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
 
@@ -1244,7 +1310,15 @@ def _relocate(ref: list[str], s: int, e: int, old_key: str) -> tuple[int, int]:
 def _decide_ref(set_id, item_id, s, e, decision, text, certain, source, session, via, dry, old_key) -> dict:
     sc = decisions.base_scorer(set_id, item_id)
     with _ext_lock():                     # אותו מנעול כמו החלטה בדף ההקלטה: בדיקה ושמירה ברצף אחד
+        shown_at = (s, e)
         s, e = _relocate(sc.base_ref, s, e, old_key)
+        if (s, e) != shown_at:
+            # המקום זז. אם הוא "נמצא" בתוך מקום שמיעה שכבר הוכרע — אלה אותן מילים במקום אחר, ולא המקום שנשאל (ביקורת 09.12)
+            folder = listen_folder(set_id, item_id)
+            state = _routes().read_state(folder) if folder else {}
+            for sid, (x, y) in (_spot_spans(set_id, folder, state).items() if folder else []):
+                if x < e and s < y and (state.get("decisions") or {}).get(str(sid)) is not None:
+                    raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
         taken = [c for c in rcorr.corrections(set_id, item_id)
                  if c.get("spot") is None and c["ref_start"] < e and s < c["ref_end"]]
         if taken:

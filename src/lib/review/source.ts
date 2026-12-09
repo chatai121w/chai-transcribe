@@ -176,6 +176,8 @@ interface LabQueueItem {
   alone?: boolean; sample?: boolean; fixed?: CtxFix[];
   /** כלל של "אחוזים גבוהים" מציע במקום הזה את הטקסט הזה. */
   suggest?: string;
+  /** מספר מקום השמיעה שהשאלה היא על מילים שנשארו בו בלי הכרעה. */
+  partial?: number | null;
 }
 
 /** במצב ניסיון: ההקלטה עצמה (מפתח ושם), גם כשלא נשאר בה אף מקום לבדיקה. */
@@ -201,8 +203,8 @@ export async function fetchMockItems(target = "zilberman/lesson", limit = 60): P
     // דרגת המשמעות נוסעת על הנוסח הראשון — כמו שהמחשב מעלה אותה לענן
     context_after: x.after || [], readings: (x.readings || []).map((r, k) => (k !== 0 ? r : {
       ...r, ...(x.severity ? { sev: x.severity } : {}),
-      ...(x.alone || x.sample || x.fixed?.length || x.suggest ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}),
-        ...(x.fixed?.length ? { fixed: x.fixed } : {}), ...(x.suggest ? { rule: x.suggest } : {}) } } : {}),
+      ...(x.alone || x.sample || x.fixed?.length || x.suggest || x.partial != null ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}),
+        ...(x.fixed?.length ? { fixed: x.fixed } : {}), ...(x.suggest ? { rule: x.suggest } : {}), ...(x.partial != null ? { partial: true } : {}) } } : {}),
     })),
     old_key: x.old_key ?? null, t0: x.t0, t1: x.t1,
     clip_path: null, clip_t0: null, clip_t1: null, status: "open", conflict_note: null, audio_url: audio,

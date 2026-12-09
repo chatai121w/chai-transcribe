@@ -444,10 +444,13 @@ def test_rule_also_corrects_the_ruler_and_removal_restores_it(zil):
 
 
 @needs_zil
-def test_open_place_that_left_the_queue_is_fixed_and_confirmed_word_by_word(zil):
+def test_open_place_that_left_the_queue_is_fixed_and_confirmed_word_by_word(zil, monkeypatch):
     """09.12.2026 — נמצא בשיעור האמיתי: מקום שמיעה פתוח שתוקנה בו מילה אחת יוצא מהתור, ושאר המילים שלו נשארות
     "לא הוכרעו" בלי דרך לסיים. מהטקסט המלא מתקנים או מאשרים כל מילה שלו; המילים נעשות ידועות. מקום פתוח שעוד בתור
     לא מתקנים מילה מילה (עונים עליו כמקום שלם)."""
+    # המסלול הישן (מילים בודדות "w:"), כשהתיקון "מקום שתוקן בחלקו חוזר לתור" כבוי. כשהוא דלוק — ראו
+    # test_a_partly_fixed_place_keeps_asking_about_the_words_that_are_left.
+    monkeypatch.setattr(cq, "PARTIAL_PLACES", False)
     state = lcr.read_state(zil)
     spans = cq._spot_spans("zilberman", zil, state)
     sid, (a, b) = next((sid, ab) for sid, ab in sorted(spans.items(), key=lambda x: x[1])
@@ -557,6 +560,40 @@ def test_rule_is_edited_in_place_and_an_unsure_rule_only_asks(zil):
         cq.edit_rule({**base, "id": "אין-כזה", "from": ["א"], "to": "ב"})
 
 
+def test_readings_of_a_leftover_run_are_aligned_to_the_fixed_place():
+    """ממצא הביקורת מ-09.12: למילה "גם" שאחרי "הרב קביעי" (שכבר תוקן ל"הרע"ק איגר") הוצע הנוסח "איגר" של מנוע שכתב
+    "הרב עקיבא איגר", ובחירה בו הייתה כותבת "איגר איגר". הנוסח של כל מנוע מיושר מול הטקסט המתוקן של המקום."""
+    words = lambda t: t.split()                                                    # noqa: E731
+    ref = "אז הרב קביעי גם מאוד".split()                                            # המקום: מילים 1 עד 4
+    applied = [{"ref_start": 1, "ref_end": 3, "new": "הרעק איגר", "spot": None}]
+    target = cq._fixed_place(ref, 1, 4, applied, words)
+    assert target == [("הרעק", None), ("איגר", None), ("גם", 3)]
+
+    def cand(text, lo, hi):
+        w = text.split()
+        return ("מנוע", w, w, lo, hi)
+    # מנוע שכתב "אז הרב עקיבא איגר מאוד" (בלי "גם"): מול הרצף "גם" הוא לא כתב כלום
+    eng = cand("אז הרב עקיבא איגר מאוד", [0, 1, 2, 3, 4], [1, 2, 3, 4, 5])
+    assert cq._reading_in_place(eng, 1, 4, 3, 4, target) == ("", "")
+    assert cq._reading(eng, 3, 4) == ("איגר", "איגר")                              # החיתוך הישן: המילה של השכן
+    # מנוע שכתב כמו הטקסט המתוקן, ומנוע שכתב מילה אחרת במקום "גם"
+    assert cq._reading_in_place(cand("אז הרעק איגר גם מאוד", [0, 1, 2, 3, 4], [1, 2, 3, 4, 5]), 1, 4, 3, 4, target) == ("גם", "גם")
+    assert cq._reading_in_place(cand("אז הרעק איגר עוד מאוד", [0, 1, 2, 3, 4], [1, 2, 3, 4, 5]), 1, 4, 3, 4, target) == ("עוד", "עוד")
+    # תיקון אושר כמו שהוא: המילים המקוריות נשארות ביעד
+    assert cq._fixed_place(ref, 1, 4, [{"ref_start": 1, "ref_end": 2, "new": "הרב", "confirmed": True, "spot": None}], words)[0] == ("הרב", None)
+
+
+def test_context_shows_a_multi_word_fix_as_it_is_written_now():
+    """ממצא הביקורת מ-09.12: ההקשר של שאלה הציג את המילים הישנות של תיקון יד כשהתיקון היה של כמה מילים."""
+    words = lambda t: t.split()                                                    # noqa: E731
+    corrs = [{"id": "c1", "ref_start": 2, "ref_end": 4, "old": "הרב קביעי", "new": "הרעק איגר", "spot": None},
+             {"id": "c2", "ref_start": 6, "ref_end": 7, "old": "בזה", "new": "בזה", "confirmed": True, "spot": None}]
+    fx = cq.ctx_fixes(corrs, 4, 5, ["נבילה", "אז", "הרב", "קביעי"], ["מאוד", "בזה", "על"], words)
+    assert fx == [{"side": "before", "d": 2, "old": "הרב", "new": "הרעק איגר", "id": "c1", "keep": False},
+                  {"side": "before", "d": 1, "old": "קביעי", "new": "", "id": "c1", "keep": False},
+                  {"side": "after", "d": 2, "old": "בזה", "new": "בזה", "id": "c2", "keep": True}]
+
+
 def test_a_moved_place_is_found_only_when_there_is_one_candidate():
     """ממצא הביקורת מ-09.12: כשהטקסט זז, תשובה על מקום של מילה אחת נרשמה על המופע הקרוב של אותה מילה — גם כשיש כמה.
     עכשיו מקום של מילה אחת מועבר רק כשיש בסביבה מופע אחד; אחרת התשובה לא מוחלת, והשאלה תוצג שוב."""
@@ -565,7 +602,9 @@ def test_a_moved_place_is_found_only_when_there_is_one_candidate():
     with pytest.raises(cq.Conflict):
         cq._relocate(ref, 3, 4, "יומו")                                            # זז, ויש שני מופעים בסביבה
     assert cq._relocate("א ב ג יומו ד".split(), 2, 3, "יומו") == (3, 4)             # זז, ויש רק אחד
-    assert cq._relocate(ref, 4, 6, "ד יומו") == (4, 6) and cq._relocate(ref, 3, 5, "ד יומו") == (4, 6)       # כמה מילים: כמו קודם
+    assert cq._relocate(ref, 4, 6, "ד יומו") == (4, 6) and cq._relocate(ref, 3, 5, "ד יומו") == (4, 6)       # כמה מילים, מועמד אחד
+    with pytest.raises(cq.Conflict):                                               # כמה מילים ושני מועמדים: גם כאן לא מנחשים
+        cq._relocate("א ד יומו ב ג ד יומו ה".split(), 3, 5, "ד יומו")
     with pytest.raises(cq.Conflict):
         cq._relocate(ref, 3, 4, "איננה")
 
@@ -697,6 +736,14 @@ def test_a_partly_fixed_place_keeps_asking_about_the_words_that_are_left(zil, mo
     for s, e in left:
         assert units[s] == [" ".join(sc.base_show[s:e]), " ".join(sc.base_show[s:e]), "o", f"r:{s}-{e}", e - s]
     assert units[a + 1][2] == "f"
+    # ממצא הביקורת: כלל החלפה ודאי שמאחד את כל הנוסחים של רצף לא מעלים את השאלה (המילים עדיין לא ידועות)
+    one = now[f"r:{a}-{a + 1}"]
+    others = sorted({cq.replace_rules.core(r["text"]) for r in one["readings"] if r["text"] and cq.replace_rules.core(r["text"]) != sc.base_ref[a]})
+    if others and all(" " not in r["text"].strip() for r in one["readings"]):
+        cq.add_rule({**base, "from": others, "to": sc.base_show[a], "id": "unify", "asis": True})
+        again = ids()
+        assert f"r:{a}-{a + 1}" in again and len(again[f"r:{a}-{a + 1}"]["readings"]) >= 1
+        cq.remove_rule({**base, "id": "unify"})
     # עונים על הרצפים, כמו מהטלפון: "כך נכון" על הראשון, ותיקון על השאר
     res = cq.decide({**base, "id": f"r:{a}-{a + 1}", "answer": {"text": sc.base_show[a]}, "old_key": sc.base_ref[a]}, via="phone")
     assert res["saved"]

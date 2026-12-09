@@ -195,6 +195,9 @@ describe("רמת הכלל ועריכה", () => {
         { text: "סולדת", key: "b", count: 1, families: [], names: ["ב"], is_ref: false, is_main: false }] } as never;
     expect(applyToItem(it0, [unsure])?.readings.length).toBe(2);
     expect(applyToItem(it0, [{ ...unsure, sure: true }])).toBeNull();
+    // שאלה על מילים שנשארו במקום שתוקן בחלקו (המחשב מסמן אותה): כלל ודאי מאחד את הנוסחים, אבל השאלה נשארת
+    const left = { ...(it0 as object), readings: (it0 as { readings: object[] }).readings.map((r, k) => (k ? r : { ...r, flags: { partial: true } })) } as never;
+    expect(applyToItem(left, [{ ...unsure, sure: true }])?.readings.length).toBe(1);
   });
   it("הכללים מהענן: תנאי 'לפני', רמה ומונה עריכות; כלל כזה נוסע עם text ריק והיעד ב-to", () => {
     const [r] = rulesFromReadings([{ key: "a", text: "", to: "תתאה", names: ["אתה"], is_main: true, next: ["טועה"], sure: false, edits: 2 } as never]);

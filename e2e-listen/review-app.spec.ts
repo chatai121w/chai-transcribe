@@ -1511,3 +1511,43 @@ test('תור ריק אינו "הכול נבדק": מילים שעוד לא הו�
   await page.getByTestId('rv-tab-todo').tap();
   await expect(page.getByTestId('rv-open-words-todo')).toHaveCount(0);
 });
+
+test('מקום שתוקן בחלקו: המילים שנשארו הן שאלה בתור, עונים עליה מהתור או מהתמלול המלא, והיא נסגרת בשניהם', async ({ page }) => {
+  // המשתמש (09.12, 23:10): "איך קרה שלא ראיתי אותם?" — מקום שתוקנה בו מילה אחת יצא מהתור כולו. עכשיו כל רצף שנשאר הוא שאלה
+  const part = (id: string, t0: number, a: string, b: string, before: string, after: string) => ({ ...place(id, t0, a, b, before, after), tier: 'b', partial: 22 });
+  const ITEMS = [part('r:2-3', 10, 'מובהר', 'מבואר', 'אחת שתיים', 'להלן ברמו'), part('r:4-5', 12, 'ברמו', 'ברמ"א', 'מובהר להלן', 'שש')];
+  const TEXT = { chunks: [{ key: '0', t0: 5, u: ['אחת', 'שתיים', ['מובהר', 'מובהר', 'o', 'r:2-3', 1], ['להלן', 'להלום', 'f', 'c9', 1], ['ברמו', 'ברמו', 'o', 'r:4-5', 1], 'שש'], t: [5, 6, 10, 11, 12, 13] }] };
+  await fakeQueue(page, ITEMS);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await openRecording(page);
+  expect(await count(page)).toBe(2);                                          // שתי השאלות בתור, ולא "מילים שעוד לא הוכרעו" בנפרד
+  await expect(page.getByTestId('rv-open-words-todo')).toHaveCount(0);
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  // בתמלול המלא: כל רצף הוא יחידה פתוחה אחת, ולחיצה ארוכה פותחת את השאלה עם הנוסחים
+  await page.getByTestId('rv-tab-text').tap();
+  await expect(page.getByTestId('rv-ft-open')).toHaveText('2 פתוחים');
+  await longPress(page, '[data-testid="rv-ftw"][data-s="2"]');
+  await expect(page.getByTestId('rv-tpop')).toHaveAttribute('data-spot', '1');
+  await expect(page.getByTestId('rv-topt')).toHaveText(['מבואר']);
+  await page.getByTestId('rv-topt').tap();
+  await page.getByTestId('rv-tsave').tap();
+  expect(JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-lastspot')) || 'null')).toMatchObject({ item: 'r:2-3', kind: 'pick', chosen: 'מבואר' });
+  await expect(w(2)).toHaveAttribute('data-kind', 'p');
+  await expect(page.getByTestId('rv-ft-open')).toHaveText('1 פתוחים');
+  // השאלה השנייה: עונים מהתור. גם בתמלול המלא היא כבר לא פתוחה
+  await page.getByTestId('rv-tab-todo').tap();
+  expect(await count(page)).toBe(1);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-place')).toHaveText('ברמו');
+  await page.locator('.rv-ans').nth(1).click();                               // הנוסח האחר: ברמ"א
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'pick', chosen: 'ברמ"א' });
+  // אחרי התשובה האחרונה מוצג "סיימת את התור" (עם השהיה קצרה של מעבר לשאלה הבאה). מחכים לו, ואז חוזרים לרשימה
+  await expect(page.getByTestId('review-app')).toHaveAttribute('data-rv-screen', 'done');
+  await page.getByRole('button', { name: 'לכל ההקלטות' }).first().click();
+  await expect(page.getByTestId('review-app')).toHaveAttribute('data-rv-screen', 'home');
+  await page.locator('.rv-rec').first().click();
+  await page.getByTestId('rv-tab-text').tap();
+  await expect(w(4)).toHaveAttribute('data-kind', 'p');
+  await expect(w(4)).toHaveText(/ברמ"א/);
+  await expect(page.getByTestId('rv-ft-open')).toHaveCount(0);
+});

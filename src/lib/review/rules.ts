@@ -257,7 +257,10 @@ export function applyToItem(item: ReviewItem, rules: Rule[]): ReviewItem | null 
     g.is_ref = g.is_ref || r.is_ref;
     g.is_main = g.is_main || r.is_main;
   }
-  if (merged.size <= 1 && item.readings.length > 1) return null;      // רק מקום שהכלל באמת איחד בו נוסחים
+  // רק מקום שהכלל באמת איחד בו נוסחים. שאלה על מילים שנשארו במקום שתוקן בחלקו (המחשב מסמן אותה) לא יורדת גם אז:
+  // המילים שלה אינן ידועות עד שאדם מכריע (כמו במחשב, check_queue.with_rules).
+  const partial = !!item.readings.find(r => r.flags)?.flags?.partial;
+  if (merged.size <= 1 && item.readings.length > 1 && !partial) return null;
   return {
     ...item, readings: [...merged.values()], place: applyText(item.place || "", rules, last, first).text,
     context_before: applyWords(item.context_before, rules, null, placeWords[0] ?? first ?? null),
