@@ -363,3 +363,42 @@ def test_pull_routes_ops_and_never_reopens_or_closes_the_ops_item(tmp_path):
     ans = cloud.select("review_answers", {"select": "*"})[0]
     assert ans["status"] == "applied" and ans["apply_result"]["rule"]["to"] == "קדירה"
     assert cloud.select("review_items", {"select": "*"})[0]["status"] == "closed"
+
+
+def test_new_place_never_overwrites_a_row_the_user_already_answered():
+    """09.12.2026 — מפתח של מקום בסרגל הוא מספרי מילים, והסרגל זז. מקום אחר שנופל על אותם מספרים לא נכתב על
+    שורה שכבר נענתה (כך תשובה ישנה נשארה מחוברת למילה אחרת: "יומו. ← אפילו"), אלא מקבל שורה חדשה."""
+    def row(key, old_key, t0, kind="ref"):
+        return {"place_key": key, "kind": kind, "old_key": old_key, "t0": t0, "content_hash": old_key}
+    existing = {
+        "r:10-11": {"id": "A", "place_key": "r:10-11", "status": "applied", "old_key": "אפילו", "t0": 100.0},   # נענה; המקום עצמו זז הלאה
+        "r:20-21": {"id": "B", "place_key": "r:20-21", "status": "applied", "old_key": "סיר", "t0": 200.0},     # נענה, וחזר לתור (אותו מקום)
+        "r:30-31": {"id": "C", "place_key": "r:30-31", "status": "closed", "old_key": "ישן", "t0": 300.0},      # נסגר בלי תשובה
+        "r:40-41": {"id": "D", "place_key": "r:40-41", "status": "open", "old_key": "פתוח", "t0": 400.0},
+        "s:5": {"id": "E", "place_key": "s:5", "status": "applied", "old_key": "", "t0": 50.0},
+    }
+    rows = [row("r:10-11", "יומו", 1725.0), row("r:20-21", "סיר", 200.4), row("r:30-31", "חדש", 310.0), row("r:40-41", "אחר", 410.0),
+            row("s:5", "", 50.0, "listen"), row("r:50-51", "לגמרי-חדש", 500.0)]
+    crs.assign_keys(rows, existing)
+    keys = [r["place_key"] for r in rows]
+    assert keys[0].startswith("r:10-11~") and len(keys[0]) > len("r:10-11~")       # מקום אחר על שורה שנענתה: שורה חדשה
+    assert keys[1:] == ["r:20-21", "r:30-31", "r:40-41", "s:5", "r:50-51"]          # אותו מקום / בלי תשובה / פתוח / שמיעה / חדש
+    assert crs.base_key(keys[0]) == "r:10-11" and crs.base_key("s:5") == "s:5"
+    write, close = crs.plan_push(rows, existing, "u")
+    assert "A" not in close and not any(w["place_key"] == "r:10-11" for w in write)  # השורה הישנה, עם התשובה שלה, לא נגעו בה
+    # בסיבוב הבא השורה החדשה כבר קיימת בענן: אותו מקום ממשיך בה, ולא נפתחת עוד אחת
+    existing[keys[0]] = {"id": "A2", "place_key": keys[0], "status": "open", "old_key": "יומו", "t0": 1725.0}
+    again = [row("r:10-11", "יומו", 1725.2)]
+    crs.assign_keys(again, existing)
+    assert again[0]["place_key"] == keys[0]
+    # גם אחרי שענו עליה, ומקום שלישי נופל על אותם מספרים: עוד שורה חדשה, שונה משתי הקודמות
+    existing[keys[0]]["status"] = "applied"
+    third = [row("r:10-11", "שלישי", 900.0)]
+    crs.assign_keys(third, existing)
+    assert third[0]["place_key"].startswith("r:10-11~") and third[0]["place_key"] != keys[0]
+
+
+def test_answer_on_a_suffixed_row_goes_to_the_plain_place():
+    item = {"set_id": "zilberman", "item_id": "lesson", "place_key": "r:10-11~ab12cd", "old_key": "יומו"}
+    op, body = crs.answer_to_request({"id": "x" * 8, "kind": "pick", "chosen_text": "יומו"}, item)
+    assert op == "decide" and body["id"] == "r:10-11" and body["old_key"] == "יומו"

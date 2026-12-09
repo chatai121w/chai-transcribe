@@ -187,7 +187,7 @@ def answer_to_request(ans: dict, item: dict) -> tuple[str, dict]:
     else:
         raise ValueError("סוג תשובה לא מוכר")
     names = ans.get("names") if isinstance(ans.get("names"), list) else []
-    return "decide", {**base, "id": item["place_key"], "answer": answer, "certain": bool(ans.get("certain")),
+    return "decide", {**base, "id": base_key(item["place_key"]), "answer": answer, "certain": bool(ans.get("certain")),
                       "old_key": item.get("old_key") or ans.get("old_key") or "", "names": [str(n) for n in names[:8]]}
 
 
@@ -249,7 +249,8 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
     kind = op.get("op")
     try:
         if kind == "word":
-            res = cq.fix_word({**base, **{k: op.get(k) for k in ("place", "side", "d", "old", "new", "old_key")}}, via=VIA)
+            res = cq.fix_word({**base, **{k: op.get(k) for k in ("place", "side", "d", "old", "new", "old_key")},
+                               "place": base_key(op.get("place"))}, via=VIA)
         elif kind == "rule":
             res = cq.add_rule({**base, "id": op.get("id") or str(ans.get("id") or ""), "from": op.get("from"),
                                "to": op.get("to"), "prefixes": op.get("prefixes", True)}, via=VIA)
@@ -563,6 +564,49 @@ def _audio_duration(path: str) -> float | None:
         return None
 
 
+ANSWERED = ("answered", "applied", "conflict")                     # שורה שיש עליה תשובה של המשתמש
+
+
+def base_key(place_key: str) -> str:
+    """מפתח המקום כפי שתור הבדיקה מכיר אותו: בלי הסיומת שמבדילה שורה חדשה משורה ישנה שנענתה (r:10-11~ab12)."""
+    return str(place_key or "").split("~", 1)[0]
+
+
+def _same_place(old: dict, row: dict) -> bool:
+    """אותו מקום בהקלטה: אותן מילים, ובערך אותו זמן. (המפתח לבדו אינו ראיה: הוא מספר מילה, והסרגל זז.)"""
+    if (old.get("old_key") or "") != (row.get("old_key") or ""):
+        return False
+    a, b = old.get("t0"), row.get("t0")
+    return a is None or b is None or abs(float(a) - float(b)) < 3.0
+
+
+def assign_keys(rows: list[dict], existing: dict) -> list[dict]:
+    """מקום חדש לא נכתב על שורה שהמשתמש כבר ענה עליה (09.12.2026).
+
+    מפתח של מקום בסרגל הוא מספרי המילים (r:התחלה-סוף). כשהסרגל זז, מקום אחר יכול ליפול על אותם מספרים; עד היום
+    הוא נכתב על השורה הישנה, והתשובה הישנה של המשתמש נשארה מחוברת למקום שאינו שלה ("יומו. ← אפילו").
+    עכשיו: אותו מקום (אותן מילים ובערך אותו זמן) ממשיך באותה שורה; שורה פתוחה או סגורה בלי תשובה נכתבת מחדש
+    כמו קודם; ואם כל השורות במפתח הזה הן של מקומות אחרים שכבר נענו — נפתחת שורה חדשה, עם סיומת למפתח.
+    מקומות של דף השמיעה (s:מספר) מזוהים במספר קבוע, ולא משתנים כאן."""
+    by_base: dict = {}
+    for key, old in existing.items():
+        by_base.setdefault(base_key(key), []).append(old)
+    taken: set = set()
+    for row in rows:
+        if row.get("kind") != "ref":
+            taken.add(row["place_key"])
+            continue
+        cands = [c for c in by_base.get(row["place_key"], []) if c["place_key"] not in taken]
+        hit = next((c for c in cands if _same_place(c, row)), None)             or next((c for c in cands if c.get("status") not in ANSWERED), None)
+        if hit is not None:
+            row["place_key"] = hit["place_key"]
+        elif cands:
+            mark = hashlib.sha1(f"{row.get('old_key')}|{row.get('t0')}".encode("utf-8")).hexdigest()[:6]
+            row["place_key"] = f"{row['place_key']}~{mark}"
+        taken.add(row["place_key"])
+    return rows
+
+
 def plan_push(rows: list[dict], existing: dict, owner: str) -> tuple[list[dict], list[str]]:
     """(שורות לכתוב, מזהים לסגור). existing: place_key → שורה בענן.
     חדש → open. השתנה → נכתב מחדש; מצב: answered נשאר (תשובה בדרך), closed/applied/conflict → open (חזר לתור במחשב).
@@ -607,7 +651,8 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
             continue
         rows = [item_row(q, it, n) for n, it in enumerate(q["items"])]
         existing = {r["place_key"]: r for r in cloud.select("review_items", {
-            "select": "id,place_key,content_hash,clip_path,status", "set_id": "eq." + q["set"], "item_id": "eq." + q["item"]})}
+            "select": "id,place_key,content_hash,clip_path,status,old_key,t0", "set_id": "eq." + q["set"], "item_id": "eq." + q["item"]})}
+        assign_keys(rows, existing)
         src = ec.audio_path(q["set"], q["item"]) if clips else None
         duration = _audio_duration(src) if src else None
         uploaded = 0

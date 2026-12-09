@@ -65,6 +65,9 @@ def read_state(folder: str) -> dict:
 def ruler_log(folder: str, text: str) -> None:
     """יומן קצר של מה שקרה לסרגל (הזזה שנכשלה, תיקון אוטומטי), כדי שתקלה לא תיבלע בשקט."""
     try:
+        real = os.path.normcase(os.path.abspath(os.path.join(os.path.dirname(HERE), "benchmark_private")))
+        if not os.path.normcase(os.path.abspath(folder)).startswith(real):
+            return                                                  # עותק זמני של בדיקה אוטומטית: לא ביומן האמיתי
         logs = os.path.join(os.path.dirname(HERE), "logs")
         os.makedirs(logs, exist_ok=True)
         with io.open(os.path.join(logs, "ruler.log"), "a", encoding="utf-8") as handle:
