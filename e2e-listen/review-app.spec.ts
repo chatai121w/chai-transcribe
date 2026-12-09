@@ -1381,3 +1381,51 @@ test('"רק תיקונים" מסמן איפה יש מילים מוסתרות, ו
   expect(await opOf(page)).toEqual({ op: 'word-at', s: 10, e: 11, old: 'אחר', new: 'משהו אחר' });
   await expect(w(10).getByTestId('rv-ftadd')).toHaveText(/משהו/);
 });
+
+test('התמלול המלא, תצוגה "נקי": בלי שום סימון, ומסומן רק התיקון האחרון; בתיקון הבא הקודם מתנקה', async ({ page }) => {
+  // בקשת המשתמש (09.12, 22:40): "הכול נקי, מוסיף מילה, רק זה מסומן, עובר לבא, אז הקודם כמובן תוקן, אבל הוא מתנקה ורואה רק את הבא"
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TIMED_TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  const marked = page.locator('[data-testid="rv-ftw"][data-marked="1"]');
+  await expect(marked).toHaveCount(2);                                         // התצוגה הרגילה: שני התיקונים מסומנים
+  // שלוש תצוגות: הכול, רק תיקונים, נקי. בחירה באחת מכבה את האחרת
+  await page.getByTestId('rv-ft-only').tap();
+  await page.getByTestId('rv-ft-clean').tap();
+  await expect(page.getByTestId('rv-ft-clean')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('rv-ft-only')).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(19);                    // כל הטקסט
+  await expect(marked).toHaveCount(0);                                         // בלי שום סימון
+  expect(await w(2).evaluate(el => getComputedStyle(el).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+  // מוסיפים מילה: רק היא מסומנת
+  await longPress(page, '[data-testid="rv-ftw"][data-s="5"]');
+  await page.getByTestId('rv-tadd-after').tap();
+  await page.getByTestId('rv-textra').fill('שמענו');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(marked).toHaveCount(1);
+  await expect(w(5)).toHaveClass(/last/);
+  await expect(w(5).getByTestId('rv-ftadd')).toHaveText(/שמענו/);
+  // התיקון הבא: הקודם מתנקה (הוא נשאר מתוקן), ורק החדש מסומן
+  await longPress(page, '[data-testid="rv-ftw"][data-s="9"]');
+  await page.getByTestId('rv-tinput').fill('דברים');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(marked).toHaveCount(1);
+  await expect(w(9)).toHaveClass(/last/);
+  await expect(w(5)).not.toHaveClass(/last/);
+  await expect(w(5)).toHaveText(/ואז שמענו/);                                  // התיקון הקודם נשאר בטקסט
+  await expect(w(5).getByTestId('rv-ftadd')).toHaveCount(0);
+  // מילה שסומנה "לא נאמרה" נעלמת מהתצוגה הנקייה כשעוברים הלאה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="12"]');
+  await page.getByTestId('rv-tdrop').tap();
+  await expect(w(12)).toHaveText(/∅/);
+  await longPress(page, '[data-testid="rv-ftw"][data-s="14"]');
+  await page.getByTestId('rv-tinput').fill('מדוע');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(w(12)).toHaveCount(0);
+  // הבחירה נשמרת, ובחזרה לתצוגה הרגילה כל התיקונים מסומנים שוב
+  expect(await page.evaluate(() => localStorage.getItem('review-ft-clean'))).toBe('1');
+  await page.getByTestId('rv-ft-clean').tap();
+  await expect(marked).toHaveCount(6);                                         // שניים מהמחשב, וארבעה שנעשו עכשיו
+});

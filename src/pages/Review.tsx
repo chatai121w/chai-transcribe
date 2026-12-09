@@ -180,6 +180,15 @@ export default function Review() {
   const [textAudio, setTextAudio] = useState<TextAudio | null>(null);
   const [txtItem, setTxtItem] = useState<ReviewItem | null>(null);
   const [onlyFixes, setOnlyFixes] = useState(false);
+  /**
+   * תצוגה נקייה של התמלול המלא (09.12.2026, בקשת המשתמש): כל הטקסט בלי שום סימון, ורק התיקון האחרון שנעשה מסומן.
+   * כשמתקנים במקום הבא, הסימון של הקודם נעלם. הבחירה נשמרת בטלפון.
+   */
+  const [cleanView, setCleanView] = useState<boolean>(() => { try { return localStorage.getItem("review-ft-clean") === "1"; } catch { return false; } });
+  useEffect(() => { try { localStorage.setItem("review-ft-clean", cleanView ? "1" : "0"); } catch { /* */ } }, [cleanView]);
+  /** המקום (מספר המילה) של התיקון האחרון שנעשה מהתמלול המלא. */
+  const [lastFix, setLastFix] = useState<number | null>(null);
+  useEffect(() => { setLastFix(null); }, [recording]);
   const [txtPop, setTxtPop] = useState<null | { unit: TextUnit; text: string;
     /** מקום שעוד לא הוכרע: המקום בתור הבדיקה שהתשובה נשמרת עליו. */
     item?: ReviewItem;
@@ -643,6 +652,7 @@ export default function Review() {
         answered_at: op.answered_at, status: "local", item: it }]);
       setQ(s => answerItem(s, it.id));
       setTextFixes(f => ({ ...f, [key]: { text, opId: op.id, spot: { itemId: it.id, at: Date.now() } } }));
+      setLastFix(u.s);
       setTxtPop(null);
       say(`נשמר כתשובה: ${text || "(המילים לא נאמרו)"}` + (DRY ? " (מצב ניסיון)" : ""));
       if (!DRY) void flush();
@@ -691,6 +701,7 @@ export default function Review() {
         const s = part[0].s, e = part[part.length - 1].e, old = part.map(x => x.base).join(" ");
         const sent = await sendOp({ op: "word-at", s, e, old, new: old, confirm: true, ...(certain ? { certain: true } : {}) }, `${certain ? "ודאי" : "אישור"}: ${old}`);
         if (!sent) break;
+        setLastFix(part[0].s);
         setTextFixes(f => { const c = { ...f }; part.forEach(x => { c[fixKeyOf(recording, x.s)] = { text: x.text, opId: sent, confirm: true }; }); return c; });
         n += part.length;
       }
@@ -747,6 +758,7 @@ export default function Review() {
         back ? `החזרה למקור: ${u.base}` : `תיקון בטקסט: ${u.base} ← ${text || "(לא נאמרה)"}`);
       if (!sent) return;
       setTextFixes(f => ({ ...f, [key]: back ? { text: "", opId: sent, restore: true } : { text, opId: sent } }));
+      setLastFix(back ? null : u.s);
       // "להחליף כך בכל השיעור": אותה החלפה נשמרת גם ככלל (מילה אחת במילה אחת)
       if (mode === "save" && !back && txtPop.all && txtRuleOk(txtPop) && !/\s/.test(text) && core(text) !== core(u.base)) {
         const r = txtRule(txtPop);
@@ -1434,7 +1446,9 @@ export default function Review() {
                 <span className="rv-small rv-muted" data-testid="rv-ft-sum">{tc.fixed} תיקונים{tc.open ? ` · ${tc.open} פתוחים` : ""}{tc.hints ? ` · ${tc.hints} הצעות של כללים` : ""}</span>
                 <button type="button" className="rv-zoombtn" aria-label="הקטן את הטקסט" disabled={prefs.size <= 14} onClick={() => setPrefs({ size: clamp(prefs.size - 2, 14, 34) })}>א−</button>
                 <button type="button" className="rv-zoombtn" aria-label="הגדל את הטקסט" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
-                <button type="button" className="rv-ftonly" role="switch" aria-checked={onlyFixes} data-testid="rv-ft-only" onClick={() => setOnlyFixes(v => !v)}>רק תיקונים</button>
+                <button type="button" className="rv-ftonly" role="switch" aria-checked={onlyFixes} data-testid="rv-ft-only" onClick={() => { setOnlyFixes(v => !v); setCleanView(false); }}>רק תיקונים</button>
+                <button type="button" className="rv-ftonly" role="switch" aria-checked={cleanView} data-testid="rv-ft-clean" title="כל הטקסט בלי סימונים; מסומן רק התיקון האחרון"
+                  onClick={() => { setCleanView(v => !v); setOnlyFixes(false); }}>נקי</button>
               </div>
               {/* נגיעה במילה: הנגן קופץ לכאן, נשאר למעלה בזמן הגלילה, ומשמיע את המקום. לחיצה ארוכה: תיקון */}
               {txtItem && <div className="rv-ftplayer" data-testid="rv-ftplayer">
@@ -1444,13 +1458,17 @@ export default function Review() {
               </div>}
               <div className="rv-ft" data-testid="rv-ft">
                 {(() => {
-                  const word = (u: TextUnit) => (
-                    <span key={u.s} className={`ftw ${u.kind ? "k" + u.kind : ""} ${u.sure ? "sure" : ""} ${txtItem?.id === `text:${recording}:${u.s}` ? "now" : ""}`} data-testid="rv-ftw" data-s={u.s} data-kind={u.kind || undefined} data-sure={u.sure ? "1" : undefined}
-                      title={u.was && u.was !== u.text ? `היה: ${u.was}` : undefined} {...pressProps(() => openTxt(u), () => listenUnit(u))}>{(() => {
-                        const add = addedWords(u);                    // מילים שנוספו: מסומנות בנפרד, כדי שיראו מה התווסף
+                  // תצוגה נקייה: שום סימון, חוץ מהתיקון האחרון. מילה שנמחקה ("לא נאמרה") פשוט לא מוצגת
+                  const word = (u: TextUnit) => { const last = cleanView && u.s === lastFix, mark = !cleanView || last;
+                    if (cleanView && !last && !u.text) return null;
+                    return (
+                    <span key={u.s} className={`ftw ${mark && u.kind ? "k" + u.kind : ""} ${mark && u.sure ? "sure" : ""} ${last ? "last" : ""} ${txtItem?.id === `text:${recording}:${u.s}` ? "now" : ""}`} data-testid="rv-ftw" data-s={u.s} data-kind={u.kind || undefined} data-sure={u.sure ? "1" : undefined}
+                      data-marked={mark && (u.kind || last) ? "1" : undefined}
+                      title={mark && u.was && u.was !== u.text ? `היה: ${u.was}` : undefined} {...pressProps(() => openTxt(u), () => listenUnit(u))}>{(() => {
+                        const add = mark ? addedWords(u) : null;      // מילים שנוספו: מסומנות בנפרד, כדי שיראו מה התווסף
                         if (!add) return u.text || "∅";
                         return <>{add.before && <b className="add" data-testid="rv-ftadd">{add.before} </b>}{add.same}{add.after && <b className="add" data-testid="rv-ftadd"> {add.after}</b>}</>;
-                      })()}{" "}</span>);
+                      })()}{" "}</span>); };
                   // "רק תיקונים": רק התיקונים עצמם, כל אחד עם שלוש מילים מכל צד (ולא קטעים שלמים)
                   if (onlyFixes) return chunks.map(c => ({ c, runs: fixRuns(c.units) })).filter(x => x.runs.length).map(({ c, runs }) => (
                     <div key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>
