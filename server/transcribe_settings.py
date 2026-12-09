@@ -46,6 +46,10 @@ class TranscribeSettings:
     # True = חום 0 בלבד, בלי ניסיון חוזר בחום גבוה (רלוונטי רק לתמלול הרציף; במצב מנות
     # המנוע ממילא משתמש רק בחום הראשון). None = ברירת המחדל של המנוע. נשלח רק במדידה.
     no_temperature_fallback: bool | None = None
+    # True = במצב מנות ההקלטה כולה נחתכת לקטעים ושום דבר לא נזרק (speech_cuts.py), במקום שגלאי
+    # הדיבור יקבע מה בכלל נכנס למנוע. None = כמו תמיד. נשלח רק במדידה: ההשערה היא שהגלאי זורק
+    # דיבור שקט. בתמלול הרציף אותו דבר מתקבל מ-vad_filter=0.
+    vad_cut_only: bool | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -175,6 +179,7 @@ def resolve_transcribe_settings(
         vad_filter=optional_flag(form.get("vad_filter")),
         vad_threshold=optional_threshold(form.get("vad_threshold"), low=0.1, high=0.9),
         no_temperature_fallback=True if optional_flag(form.get("no_temperature_fallback")) else None,
+        vad_cut_only=True if optional_flag(form.get("vad_cut_only")) else None,
     )
 
 
@@ -215,6 +220,9 @@ def build_transcribe_kwargs(
     if settings.fast_mode:
         # התמלול בגושים נשען על גלאי הדיבור כדי לחתוך את ההקלטה, ולכן אי אפשר לכבות אותו שם
         batched = {**common, "batch_size": batch_size if batch_size is not None else settings.batch_size}
+        if settings.vad_cut_only:
+            # הגלאי כבוי; השרת מוסיף clip_timestamps שמכסים את כל ההקלטה (speech_cuts.cut_points)
+            return "batched", {**batched, "vad_filter": False}
         if settings.vad_threshold is not None:
             # שאר ההגדרות כמו ברירת המחדל של המנוע במצב מנות; משתנה רק הסף
             batched["vad_parameters"] = {"threshold": settings.vad_threshold,
