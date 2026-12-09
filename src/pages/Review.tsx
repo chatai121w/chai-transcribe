@@ -185,8 +185,9 @@ export default function Review() {
     item?: ReviewItem;
     /** "להחליף כך בכל השיעור" (כלל), והמתגים שלו: רק אחרי / רק לפני המילה הצמודה, אחוזים גבוהים, קבוע. */
     all?: boolean; afterOn?: boolean; nextOn?: boolean; ask?: boolean; perm?: boolean;
-    /** הוספת מילים שחסרות בטקסט (09.12.2026, בקשת המשתמש): לפני המילה או אחריה, והמילים עצמן. */
-    add?: "before" | "after"; extra?: string }>(null);
+    /** הוספת מילים שחסרות בטקסט (09.12.2026, בקשת המשתמש): לפני המילה או אחריה, והמילים עצמן.
+        dupOk: המשתמש כבר הוזהר שהמילה כתובה שם, ובחר להוסיף בכל זאת. */
+    add?: "before" | "after"; extra?: string; dupOk?: boolean }>(null);
   const [textFixes, setTextFixes] = useState<LocalFixes>(() => {
     if (DRY) return {};
     try { const v = JSON.parse(localStorage.getItem("review-text-fixes") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
@@ -655,6 +656,13 @@ export default function Review() {
     const word = (x: TextUnit | undefined, last: boolean) => { const w = (x?.base || x?.text || "").split(/\s+/).filter(Boolean); return core((last ? w[w.length - 1] : w[0]) || "") || undefined; };
     return at < 0 ? {} : { prev: word(all[at - 1], true), next: word(all[at + 1], false) };
   };
+  /** המילים שכבר כתובות ליד היחידה (עד n מכל צד), כפי שהן מוצגות — כדי שלא יוסיפו מילה שכבר שם. */
+  const txtAround = (u: TextUnit, n = 3): { before: string[]; after: string[] } => {
+    const all = shownText.flatMap(c => c.units), at = all.findIndex(x => x.s === u.s);
+    if (at < 0) return { before: [], after: [] };
+    const words = (list: TextUnit[]) => list.flatMap(x => (x.text || "").split(/\s+/).filter(Boolean));
+    return { before: words(all.slice(Math.max(0, at - n), at)).slice(-n), after: words(all.slice(at + 1, at + 1 + n)).slice(0, n) };
+  };
   /** האם אפשר ליצור מהיחידה כלל לכל השיעור: מילה אחת, שאינה מקום פתוח שבתור. */
   const txtRuleOk = (p: NonNullable<typeof txtPop>) => !p.item && p.unit.e - p.unit.s === 1 && !!core(p.unit.base) && !/\s/.test(p.unit.base.trim());
   /** התנאים והרמה של הכלל שנוצר מהחלונית של הטקסט המלא. */
@@ -695,6 +703,18 @@ export default function Review() {
     const u = txtPop.unit, key = fixKeyOf(recording, u.s), prev = textFixes[key];
     const typed = mode === "save" ? txtPop.text.trim() : "", extra = (txtPop.extra || "").trim().replace(/\s+/g, " ");
     if (mode === "save" && txtPop.add && !extra) { say("כתוב את המילים החסרות", true); return; }
+    // תקלה מ-09.12: במצב "רק תיקונים" המילים הסמוכות היו מוסתרות, והמשתמש הוסיף מילה שכבר הייתה כתובה ("כן. אנחנו אנחנו").
+    // לכן לפני הוספה בודקים מול מה שכבר כתוב ליד המילה, ומזהירים פעם אחת.
+    if (mode === "save" && txtPop.add && !txtPop.dupOk) {
+      const near = txtAround(u), mine = extra.split(" ");
+      const there = txtPop.add === "after" ? near.after[0] : near.before[near.before.length - 1];
+      const edge = txtPop.add === "after" ? mine[0] : mine[mine.length - 1];
+      if (there && core(there) && core(there) === core(edge)) {
+        setTxtPop(p => (p ? { ...p, dupOk: true } : p));
+        say(`המילה "${edge}" כבר כתובה שם. אם בכל זאת להוסיף, לחץ שוב`, true, 5000);
+        return;
+      }
+    }
     // מילים חסרות: נשמרות יחד עם המילה שלידן, כתיקון אחד ("כן." ← "כן. והמילים שחסרו")
     const text = mode === "save" && txtPop.add && typed ? (txtPop.add === "before" ? `${extra} ${typed}` : `${typed} ${extra}`) : typed;
     if (mode === "save" && !text) { say("כתוב את המילה הנכונה, או לחץ \"לא נאמרה\"", true); return; }
@@ -734,7 +754,7 @@ export default function Review() {
       }
       // "הוסף עוד": החלונית נשארת פתוחה על אותה מילה, עם מה שכבר נוסף, והתיבה ריקה למילה הבאה
       if (more && mode === "save" && txtPop.add && !back) {
-        setTxtPop({ unit: { ...u, text, kind: "p", was: u.kind === "p" || u.kind === "f" ? u.was : u.text }, text, add: txtPop.add, extra: "" });
+        setTxtPop({ unit: { ...u, text, kind: "p", was: u.kind === "p" || u.kind === "f" ? u.was : u.text }, text, add: txtPop.add, extra: "", dupOk: false });
         say(`נוסף: ${(txtPop.extra || "").trim()}` + (DRY ? " (מצב ניסיון)" : ""), false, 1600);
         return;
       }
@@ -1434,7 +1454,11 @@ export default function Review() {
                   // "רק תיקונים": רק התיקונים עצמם, כל אחד עם שלוש מילים מכל צד (ולא קטעים שלמים)
                   if (onlyFixes) return chunks.map(c => ({ c, runs: fixRuns(c.units) })).filter(x => x.runs.length).map(({ c, runs }) => (
                     <div key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>
-                      {runs.map(run => <p key={run[0].s} className="rv-ftrun" data-testid="rv-ftrun">{run.map(word)}</p>)}
+                      {runs.map(run => { const first = c.units[0].s, last = c.units[c.units.length - 1].s;
+                        // שלוש נקודות: יש כאן מילים שלא מוצגות (הן לא חסרות). נגיעה מציגה את כל הטקסט
+                        const gap = (k: string) => <button key={k} type="button" className="rv-ftgap" data-testid="rv-ftgap" aria-label="יש כאן מילים שלא מוצגות. הצג את כל הטקסט"
+                          onClick={() => { setOnlyFixes(false); say("מוצג כל הטקסט"); }}>…</button>;
+                        return <p key={run[0].s} className="rv-ftrun" data-testid="rv-ftrun">{run[0].s !== first && gap("a")}{run.map(word)}{run[run.length - 1].s !== last && gap("b")}</p>; })}
                     </div>));
                   return chunks.map(c => <p key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>{c.units.map(word)}</p>);
                 })()}
@@ -2083,10 +2107,14 @@ export default function Review() {
               <input type="text" dir="rtl" autoComplete="off" autoFocus data-testid="rv-textra" value={txtPop.extra || ""}
                 aria-label={txtPop.add === "before" ? "המילים החסרות לפני המילה" : "המילים החסרות אחרי המילה"}
                 placeholder={txtPop.add === "before" ? `מה חסר לפני "${txtPop.text.trim()}"` : `מה חסר אחרי "${txtPop.text.trim()}"`}
-                onChange={e => setTxtPop(p => (p ? { ...p, extra: e.target.value } : p))}
+                onChange={e => setTxtPop(p => (p ? { ...p, extra: e.target.value, dupOk: false } : p))}
                 onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveTxt("save", true); } }} />
               <button className="rv-btn" type="button" data-testid="rv-tadd-more" aria-label="שמור את המילה והוסף עוד אחת" onClick={() => void saveTxt("save", true)}><Plus className="i" />עוד</button>
             </div>}
+            {/* מה כבר כתוב ליד המילה, כדי שלא יוסיפו מילה שכבר שם */}
+            {!txtPop.item && txtPop.add && (() => { const near = txtAround(txtPop.unit); const list = txtPop.add === "after" ? near.after : near.before;
+              return list.length ? <p className="rv-muted rv-small" style={{ margin: "6px 0 0" }} data-testid="rv-tadd-hint">
+                {txtPop.add === "after" ? "אחריה כבר כתוב: " : "לפניה כבר כתוב: "}<b>{list.join(" ")}</b></p> : null; })()}
             {!txtPop.item && <div className="rv-chips" style={{ marginTop: 8 }}>
               <button type="button" aria-pressed={txtPop.add === "before"} data-testid="rv-tadd-before"
                 onClick={() => setTxtPop(p => (p ? { ...p, add: p.add === "before" ? undefined : "before" } : p))}><Plus className="i" />לפני</button>

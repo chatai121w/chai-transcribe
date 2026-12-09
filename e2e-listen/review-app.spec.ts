@@ -1337,3 +1337,47 @@ test('התמלול המלא: המילים שנוספו מסומנות, ו"עוד
   // תיקון רגיל (בלי הוספה) אינו מסומן כהוספה
   await expect(w(2).getByTestId('rv-ftadd')).toHaveCount(0);
 });
+
+test('"רק תיקונים" מסמן איפה יש מילים מוסתרות, והוספת מילה שכבר כתובה שם מקבלת אזהרה', async ({ page }) => {
+  // תקלה שהמשתמש דיווח (09.12, 22:10): במצב "רק תיקונים" המילים שאחרי "כן." היו מוסתרות, זה נראה כמו מילים חסרות,
+  // והוא הוסיף "אנחנו" — שכבר הייתה כתובה שם. התוצאה: "כן. אנחנו אנחנו למדנו"
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TIMED_TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  await page.getByTestId('rv-ft-only').tap();
+  // שני קטעים קצרים, ובכל מקום שהטקסט ממשיך בלי להיות מוצג יש שלוש נקודות
+  await expect(page.getByTestId('rv-ftrun')).toHaveCount(2);
+  await expect(page.getByTestId('rv-ftgap')).toHaveCount(2);                   // אחרי הקטע הראשון ולפני השני
+  await expect(page.getByTestId('rv-ftrun').first()).toHaveText(/…\s*$/);
+  // נגיעה בנקודות מציגה את כל הטקסט
+  await page.getByTestId('rv-ftgap').first().tap();
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(19);
+  await expect(page.getByTestId('rv-ft-only')).toHaveAttribute('aria-checked', 'false');
+  // תיבת ההוספה מראה מה כבר כתוב ליד המילה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="5"]');
+  await page.getByTestId('rv-tadd-after').tap();
+  await expect(page.getByTestId('rv-tadd-hint')).toHaveText('אחריה כבר כתוב: בא אחד ואמר');
+  // מילה שכבר כתובה שם: אזהרה, ושום דבר לא נשמר
+  const before = await opOf(page);
+  await page.getByTestId('rv-textra').fill('בא');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(page.locator('.rv-toast')).toContainText('המילה "בא" כבר כתובה שם');
+  expect(await opOf(page)).toEqual(before);
+  await expect(page.getByTestId('rv-tpop')).toBeVisible();
+  // לחיצה שנייה: בכל זאת (יש מקרים של מילה שחוזרת פעמיים)
+  await page.getByTestId('rv-tsave').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 5, e: 6, old: 'ואז', new: 'ואז בא' });
+  // מילה אחרת: בלי אזהרה. וגם "לפני" נבדק מול המילה שלפני
+  await longPress(page, '[data-testid="rv-ftw"][data-s="10"]');
+  await page.getByTestId('rv-tadd-before').tap();
+  await expect(page.getByTestId('rv-tadd-hint')).toHaveText('לפניה כבר כתוב: אחד ואמר דבר');
+  await page.getByTestId('rv-textra').fill('עוד דבר');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(page.locator('.rv-toast')).toContainText('המילה "דבר" כבר כתובה שם');
+  await page.getByTestId('rv-textra').fill('משהו');
+  await page.getByTestId('rv-tsave').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 10, e: 11, old: 'אחר', new: 'משהו אחר' });
+  await expect(w(10).getByTestId('rv-ftadd')).toHaveText(/משהו/);
+});
