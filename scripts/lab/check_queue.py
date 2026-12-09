@@ -202,8 +202,15 @@ def build(set_id: str, item_id: str) -> dict:
     import severity
     for q in items:
         q["severity"] = severity.classify([r.get("text") or "" for r in q.get("readings") or []] or [q.get("place") or "", ""])
+    # 09.12.2026 — "הטקסט שלנו לבד": מקומות שבהם אף מקור חזק לא כתב כמו הטקסט המתוקן שלנו. הם ראשונים בתור,
+    # כי שם הכי סביר שיש טעות שהציון עוד לא רואה. ומדגם אקראי קבוע, להערכת הדיוק על כל המילים.
+    best = _best_correction(sc, rows) if sc.mode == "known" else None
+    sample = sample_ids(folder)
+    for q in items:
+        q["alone"] = is_alone(q.get("readings") or [], best)
+        q["sample"] = q["id"] in sample
     order = {"a": 0, "b": 1, "c": 2}
-    items.sort(key=lambda q: (0 if q["severity"]["level"] in severity.SIGNIFICANT else 1, order[q["tier"]],
+    items.sort(key=lambda q: (0 if q["alone"] else 1, 0 if q["severity"]["level"] in severity.SIGNIFICANT else 1, order[q["tier"]],
                               -q["severity"]["rank"], -q["score"], q["t0"] if q["t0"] is not None else 1e9))
     counts = {t: sum(1 for q in items if q["tier"] == t) for t in "abc"}
     item_title = next((x["title"] for x in ec.list_items(set_id) if x["id"] == item_id), item_id)
@@ -213,6 +220,56 @@ def build(set_id: str, item_id: str) -> dict:
            "families": sorted({family_he(f) for f in fams.values() if f}), "timed": any(q["t0"] is not None for q in items)}
     with _CACHE_LOCK:
         _CACHE[(set_id, item_id)] = (stamp, out)
+    return out
+
+
+# מקורות חזקים (09.12.2026): שירות תמלול אנושי-למחצה, ומודל ששומע את ההקלטה. מנועים ממשפחת ויספר לא נספרים כאן,
+# כי הם טועים באותם מקומות כמו המנוע שלנו.
+STRONG_WITNESS = re.compile(r"מילאי|מתקן-שומע|ניאון")
+SAMPLE_FILE = "מדגם-אקראי.json"
+
+
+def is_alone(readings: list[dict], ours: str | None) -> bool:
+    """האם הטקסט המתוקן שלנו עומד לבד: יש במקום לפחות שני מקורות חזקים, ואף אחד מהם לא כתב כמונו."""
+    if not ours:
+        return False
+    mine = next((r for r in readings if ours in (r.get("names") or [])), None)
+    if mine is None:
+        return False
+    strong = {n for r in readings for n in (r.get("names") or []) if STRONG_WITNESS.search(n) and n != ours}
+    if len(strong) < 2:
+        return False
+    return not any(STRONG_WITNESS.search(n) and n != ours for n in (mine.get("names") or []))
+
+
+def sample_ids(folder: str | None) -> set:
+    """המקומות שבמדגם האקראי של ההקלטה (ריק אם עוד לא הוגרל)."""
+    data = _json(os.path.join(folder, SAMPLE_FILE), {}) if folder else {}
+    return set((data or {}).get("ids") or [])
+
+
+def make_sample(set_id: str, item_id: str, size: int = 30, seed: int = 9122026) -> dict:
+    """מגריל פעם אחת מדגם אקראי מכל המקומות שעוד לא הוכרעו בשמיעה, ושומר אותו בתיקיית ההקלטה.
+
+    המדגם קבוע: הוא לא משתנה כשמכריעים מקומות, כדי שההערכה תישאר הוגנת (מי שנכנס למדגם נשאר בו).
+    """
+    import random
+    item_id = ec.resolve_item(set_id, item_id)
+    folder = listen_folder(set_id, item_id)
+    if not folder:
+        raise KeyError("להקלטה הזאת אין דף שמיעה")
+    path = os.path.join(folder, SAMPLE_FILE)
+    old = _json(path, None)
+    if old:
+        return old
+    # האוכלוסייה: מקומות השמיעה שבתור (עוד לא הוכרעו, ואפשר לשאול עליהם) — כך כל מקום במדגם באמת נשאל
+    pool = sorted(q["spot_id"] for q in build(set_id, item_id)["items"] if q["kind"] == "listen")
+    picked = sorted(random.Random(seed).sample(pool, min(size, len(pool))))
+    out = {"created": time.strftime("%Y-%m-%d %H:%M"), "seed": seed, "population": len(pool), "ids": [f"s:{i}" for i in picked]}
+    with io.open(path, "w", encoding="utf-8") as handle:
+        json.dump(out, handle, ensure_ascii=False, indent=1)
+    with _CACHE_LOCK:
+        _CACHE.pop((set_id, item_id), None)
     return out
 
 

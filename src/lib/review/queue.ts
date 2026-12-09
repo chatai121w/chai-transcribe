@@ -86,15 +86,21 @@ export function isSignificant(it: Pick<ReviewItem, "readings">): boolean {
   return !s || s.rank >= 2;
 }
 
+/** איזו קבוצה מיוחדת לבדוק: הכול, רק המקומות שבהם הטקסט שלנו לבד, או רק המדגם האקראי. */
+export type Group = "" | "alone" | "sample";
+export const flagsOf = (it: Pick<ReviewItem, "readings">) => it.readings.find(r => r.flags)?.flags ?? {};
+export const inGroup = (it: Pick<ReviewItem, "readings">, group: Group): boolean => !group || !!flagsOf(it)[group];
+
 /** `range` (09.12.2026): עבודה בשלבים — רק המקומות שמתחילים בין הדקות האלה. `significantOnly`: בלי קלים ולא-מהותיים. */
 export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = "", range: MinuteRange = null,
-  significantOnly = false): ReviewItem[] {
+  significantOnly = false, group: Group = ""): ReviewItem[] {
   return items
     .filter(it => it.status === "open")
     .filter(it => !recording || recordingKey(it) === recording)
     .filter(it => !tier || it.tier === tier)
     .filter(it => inMinuteRange(it, range))
     .filter(it => !significantOnly || isSignificant(it))
+    .filter(it => inGroup(it, group))
     .sort(byPriority);
 }
 

@@ -146,6 +146,10 @@ def item_row(q: dict, it: dict, priority: int) -> dict:
     sev = it.get("severity")
     if sev and readings:
         readings[0]["sev"] = {"level": int(sev["level"]), "label": sev["label"], "why": sev["why"], "rank": int(sev["rank"])}
+    # סימונים לאפליקציה, באותה דרך: "הטקסט שלנו לבד" (ראשונים בתור) ו"במדגם האקראי"
+    flags = {k: True for k in ("alone", "sample") if it.get(k)}
+    if flags and readings:
+        readings[0]["flags"] = flags
     row = {"set_id": q["set"], "item_id": q["item"], "set_title": q.get("title") or "", "item_title": q.get("item_title") or "",
            "place_key": it["id"], "kind": it["kind"], "spot_id": it.get("spot_id"), "ref_start": it.get("ref_start"),
            "ref_end": it.get("ref_end"), "old_key": it.get("old_key") or "", "tier": it["tier"], "priority": priority,

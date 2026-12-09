@@ -122,6 +122,7 @@ interface LabQueueItem {
   id: string; kind: "ref" | "listen"; tier: "a" | "b" | "c"; why: string; old_key?: string | null;
   t0: number | null; t1: number | null; before: string[]; place: string; after: string[]; readings: Reading[];
   severity?: Severity | null;
+  alone?: boolean; sample?: boolean;
 }
 
 export async function fetchMockItems(target = "zilberman/lesson", limit = 60): Promise<ReviewItem[]> {
@@ -135,7 +136,10 @@ export async function fetchMockItems(target = "zilberman/lesson", limit = 60): P
     id: `${q.set}/${q.item}/${x.id}`, set_id: q.set, item_id: q.item, set_title: q.title, item_title: q.item_title,
     place_key: x.id, kind: x.kind, tier: x.tier, priority: i, why: x.why, context_before: x.before || [], place: x.place || "",
     // דרגת המשמעות נוסעת על הנוסח הראשון — כמו שהמחשב מעלה אותה לענן
-    context_after: x.after || [], readings: (x.readings || []).map((r, k) => (k === 0 && x.severity ? { ...r, sev: x.severity } : r)),
+    context_after: x.after || [], readings: (x.readings || []).map((r, k) => (k !== 0 ? r : {
+      ...r, ...(x.severity ? { sev: x.severity } : {}),
+      ...(x.alone || x.sample ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}) } } : {}),
+    })),
     old_key: x.old_key ?? null, t0: x.t0, t1: x.t1,
     clip_path: null, clip_t0: null, clip_t1: null, status: "open", conflict_note: null, audio_url: audio,
   }));

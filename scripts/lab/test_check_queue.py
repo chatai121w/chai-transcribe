@@ -184,6 +184,7 @@ def zil(tmp_path, monkeypatch):
 @needs_zil
 def test_reference_span_goes_to_corrections_store_tagged_phone(zil):
     q = cq.build("zilberman", "lesson")
+    quiz_before = dict((lcr.read_state(zil).get("meta") or {}).get(lcr.QUIZ) or {})   # תשובות אמיתיות שכבר היו בעותק
     a = next(x for x in q["items"] if x["tier"] == "a")
     pick = next(r for r in a["readings"] if not r["is_ref"])
     res = cq.decide({"set": "zilberman", "item": "lesson", "id": a["id"], "answer": {"text": pick["text"]},
@@ -195,7 +196,7 @@ def test_reference_span_goes_to_corrections_store_tagged_phone(zil):
     row = decisions.read_log("zilberman", "lesson")[-1]
     assert row["via"] == "phone" and decisions.log_view("zilberman", "lesson")["entries"][0]["via_he"] == "נענה בטלפון"
     # שום דבר לא נכתב בדף השמיעה
-    assert not ((lcr.read_state(zil).get("meta") or {}).get(lcr.QUIZ))
+    assert dict((lcr.read_state(zil).get("meta") or {}).get(lcr.QUIZ) or {}) == quiz_before
     # מכשיר שני עונה על אותו מקום — "כבר הוכרע"
     with pytest.raises(cq.Conflict):
         cq.decide({"set": "zilberman", "item": "lesson", "id": a["id"], "answer": {"unclear": True}, "old_key": a["old_key"]})
@@ -259,3 +260,30 @@ def test_keep_quiz_answers_rules():
 def test_unsupported_set_returns_note():
     q = cq.build("plain-30", "all")
     assert q["items"] == [] and q["note"]
+
+
+def test_our_text_alone_needs_two_strong_witnesses_and_none_agreeing():
+    """09.12.2026: 'הטקסט שלנו לבד' — יש שני מקורות חזקים לפחות, ואף אחד מהם לא כתב כמו הטקסט המתוקן שלנו."""
+    ours = "מאומן-ועוד-פייבל"
+    rd = lambda *groups: [{"names": list(g)} for g in groups]                                  # noqa: E731
+    assert cq.is_alone(rd([ours, "מאומן-שני"], ["מילאי", "גמיני-4-ניאון-בדף-לבד"]), ours) is True
+    assert cq.is_alone(rd([ours], ["מילאי"], ["גמיני-4-ניאון-בדף-מתקן-שומע"]), ours) is True          # חלוקים ביניהם, ועדיין לא כמונו
+    assert cq.is_alone(rd([ours, "מילאי"], ["גמיני-4-ניאון-בדף-לבד"]), ours) is False                 # מקור חזק אחד כמונו
+    assert cq.is_alone(rd([ours], ["מילאי"]), ours) is False                                         # רק מקור חזק אחד במקום
+    assert cq.is_alone(rd([ours], ["פורטל-גדול", "גוגל-גמיני-3-מהיר"]), ours) is False                # אין מקורות חזקים
+    assert cq.is_alone(rd(["מילאי", "גמיני-4-ניאון-בדף-לבד"]), ours) is False                         # הטקסט שלנו לא במקום
+    assert cq.is_alone(rd([ours], ["מילאי", "ניאון"]), None) is False
+
+
+def test_random_sample_is_drawn_once_and_stays_fixed(zil, monkeypatch):
+    """המדגם האקראי מוגרל פעם אחת מהמקומות שלא הוכרעו, נשמר בתיקייה, ולא משתנה בקריאה חוזרת."""
+    folder = cq.listen_folder("zilberman", "lesson")
+    path = os.path.join(folder, cq.SAMPLE_FILE)
+    assert not os.path.exists(path) and cq.sample_ids(folder) == set()
+    first = cq.make_sample("zilberman", "lesson", size=2)
+    assert len(first["ids"]) == min(2, first["population"]) and all(i.startswith("s:") for i in first["ids"])
+    assert cq.sample_ids(folder) == set(first["ids"])
+    assert cq.make_sample("zilberman", "lesson", size=5) == first                                     # לא מוגרל מחדש
+    items = cq.build("zilberman", "lesson")["items"]
+    assert {q["id"] for q in items if q["sample"]} == set(first["ids"]) & {q["id"] for q in items}
+    assert all("alone" in q for q in items)

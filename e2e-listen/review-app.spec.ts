@@ -254,3 +254,43 @@ test('בכניסה להקלטה כתוב אילו דקות כבר נבדקו, כ
   await page.locator('.rv-rec').first().click();
   await expect(page.getByTestId('rv-checked')).toHaveText('כבר נבדקו: דקות 1–3');
 });
+
+test('קבוצות מיוחדות: "אנחנו לבד" ו"מדגם אקראי" מצמצמות את התור, והסימון מוצג ליד השאלה', async ({ page }) => {
+  // נתונים מלאכותיים בלבד
+  const rd = (a: string, b: string) => [
+    { text: a, key: a, count: 3, families: ['שלנו'], names: ['א'], is_ref: true, is_main: true },
+    { text: b, key: b, count: 2, families: ['אחר'], names: ['ב'], is_ref: false, is_main: false },
+  ];
+  const big = { level: 2, label: 'מהותי', why: 'מילה אחרת', rank: 3 };
+  const it = (id: string, t0: number, a: string, b: string, extra: object = {}) => ({
+    id, kind: 'listen', tier: 'b', why: '', old_key: null, t0, t1: t0 + 1, before: ['לפני'], place: a, after: ['אחרי'],
+    readings: rd(a, b), severity: big, ...extra });
+  const queue = { set: 'fake', item: 'one', title: 'מבחן מלאכותי', item_title: 'הקלטה מלאכותית', items: [
+    it('p0', 10, 'ראשון', 'ראשונה', { alone: true }), it('p1', 20, 'שני', 'שנייה', { alone: true, sample: true }),
+    it('p2', 30, 'שלישי', 'שלישית', { sample: true }), it('p3', 40, 'רביעי', 'רביעית'), it('p4', 50, 'חמישי', 'חמישית')] };
+  await page.route('**/lab/api/queue/**', r => r.fulfill({ json: queue }));
+  const wav = Buffer.alloc(44 + 8000); wav.write('RIFF', 0); wav.writeUInt32LE(36 + 8000, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(8000, 40); wav.fill(128, 44);
+  await page.route('**/lab/audio/**', r => r.fulfill({ body: wav, contentType: 'audio/wav' }));
+
+  await openRecording(page);
+  expect(await count(page)).toBe(5);
+  const alone = page.getByTestId('rv-pick-alone'), sample = page.getByTestId('rv-pick-sample');
+  await expect(alone).toHaveText('אנחנו לבד (2)');
+  await expect(sample).toHaveText('מדגם אקראי (2)');
+  await sample.tap();
+  expect(await count(page)).toBe(2);
+  await alone.tap();                                                         // בחירה בקבוצה אחת מבטלת את השנייה
+  await expect(sample).toHaveAttribute('aria-checked', 'false');
+  expect(await count(page)).toBe(2);
+  expect(await page.evaluate('JSON.parse(localStorage.getItem("review-prefs")).pick')).toBe('alone');
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-alone')).toHaveText('אנחנו לבד');         // הסימון ליד השאלה
+  for (let i = 0; i < 2; i++) { await page.locator('.rv-ans').first().click(); await page.waitForTimeout(350); }
+  await expect(page.locator('.rv-done .rv-h1')).toBeVisible();               // רק שני המקומות של הקבוצה נשאלו
+  await page.getByRole('button', { name: 'הקלטה אחרת' }).click();
+  await page.locator('.rv-rec').first().click();
+  await page.getByTestId('rv-pick-alone').tap();                             // לחיצה נוספת מחזירה לכל התור
+  expect(await count(page)).toBe(5);
+});

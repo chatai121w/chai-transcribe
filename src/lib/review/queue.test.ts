@@ -76,6 +76,13 @@ describe("התור", () => {
     const graded = [item("q0", 0, { readings: rd(0) }), item("q1", 1, { readings: rd(1) }), item("q2", 2, { readings: rd(2) }), item("q4", 3, { readings: rd(4) }), item("old", 4)];
     expect(selectItems(graded, null, "", null, true).map(i => i.id)).toEqual(["q2", "q4", "old"]);
     expect(selectItems(graded, null, "", null, false).length).toBe(5);
+    // 09.12.2026 — קבוצות מיוחדות: "הטקסט שלנו לבד" ו"מדגם אקראי"
+    const fl = (flags: object) => [{ text: "א", key: "א", count: 1, families: [], names: [], is_ref: true, is_main: false, flags }];
+    const marked = [item("al", 0, { readings: fl({ alone: true }) }), item("sm", 1, { readings: fl({ sample: true }) }),
+      item("both", 2, { readings: fl({ alone: true, sample: true }) }), item("none", 3)];
+    expect(selectItems(marked, null, "", null, false, "alone").map(i => i.id)).toEqual(["al", "both"]);
+    expect(selectItems(marked, null, "", null, false, "sample").map(i => i.id)).toEqual(["sm", "both"]);
+    expect(selectItems(marked, null, "", null, false, "").length).toBe(4);
     const recs = recordings(items);
     expect(recs.find(r => r.key === "zilberman/lesson")).toMatchObject({ total: 2, counts: { a: 1, b: 1, c: 0 } });
   });
