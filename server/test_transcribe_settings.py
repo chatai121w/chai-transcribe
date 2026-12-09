@@ -89,7 +89,7 @@ class BeamTests(unittest.TestCase):
         self.assertEqual(resolve({"beam_size": "3"}).beam_size, 3)
 
     def test_invalid_beam_is_dropped(self):
-        for raw in ("0", "9", "abc", ""):
+        for raw in ("0", "11", "99", "abc", ""):
             self.assertIsNone(resolve({"beam_size": raw}).beam_size)
 
 
@@ -230,3 +230,37 @@ def test_the_speech_detector_can_be_switched_off_only_in_continuous_transcriptio
     # בתמלול בגושים הגלאי הוא מה שחותך את ההקלטה, ולכן הבקשה אינה משנה שם דבר
     kind, kwargs = _build(_Settings(fast_mode=True, vad_filter=False), "he", prompt=None, hotwords=None)
     assert kind == "batched" and "vad_filter" not in kwargs
+
+
+def test_the_batched_speech_threshold_is_passed_only_when_sent():
+    # בלי השדה: מצב מנות לא מקבל הגדרות גלאי בכלל, כמו קודם
+    _, kwargs = _build(_Settings(fast_mode=True), "he", prompt=None, hotwords=None)
+    assert "vad_parameters" not in kwargs
+    _, kwargs = _build(_Settings(fast_mode=True, vad_threshold=0.35), "he", prompt=None, hotwords=None)
+    assert kwargs["vad_parameters"] == {"threshold": 0.35, "min_silence_duration_ms": 160, "speech_pad_ms": 400}
+    s = resolve({"vad_threshold": "0.35"})
+    assert s.vad_threshold == 0.35
+    assert resolve({"vad_threshold": "5"}).vad_threshold is None       # מחוץ לטווח
+    assert resolve({}).vad_threshold is None
+
+
+def test_the_temperature_fallback_can_be_switched_off_only_when_sent():
+    for fast in (True, False):
+        _, kwargs = _build(_Settings(fast_mode=fast), "he", prompt=None, hotwords=None)
+        assert "temperature" not in kwargs                       # כמו קודם: ברירת המחדל של המנוע
+        _, kwargs = _build(_Settings(fast_mode=fast, no_temperature_fallback=True), "he", prompt=None, hotwords=None)
+        assert kwargs["temperature"] == 0.0
+    assert resolve({"no_temperature_fallback": "1"}).no_temperature_fallback is True
+    assert resolve({"no_temperature_fallback": "0"}).no_temperature_fallback is None
+    assert resolve({}).no_temperature_fallback is None
+
+
+def test_a_wide_beam_up_to_ten_reaches_the_engine_and_beyond_falls_back():
+    # 09.12: נשלח 8 והשרת חזר בשקט ל-1, והמדידה של "רוחב 8" הייתה בפועל רוחב 1
+    _, kwargs = _build(resolve({"beam_size": "8"}), "he", prompt=None, hotwords=None)
+    assert kwargs["beam_size"] == 8
+    assert resolve({"beam_size": "10"}).beam_size == 10
+    assert resolve({"beam_size": "11"}).beam_size is None       # מחוץ לטווח
+    assert resolve({"beam_size": "0"}).beam_size is None
+    _, kwargs = _build(resolve({}), "he", prompt=None, hotwords=None)
+    assert kwargs["beam_size"] == 1                              # בלי שדה: כמו קודם

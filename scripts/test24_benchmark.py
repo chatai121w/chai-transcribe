@@ -34,6 +34,7 @@ ROOT = os.path.join(HERE, "benchmark_private", "daf-yomi-test24")
 RESULTS = os.path.join(ROOT, "results")
 FAILED = 3                 # קוד יציאה לתקלה. 1 שמור ל"נמדד ונמצא מתחת לשיא" בכלים האחרים — תקלה אסור שתיבלע
 SERVER = os.environ.get("WHISPER_SERVER_URL", "http://127.0.0.1:3000")
+EXTRA_FIELDS: dict = {}          # שדות נוספים לבקשה (--field), למשל רוחב החיפוש (08.12.2026)
 COMPUTE_TYPE = "int8_float16"   # כמו בכל המדידות של 11 השיעורים — נשלח במפורש ונבדק בתשובה (מפת הכשלים, ממצא 5)
 MIN_QUALITY = 0.5          # שיעור שתמלול המאגר שלו פגום (23423: ציון 0.29, 119 מילים ב-4.4 דקות) — לא נספר
 
@@ -72,7 +73,7 @@ def lessons() -> list[str]:
 def transcribe(audio: str, model: str) -> dict:
     with open(audio, "rb") as handle:
         response = requests.post(f"{SERVER}/transcribe-stream", files={"file": ("audio.mp3", handle)},
-                                 data={"language": "he", "model": model, "compute_type": COMPUTE_TYPE},
+                                 data={"language": "he", "model": model, "compute_type": COMPUTE_TYPE, **EXTRA_FIELDS},
                                  stream=True, timeout=7200)
     response.raise_for_status()
     final = None
@@ -218,9 +219,14 @@ def main() -> int:
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("--model"); parser.add_argument("--label")
+    parser.add_argument("--field", action="append", default=[],
+                        help="שדה נוסף לבקשה לשרת, בצורת שם=ערך (למשל beam_size=5). נכנס גם לשם המדידה כדי לא להתערבב")
     parser.add_argument("--compare", nargs=2); parser.add_argument("--table", action="store_true")
     parser.add_argument("--history", action="store_true", help="כל המדידות לפי הזמן, כל אחת מול השיא שהיה לפניה")
     args = parser.parse_args()
+    for item in args.field:
+        key, _, value = item.partition("=")
+        EXTRA_FIELDS[key.strip()] = value.strip()
     if args.compare:
         compare(*args.compare)
     elif args.table:

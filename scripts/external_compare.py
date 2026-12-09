@@ -1375,6 +1375,13 @@ def multi_places(set_id: str, item_id: str, names: list[str]) -> dict:
                            "before": " ".join(show[max(0, s - 4):s]),
                            "truth": " ".join(show[s:e]), "after": " ".join(show[e:e + 4]), "readings": groups,
                            "t0": t0, "t1": t1, "known": all(sc.base_known[s:e])})
+    # דרגת חומרה לכל מקום (scripts/lab/severity.py): 1 הכי חמור ... 3 קל, 0 לא מהותי (פסיק, קו, כתיב). סיווג בלבד.
+    try:
+        from severity import classify
+        for p in places:
+            p["severity"] = classify([g["text"] for g in p["readings"]])
+    except Exception as err:  # noqa: BLE001 — בלי סיווג הדף עובד כמו קודם
+        print(f"  ⚠️ severity: {err}")
     view = corrections_view(sc)
     return {"places": places, "names": [r["name"] for r in chosen], "timed": sc.mode in ("known", "spots"),
             **view}

@@ -363,7 +363,7 @@
   const DEC_HE = { theirs: "הם צדקו", ours: "אנחנו צדקנו", both_wrong: "שניהם טועים", unclear: "לא ברור", pick: "נבחר נוסח", typed: "אף אחד — נכתב נכון", ref: "הסרגל צדק", word: "תיקון מילה" };
   let REF = { corrections: [], counts: {}, version: 0, timed: false }, CHANGED = 0, PENDING_CERT = {};
   let EX = null, EX_ALL = false, EX_FILTER = "all";
-  let MULTI = null, MULTI_FILTER = "all", MULTI_SHOWN = 20;
+  let MULTI = null, MULTI_FILTER = "all", MULTI_SHOWN = 20, MULTI_SEV = "sub";
   const LISTS = { they: [], we: [], both: [], multi: [] };
   const FILTERS = [["all", "הכול"], ["open", "לא סומנו"], ["done", "סומנו"], ["certain", "ודאיים"], ["likely", "סבירים"]];
   const keyText = s => String(s || "").replace(/[֑-ׇ"'״׳.,:;?!()\[\]\-–—]/g, "").replace(/[ךםןףץ]/g, c => ({ "ך": "כ", "ם": "מ", "ן": "נ", "ף": "פ", "ץ": "צ" }[c])).replace(/\s+/g, " ").trim();
@@ -445,7 +445,10 @@
         ${keyText(g.text) === refKey ? `<span class="badge navy">כמו בסרגל</span>` : ""}
         <span class="names">${g.names.map(esc).join(" · ")}</span>
         ${chosen ? `<span class="chk">${I("check")}נבחר</span>` : `<span class="pickhint">זה הנכון</span>`}</div>`; }).join("");
+    const sv = p.severity, sevBadge = sv ? `<span class="badge sev sev${sv.level}" title="${esc(sv.why)}">${sv.level ? "דרגה " + sv.level + " · " : ""}${esc(sv.label)}</span>
+      <span class="small muted">${esc(sv.why)}</span>` : "";
     return `<li class="pc ${c ? "decided" : ""}" data-list="multi" data-i="${i}">${placeHead(p)}
+      ${sevBadge ? `<div class="sevline">${sevBadge}</div>` : ""}
       <div class="rows">${rows}</div>
       <div class="acts"><button class="dec ${c && c.decision === "typed" ? "cur" : ""}" data-act="open-typed">אף אחד — כתוב נכון</button>
         <button class="dec ${c && c.decision === "unclear" ? "cur" : ""}" data-act="unclear">לא ברור</button>${sealBtn(p, c)}</div>${typedBox()}
@@ -1113,15 +1116,23 @@
     const box = document.getElementById("multiout");
     if (!box || !MULTI) return;
     LISTS.multi = MULTI.places;
-    const items = MULTI.places.map((p, i) => [p, i]).filter(([p]) => passFilter(p, MULTI_FILTER));
+    const sevOk = p => { const l = p.severity ? p.severity.level : 2;
+      return MULTI_SEV === "all" || (MULTI_SEV === "sub" ? l > 0 : String(l) === MULTI_SEV); };
+    const items = MULTI.places.map((p, i) => [p, i]).filter(([p]) => passFilter(p, MULTI_FILTER) && sevOk(p));
     const done = MULTI.places.filter(p => corrFor(p)).length;
+    const cnt = l => MULTI.places.filter(p => (p.severity ? p.severity.level : 2) === l).length;
     const shown = items.slice(0, MULTI_SHOWN);
     box.innerHTML = `<div class="tools"><b>${num(MULTI.places.length)} מקומות שונים, ${num(done)} הוכרעו</b>
-        ${filterSelect("mflt", MULTI_FILTER)}<span class="muted small">לפי סדר הזמן בהקלטה. נוסחים זהים מקובצים יחד.</span></div>
+        ${filterSelect("mflt", MULTI_FILTER)}
+        <label class="small">דרגה: <select id="msev">${[["sub", `מהותיים בלבד (${num(cnt(1) + cnt(2) + cnt(3))})`], ["1", `1 · הכי חמור (${num(cnt(1))})`],
+          ["2", `2 · מהותי (${num(cnt(2))})`], ["3", `3 · קל (${num(cnt(3))})`], ["0", `לא מהותי — פסיק, קו, כתיב (${num(cnt(0))})`], ["all", "הכול"]]
+          .map(([v, t]) => `<option value="${v}" ${MULTI_SEV === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <span class="muted small">לפי סדר הזמן בהקלטה. נוסחים זהים מקובצים יחד.</span></div>
       ${items.length ? `<ul class="ex">${shown.map(([p, i]) => multiCard(p, i)).join("")}</ul>` : `<p class="muted">אין מקומות בסינון הזה.</p>`}
       ${items.length > shown.length ? `<div class="row"><button class="lite" id="mmore">הצג עוד 20</button>
         <button class="lite" id="mall">הצג את כל המקומות (${num(items.length)})</button></div>` : ""}`;
     document.getElementById("mflt").onchange = e => { MULTI_FILTER = e.target.value; MULTI_SHOWN = 20; renderMulti(); };
+    document.getElementById("msev").onchange = e => { MULTI_SEV = e.target.value; MULTI_SHOWN = 20; renderMulti(); };
     const more = document.getElementById("mmore"), all = document.getElementById("mall");
     if (more) more.onclick = () => { MULTI_SHOWN += 20; renderMulti(); };
     if (all) all.onclick = () => { MULTI_SHOWN = 1e9; renderMulti(); };

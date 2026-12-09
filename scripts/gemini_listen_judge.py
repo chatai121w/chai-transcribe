@@ -207,5 +207,126 @@ def report(items) -> int:
     return 0
 
 
+# ---------------------------------------------------------------- ביקורת 09.12.2026: מקום אחד בכל בקשה
+# אחרי 08.12 (10 מקומות בבקשה, קטע עד 12 שניות: גמיני 40% מול קלוד 62%) — האם הבעיה היא הצפיפות?
+# הצעת לאבבל בחברותא: קטע קצר (כ-3 שניות), בחירה סגורה, בקשה לכל מקום. 20 מקומות בהגרלה קבועה מתוך
+# אותם 110 — בלי קשר למי צדק — ולכן גם מקומות שקלוד צדק בהם (בדיקת נזק) וגם כאלה שטעה (בדיקת תועלת).
+# ההשוואה מזווגת: אותם מקומות, אותו מודל, ההבדל רק באופן השאלה.
+SINGLE_OUT = os.path.join(FOLDER, "גמיני-שומע-בודד")
+SINGLE_N = 20
+SINGLE_PAD = 1.0
+SINGLE_SEED = 9122026
+
+SINGLE_PROMPT = """אתה שומע מומחה לשיעורי תורה בעברית ובארמית (הגייה ישראלית ואשכנזית).
+תקבל קטע שמע קצר אחד. במרכז הקטע נאמרו המילים שבין ההקשר שלפני להקשר שאחרי.
+הכרע מה נאמר שם, לפי הצליל בלבד, לא לפי מה שנשמע הגיוני או נפוץ. כתיב (שח / ש"ך) אינו הבדל.
+ענה רק ב-JSON: {"pick": מספר הנוסח} — או, רק אם אף נוסח לא תואם ואתה שומע בבירור משהו אחר:
+{"other": "המילים ששמעת"}"""
+
+
+def batched_answers():
+    """התשובות של 08.12 (10 מקומות בבקשה), לפי מספר המקום."""
+    out = {}
+    for name in sorted(os.listdir(OUT)) if os.path.isdir(OUT) else []:
+        if name.startswith("מנה-"):
+            d = json.load(io.open(os.path.join(OUT, name), encoding="utf-8"))
+            try:
+                arr = json.loads(d["raw"])
+            except ValueError:
+                arr = []
+            for n, sid in enumerate(d["ids"], 1):
+                out[sid] = next((x for x in arr if isinstance(x, dict) and x.get("n") == n), None)
+    return out
+
+
+def single_items(items):
+    # רק מקומות שנשאלו גם ב-08.12, כדי שההשוואה המזווגת תהיה הוגנת
+    asked = batched_answers()
+    pool = sorted((it for it in items if it["id"] in asked), key=lambda it: it["id"])
+    return random.Random(SINGLE_SEED).sample(pool, SINGLE_N)
+
+
+def single_main() -> int:
+    global PAD
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
+    audio_name, items = spots()
+    audio = os.path.join(FOLDER, audio_name)
+    chosen = single_items(items)
+    os.makedirs(SINGLE_OUT, exist_ok=True)
+    print(f"{len(chosen)} מקומות, בקשה לכל מקום")
+    PAD = SINGLE_PAD
+    for it in chosen:
+        path = os.path.join(SINGLE_OUT, f"מקום-{it['id']}.json")
+        if os.path.isfile(path):
+            continue
+        parts = [{"text": SINGLE_PROMPT},
+                 {"text": f"לפני: {it['before']}\nאחרי: {it['after']}\nנוסחים:\n"
+                          + "\n".join(f"{i}. {o}" for i, o in enumerate(it["options"], 1))},
+                 {"inline_data": {"mime_type": "audio/mp3", "data": clip_b64(audio, it["start"], it["end"])}}]
+        try:
+            raw = gemini_keys.call(lambda k: ask(k, parts), on_switch=lambda t: print(f"  המכסה של {t} נגמרה — עובר למפתח הבא"))
+        except gemini_keys.AllKeysExhausted as e:
+            print(str(e))
+            return 3
+        with io.open(path, "w", encoding="utf-8") as fh:
+            json.dump({"id": it["id"], "raw": raw}, fh, ensure_ascii=False, indent=1)
+        print(f"  מקום {it['id']}: נשמר")
+    return single_report(items)
+
+
+def _picked(it, a):
+    if not isinstance(a, dict):
+        return None
+    if a.get("pick") is not None and str(a["pick"]).isdigit() and 1 <= int(a["pick"]) <= len(it["options"]):
+        return it["options"][int(a["pick"]) - 1]
+    return a.get("other") or ""
+
+
+def single_report(items) -> int:
+    by_id = {it["id"]: it for it in items}
+    batched = batched_answers()
+    rows = []
+    for name in sorted(os.listdir(SINGLE_OUT)) if os.path.isdir(SINGLE_OUT) else []:
+        if not name.startswith("מקום-"):
+            continue
+        d = json.load(io.open(os.path.join(SINGLE_OUT, name), encoding="utf-8"))
+        it = by_id.get(d["id"])
+        if not it:
+            continue
+        try:
+            a = json.loads(d["raw"])
+            a = a[0] if isinstance(a, list) and a else a
+        except ValueError:
+            a = None
+        g1 = _picked(it, a)
+        gb = _picked(it, batched.get(d["id"]))
+        rows.append({"single": g1 is not None and key_of(g1) == it["truth"],
+                     "batched": gb is not None and key_of(gb) == it["truth"],
+                     "claude": it["claude"] is not None and key_of(it["claude"]) == it["truth"]})
+    n = len(rows)
+    if not n:
+        print("אין עדיין תשובות")
+        return 1
+    s, b, c = (sum(r[k] for r in rows) for k in ("single", "batched", "claude"))
+    dmg = sum(r["claude"] and not r["single"] for r in rows)
+    rep = sum((not r["claude"]) and r["single"] for r in rows)
+    up = sum(r["single"] and not r["batched"] for r in rows)
+    down = sum(r["batched"] and not r["single"] for r in rows)
+    lines = [f"מקומות: {n} (בהגרלה קבועה מתוך {len(batched)} שנשאלו ב-08.12)",
+             f"גמיני, מקום אחד בבקשה: {s}/{n} = {100 * s / n:.0f}% {wilson(s, n)}",
+             f"גמיני, 10 בבקשה (08.12), אותם מקומות: {b}/{n} = {100 * b / n:.0f}% {wilson(b, n)}",
+             f"התיקון בקלוד, אותם מקומות: {c}/{n} = {100 * c / n:.0f}% {wilson(c, n)}",
+             f"בודד מול מנות: צדק רק בבודד {up}, צדק רק במנות {down}",
+             f"מול קלוד: קלקל {dmg} מתוך {c} שקלוד צדק, תיקן {rep} מתוך {n - c} שקלוד טעה"]
+    text = "\n".join(lines)
+    io.open(os.path.join(SINGLE_OUT, "תוצאה.txt"), "w", encoding="utf-8").write(text + "\n")
+    print(text)
+    return 0
+
+
 if __name__ == "__main__":
+    if "--single-report" in sys.argv:
+        sys.exit(single_report(spots()[1]))
+    if "--single" in sys.argv:
+        sys.exit(single_main())
     sys.exit(report(spots()[1]) if "--report" in sys.argv else main())
