@@ -14,12 +14,33 @@
 """
 from __future__ import annotations
 
+import functools
 import io
 import json
 import os
 import re
+import sys
 import time
 import uuid
+
+def _lock():
+    """הנעילה המשותפת לכל מי שכותב לקבצי השיעור (השרת, הסנכרון לענן, שורת הפקודה): אותה נעילה כמו של תיקוני הסרגל
+    (reference_corrections.RULER_LOCK), ואותו חוט יכול לקחת אותה שוב. בלי זה שני תהליכים שקוראים, משנים וכותבים יחד
+    דרסו זה את זה (נמצא בביקורת 09.12)."""
+    scripts = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import reference_corrections
+    return reference_corrections.RULER_LOCK
+
+
+def locked(fn):
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        with _lock():
+            return fn(*args, **kwargs)
+    return inner
+
 
 FILE = "כללי-החלפה.json"
 PREFIX_LETTERS = "ובכלמשה"
@@ -125,9 +146,16 @@ def _prefixed(longer: str, shorter: str) -> bool:
     return len(head) <= MAX_PREFIX and all(ch in PREFIX_LETTERS for ch in head)
 
 
+def _cond_forms(word: str) -> list[str]:
+    """מילת תנאי, וגם בלי ה' הידיעה שבראשה: תנאי "היד" (כך המילה נראית בטקסט) מתאים גם ל"יד" ול"ביד"."""
+    return [word, word[1:]] if word.startswith("ה") and len(word) >= 3 else [word]
+
+
 def _near(cond: list[str], forms) -> bool:
-    """האם אחת הצורות של המילה השכנה היא אחת ממילות התנאי, עם או בלי אותיות שימוש ("יד", "היד", "שהיד")."""
-    return any(f and (_prefixed(f, a) or _prefixed(a, f)) for f in forms for a in cond)
+    """האם אחת הצורות של המילה השכנה היא אחת ממילות התנאי, לבדה או עם אותיות שימוש לפניה ("יד" ← "היד", "שהיד").
+    רק בכיוון הזה (תוקן 09.12 אחרי ביקורת): קודם גם מילת התנאי עצמה קוצרה, ותנאי על "שמאי" נתפס אחרי "מאי",
+    ועל "שלמה" אחרי "למה" ו"מה". היוצא מהכלל היחיד הוא ה' הידיעה שבראש מילת התנאי."""
+    return any(f and _prefixed(f, v) for f in forms for a in cond for v in _cond_forms(a))
 
 
 def prev_ok(rule: dict, prev: str | None) -> bool:
@@ -158,7 +186,7 @@ def effective(rules: list[dict]) -> list[dict]:
         if has_condition(r):
             continue
         for f in r.get("from") or []:
-            by_source[f] = r
+            by_source.setdefault(f, r)                              # הכלל הראשון קובע, כמו בהחלפה ישירה (שיעור לפני קבוע)
     out = []
     for r in active:
         final, seen = r.get("to") or "", set()
@@ -196,8 +224,9 @@ def _plain(word: str | None) -> str:
 
 
 def _basic(plain: str, basic: list[dict]) -> str:
-    """שלב א: הכללים בלי תנאי. מילה שכבר כתובה בצורה הנכונה של אחד מהם לא משתנה."""
-    if not plain or is_target(plain, basic):
+    """שלב א: הכללים בלי תנאי. מילה שכבר כתובה בצורה הנכונה של אחד מהם לא משתנה — אלא אם היא כתובה במפורש
+    כצורה שגויה ("מצווה ← צווה": "מצווה" נראית כמו "מ" + הצורה הנכונה, אבל המשתמש כתב אותה בעצמו כשגויה)."""
+    if not plain or (is_target(plain, basic) and not any(plain in (r.get("from") or []) for r in basic)):
         return plain
     hit = _match(plain, basic)
     return plain if hit is None else hit
@@ -228,7 +257,8 @@ def apply_word(word: str, rules: list[dict], prev: str | None = None, nxt: str |
         ok = [r for r in cond if (not r.get("after") or _near(r["after"], before)) and (not r.get("next") or _near(r["next"], behind))]
         ok.sort(key=lambda r: -(bool(r.get("after")) + bool(r.get("next"))))        # שני תנאים קודמים לתנאי אחד
         for form in dict.fromkeys([plain, fixed]):
-            hit = _match(form, ok)
+            # מילה שכבר כתובה בצורה הנכונה של הכלל לא משתנה ("שנה ← משנה" לא הופך "משנה" ל"ממשנה"), אלא אם נכתבה במפורש כשגויה
+            hit = _match(form, [r for r in ok if form in (r.get("from") or []) or not is_target(form, [r])])
             if hit is not None:
                 return lead + hit + tail
     return word if fixed == plain else lead + fixed + tail
@@ -315,6 +345,7 @@ def load(folder: str | None, include_removed: bool = False, scope: str = "all") 
     return shared if scope == "global" else own + shared
 
 
+@locked
 def renormalize(folder: str) -> list[dict]:
     """מעביר את הכללים הקיימים דרך הניקוי הנוכחי (ה' הידיעה יורדת), ומאחד כללים שנעשו אותו כלל.
     מחזיר את מה שהשתנה: [{id, before: [from, to], after: [from, to], merged_into}]. כותב רק אם משהו השתנה."""
@@ -368,11 +399,18 @@ def _own_revision(folder: str) -> int:
 
 
 def _save(folder: str, rules: list[dict]) -> None:
-    tmp = path_of(folder) + ".tmp"
+    tmp = f"{path_of(folder)}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"            # שם משלו לכל כתיבה
     with io.open(tmp, "w", encoding="utf-8") as handle:
         json.dump({"rules": rules, "rev": _own_revision(folder) + 1, "saved": time.strftime("%Y-%m-%d %H:%M:%S")},
                   handle, ensure_ascii=False, indent=1)
-    os.replace(tmp, path_of(folder))
+    for attempt in range(8):                                        # בחלונות ההחלפה נכשלת כשמישהו קורא את הקובץ באותו רגע
+        try:
+            os.replace(tmp, path_of(folder))
+            return
+        except PermissionError:
+            if attempt == 7:
+                raise
+            time.sleep(0.05 * (attempt + 1))
 
 
 def merge_key(rule: dict) -> tuple:
@@ -385,6 +423,7 @@ def _cond_words(words) -> list[str]:
     return sorted({core(a) for a in (words or []) if core(a)})
 
 
+@locked
 def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via: str = "desktop",
         rule_id: str | None = None, asis: bool = False, after: list[str] | None = None, scope: str = "lesson",
         nxt: list[str] | None = None, sure: bool = True) -> dict:
@@ -408,9 +447,12 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
             return hit
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     # צורה שגויה שכבר שייכת לכלל אחר עם צורה נכונה אחרת: הכלל החדש קובע, והצורה יוצאת מהישן
+    # (בלי להתחשב ברמה: שני כללים לאותה צורה, אחד "ודאי" ואחד "אחוזים גבוהים", הם סתירה שקטה — האחרון שנשמר קובע.)
     for other in rules:
-        if other.get("removed") or other.get("to") == target or merge_key({**other, "to": target, "prefixes": prefixes}) != merge_key(probe):
-            continue
+        if other.get("removed") or (other.get("to") == target and is_sure(other) == bool(sure)):
+            continue                                                # אותו יעד ואותה רמה: מתאחדים (או שני כללים שחיים יחד)
+        if merge_key({**other, "to": target, "prefixes": prefixes})[:4] != merge_key(probe)[:4]:
+            continue                                                # תנאים אחרים: כלל אחר
         left = [s for s in other.get("from") or [] if s not in sources]
         if len(left) != len(other.get("from") or []):
             other["from"], other["updated"] = left, now
@@ -448,12 +490,16 @@ def find(folder: str, rule_id: str) -> tuple[str, dict] | None:
     return None
 
 
+@locked
 def update(folder: str, rule_id: str, sources: list[str], target: str, prefixes: bool = True, after: list[str] | None = None,
-           nxt: list[str] | None = None, sure: bool = True, scope: str | None = None, via: str = "desktop") -> dict:
+           nxt: list[str] | None = None, sure: bool = True, scope: str | None = None, via: str = "desktop",
+           seen: list[str] | None = None) -> dict:
     """עריכה של כלל קיים (09.12.2026, בקשת המשתמש: "יהיה גם עריכה, הוספה, מחיקה"): הצורות השגויות, הצורה הנכונה,
     התנאים, הרמה, והאם הוא קבוע. המזהה נשאר, והכלל נכתב כפי שנשלח (מה שהמשתמש רואה במסך העריכה הוא מה שנשמר).
     scope: "lesson" / "global" מעביר את הכלל בין השיעור לכללים הקבועים; None משאיר אותו במקומו.
-    צורה שגויה שהייתה שייכת לכלל אחר עם אותם תנאים עוברת לכלל הזה. מחזיר את הכלל, עם scope."""
+    צורה שגויה שהייתה שייכת לכלל אחר עם אותם תנאים עוברת לכלל הזה. מחזיר את הכלל, עם scope.
+    seen: הצורות שהמסך הציג כשהעריכה התחילה (מהטלפון). צורה שנוספה לכלל בינתיים (כלל חדש שהתאחד אליו באותו סנכרון)
+    ואינה ב-seen לא נמחקת: המשתמש לא ראה אותה, ולכן לא הוריד אותה."""
     found = find(folder, rule_id)
     if not found:
         raise KeyError("אין כלל כזה")
@@ -472,6 +518,9 @@ def update(folder: str, rule_id: str, sources: list[str], target: str, prefixes:
         target_store = global_store(folder) if scope == "global" else folder
     rules = _own(store, include_removed=True)
     rule = next(r for r in rules if r.get("id") == rule_id and not r.get("removed"))
+    if seen is not None:
+        shown = {core(x) for x in seen}
+        src += [f for f in rule.get("from") or [] if f not in shown and f not in src and f != core(to)]
     fresh = {"id": rule_id, "from": src, "to": to, "prefixes": bool(prefixes), "via": rule.get("via", via),
              "created": rule.get("created", now), "updated": now, "edits": int(rule.get("edits") or 0) + 1}
     if _cond_words(after):
@@ -506,8 +555,8 @@ def _steal(rules: list[dict], mine: dict, now: str) -> None:
     for other in rules:
         if other is mine or other.get("removed") or other.get("id") == mine.get("id"):
             continue
-        if merge_key({**other, "to": mine["to"], "prefixes": mine["prefixes"]}) != merge_key(mine):
-            continue
+        if merge_key({**other, "to": mine["to"], "prefixes": mine["prefixes"]})[:4] != merge_key(mine)[:4]:
+            continue                                                # אותם תנאים; הרמה לא משנה (ראו add)
         left = [f for f in other.get("from") or [] if f not in mine["from"]]
         if len(left) != len(other.get("from") or []):
             other["from"], other["updated"] = left, now
@@ -515,6 +564,7 @@ def _steal(rules: list[dict], mine: dict, now: str) -> None:
                 other["removed"] = now
 
 
+@locked
 def remove(folder: str, rule_id: str) -> dict | None:
     """מסמן כלל כמבוטל (לא מוחק אותו מהקובץ). מחזיר את הכלל, או None אם אין כזה. מחפש בשיעור, ואחר כך בכללים הקבועים."""
     rules = _own(folder, include_removed=True)
@@ -523,6 +573,13 @@ def remove(folder: str, rule_id: str) -> dict | None:
     if hit:
         hit["removed"] = now
         _save(folder, rules)
+        # אותו מזהה פעיל גם בכללים הקבועים (מעבר שיעור ↔ קבוע שנקטע באמצע): מבטלים גם שם
+        if not _is_global(folder) and os.path.isdir(global_store(folder)):
+            there = _own(global_store(folder), include_removed=True)
+            twin = next((r for r in there if r.get("id") == rule_id and not r.get("removed")), None)
+            if twin:
+                twin["removed"] = now
+                _save(global_store(folder), there)
         return hit
     # מזהה של תוספת שאוחדה לכלל קיים: מורידים רק את הצורות שהיא הוסיפה
     for rule in rules:

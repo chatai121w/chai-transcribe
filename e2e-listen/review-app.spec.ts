@@ -108,6 +108,19 @@ test('בתוך הקטע: כל השאלות מהדקות שנבחרו, ובסוף
 });
 
 test('הנגן ליד השאלה: מצב, קפיצה, חלונית מהירות וחלונית עוצמה (גם הנמכה)', async ({ page }) => {
+  await fakeQueue(page, STANDARD);                                            // תור מלאכותי: הבדיקה לא תלויה בתור של השיעור האמיתי
+  // שמע שקט של דקה (ולא של שנייה), כדי שיהיה לאן לקפוץ במחוון
+  const len = 8000 * 60, wav = Buffer.alloc(44 + len); wav.write('RIFF', 0); wav.writeUInt32LE(36 + len, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(len, 40); wav.fill(128, 44);
+  // עם תמיכה בבקשת חלק מהקובץ, כמו השרת האמיתי — בלי זה הדפדפן לא מאפשר לקפוץ בתוך השמע
+  await page.route('**/lab/audio/**', r => {
+    const m = /bytes=(\d+)-(\d*)/.exec(r.request().headers()['range'] || '');
+    if (!m) return r.fulfill({ body: wav, contentType: 'audio/wav', headers: { 'Accept-Ranges': 'bytes' } });
+    const a = Number(m[1]), b = m[2] ? Math.min(Number(m[2]), wav.length - 1) : wav.length - 1;
+    return r.fulfill({ status: 206, body: wav.subarray(a, b + 1), contentType: 'audio/wav',
+      headers: { 'Accept-Ranges': 'bytes', 'Content-Range': `bytes ${a}-${b}/${wav.length}` } });
+  });
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
   await expect(page.getByTestId('rv-times')).toBeVisible();
@@ -236,6 +249,7 @@ test('המתג "אחרי תשובה": פועל — לשאלה הבאה עם הש
 });
 
 test('דרגת המשמעות מוצגת ליד השאלה, ויש מתג "רק משמעותיים" שנשמר', async ({ page }) => {
+  await fakeQueue(page, STANDARD);                                            // תור מלאכותי: הבדיקה לא תלויה בתור של השיעור האמיתי
   await openRecording(page);
   const sw = page.getByTestId('rv-onlysig');
   await expect(sw).toHaveAttribute('aria-checked', 'false');
@@ -991,7 +1005,8 @@ test('עריכת כלל: נגיעה בעיפרון ממלאת את הטופס, "
   await page.getByTestId('rv-rule-to').fill('קדירה');
   await expect(page.getByTestId('rv-rule-hint')).toContainText('2 מקומות ירדו מהתור');
   await page.getByTestId('rv-rule-add').tap();
-  expect(await opOf(page)).toEqual({ op: 'rule-edit', id, from: ['גדרה', 'גדירה'], to: 'קדירה', prefixes: true, after: [], next: [], sure: true, scope: 'lesson' });
+  // seen: הצורות שהטופס הציג כשהעריכה התחילה — כדי שצורה שנוספה לכלל בינתיים במחשב לא תימחק
+  expect(await opOf(page)).toEqual({ op: 'rule-edit', id, from: ['גדרה', 'גדירה'], to: 'קדירה', prefixes: true, after: [], next: [], sure: true, scope: 'lesson', seen: ['גדרה'] });
   await expect(page.getByTestId('rv-rule')).toHaveCount(1);                    // אותו כלל, לא כלל נוסף
   await expect(page.getByTestId('rv-rule')).toContainText('גדרה, גדירה ← קדירה');
   await expect(page.getByTestId('rv-rule-title')).toHaveText('כלל חדש');
@@ -1089,4 +1104,112 @@ test('התמלול המלא: מילה שכלל של "אחוזים גבוהים" 
   expect(await opOf(page)).toEqual({ op: 'word-at', s: 3, e: 4, old: 'צוללת', new: 'צוללת', confirm: true });
   await expect(w(3)).toHaveAttribute('data-kind', 'p');
   await expect(w(3)).toHaveText(/צוללת/);
+});
+
+// ------------------------------------------------------------------ 09.12.2026, 20:42–20:50: אפשרויות בחלונית, נגן, ו"רק תיקונים"
+const TIMED_TEXT = { chunks: [
+  { key: '0', t0: 2, u: ['שמו', 'את', ['הקדירה', 'גדירה', 'f', 'c1', 1], 'על', 'האש', 'ואז', 'בא', 'אחד', 'ואמר', 'דבר', 'אחר', 'לגמרי', 'בלי', 'קשר', 'למה', 'שהיה', 'קודם', ['סולדת', 'צולדת', 'h', '', 1], 'בו'],
+    t: [2, 2.4, 2.9, 3.6, 4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10, 10.5, 11] },
+] };
+/** נגיעה קצרה במגע (כמו בטלפון): אצבע יורדת ועולה מיד. */
+const shortTap = async (page: Page, sel: string) => {
+  const el = page.locator(sel).first();
+  await el.dispatchEvent('pointerdown', { pointerType: 'touch', bubbles: true });
+  await el.dispatchEvent('pointerup', { pointerType: 'touch', bubbles: true });
+};
+
+test('התמלול המלא: נגיעה במילה מקפיצה למעלה נגן עם כל האפשרויות, ומשמיעה את המקום', async ({ page }) => {
+  // בקשת המשתמש: "שלוחץ על מילה יקפוץ למעלה נגן עם כל האפשרויות, שאוכל לשמוע את אותו קטע"
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TIMED_TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  await expect(page.getByTestId('rv-ftplayer')).toHaveCount(0);
+  const plays = await page.evaluate(() => (window as any).__plays || 0);
+  await shortTap(page, '[data-testid="rv-ftw"][data-s="4"]');
+  const bar = page.getByTestId('rv-ftplayer');
+  await expect(bar).toBeVisible();
+  await expect(page.getByTestId('rv-ftplaying')).toContainText('0:04 · האש');
+  await expect.poll(() => page.evaluate(() => (window as any).__plays || 0)).toBeGreaterThan(plays);
+  await expect(page.getByTestId('rv-tpop')).toHaveCount(0);                    // נגיעה קצרה לא פותחת את התיקון
+  await expect(page.locator('[data-testid="rv-ftw"][data-s="4"]')).toHaveClass(/now/);
+  // כל האפשרויות של הנגן הרגיל: מהירות, עוצמה, חזרה, מחוון, "עוד לפני / אחרי"
+  await expect(bar.getByTestId('rv-spd')).toBeVisible();
+  await expect(bar.getByTestId('rv-vol')).toBeVisible();
+  await expect(bar.getByRole('button', { name: 'חזרה בלי סוף על המקום' })).toBeVisible();
+  await expect(bar.locator('.rv-seek')).toBeVisible();
+  await expect(bar.getByRole('button', { name: 'עוד אחרי' })).toBeVisible();
+  // הנגן נשאר למעלה (נדבק) גם אחרי גלילה
+  expect(await bar.evaluate(el => getComputedStyle(el).position)).toBe('sticky');
+  // מילה אחרת: הנגן עובר אליה
+  await shortTap(page, '[data-testid="rv-ftw"][data-s="17"]');
+  await expect(page.getByTestId('rv-ftplaying')).toContainText('0:10 · סולדת');
+  // לחיצה ארוכה עדיין פותחת את התיקון, ובו יש כפתור השמעה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="0"]');
+  await expect(page.getByTestId('rv-tpop')).toBeVisible();
+  await expect(page.getByTestId('rv-tlisten')).toBeVisible();
+  await page.locator('.rv-sheet').getByRole('button', { name: 'סגור' }).click();
+  // סגירת הנגן, ומעבר ללשונית אחרת
+  await page.getByTestId('rv-ftplayer-x').tap();
+  await expect(bar).toHaveCount(0);
+  await shortTap(page, '[data-testid="rv-ftw"][data-s="1"]');
+  await expect(bar).toBeVisible();
+  await page.getByTestId('rv-tab-todo').tap();
+  await page.getByTestId('rv-tab-text').tap();
+  await expect(bar).toHaveCount(0);
+});
+
+test('התמלול המלא: "רק תיקונים" מציג רק את התיקונים עצמם עם כמה מילים סביבם', async ({ page }) => {
+  // המשתמש: "איקון תיקונים לא עובד". בשיעור אמיתי יש תיקון בכל קטע, ולכן הצגת קטעים שלמים לא שינתה כלום
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TIMED_TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(19);
+  await page.getByTestId('rv-ft-only').tap();
+  await expect(page.getByTestId('rv-ft-only')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('rv-ftrun')).toHaveCount(2);                   // שני תיקונים רחוקים: שני קטעים קצרים
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(6 + 5);                 // שלוש מילים מכל צד (עד קצה הטקסט)
+  await expect(page.getByTestId('rv-ft')).toContainText('הקדירה');
+  await expect(page.getByTestId('rv-ft')).toContainText('סולדת');
+  await expect(page.getByTestId('rv-ft')).not.toContainText('לגמרי');          // מילה רחוקה מכל תיקון
+  await page.getByTestId('rv-ft-only').tap();
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(19);
+});
+
+test('התמלול המלא: בחלונית של מילה יש "ודאי", "להחליף כך בכל השיעור", ופלוס לכלל חדש', async ({ page }) => {
+  // בקשת המשתמש (20:42): "רוצה שיהיה באופציות: ודאי, וגם החלפה לכל השיעור, ואיקון פלוס להוספת כללים"
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TIMED_TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  // "ודאי" על מילה רגילה: מאושרת כמו שהיא, בוודאות
+  await longPress(page, '[data-testid="rv-ftw"][data-s="3"]');
+  await page.getByTestId('rv-tsure').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 3, e: 4, old: 'על', new: 'על', confirm: true, certain: true });
+  await expect(page.locator('.rv-toast')).toContainText('סומן ודאי');
+  // "ודאי" על מילה שכבר תוקנה: התיקון נשאר, ומסומן ודאי
+  await longPress(page, '[data-testid="rv-ftw"][data-s="2"]');
+  await page.getByTestId('rv-tsure').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 2, e: 3, old: 'גדירה', new: 'גדירה', confirm: true, certain: true });
+  // "להחליף כך בכל השיעור": התיקון נשמר במקום הזה, ונוצר גם כלל; עם "רק אחרי" המילה שלפני
+  await longPress(page, '[data-testid="rv-ftw"][data-s="7"]');
+  await page.getByTestId('rv-tinput').fill('אחת');
+  await expect(page.getByTestId('rv-tafter')).toHaveCount(0);                  // המתגים של הכלל מופיעים רק כשהמתג דלוק
+  await page.getByTestId('rv-tall').tap();
+  await expect(page.getByTestId('rv-tafter')).toContainText('רק אחרי "בא"');
+  await expect(page.getByTestId('rv-tnext')).toContainText('רק לפני "ואמר"');
+  await page.getByTestId('rv-tafter').tap();
+  await page.getByTestId('rv-tsave').tap();
+  expect(await opOf(page)).toMatchObject({ op: 'rule', from: ['אחד'], to: 'אחת', after: ['בא'], sure: true });
+  await expect(w(7)).toHaveText(/אחת/);
+  // פלוס: מסך הכללים נפתח, והמילה כבר בפנים
+  await longPress(page, '[data-testid="rv-ftw"][data-s="9"]');
+  await page.getByTestId('rv-tinput').fill('דברים');
+  await page.getByTestId('rv-tplus').tap();
+  await expect(page.getByTestId('rv-rules')).toBeVisible();
+  await expect(page.getByTestId('rv-rule-from')).toHaveValue('דבר');
+  await expect(page.getByTestId('rv-rule-to')).toHaveValue('דברים');
+  await expect(page.getByTestId('rv-rule')).toHaveCount(1);                    // הכלל שנוצר קודם מופיע ברשימה
 });

@@ -379,17 +379,20 @@ def change_rules(folder: str, body: dict) -> dict:
             raise ValueError("אין כלל כזה, או שכבר בוטל")
     else:
         raw = body.get("from") if isinstance(body.get("from"), list) else []
-        raw = [str(w).strip() for w in raw if str(w).strip()][:12]
+        raw = [str(w).strip() for w in raw if str(w).strip()]
+        if len(raw) > 30:
+            raise ValueError("יותר מדי צורות בכלל אחד (עד 30)")
         to = str(body.get("to") or "").strip()
         if any(len(w.split()) != 1 for w in raw + [to]):
             raise ValueError("כלל החלפה הוא של מילה אחת במילה אחת")
         prefixes = body.get("prefixes", True) is not False
         after = body.get("after") if isinstance(body.get("after"), list) else str(body.get("after") or "").replace(",", " ").split()
-        after = [str(a).strip() for a in after if str(a).strip()][:6]            # תנאי: רק אחרי אחת מהמילים האלה
+        after = [str(a).strip() for a in after if str(a).strip()]                # תנאי: רק אחרי אחת מהמילים האלה
         scope = "global" if body.get("scope") == "global" else "lesson"          # כלל קבוע: לכל השיעורים
         nxt = body.get("next") if isinstance(body.get("next"), list) else str(body.get("next") or "").replace(",", " ").split()
-        nxt = [str(a).strip() for a in nxt if str(a).strip()][:12]               # תנאי: רק לפני אחת מהמילים האלה
-        after = after[:12]
+        nxt = [str(a).strip() for a in nxt if str(a).strip()]                    # תנאי: רק לפני אחת מהמילים האלה
+        if len(after) > 12 or len(nxt) > 12:                                     # לא חותכים בשקט: עריכה הייתה מוחקת מילים
+            raise ValueError("יותר מדי מילים בתנאי אחד (עד 12)")
         sure = body.get("sure", True) is not False                               # לא ודאי = "אחוזים גבוהים": מציע, לא מחליף
         if body.get("edit"):                                                     # עריכה: הכלל נשמר כפי שנשלח, באותו מזהה
             rule_id = str(body["edit"])[:80]

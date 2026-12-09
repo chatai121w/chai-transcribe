@@ -24,6 +24,8 @@ export interface Rule {
   sure?: boolean;
   /** כמה פעמים הכלל נערך. עותק מקומי שנערך יותר מהעותק שבענן גובר עליו, עד שהמחשב מתעדכן. */
   edits?: number;
+  /** מתי הכלל נערך בטלפון (אלפיות שנייה). עריכה שלא נקלטה במחשב אחרי זמן — העותק המקומי יורד. */
+  at?: number;
   /** כלל קבוע (09.12.2026): חל בכל השיעורים, ולא רק בשיעור שבו נוצר. */
   scope?: "global";
 }
@@ -120,7 +122,10 @@ const prefixed = (longer: string, shorter: string): boolean => {
   return head.length <= MAX_PREFIX && [...head].every(ch => PREFIX_LETTERS.includes(ch));
 };
 
-const near = (cond: string[], forms: string[]): boolean => forms.some(f => !!f && cond.some(a => prefixed(f, a) || prefixed(a, f)));
+/** מילת תנאי, וגם בלי ה' הידיעה שבראשה: תנאי "היד" מתאים גם ל"יד" ול"ביד". */
+const condForms = (word: string): string[] => (word.startsWith("ה") && word.length >= 3 ? [word, word.slice(1)] : [word]);
+/** המילה השכנה היא מילת התנאי, לבדה או עם אותיות שימוש לפניה. רק בכיוון הזה: תנאי על "שמאי" לא נתפס אחרי "מאי". כמו במחשב. */
+const near = (cond: string[], forms: string[]): boolean => forms.some(f => !!f && cond.some(a => condForms(a).some(v => prefixed(f, v))));
 
 /** כלל עם תנאי "רק אחרי המילה..." חל רק כשהמילה הקודמת מתאימה; כלל בלי תנאי חל תמיד. כמו במחשב. */
 export function prevOk(rule: Rule, prev?: string | null): boolean {
@@ -139,7 +144,7 @@ export const isSure = (r: Rule): boolean => r.sure !== false;
  */
 export function effective(rules: Rule[]): Rule[] {
   const bySource = new Map<string, Rule>();
-  for (const r of rules) if (!hasCondition(r)) for (const f of r.from) bySource.set(f, r);
+  for (const r of rules) if (!hasCondition(r)) for (const f of r.from) if (!bySource.has(f)) bySource.set(f, r);      // הכלל הראשון קובע
   return rules.map(r => {
     let final = r.to;
     const seen = new Set<string>();
@@ -167,7 +172,8 @@ function match(plain: string, rules: Rule[]): string | null {
 
 /** שלב א: הכללים בלי תנאי. מילה שכבר כתובה בצורה הנכונה של אחד מהם לא משתנה. */
 function basicWord(plain: string, basic: Rule[]): string {
-  if (!plain || isTarget(plain, basic)) return plain;
+  // צורה שכתובה במפורש כשגויה גוברת על ההגנה ("מצווה ← צווה")
+  if (!plain || (isTarget(plain, basic) && !basic.some(r => r.from.includes(plain)))) return plain;
   return match(plain, basic) ?? plain;
 }
 
@@ -195,7 +201,8 @@ export function applyWord(word: string, rules: Rule[], prev?: string | null, nex
     const both = (r: Rule) => Number(!!r.after?.length) + Number(!!r.next?.length);
     const sorted = [...ok.filter(r => both(r) === 2), ...ok.filter(r => both(r) < 2)];       // שני תנאים קודמים לתנאי אחד
     for (const form of [...new Set([plain, fixed])]) {
-      const hit = match(form, sorted);
+      // מילה שכבר כתובה בצורה הנכונה של הכלל לא משתנה ("שנה ← משנה" לא הופך "משנה" ל"ממשנה")
+      const hit = match(form, sorted.filter(r => r.from.includes(form) || !isTarget(form, [r])));
       if (hit !== null) return lead + hit + tail;
     }
   }
@@ -339,6 +346,17 @@ export function isRealWord(form: string, words: Iterable<string>, prefixes = tru
 /** שורת התיאור של כלל: "אחרי יד: לפני טועה: צוללת ← סולדת". */
 export function ruleLine(r: Pick<Rule, "from" | "to" | "after" | "next">): string {
   return `${r.after?.length ? `אחרי ${r.after.join(", ")}: ` : ""}${r.next?.length ? `לפני ${r.next.join(", ")}: ` : ""}${r.from.join(", ")} ← ${r.to}`;
+}
+
+/**
+ * עותקים מקומיים של כללים שנערכו בטלפון והעריכה לא נקלטה במחשב (09.12.2026, נמצא בביקורת): הכלל כבר לא קיים בענן,
+ * או שעברה חצי שעה ושום דבר לא מחכה לשליחה. בלי זה העותק היה גובר על הכלל האמיתי לתמיד.
+ * cloud: הכללים של ההקלטה כפי שהגיעו מהענן, או null אם עוד לא הגיעו.
+ */
+export function staleEdits(local: Rule[], cloud: Rule[] | null, hasPending: boolean, now: number, stale = 30 * 60 * 1000): string[] {
+  if (!cloud) return [];
+  return local.filter(l => (l.edits ?? 0) > 0 && !cloud.some(c => coversRule(c, l))
+    && (!cloud.some(c => c.id === l.id) || (!hasPending && now - (l.at ?? 0) > stale))).map(l => l.id);
 }
 
 /** המטען של פעולה מיוחדת, כפי שהוא נשלח בשדה names. */

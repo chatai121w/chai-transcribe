@@ -385,6 +385,12 @@
 .rv-ft .ftw.kf,.rv-ft .ftw.kh,.rv-ft .ftw.kr{background:rgba(47,122,74,.16);color:#1f5a35}
 .rv-ft .ftw.kc{text-decoration:underline;text-decoration-color:rgba(47,122,74,.5);text-underline-offset:4px}
 .rv-ft .ftw.ko,.rv-ft .ftw.ku{background:rgba(201,162,39,.22)}
+.rv-ft .ftw.sure{text-decoration:underline;text-decoration-color:#1f5a35;text-decoration-thickness:2px;text-underline-offset:4px}
+.rv-ftplayer{position:sticky;top:0;z-index:5;margin:0 -4px 8px;padding:6px 4px 2px;background:var(--bg);border-bottom:2px solid var(--line)}
+.rv-ftplayer .rv-audio{margin:0;box-shadow:none}
+.rv-ftplayer-top{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 6px 4px;font-size:15px}
+.rv-ft .ftw.now{outline:2px solid #1f2a44;outline-offset:1px;border-radius:6px}
+.rv-ftrun{margin:0 0 6px;padding:2px 0;border-bottom:1px dashed var(--line)}
 .rv-ft .ftw.ks{border-bottom:2px dashed #b8860b}
 .rv-hintrule{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 8px;padding:8px 12px;border:2px dashed #b8860b;border-radius:12px;background:var(--goldbg);color:var(--fg);font:inherit;font-size:17px;cursor:pointer}
 .rv-hintrule b{flex:1;text-align:start}

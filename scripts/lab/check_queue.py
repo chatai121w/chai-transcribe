@@ -209,22 +209,25 @@ def build(set_id: str, item_id: str) -> dict:
     rules = replace_rules.load(folder)
     items = with_rules(items, rules, stats)
     if sc.mode == "known" and any(not replace_rules.is_sure(r) for r in rules):
-        items += _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, rules, items)
+        items += _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, rules, items, stats)
     # 09.12.2026 — דרגת המשמעות של ההבדל (scripts/lab/severity.py), והסדר לפי חשד ומשמעות יחד:
     # קודם כל המקומות המשמעותיים (בינוני ומעלה), לפי רמת החשד ואז לפי המשמעות; הקלים והלא-מהותיים — בסוף.
     import severity
     for q in items:
         q["severity"] = severity.classify([r.get("text") or "" for r in q.get("readings") or []] or [q.get("place") or "", ""])
+        if q.get("by_rule"):                                        # שאלה שכלל פתח: קלה, כדי שלא תיחשב "משמעותית" ותדחק שאלות אמיתיות
+            q["severity"] = {"level": 4, "label": severity.LEVELS[4], "why": "הצעה של כלל \"אחוזים גבוהים\"", "rank": severity.RANK[4]}
     # 09.12.2026 — "הטקסט שלנו לבד": מקומות שבהם אף מקור חזק לא כתב כמו הטקסט המתוקן שלנו. הם ראשונים בתור,
     # כי שם הכי סביר שיש טעות שהציון עוד לא רואה. ומדגם אקראי קבוע, להערכת הדיוק על כל המילים.
     best = _best_correction(sc, rows) if sc.mode == "known" else None
     sample = sample_ids(folder)
     for q in items:
-        q["alone"] = is_alone(q.get("readings") or [], best)
+        # שאלה שכלל של "אחוזים גבוהים" פתח היא שאלה קלה: היא לא "הטקסט שלנו לבד", ובאה אחרי כל השאלות האמיתיות
+        q["alone"] = False if q.get("by_rule") else is_alone(q.get("readings") or [], best)
         q["sample"] = q["id"] in sample
     order = {"a": 0, "b": 1, "c": 2}
-    items.sort(key=lambda q: (0 if q["alone"] else 1, 0 if q["severity"]["level"] in severity.SIGNIFICANT else 1, order[q["tier"]],
-                              -q["severity"]["rank"], -q["score"], q["t0"] if q["t0"] is not None else 1e9))
+    items.sort(key=lambda q: (1 if q.get("by_rule") else 0, 0 if q["alone"] else 1, 0 if q["severity"]["level"] in severity.SIGNIFICANT else 1,
+                              order[q["tier"]], -q["severity"]["rank"], -q["score"], q["t0"] if q["t0"] is not None else 1e9))
     counts = {t: sum(1 for q in items if q["tier"] == t) for t in "abc"}
     item_title = next((x["title"] for x in ec.list_items(set_id) if x["id"] == item_id), item_id)
     out = {"set": set_id, "item": item_id, "title": ec.SETS[set_id]["title"], "item_title": item_title,
@@ -309,16 +312,18 @@ def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) 
     return out
 
 
-def _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, rules, items) -> list[dict]:
+MAX_RULE_ITEMS = 40       # כמה שאלות לכל היותר כללי "אחוזים גבוהים" פותחים בבת אחת
+
+
+def _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, rules, items, stats) -> list[dict]:
     """מקומות שבהם כל המנועים הסכימו (ולכן אינם בתור), אבל כלל של "אחוזים גבוהים" מציע מילה אחרת (09.12.2026).
     כל מקום כזה נשאל כשאלה רגילה, קלה: המילה שכתובה מול ההצעה של הכלל. "כן" על ההצעה הוא תיקון יד רגיל; בחירה במילה
     שכתובה מאשרת אותה, והכלל לא יציע שם שוב. מילה שאדם כבר תיקן או אישר, ומקום שכבר נשאל — לא נשאלים שוב."""
     ref, show, n = sc.base_ref, sc.base_show, len(sc.base_ref)
     busy = [not k for k in (sc.base_known or [True] * n)]
-    for sid, (s, e) in _spot_spans(set_id, folder, state).items():
-        if (state.get("decisions") or {}).get(str(sid)) is None:    # מקום שמיעה פתוח: ההצעה מוצגת בתוך השאלה שלו
-            for k in range(s, min(e, n)):
-                busy[k] = True
+    for s, e in _spot_spans(set_id, folder, state).values():   # מקום שמיעה: פתוח — ההצעה מוצגת בתוך השאלה שלו;
+        for k in range(s, min(e, n)):                           # הוכרע — המשתמש כבר שמע והחליט, ולא שואלים שוב
+            busy[k] = True
     for c in corrs:
         if c.get("spot") is None:
             for k in range(max(0, int(c["ref_start"])), min(n, int(c["ref_end"]))):
@@ -336,6 +341,9 @@ def _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, ru
         hint = replace_rules.suggest_word(show[i], rules, show[i - 1] if i else None, show[i + 1] if i + 1 < n else None)
         if not hint:
             continue
+        if len(out) >= MAX_RULE_ITEMS:                              # כלל על מילה נפוצה לא מציף את התור; השאר ייפתחו כשאלה ייסגרו
+            stats["rule_more"] = stats.get("rule_more", 0) + 1
+            continue
         groups = _group({c[0]: _reading(c, i, i + 1) for c in cands}, fams)
         readings = _public_readings(groups, ref[i], show[i])
         hint_key = " ".join(ec._to_words(sc)(hint))
@@ -348,7 +356,7 @@ def _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, ru
                     "t0": round(t0, 2) if t0 is not None else None, "t1": round(t1, 2) if t1 is not None else None,
                     "before": show[max(0, i - CTX):i], "place": show[i], "after": show[i + 1:i + 1 + CTX],
                     "fixed": ctx_fixes(corrs, i, i + 1, show[max(0, i - CTX):i], show[i + 1:i + 1 + CTX], ec._to_words(sc)),
-                    "readings": readings, "expect": None, "suggest": hint})
+                    "readings": readings, "expect": None, "suggest": hint, "by_rule": True})
     return out
 
 
@@ -851,9 +859,16 @@ def full_text(set_id: str, item_id: str) -> dict:
     main_text = {sp["id"]: next((v["text"] for v in sp.get("variants") or [] if data.get("main") in (v.get("who") or [])), None)
                  for sp in data.get("spots") or []}
     to_key = lambda t: " ".join(ec._to_words(sc)(str(t or "")))        # noqa: E731
+    rules = replace_rules.load(folder) if folder else []
+    solved_now = None                                               # אילו מילים ידועות כשמחשבים עם הכללים (מקום פתוח שכלל פתר)
+    if folder and rules and set_id == "zilberman":
+        from relisten_rerun import known_reference_base, ruler_rules
+        solved_now = [k for _, k in known_reference_base(folder, ec.ZIL_UNTIL, saved=state, rules=ruler_rules(folder))]
     open_at, heard_at, open_from, open_sid = set(), {}, {}, {}
     for sid, (a, b) in spans.items():
         value = decided.get(str(sid))
+        if value is None and solved_now and b > a and b <= len(solved_now) and all(solved_now[a:b]):
+            continue                                                # מקום פתוח שכלל ודאי פתר: הוא לא בתור, והמילים שלו כבר ידועות
         if value is None:
             open_at.update(range(a, b))
             open_sid.update({k: sid for k in range(a, b)})
@@ -868,14 +883,21 @@ def full_text(set_id: str, item_id: str) -> dict:
     to_words = ec._to_words(sc)
     corrs = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None]
     live = {int(c["ref_start"]): c for c in rcorr.apply(ref, None, corrs, to_words)["applied"]}
-    rules = replace_rules.load(folder) if folder else []
     counts = {"fixed": 0, "confirmed": 0, "unclear": 0, "rule": 0, "open": 0, "heard": 0}
     chunks, units, start, i = [], [], 0, 0
 
     def close(upto: int) -> None:
         nonlocal units, start
         if units:
-            chunks.append({"key": str(start), "t0": round(times[start][0], 1) if times and start < len(times) else None, "u": units})
+            chunk = {"key": str(start), "t0": round(times[start][0], 1) if times and start < len(times) else None, "u": units}
+            if times:
+                # הזמן של כל יחידה בהקלטה (09.12.2026, בקשת המשתמש: "שלוחץ על מילה יקפוץ נגן שאוכל לשמוע את אותו קטע")
+                pos, marks = start, []
+                for u in units:
+                    marks.append(round(times[pos][0], 1) if pos < len(times) else None)
+                    pos += 1 if isinstance(u, str) else u[4]
+                chunk["t"] = marks
+            chunks.append(chunk)
         units, start = [], upto
 
     while i < n:
@@ -892,7 +914,8 @@ def full_text(set_id: str, item_id: str) -> dict:
             else:
                 kind, text = "f", c.get("new") or ""
             counts[{"u": "unclear", "c": "confirmed", "f": "fixed"}[kind]] += 1
-            units.append([text, old, kind, c.get("id") or "", e - i])
+            # איבר שישי (09.12.2026): 1 כשהתיקון סומן "ודאי". אפליקציה ישנה מתעלמת ממנו.
+            units.append([text, old, kind, c.get("id") or "", e - i] + ([1] if c.get("certain") and kind != "u" else []))
             i = e
             continue
         word = show[i]
@@ -904,16 +927,19 @@ def full_text(set_id: str, item_id: str) -> dict:
             units.append([text, text, "o", f"s:{sid}", e - i])
             i = e
             continue
+        around = (show[i - 1] if i else None, show[i + 1] if i + 1 < n else None)
+        ruled = replace_rules.apply_word(word, rules, *around) if rules else word
         if i in open_at:
             counts["open"] += 1
-            units.append([word, word, "o", f"w:{open_sid[i]}", 1])     # מקום פתוח שכבר תוקן בו משהו: מילה מילה
-        elif i in heard_at:
+            # מקום פתוח שכבר תוקן בו משהו: מילה מילה. מוצגת כמו בטקסט הנכון (אחרי כלל ודאי); המקור נשאר לזיהוי המקום
+            units.append([ruled, word, "o", f"w:{open_sid[i]}", 1])
+        elif i in heard_at and ruled == word:
             counts["heard"] += 1
             units.append([word, heard_at[i], "h", "", 1])
         else:
-            around = (show[i - 1] if i else None, show[i + 1] if i + 1 < n else None)
-            ruled = replace_rules.apply_word(word, rules, *around) if rules else word
-            hint = replace_rules.suggest_word(word, rules, *around) if rules else None
+            if i in heard_at:                                       # הוכרע בשמיעה, וכלל ודאי מחליף אותו בטקסט הנכון: מוצג כמו שם
+                counts["heard"] += 1
+            hint = replace_rules.suggest_word(word, rules, *around) if rules and i not in heard_at else None
             if ruled != word:
                 counts["rule"] += 1
                 units.append([ruled, word, "r", "", 1])
@@ -968,6 +994,16 @@ def fix_at(body: dict, via: str = "desktop") -> dict:
         mine = [c for c in every if c["ref_start"] < e and s < c["ref_end"]]
         confirm = bool(body.get("confirm")) and to_words(new) == old
         if confirm:
+            if mine and body.get("certain"):
+                # "ודאי" על מקום שכבר תוקן או אושר ביד: התיקון נשאר כמו שהוא, ומסומן ודאי (המשתמש, 09.12 20:42)
+                if any(c.get("excluded") for c in mine):
+                    raise ValueError("מקום שסומן \"לא ברור\" אינו יכול להיות ודאי")
+                if body.get("dry_run"):
+                    return {"dry_run": True, "kind": "word-at", "saved": False}
+                for c in mine:
+                    if not c.get("certain"):
+                        decisions.certain(set_id, item_id, c["id"], True, session)
+                return {"kind": "word-at", "saved": True, "certain": len(mine)}
             if mine:
                 raise ValueError("המילים האלה כבר תוקנו או אושרו")
             new = " ".join(sc.base_show[s:e])                       # אותן מילים: נשמר כאישור ("הטקסט צדק")
@@ -1064,7 +1100,14 @@ def real_words(set_id: str, item_id: str, forms: list[str], prefixes: bool = Tru
     sc = decisions.base_scorer(set_id, item_id)
     ref = getattr(sc, "base_ref", None) or []
     known = getattr(sc, "base_known", None) or [True] * len(ref)
-    words = {replace_rules.core(w) for w, k in zip(ref, known) if k}
+    # לפי הטקסט הנכון הסופי (תוקן 09.12 אחרי ביקורת): אחרי תיקוני היד, ובלי מילים שכלל ודאי כבר מחליף. קודם "צוללת"
+    # ו"גדרה" נחשבו מילים אמיתיות אף שכל המופעים שלהן תוקנו.
+    own = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None]
+    got = rcorr.apply(ref, known, own, ec._to_words(sc))
+    folder = listen_folder(set_id, item_id)
+    sure = [r for r in (replace_rules.load(folder) if folder else []) if replace_rules.is_sure(r)]
+    final = replace_rules.apply_words(got["words"], sure) if sure else got["words"]
+    words = {replace_rules.core(w) for w, w0, k in zip(final, got["words"], got["known"]) if k and w == w0}
     out = []
     for form in forms:
         plain = replace_rules.core(_clean(form))
@@ -1093,7 +1136,8 @@ def edit_rule(body: dict, via: str = "desktop") -> dict:
     ticket = _before_ruler_change(set_id, item_id)
     rule = replace_rules.update(folder, rule_id, sources, target, prefixes=body.get("prefixes", True) is not False,
                                 after=_cond_list(body.get("after")), nxt=_cond_list(body.get("next")),
-                                sure=body.get("sure", True) is not False, scope=scope, via=via)
+                                sure=body.get("sure", True) is not False, scope=scope, via=via,
+                                seen=[_clean(x) for x in body["seen"] if _clean(x)] if isinstance(body.get("seen"), list) else None)
     with _CACHE_LOCK:
         _CACHE.clear()                                              # כלל קבוע (לפני או אחרי העריכה) נוגע לכל ההקלטות
     _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),
@@ -1123,10 +1167,11 @@ def _relocate(ref: list[str], s: int, e: int, old_key: str) -> tuple[int, int]:
         return s, e
     words = old_key.split()
     n = len(words)
-    for d in range(1, 80):
-        for st in (s + d, s - d):
-            if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words:
-                return st, st + n
+    hits = [st for d in range(1, 80) for st in (s + d, s - d) if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words]
+    # מקום של מילה אחת (למשל שאלה שכלל פתח על מילה שחוזרת הרבה): כשיש בסביבה יותר ממופע אחד של אותה מילה אי אפשר
+    # לדעת לאיזה מהם התכוונה התשובה, ולכן היא לא מוחלת — והשאלה תוצג שוב (תוקן 09.12 אחרי ביקורת: קודם נבחר הקרוב).
+    if hits and (n > 1 or len(hits) == 1):
+        return hits[0], hits[0] + n
     raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
 
 

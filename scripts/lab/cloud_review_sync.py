@@ -116,6 +116,25 @@ def clip_path(owner: str, set_id: str, item_id: str, a: float, b: float) -> str:
     return f"{owner}/{safe(set_id)}/{safe(item_id)}/{int(round(a * 100))}-{int(round(b * 100))}.ogg"
 
 
+SEG_LEN = 300.0         # השמע המלא של ההקלטה עולה בקטעים של חמש דקות (כל קובץ במאגר מוגבל ל-2 מגה)...
+SEG_PAD = 15.0          # ...עם 15 שניות חפיפה מכל צד, כדי שאפשר יהיה לשמוע גם מילה שבקצה הקטע עם מה שלפניה ואחריה
+
+
+def full_audio_base(owner: str, set_id: str, item_id: str, src: str) -> str:
+    """התיקייה במאגר של השמע המלא (לתצוגת "התמלול המלא" בטלפון). גודל הקובץ בשם: שמע אחר = תיקייה אחרת."""
+    safe = lambda s: re.sub(r"[^A-Za-z0-9_.-]", "_", s)            # noqa: E731
+    return f"{owner}/{safe(set_id)}/{safe(item_id)}/full-{os.path.getsize(src)}"
+
+
+def full_segments(duration: float, seg: float = SEG_LEN, pad: float = SEG_PAD) -> list[tuple[int, float, float]]:
+    """(מספר הקטע, התחלה, סוף) לכל קטע של השמע המלא. קטע k מכסה את [k·seg − pad, (k+1)·seg + pad], בתוך ההקלטה."""
+    out, k = [], 0
+    while k * seg < duration:
+        out.append((k, round(max(0.0, k * seg - pad), 2), round(min(float(duration), (k + 1) * seg + pad), 2)))
+        k += 1
+    return out
+
+
 def cut_clip(src: str, a: float, b: float, out: str) -> str:
     """חיתוך קטע לאופוס מונו (מילים מדוברות — 24 קילוביט לשנייה מספיקים). מחזיר את הנתיב; קיים — לא חותך שוב."""
     if os.path.exists(out) and os.path.getsize(out) > 0:
@@ -251,18 +270,42 @@ def ops_row(q: dict) -> dict:
 TEXT_KEY = "@text"        # כמו check_queue.TEXT_KEY: שורה שנושאת את כל הטקסט של ההקלטה, לתצוגת "התמלול המלא" בטלפון
 
 
-def text_row(text: dict) -> dict:
+def text_row(text: dict, audio: dict | None = None) -> dict:
     """הטקסט המלא של ההקלטה (check_queue.full_text) ← שורה מיוחדת בענן. תמיד סגורה. כל קטע נוסע כ"נוסח":
-    key = מספר המילה הראשונה, t0 = הזמן, u = היחידות (מילה רגילה, או יחידה מסומנת)."""
+    key = מספר המילה הראשונה, t0 = הזמן, u = היחידות (מילה רגילה, או יחידה מסומנת), t = הזמן של כל יחידה.
+    audio: {"path": התיקייה של השמע המלא במאגר, "duration": אורך ההקלטה} — נוסע ב-clip_path, ופרטי הקטעים על הנוסח הראשון."""
     readings = [{"text": "", "key": c["key"], "count": len(c["u"]), "families": [], "names": [], "is_ref": False, "is_main": False,
-                 "t0": c.get("t0"), "u": c["u"]} for c in text.get("chunks") or []]
+                 "t0": c.get("t0"), "u": c["u"], **({"t": c["t"]} if c.get("t") else {})} for c in text.get("chunks") or []]
+    if audio and readings:
+        readings[0]["audio"] = {"seg": SEG_LEN, "pad": SEG_PAD}
     row = {"set_id": text["set"], "item_id": text["item"], "set_title": text.get("title") or "", "item_title": text.get("item_title") or "",
            "place_key": TEXT_KEY, "kind": "ref", "spot_id": None, "ref_start": None, "ref_end": None, "old_key": "", "tier": "c",
            "priority": 1000001, "score": None, "why": "הטקסט המלא של ההקלטה", "context_before": [], "place": "", "context_after": [],
-           "readings": readings, "t0": None, "t1": None, "clip_path": None, "clip_t0": None, "clip_t1": None,
+           "readings": readings, "t0": None, "t1": None, "clip_path": audio["path"] if audio else None,
+           "clip_t0": 0.0 if audio else None, "clip_t1": round(float(audio["duration"]), 2) if audio else None,
            "source_version": str(text.get("version") or "")}
     row["content_hash"] = _hash(row)
     return row
+
+
+def full_audio(cloud, q: dict, src: str | None, duration: float | None, old_path: str | None, dry: bool) -> dict | None:
+    """מוודא שהשמע המלא של ההקלטה נמצא במאגר (בקטעים), ומחזיר {"path", "duration"} — או None כשאין שמע או שההעלאה נכשלה.
+    מה שכבר הועלה (אותה תיקייה רשומה בשורת הטקסט שבענן) לא עולה שוב."""
+    if not src or not duration:
+        return None
+    base = full_audio_base(cloud.uid, q["set"], q["item"], src)
+    if old_path == base or dry:
+        return {"path": base, "duration": duration}
+    try:
+        for k, a, b in full_segments(duration):
+            local = cut_clip(src, a, b, os.path.join(CLIP_CACHE, base.split("/", 1)[1].replace("/", os.sep), f"{k}.ogg"))
+            with open(local, "rb") as fh:
+                cloud.upload(f"{base}/{k}.ogg", fh.read())
+        log(f"{q['set']}/{q['item']}: השמע המלא הועלה ({len(full_segments(duration))} קטעים של חמש דקות)")
+        return {"path": base, "duration": duration}
+    except (OSError, subprocess.SubprocessError, CloudError) as e:
+        log(f"{q['set']}/{q['item']}: השמע המלא לא הועלה — {e}")
+        return None
 
 
 def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> dict:
@@ -280,7 +323,8 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
             res = cq.fix_word({**base, **{k: op.get(k) for k in ("place", "side", "d", "old", "new", "old_key")},
                                "place": base_key(op.get("place"))}, via=VIA)
         elif kind == "word-at":                                     # תיקון מתוך הטקסט המלא: לפי המקום בסרגל
-            res = cq.fix_at({**base, **{k: op.get(k) for k in ("s", "e", "old", "new")}, "confirm": bool(op.get("confirm"))}, via=VIA)
+            res = cq.fix_at({**base, **{k: op.get(k) for k in ("s", "e", "old", "new")}, "confirm": bool(op.get("confirm")),
+                             "certain": bool(op.get("certain"))}, via=VIA)
         elif kind == "rule":
             res = cq.add_rule({**base, "id": op.get("id") or str(ans.get("id") or ""), "from": op.get("from"),
                                "to": op.get("to"), "prefixes": op.get("prefixes", True), "asis": bool(op.get("asis")),
@@ -293,7 +337,8 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
                                 "prefixes": op.get("prefixes", True), "sure": op.get("sure", True),
                                 "after": op.get("after") if isinstance(op.get("after"), list) else [],
                                 "next": op.get("next") if isinstance(op.get("next"), list) else [],
-                                "scope": op.get("scope") if op.get("scope") in ("lesson", "global") else None}, via=VIA)
+                                "scope": op.get("scope") if op.get("scope") in ("lesson", "global") else None,
+                                "seen": op.get("seen") if isinstance(op.get("seen"), list) else None}, via=VIA)
         elif kind == "rule-off":
             res = cq.remove_rule({**base, "id": op.get("id")}, via=VIA)
         elif kind == "undo" and op.get("entry"):
@@ -741,9 +786,10 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
         if old_ops is None or old_ops.get("content_hash") != ops["content_hash"] or old_ops.get("status") != "closed":
             write.append({**ops, "owner_id": cloud.uid, "status": "closed", "conflict_note": None})
         try:                                                        # הטקסט המלא: נכתב כשהוא משתנה (תיקון, הכרעה או כלל)
-            txt = text_row(cq.full_text(q["set"], q["item"]))
             old_txt = existing.get(TEXT_KEY)
-            if old_txt is None or old_txt.get("content_hash") != txt["content_hash"] or old_txt.get("status") != "closed":
+            txt = text_row(cq.full_text(q["set"], q["item"]), full_audio(cloud, q, src, duration, (old_txt or {}).get("clip_path"), dry))
+            if old_txt is None or old_txt.get("content_hash") != txt["content_hash"] or old_txt.get("status") != "closed" \
+                    or (old_txt.get("clip_path") or None) != (txt.get("clip_path") or None):
                 write.append({**txt, "owner_id": cloud.uid, "status": "closed", "conflict_note": None})
         except (KeyError, ValueError):
             pass                                                    # להקלטה הזאת אין תצוגה של הטקסט המלא

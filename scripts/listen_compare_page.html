@@ -1198,7 +1198,7 @@ const rHasCond = r => !!((r.after && r.after.length) || (r.next && r.next.length
 const rSure = r => r.sure !== false;
 /** כלל חדש שממשיך כלל ישן ("תטוא ← תתוא", ואחר כך "תתוא ← תתואה"): הישן מוביל ליעד הסופי. כלל עם תנאי אינו בשרשרת. */
 function rEffective(rules) {
-  const by = new Map(); rules.forEach(r => { if (!rHasCond(r)) r.from.forEach(f => by.set(f, r)); });
+  const by = new Map(); rules.forEach(r => { if (!rHasCond(r)) r.from.forEach(f => { if (!by.has(f)) by.set(f, r); }); });      // הכלל הראשון קובע
   return rules.map(r => {
     let fin = r.to; const seen = new Set();
     for (let i = 0; i < (rHasCond(r) ? 0 : 6); i++) {
@@ -1215,7 +1215,9 @@ function rPrefixed(longer, shorter) {
   const head = longer.slice(0, longer.length - shorter.length);
   return head.length <= 3 && [...head].every(ch => R_PREFIX.includes(ch));
 }
-const rNear = (cond, forms) => forms.some(f => !!f && cond.some(a => rPrefixed(f, a) || rPrefixed(a, f)));
+/* מילת תנאי, וגם בלי ה' הידיעה שבראשה ("היד" מתאים גם ל"יד"). רק בכיוון הזה: תנאי על "שמאי" לא נתפס אחרי "מאי". */
+const rCondForms = w => (w.startsWith("ה") && w.length >= 3 ? [w, w.slice(1)] : [w]);
+const rNear = (cond, forms) => forms.some(f => !!f && cond.some(a => rCondForms(a).some(v => rPrefixed(f, v))));
 /** המילה (בלי פיסוק) אחרי הכלל הראשון שתופס אותה, או null. צורה שכתובה במפורש קודמת לפירוק אותיות שימוש. */
 function rMatch(plain, rules) {
   for (const r of rules) if (r.from.includes(plain)) return r.to;
@@ -1229,7 +1231,7 @@ function rMatch(plain, rules) {
   return null;
 }
 function rBasic(plain, basic) {
-  if (!plain || rIsTarget(plain, basic)) return plain;
+  if (!plain || (rIsTarget(plain, basic) && !basic.some(r => r.from.includes(plain)))) return plain;      // צורה שכתובה במפורש כשגויה גוברת
   const hit = rMatch(plain, basic);
   return hit === null ? plain : hit;
 }
@@ -1252,7 +1254,7 @@ function ruleWord(word, rules = RULES, prev = null, next = null, level = "sure")
     const both = r => Number(!!(r.after && r.after.length)) + Number(!!(r.next && r.next.length));
     const sorted = [...ok.filter(r => both(r) === 2), ...ok.filter(r => both(r) < 2)];      // שני תנאים קודמים לתנאי אחד
     for (const form of [...new Set([plain, fixed])]) {
-      const hit = rMatch(form, sorted);
+      const hit = rMatch(form, sorted.filter(r => r.from.includes(form) || !rIsTarget(form, [r])));      // מילה שכבר נכונה לא משתנה
       if (hit !== null) return m[1] + hit + m[3];
     }
   }
@@ -1288,7 +1290,8 @@ function ruleDraft() {
   const from = document.getElementById("rulefrom").value.split(/[,،\n]+/).map(w => w.trim()).filter(Boolean), to = document.getElementById("ruleto").value.trim();
   const prefixes = document.getElementById("rulepre").checked;
   const a = from.length === 1 ? rCore(from[0]) : "", t = rCore(to);
-  const cut = prefixes && a.length > 3 && t.length > 3 && a[0] === t[0] && R_PREFIX.includes(a[0]) ? a[0] : "";
+  // בעריכה הכלל נשמר בדיוק כפי שהוא בטופס, ולכן אין מתג "האות אינה חלק מהמילה"
+  const cut = !EDIT_RULE && prefixes && a.length > 3 && t.length > 3 && a[0] === t[0] && R_PREFIX.includes(a[0]) ? a[0] : "";
   // ה' הידיעה המשותפת יורדת לבד (המתג מסומן מראש, ואפשר לבטל); אות אחרת יורדת רק כשמסמנים
   const box = document.getElementById("rulestrip"), auto = cut === "ה" && a.length - 1 >= 4 && t.length - 1 >= 4;
   if (box.dataset.cut !== cut) { box.dataset.cut = cut; box.checked = auto; }

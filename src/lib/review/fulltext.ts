@@ -5,8 +5,35 @@
  */
 
 /** יחידה כפי שהמחשב שולח: מילה רגילה, או [הטקסט המוצג, המקור, סוג, מזהה התיקון, כמה מילים מקוריות]. */
-export type RawUnit = string | [string, string, string, string, number];
-export interface RawChunk { key: string; t0: number | null; u: RawUnit[] }
+export type RawUnit = string | [string, string, string, string, number] | [string, string, string, string, number, number];
+export interface RawChunk { key: string; t0: number | null; u: RawUnit[];
+  /** הזמן בהקלטה (שניות) של כל יחידה, באותו סדר כמו u. */
+  t?: (number | null)[] }
+
+/** השמע המלא של ההקלטה, להשמעה של כל מילה: כתובת אחת (מצב ניסיון), או קטעים של seg שניות במאגר שבענן, עם pad שניות חפיפה. */
+export type TextAudio = { url: string } | { path: string; seg: number; pad: number; duration: number };
+
+/** מאיזה קובץ משמיעים את הזמן t, ומה הזמנים של הקובץ בהקלטה המלאה. קטע k מכסה את [k·seg − pad, (k+1)·seg + pad]. */
+export function audioPiece(audio: TextAudio, t: number): { url?: string; path?: string; start: number; end: number | null } {
+  if ("url" in audio) return { url: audio.url, start: 0, end: null };
+  const last = Math.max(0, Math.ceil(audio.duration / audio.seg) - 1);
+  const k = Math.min(last, Math.max(0, Math.floor(t / audio.seg)));
+  return { path: `${audio.path}/${k}.ogg`, start: Math.max(0, k * audio.seg - audio.pad), end: Math.min(audio.duration, (k + 1) * audio.seg + audio.pad) };
+}
+
+/**
+ * "רק תיקונים": מכל קטע נשארים רק התיקונים עצמם, עם ctx מילים מכל צד. תיקונים קרובים מתחברים לרצף אחד.
+ * (קודם הוצגו קטעים שלמים שיש בהם תיקון — ובשיעור עם מאות תיקונים זה היה כל הטקסט, והכפתור נראה כאילו אינו עובד.)
+ */
+export function fixRuns(units: TextUnit[], ctx = 3): TextUnit[][] {
+  const keep = units.map(() => false);
+  units.forEach((u, i) => { if (isFix(u)) for (let k = Math.max(0, i - ctx); k <= Math.min(units.length - 1, i + ctx); k++) keep[k] = true; });
+  const out: TextUnit[][] = [];
+  let run: TextUnit[] = [];
+  units.forEach((u, i) => { if (keep[i]) run.push(u); else if (run.length) { out.push(run); run = []; } });
+  if (run.length) out.push(run);
+  return out;
+}
 
 /**
  * סוג היחידה: "" רגילה · f תוקן ביד · c אושר ביד · u לא ברור · r הוחלף בכלל · h השתנה בהכרעה בשמיעה ·
@@ -22,6 +49,10 @@ export interface TextUnit {
   was: string;
   /** המילים כפי שהן כתובות בסרגל המקורי — נשלחות למחשב כדי שיוודא שזה אותו מקום. */
   base: string;
+  /** התיקון סומן "ודאי". */
+  sure?: boolean;
+  /** מתי היחידה נאמרת בהקלטה (שניות), ועד מתי. */
+  t?: number; t1?: number;
 }
 export interface TextChunk { key: string; t0: number | null; units: TextUnit[] }
 /** תיקון שנעשה בטלפון: המקום ← הטקסט החדש ומזהה הפעולה (לביטול). restore: הוחזר למקור.
@@ -56,15 +87,18 @@ export const baseKey = (placeKey: string) => String(placeKey || "").split("~", 1
 export const fixKeyOf = (recording: string, s: number) => `${recording}|${s}`;
 
 export function expand(chunks: RawChunk[], recording: string, local: LocalFixes = {}): TextChunk[] {
-  return (chunks || []).map(c => {
+  return (chunks || []).map((c, ci) => {
     let at = Number(c.key) || 0;
     const units: TextUnit[] = [];
-    for (const raw of c.u || []) {
+    const times = c.t || [], after = chunks[ci + 1]?.t0 ?? null;
+    for (const [ui, raw] of (c.u || []).entries()) {
       const plain = typeof raw === "string";
       const text = plain ? raw : raw[0], was = plain ? "" : raw[1], kind = (plain ? "" : raw[2]) as UnitKind;
       const span = plain ? 1 : Math.max(1, raw[4] || 1);
       // "המקור" של יחידה שהשתנתה בשמיעה הוא מה שהמנוע כתב; בסרגל כתובה כבר ההכרעה עצמה
-      const unit: TextUnit = { s: at, e: at + span, text, kind, id: plain ? "" : raw[3], was: kind === "c" ? "" : was, base: plain || kind === "h" ? text : was };
+      const t = times[ui] ?? undefined, t1 = t === undefined ? undefined : (times.slice(ui + 1).find(x => x != null && x > t) ?? (after != null && after > t ? after : t + 1.5));
+      const unit: TextUnit = { s: at, e: at + span, text, kind, id: plain ? "" : raw[3], was: kind === "c" ? "" : was, base: plain || kind === "h" ? text : was,
+        ...(!plain && raw[5] ? { sure: true } : {}), ...(t !== undefined ? { t, t1 } : {}) };
       const mine = local[fixKeyOf(recording, at)];
       if (mine) units.push({ ...unit, text: mine.restore ? unit.base : mine.text, kind: mine.restore ? "" : "p", was: mine.restore ? "" : (unit.kind === "f" ? unit.was : unit.text) });
       else units.push(unit);
@@ -94,8 +128,9 @@ export function settled(chunks: RawChunk[], recording: string, local: LocalFixes
     const u = byStart.get(Number(k.slice(recording.length + 1)));
     if (!u) return true;                                              // המקום כבר לא קיים בטקסט (הסרגל זז)
     const fix = local[k];
-    if (fix.spot || fix.confirm) return u.kind !== "o" && u.kind !== "s";     // המחשב הכריע את המקום או אישר את המילה: כבר לא "פתוח" ולא "מוצע"
-    return fix.restore ? u.kind === "" || u.kind === "h" : u.kind === "f" && u.text === fix.text;
+    if (fix.spot) return u.kind !== "o";                              // המחשב הכריע את המקום: הוא כבר לא "פתוח"
+    if (fix.confirm) return u.kind === "c" || u.kind === "f";         // המחשב אישר: המילה מסומנת כבדוקה ביד
+    return fix.restore ? u.kind === "" || u.kind === "h" || u.kind === "s" : u.kind === "f" && u.text === fix.text;
   });
 }
 

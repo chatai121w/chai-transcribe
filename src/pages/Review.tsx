@@ -27,9 +27,9 @@ import {
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
 import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
-import { baseKey, canConfirm, counts as textCounts, expand as expandText, fixKeyOf, isFix, isLooseWord, isSuggestion, looseRun, settled, staleSpots, type LocalFixes, type RawChunk, type TextUnit } from "@/lib/review/fulltext";
+import { audioPiece, baseKey, canConfirm, counts as textCounts, expand as expandText, fixKeyOf, fixRuns, isLooseWord, isSuggestion, looseRun, settled, staleSpots, type LocalFixes, type RawChunk, type TextAudio, type TextUnit } from "@/lib/review/fulltext";
 import { answerText, buildMinutes, liveAnswers, statusText, type AnswerRow, type HistoryAnswer } from "@/lib/review/history";
-import { activeRules, applyText, applyToItems, autoPrefix, isSure, core, coversRule, edges, isRealWord, normalizePair, opNames, resolvedBy, ruleLine, sharedPrefix, type Rule } from "@/lib/review/rules";
+import { activeRules, applyText, applyToItems, autoPrefix, isSure, core, coversRule, edges, isRealWord, normalizePair, opNames, resolvedBy, ruleLine, sharedPrefix, staleEdits, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
 import type { AnswerOp, ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
@@ -174,10 +174,15 @@ export default function Review() {
   // ---- 09.12.2026: "התמלול המלא" — כל הטקסט מההתחלה עד הסוף, עם סימון של מה שתוקן, ותיקון של כל מילה מתוכו
   const [textChunks, setTextChunks] = useState<RawChunk[] | null>(null);
   const [textState, setTextState] = useState<"idle" | "loading" | "error">("idle");
+  /** השמע המלא של ההקלטה (לנגן של התמלול המלא), והמילה שמושמעת עכשיו: מקום מלאכותי שהנגן הרגיל יודע לנגן. */
+  const [textAudio, setTextAudio] = useState<TextAudio | null>(null);
+  const [txtItem, setTxtItem] = useState<ReviewItem | null>(null);
   const [onlyFixes, setOnlyFixes] = useState(false);
   const [txtPop, setTxtPop] = useState<null | { unit: TextUnit; text: string;
     /** מקום שעוד לא הוכרע: המקום בתור הבדיקה שהתשובה נשמרת עליו. */
-    item?: ReviewItem }>(null);
+    item?: ReviewItem;
+    /** "להחליף כך בכל השיעור" (כלל), והמתגים שלו: רק אחרי / רק לפני המילה הצמודה, אחוזים גבוהים, קבוע. */
+    all?: boolean; afterOn?: boolean; nextOn?: boolean; ask?: boolean; perm?: boolean }>(null);
   const [textFixes, setTextFixes] = useState<LocalFixes>(() => {
     if (DRY) return {};
     try { const v = JSON.parse(localStorage.getItem("review-text-fixes") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
@@ -213,16 +218,24 @@ export default function Review() {
       let changed = false;
       const rules: Record<string, Rule[]> = {};
       for (const [rec, list] of Object.entries(v.rules)) {
-        const cloud = ops.find(o => o.recording === rec)?.rules ?? [];
-        const left = list.filter(l => !cloud.some(c => coversRule(c, l)));
+        const row = ops.find(o => o.recording === rec);
+        const cloud = row?.rules ?? [];
+        // עריכה שלא נקלטה במחשב (הכלל בוטל שם, או שעברה חצי שעה ושום דבר לא מחכה לשליחה): העותק המקומי יורד
+        const dead = staleEdits(list, row ? cloud : null, pendingRef.current.length > 0, Date.now());
+        const left = list.filter(l => !cloud.some(c => coversRule(c, l)) && !dead.includes(l.id));
         if (left.length !== list.length) changed = true;
         if (left.length) rules[rec] = left;
       }
       return changed ? { ...v, rules } : v;
     });
   }, [ops]);
-  const rulesOf = useCallback((rec: string) => activeRules(ops.find(o => o.recording === rec)?.rules ?? [], localRules.rules[rec] ?? [], localRules.removed),
-    [ops, localRules]);
+  const rulesOf = useCallback((rec: string) => {
+    const cloud = ops.find(o => o.recording === rec)?.rules ?? [];
+    // כלל קבוע שנוצר או נערך מתוך שיעור אחר ועוד לא חזר מהמחשב: העותק המקומי שלו חל גם כאן
+    const elsewhere = Object.entries(localRules.rules).filter(([k]) => k !== rec).flatMap(([, l]) => l.filter(r => r.scope === "global"));
+    const mine = localRules.rules[rec] ?? [];
+    return activeRules(cloud, [...mine, ...elsewhere.filter(g => !mine.some(m => m.id === g.id))], localRules.removed);
+  }, [ops, localRules]);
   /** התור אחרי כללי ההחלפה: מקום שכלל פתר לא נשאל, והנוסחים מוצגים אחרי הכלל. */
   const shown = useMemo(() => applyToItems(items, rulesOf), [items, rulesOf]);
   /** המתג כבוי: התשובה כבר נשמרה, והמעבר לשאלה הבאה מחכה ללחיצה. */
@@ -411,16 +424,17 @@ export default function Review() {
   }, [MOCK, online, screen, q.current, q.order, q.byId, plat]);
 
   // ------------------------------------------------------------ השמעה
-  /** לאיזה מקום שייך הקטע שטעון עכשיו בנגן. */
+  /** לאיזה מקום שייך הקטע שטעון עכשיו בנגן, ומאיזה קובץ. */
   const clipFor = useRef<string | null>(null);
+  const clipFile = useRef<string | null>(null);
   const windowFor = useCallback((it: ReviewItem) => playWindow(
     { t0: it.t0, t1: it.t1, clip_t0: it.clip_t0, clip_t1: it.clip_t1, hasClip: !it.audio_url },
     prefs.audioB + extra.b, prefs.audioA + extra.a), [prefs.audioB, prefs.audioA, extra]);
 
   const loadClip = useCallback(async (it: ReviewItem): Promise<boolean> => {
     const p = playerRef.current!;
-    clipFor.current = null;
-    if (it.audio_url) { p.setSource(it.audio_url); setClipState("ready"); clipFor.current = it.id; return true; }
+    clipFor.current = null; clipFile.current = null;
+    if (it.audio_url) { p.setSource(it.audio_url); setClipState("ready"); clipFor.current = it.id; clipFile.current = it.audio_url; return true; }
     if (!it.clip_path) { setClipState("missing"); return false; }
     setClipState("loading");
     const blob = await clipBlob(it.clip_path, navigator.onLine);
@@ -429,11 +443,11 @@ export default function Review() {
     clipUrl.current = URL.createObjectURL(blob);
     p.setSource(clipUrl.current);
     setClipState("ready");
-    clipFor.current = it.id;
+    clipFor.current = it.id; clipFile.current = it.clip_path;
     return true;
   }, []);
 
-  const play = useCallback(async () => {
+  const playCur = useCallback(async () => {
     const it = currentItem(q);
     const p = playerRef.current;
     if (!it || !p) return;
@@ -442,6 +456,7 @@ export default function Review() {
     if ((clipState !== "ready" || clipFor.current !== it.id) && !(await loadClip(it))) { say("קטע השמע עוד לא הורד", true); return; }
     await p.playWindow(w[0], w[1]);
   }, [q, windowFor, clipState, loadClip, say]);
+  const play = playCur;
   /** השמעה של מקום שאינו השאלה המוצגת (מתוך הטקסט המלא). */
   const playItem = async (it: ReviewItem) => {
     const p = playerRef.current;
@@ -450,7 +465,10 @@ export default function Review() {
     p.unlock();
     const w = windowFor(it);
     if (!w) { say("אין זמן למקום הזה", true); return; }
-    if (clipFor.current !== it.id && !(await loadClip(it))) { say("קטע השמע עוד לא הורד", true); return; }
+    // מילים סמוכות בתמלול המלא יושבות באותו קובץ שמע: לא טוענים אותו שוב בכל נגיעה
+    const file = it.clip_path ?? it.audio_url ?? it.id;
+    if (clipFile.current !== file && !(await loadClip(it))) { say("קטע השמע עוד לא הורד. צריך חיבור בפעם הראשונה", true, 4200); return; }
+    clipFor.current = it.id;
     await p.playWindow(w[0], w[1]);
   };
 
@@ -474,9 +492,15 @@ export default function Review() {
 
   // "עוד לפני / אחרי" — משמיעים מחדש עם החלון הרחב
   useEffect(() => {
-    if (extra.b || extra.a) void play();
+    if (!(extra.b || extra.a)) return;
+    if (txtItem && screen === "start" && startTab === "text") void playItem(txtItem); else void play();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extra]);
+  // יוצאים מהתמלול המלא (לשונית אחרת, מסך אחר, הקלטה אחרת): הנגן שלו נסגר
+  useEffect(() => {
+    if (txtItem && !(screen === "start" && startTab === "text")) { playerRef.current?.stop(); setTxtItem(null); setExtra({ b: 0, a: 0 }); }
+  }, [screen, startTab, txtItem]);
+  useEffect(() => { setTxtItem(null); setTextAudio(null); }, [recording]);
 
   // ------------------------------------------------------------ מעבר בין מסכים
   const openRecording = (key: string) => {
@@ -505,10 +529,16 @@ export default function Review() {
     setTextState("loading");
     (async () => {
       const cacheKey = `text:${recording}`;
-      if (!MOCK) { const hit = await kvGet<RawChunk[]>(cacheKey); if (alive && hit?.length) setTextChunks(hit); }
+      if (!MOCK) {
+        const hit = await kvGet<RawChunk[]>(cacheKey); if (alive && hit?.length) setTextChunks(hit);
+        const snd = await kvGet<TextAudio>(`textaudio:${recording}`); if (alive && snd) setTextAudio(a => a ?? snd);
+      }
       try {
-        const fresh = MOCK ? await fetchMockText(recording) : await fetchFullText(setId, itemId);
+        const got = MOCK ? await fetchMockText(recording) : await fetchFullText(setId, itemId);
         if (!alive) return;
+        const fresh = got.chunks;
+        setTextAudio(got.audio);
+        if (!MOCK && got.audio) void kvSet(`textaudio:${recording}`, got.audio);
         setTextChunks(fresh);
         setTextState("idle");
         if (!MOCK) void kvSet(cacheKey, fresh);
@@ -521,13 +551,14 @@ export default function Review() {
     })();
     return () => { alive = false; };
   }, [startTab, recording, MOCK]);
-  const pressProps = (open: () => void) => ({
+  /** במגע: לחיצה ארוכה פותחת את התיקון (open), ונגיעה קצרה משמיעה את המילה (tap). גלילה אינה נגיעה. בעכבר: לחיצה פותחת. */
+  const pressProps = (open: () => void, tap?: () => void) => ({
     onPointerDown: (e: { pointerType: string }) => {
       lp.current.touch = e.pointerType !== "mouse";
       if (lp.current.timer) window.clearTimeout(lp.current.timer);
       if (lp.current.touch) lp.current.timer = window.setTimeout(() => { lp.current.timer = null; try { if (navigator.vibrate) navigator.vibrate(15); } catch { /* */ } open(); }, 450);
     },
-    onPointerUp: () => { if (lp.current.timer) { window.clearTimeout(lp.current.timer); lp.current.timer = null; } },
+    onPointerUp: () => { if (lp.current.timer) { window.clearTimeout(lp.current.timer); lp.current.timer = null; if (lp.current.touch && tap) tap(); } },
     onPointerLeave: () => { if (lp.current.timer) { window.clearTimeout(lp.current.timer); lp.current.timer = null; } },
     onPointerCancel: () => { if (lp.current.timer) { window.clearTimeout(lp.current.timer); lp.current.timer = null; } },
     onClick: () => { if (!lp.current.touch) open(); },
@@ -535,6 +566,20 @@ export default function Review() {
   });
   /** הטקסט המלא כפי שהוא מוצג: מה שהמחשב שלח, ומעליו מה שתוקן או אושר בטלפון ועוד מחכה. */
   const shownText = useMemo(() => (textChunks && recording ? expandText(textChunks, recording, textFixes) : []), [textChunks, recording, textFixes]);
+  /** נגיעה במילה בתמלול המלא (09.12.2026, בקשת המשתמש): הנגן קופץ למעלה ומשמיע את המקום, עם כל האפשרויות של הנגן הרגיל. */
+  const listenUnit = (u: TextUnit) => {
+    if (!recording) return;
+    if (!textAudio || u.t === undefined) { say("השמע של ההקלטה עוד לא הגיע לטלפון. נסה שוב בעוד כמה דקות", true, 4200); return; }
+    const piece = audioPiece(textAudio, u.t);
+    const [set_id, item_id] = recording.split("/");
+    const it: ReviewItem = { id: `text:${recording}:${u.s}`, set_id, item_id, set_title: null, item_title: null, place_key: "", kind: "ref", tier: "c", priority: 0, why: null,
+      context_before: [], place: u.text, context_after: [], readings: [], old_key: null, t0: u.t, t1: u.t1 ?? u.t + 1.5,
+      clip_path: piece.path ?? null, clip_t0: piece.path ? piece.start : null, clip_t1: piece.path ? piece.end : null, status: "closed", conflict_note: null,
+      ...(piece.url ? { audio_url: piece.url } : {}) };
+    setExtra({ b: 0, a: 0 });
+    setTxtItem(it);
+    void playItem(it);
+  };
   const openTxt = (u: TextUnit) => {
     const mine = recording ? textFixes[fixKeyOf(recording, u.s)] : undefined;
     if (isLooseWord(u)) { setTxtPop({ unit: u, text: u.text }); return; }        // מילה של מקום פתוח שאינו בתור: מתקנים או מאשרים אותה
@@ -543,6 +588,8 @@ export default function Review() {
       // 09.12.2026 — מקום שעוד לא הוכרע: עונים עליו מכאן, והתשובה נשמרת כתשובה רגילה על המקום בבדיקה
       const item = mine?.spot ? items.find(i => i.id === mine.spot!.itemId)
         : u.id ? items.find(i => recordingKey(i) === recording && i.status === "open" && baseKey(i.place_key) === u.id) : undefined;
+      if (item && !mine?.spot && (pendingIds.includes(item.id) || sessionDone[item.id])) {
+        say("כבר ענית על המקום הזה. לשינוי: הלשונית \"נבדקו\"", true, 4200); return; }
       if (!item) { say("המקום הזה עוד לא הוכרע, ועוד לא הגיע לטלפון. נסה שוב בעוד כמה דקות, או ענה עליו בלשונית \"לבדיקה\"", true, 4600); return; }
       setTxtPop({ unit: u, text: u.text, item });
       return;
@@ -550,7 +597,7 @@ export default function Review() {
     setTxtPop({ unit: u, text: u.text });
   };
   /** תשובה על מקום פתוח מתוך הטקסט המלא: save — מה שנכתב (גם בלי שינוי: "כך נכון"); drop — המילים לא נאמרו; restore — ביטול התשובה. */
-  const saveSpot = async (mode: "save" | "drop" | "restore") => {
+  const saveSpot = async (mode: "save" | "drop" | "restore", certain?: boolean) => {
     if (!txtPop?.item || !recording || busy.current) return;
     const u = txtPop.unit, it = txtPop.item, key = fixKeyOf(recording, u.s), prev = textFixes[key];
     const text = mode === "save" ? txtPop.text.trim().replace(/\s+/g, " ") : "";
@@ -577,8 +624,8 @@ export default function Review() {
       const reading = it.readings.find(r => r.text === text);                 // אחד הנוסחים: נשמר כבחירה שלו
       const kind = mode === "drop" || reading ? "pick" : "typed";
       const op = makeAnswer({ item_id: it.id, kind, chosen_text: kind === "pick" ? text : null, typed_text: kind === "typed" ? text : null,
-        certain: prefs.certain, names: reading?.names ?? [], old_key: it.old_key, label: it.place });
-      rootRef.current?.setAttribute("data-rv-lastspot", JSON.stringify({ item: it.place_key, kind: op.kind, chosen: op.chosen_text, typed: op.typed_text }));
+        certain: certain ?? prefs.certain, names: reading?.names ?? [], old_key: it.old_key, label: it.place });
+      rootRef.current?.setAttribute("data-rv-lastspot", JSON.stringify({ item: it.place_key, kind: op.kind, chosen: op.chosen_text, typed: op.typed_text, ...(certain ? { certain: true } : {}) }));
       if (!DRY) await outbox.add(op);
       setSessionDone(m => ({ ...m, [it.id]: { set_id: it.set_id, item_id: it.item_id, t0: it.t0 } }));
       setSessionLog(l => [...l, { id: op.id, item_id: it.id, kind, chosen_text: op.chosen_text, typed_text: op.typed_text, certain: op.certain, undo_of: null,
@@ -592,7 +639,29 @@ export default function Review() {
   };
   /** שמירת תיקון מתוך הטקסט המלא: save — הטקסט שנכתב; drop — המילה לא נאמרה; restore — חזרה למה שהיה לפני התיקון. */
   /** "נכון": המילה (או כל הרצף הפתוח שסביבה) נכונה כמו שהיא. נשמר כאישור ביד, והמילים נעשות ידועות. */
-  const confirmTxt = async (whole: boolean) => {
+  /** המילה שלפני היחידה והמילה שאחריה בטקסט המלא (כפי שהן כתובות במחשב) — לתנאים של כלל. */
+  const txtNeighbors = (u: TextUnit): { prev?: string; next?: string } => {
+    const all = shownText.flatMap(c => c.units), at = all.findIndex(x => x.s === u.s);
+    const word = (x: TextUnit | undefined, last: boolean) => { const w = (x?.base || x?.text || "").split(/\s+/).filter(Boolean); return core((last ? w[w.length - 1] : w[0]) || "") || undefined; };
+    return at < 0 ? {} : { prev: word(all[at - 1], true), next: word(all[at + 1], false) };
+  };
+  /** האם אפשר ליצור מהיחידה כלל לכל השיעור: מילה אחת, שאינה מקום פתוח שבתור. */
+  const txtRuleOk = (p: NonNullable<typeof txtPop>) => !p.item && p.unit.e - p.unit.s === 1 && !!core(p.unit.base) && !/\s/.test(p.unit.base.trim());
+  /** התנאים והרמה של הכלל שנוצר מהחלונית של הטקסט המלא. */
+  const txtRule = (p: NonNullable<typeof txtPop>) => {
+    const n = txtNeighbors(p.unit);
+    const after = p.afterOn && n.prev ? [n.prev] : [], next = p.nextOn && n.next ? [n.next] : [];
+    return { after, next, ask: p.ask ?? askByDefault(p.unit.base, after.length + next.length > 0, p.text.trim()), prev: n.prev, nextWord: n.next };
+  };
+  /** "ודאי": מה שכתוב בתיבה נכון בוודאות. טקסט חדש — נשמר כתיקון ודאי; בלי שינוי — המילה מאושרת, או שהתיקון הקיים מסומן ודאי. */
+  const sureTxt = () => {
+    if (!txtPop) return;
+    if (txtPop.item) { void saveSpot("save", true); return; }
+    const text = txtPop.text.trim();
+    if (text && text !== txtPop.unit.text) { void saveTxt("save"); return; }
+    void confirmTxt(false, true);
+  };
+  const confirmTxt = async (whole: boolean, certain = false) => {
     if (!txtPop || !recording || busy.current) return;
     const u = txtPop.unit;
     const parts = whole ? looseRun(shownText, u) : [[u]];
@@ -602,13 +671,13 @@ export default function Review() {
       let n = 0;
       for (const part of parts) {
         const s = part[0].s, e = part[part.length - 1].e, old = part.map(x => x.base).join(" ");
-        const sent = await sendOp({ op: "word-at", s, e, old, new: old, confirm: true }, `אישור: ${old}`);
+        const sent = await sendOp({ op: "word-at", s, e, old, new: old, confirm: true, ...(certain ? { certain: true } : {}) }, `${certain ? "ודאי" : "אישור"}: ${old}`);
         if (!sent) break;
         setTextFixes(f => { const c = { ...f }; part.forEach(x => { c[fixKeyOf(recording, x.s)] = { text: x.text, opId: sent, confirm: true }; }); return c; });
         n += part.length;
       }
       setTxtPop(null);
-      if (n) say((n === 1 ? "אושר" : `אושרו ${n} מילים`) + (DRY ? " (מצב ניסיון)" : ""));
+      if (n) say((certain ? "סומן ודאי" : n === 1 ? "אושר" : `אושרו ${n} מילים`) + (DRY ? " (מצב ניסיון)" : ""));
     } finally { busy.current = false; }
   };
   const saveTxt = async (mode: "save" | "drop" | "restore") => {
@@ -645,6 +714,11 @@ export default function Review() {
         back ? `החזרה למקור: ${u.base}` : `תיקון בטקסט: ${u.base} ← ${text || "(לא נאמרה)"}`);
       if (!sent) return;
       setTextFixes(f => ({ ...f, [key]: back ? { text: "", opId: sent, restore: true } : { text, opId: sent } }));
+      // "להחליף כך בכל השיעור": אותה החלפה נשמרת גם ככלל (מילה אחת במילה אחת)
+      if (mode === "save" && !back && txtPop.all && txtRuleOk(txtPop) && !/\s/.test(text) && core(text) !== core(u.base)) {
+        const r = txtRule(txtPop);
+        await createRule([u.base], text, true, undefined, r.after, !!txtPop.perm, { next: r.next, ask: r.ask });
+      }
       setTxtPop(null);
       say((back ? "הוחזר למה שהיה" : `נשמר: ${u.text} ← ${text || "(לא נאמרה)"}`) + (DRY ? " (מצב ניסיון)" : ""));
     } finally { busy.current = false; }
@@ -854,7 +928,12 @@ export default function Review() {
     return out;
   }, [textChunks, recording]);
   /** ברירת המחדל לרמת הכלל: "אחוזים גבוהים" כשהמילה השגויה היא מילה אמיתית בשיעור ואין תנאי; אחרת "ודאי". */
-  const askByDefault = (word: string, conditioned: boolean) => !conditioned && isRealWord(word, knownWords);
+  const askByDefault = (word: string, conditioned: boolean, target = "", strip?: boolean) => {
+    if (conditioned) return false;
+    // בודקים את הצורה שהכלל באמת שומר: "הגדרה ← הקדירה" נשמר כ"גדרה ← קדירה"
+    const forms = target ? normalizePair([word], target, strip).from : [core(word)];
+    return forms.some(f => isRealWord(f, knownWords));
+  };
   const createRule = async (sources: string[], target: string, prefixes = true, strip?: boolean, afterWords?: string[], perm = false,
     extra: { next?: string[]; ask?: boolean } = {}): Promise<boolean> => {
     if (!recording) return false;
@@ -894,7 +973,7 @@ export default function Review() {
     const sources = ruleDraft.from.split(/[,،\n]+/).map(w => w.trim()).filter(Boolean);
     const list = (t?: string) => (t || "").split(/[\s,،]+/).map(w => w.trim()).filter(Boolean);
     const after = list(ruleDraft.after), next = list(ruleDraft.next);
-    const ask = ruleDraft.ask ?? sources.some(w => askByDefault(w, after.length + next.length > 0));
+    const ask = ruleDraft.ask ?? sources.some(w => askByDefault(w, after.length + next.length > 0, ruleDraft.to.trim(), ruleDraft.edit || !ruleDraft.prefixes ? false : ruleDraft.strip));
     if (ruleDraft.edit) {
       if (await editRule(ruleDraft.edit, sources, ruleDraft.to.trim(), ruleDraft.prefixes, after, next, ask, !!ruleDraft.perm)) setRuleDraft({ from: "", to: "", prefixes: true });
       return;
@@ -913,9 +992,11 @@ export default function Review() {
     const after = [...new Set(afterWords.map(core).filter(Boolean))], next = [...new Set(nextWords.map(core).filter(Boolean))];
     const rule: Rule = { id, from, to, prefixes, edits: (old.edits ?? 0) + 1, ...(after.length ? { after } : {}), ...(next.length ? { next } : {}),
       ...(ask ? { sure: false } : {}), ...(perm ? { scope: "global" as const } : {}) };
-    const sent = await sendOp({ op: "rule-edit", id, from, to, prefixes, after, next, sure: !ask, scope: perm ? "global" : "lesson" }, `עריכת כלל: ${ruleLine(rule)}`);
+    const rule2: Rule = { ...rule, at: Date.now() };
+    const sent = await sendOp({ op: "rule-edit", id, from, to, prefixes, after, next, sure: !ask, scope: perm ? "global" : "lesson", seen: old.from },
+      `עריכת כלל: ${ruleLine(rule)}`);
     if (!sent) return false;
-    setLocalRules(v => ({ ...v, rules: { ...v.rules, [recording]: [...(v.rules[recording] ?? []).filter(r => r.id !== id), rule] } }));
+    setLocalRules(v => ({ ...v, rules: { ...v.rules, [recording]: [...(v.rules[recording] ?? []).filter(r => r.id !== id), rule2] } }));
     say(`הכלל עודכן: ${ruleLine(rule)}` + (ask ? " · אחוזים גבוהים" : "") + (DRY ? " (מצב ניסיון)" : ""), false, 3800);
     return true;
   };
@@ -961,7 +1042,7 @@ export default function Review() {
     if (!ctxPop) return {};
     const next = ctxPop.nextOn && ctxPop.next ? [ctxPop.next] : [];
     const conditioned = !!(ctxPop.afterOn && ctxPop.prev) || next.length > 0;
-    return { next, ask: ctxPop.ask ?? askByDefault(ctxPop.word, conditioned) };
+    return { next, ask: ctxPop.ask ?? askByDefault(ctxPop.word, conditioned, ctxPop.text.trim(), ctxPop.strip) };
   };
   const openCtx = (side: "before" | "after", d: number, word: string, shownWord: string, prev?: string, next?: string) => {
     const fixed = fixOf(side, d);
@@ -1066,7 +1147,7 @@ export default function Review() {
       const next = wordPop.nextOn && behind ? [behind] : [];
       const conditioned = !!(wordPop.after && before.length) || next.length > 0;
       void createRule([from], text, true, undefined, wordPop.after && before.length ? [before[before.length - 1]] : undefined, !!wordPop.perm,
-        { next, ask: wordPop.ask ?? askByDefault(from, conditioned) });
+        { next, ask: wordPop.ask ?? askByDefault(from, conditioned, text) });
     }
     const r = cur.readings.find(x => x.text === text);
     if (r) { chooseReading(r, cur.readings.indexOf(r)); return; }
@@ -1311,13 +1392,24 @@ export default function Review() {
                 <button type="button" className="rv-zoombtn" aria-label="הגדל את הטקסט" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
                 <button type="button" className="rv-ftonly" role="switch" aria-checked={onlyFixes} data-testid="rv-ft-only" onClick={() => setOnlyFixes(v => !v)}>רק תיקונים</button>
               </div>
+              {/* נגיעה במילה: הנגן קופץ לכאן, נשאר למעלה בזמן הגלילה, ומשמיע את המקום. לחיצה ארוכה: תיקון */}
+              {txtItem && <div className="rv-ftplayer" data-testid="rv-ftplayer">
+                <div className="rv-ftplayer-top"><b data-testid="rv-ftplaying">{mmss(txtItem.t0)} · {txtItem.place}</b>
+                  <button type="button" className="rv-zoombtn" aria-label="סגור את הנגן" data-testid="rv-ftplayer-x" onClick={() => { playerRef.current?.stop(); setTxtItem(null); setExtra({ b: 0, a: 0 }); }}>✕</button></div>
+                {audioCard(marginsInClip({ t0: txtItem.t0, t1: txtItem.t1, clip_t0: txtItem.clip_t0, clip_t1: txtItem.clip_t1, hasClip: !txtItem.audio_url }), txtItem)}
+              </div>}
               <div className="rv-ft" data-testid="rv-ft">
-                {chunks.filter(c => !onlyFixes || c.units.some(isFix)).map(c => (
-                  <p key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>
-                    {c.units.map(u => (
-                      <span key={u.s} className={`ftw ${u.kind ? "k" + u.kind : ""}`} data-testid="rv-ftw" data-s={u.s} data-kind={u.kind || undefined}
-                        title={u.was && u.was !== u.text ? `היה: ${u.was}` : undefined} {...pressProps(() => openTxt(u))}>{u.text || "∅"}{" "}</span>))}
-                  </p>))}
+                {(() => {
+                  const word = (u: TextUnit) => (
+                    <span key={u.s} className={`ftw ${u.kind ? "k" + u.kind : ""} ${u.sure ? "sure" : ""} ${txtItem?.id === `text:${recording}:${u.s}` ? "now" : ""}`} data-testid="rv-ftw" data-s={u.s} data-kind={u.kind || undefined} data-sure={u.sure ? "1" : undefined}
+                      title={u.was && u.was !== u.text ? `היה: ${u.was}` : undefined} {...pressProps(() => openTxt(u), () => listenUnit(u))}>{u.text || "∅"}{" "}</span>);
+                  // "רק תיקונים": רק התיקונים עצמם, כל אחד עם שלוש מילים מכל צד (ולא קטעים שלמים)
+                  if (onlyFixes) return chunks.map(c => ({ c, runs: fixRuns(c.units) })).filter(x => x.runs.length).map(({ c, runs }) => (
+                    <div key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>
+                      {runs.map(run => <p key={run[0].s} className="rv-ftrun" data-testid="rv-ftrun">{run.map(word)}</p>)}
+                    </div>));
+                  return chunks.map(c => <p key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>{c.units.map(word)}</p>);
+                })()}
               </div>
             </>}
           </div>
@@ -1557,12 +1649,14 @@ export default function Review() {
 
   // ------------------------------------------------------------ כרטיס ההשמעה (למעלה, מעל המשפט)
   const p = playerRef.current;
-  const audioCard = (room: { before: number; after: number }) => {
-    if (!cur || !p) return null;
-    const w = p.window ?? (windowFor(cur) as [number, number] | null);
+  const audioCard = (room: { before: number; after: number }, target: ReviewItem | null = cur) => {
+    if (!target || !p) return null;
+    // הנגן של התמלול המלא משמיע מקום שאינו השאלה המוצגת: "השמע" מנגן אותו, ולא את השאלה
+    const play = () => (target === cur ? playCur() : playItem(target));
+    const w = p.window ?? (windowFor(target) as [number, number] | null);
     const now = p.audio.currentTime;
     const f = w ? clamp((now - w[0]) / Math.max(0.01, w[1] - w[0]), 0, 1) : 0;
-    const base = cur.audio_url ? 0 : (cur.clip_t0 ?? 0);
+    const base = target.audio_url ? 0 : (target.clip_t0 ?? 0);
     const seekAt = (e: React.PointerEvent<HTMLDivElement>) => {
       const r = e.currentTarget.getBoundingClientRect();
       const fr = clamp((r.right - e.clientX) / r.width, 0, 1);            // מימין לשמאל
@@ -1750,7 +1844,7 @@ export default function Review() {
             role="switch" aria-checked={!!wordPop.nextOn} data-testid="rv-wnext" onClick={() => setWordPop(w => (w ? { ...w, nextOn: !w.nextOn } : w))}>
             <span className="knob" aria-hidden="true" /><span>רק לפני "{core((cur.orig?.after ?? cur.context_after)[0])}"</span><b>{wordPop.nextOn ? "כן" : "לא"}</b></button>}
           {wordPop.all && !/\s/.test((cur.orig?.place ?? cur.place).trim()) && (() => {
-            const on = wordPop.ask ?? askByDefault((cur.orig?.place ?? cur.place).trim(), !!wordPop.after || !!wordPop.nextOn);
+            const on = wordPop.ask ?? askByDefault((cur.orig?.place ?? cur.place).trim(), !!wordPop.after || !!wordPop.nextOn, wordPop.text.trim());
             return <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={on} data-testid="rv-wask" onClick={() => setWordPop(w => (w ? { ...w, ask: !on } : w))}>
               <span className="knob" aria-hidden="true" /><span>אחוזים גבוהים: לשאול אותי בכל מקום</span><b>{on ? "כן" : "לא"}</b></button>; })()}
           <div className="rv-row" style={{ marginTop: 10 }}>
@@ -1775,8 +1869,11 @@ export default function Review() {
     // ה' הידיעה המשותפת יורדת לבד (המתג מופיע דלוק); אות אחרת יורדת רק כשמסמנים
     const stripOn = ctxPop.strip ?? (!!text && !!autoPrefix([ctxPop.word], text));
     const trial = text && text !== ctxPop.word ? normalizePair([ctxPop.word], text, ctxPop.strip) : null;
-    const solved = trial && trial.from.length && trial.to
-      ? resolvedBy(applyToItems(recItems, () => recRules), { id: "trial", from: trial.from, to: trial.to, prefixes: true }) : 0;
+    // הספירה לפי הכלל כפי שיישמר: עם התנאים שלו, ורק כשהוא "ודאי" (כלל של "אחוזים גבוהים" לא מוריד מקומות)
+    const cAfter = ctxPop.afterOn && ctxPop.prev ? [core(ctxPop.prev)] : [], cNext = (ctxRuleExtra().next ?? []).map(core).filter(Boolean);
+    const solved = trial && trial.from.length && trial.to && !ctxRuleExtra().ask
+      ? resolvedBy(applyToItems(recItems, () => recRules), { id: "trial", from: trial.from, to: trial.to, prefixes: true,
+        ...(cAfter.length ? { after: cAfter } : {}), ...(cNext.length ? { next: cNext } : {}) }) : 0;
     return <>
       <div className="rv-sheet-back" onClick={() => setCtxPop(null)} />
       <section className="rv-sheet rv-wpop" role="dialog" aria-modal="true" aria-label={`תיקון המילה ${ctxPop.shown}`} data-testid="rv-cpop">
@@ -1832,7 +1929,7 @@ export default function Review() {
     const draft = sources.length && ruleDraft.to.trim() ? normalizePair(sources, ruleDraft.to.trim(), ruleDraft.edit ? false : ruleDraft.prefixes ? ruleDraft.strip : false) : null;
     const condList = (t?: string) => (t || "").split(/[\s,،]+/).map(core).filter(Boolean);
     const dAfter = condList(ruleDraft.after), dNext = condList(ruleDraft.next);
-    const dAsk = ruleDraft.ask ?? sources.some(w => askByDefault(w, dAfter.length + dNext.length > 0));
+    const dAsk = ruleDraft.ask ?? sources.some(w => askByDefault(w, dAfter.length + dNext.length > 0, ruleDraft.to.trim(), ruleDraft.edit || !ruleDraft.prefixes ? false : ruleDraft.strip));
     const others = recRules.filter(r => r.id !== ruleDraft.edit);                  // בעריכה: בלי הכלל כפי שהיה
     const solved = draft && draft.from.length && draft.to
       ? resolvedBy(applyToItems(recItems, () => others), { id: "trial", from: draft.from, to: draft.to, prefixes: ruleDraft.prefixes,
@@ -1922,7 +2019,34 @@ export default function Review() {
                 onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void (txtPop.item ? saveSpot("save") : saveTxt("save")); } }} />
               <button className="rv-btn primary" type="button" data-testid="rv-tsave" onClick={() => void (txtPop.item ? saveSpot("save") : saveTxt("save"))}><Check className="i" />שמור</button>
             </div>
+            {/* 09.12.2026, 20:42 — "להחליף כך בכל השיעור" גם מכאן, עם אותם מתגים כמו בחלונית של מילה בשאלה */}
+            {txtRuleOk(txtPop) && (() => { const r = txtRule(txtPop); return <>
+              <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!txtPop.all} data-testid="rv-tall"
+                onClick={() => setTxtPop(p => (p ? { ...p, all: !p.all } : p))}>
+                <span className="knob" aria-hidden="true" /><Repeat className="i" /><span>להחליף כך בכל השיעור</span><b>{txtPop.all ? "כן" : "לא"}</b></button>
+              {txtPop.all && r.prev && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!txtPop.afterOn} data-testid="rv-tafter"
+                onClick={() => setTxtPop(p => (p ? { ...p, afterOn: !p.afterOn } : p))}>
+                <span className="knob" aria-hidden="true" /><span>רק אחרי "{r.prev}"</span><b>{txtPop.afterOn ? "כן" : "לא"}</b></button>}
+              {txtPop.all && r.nextWord && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!txtPop.nextOn} data-testid="rv-tnext"
+                onClick={() => setTxtPop(p => (p ? { ...p, nextOn: !p.nextOn } : p))}>
+                <span className="knob" aria-hidden="true" /><span>רק לפני "{r.nextWord}"</span><b>{txtPop.nextOn ? "כן" : "לא"}</b></button>}
+              {txtPop.all && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={r.ask} data-testid="rv-task"
+                onClick={() => setTxtPop(p => (p ? { ...p, ask: !r.ask } : p))}>
+                <span className="knob" aria-hidden="true" /><span>אחוזים גבוהים: לשאול אותי בכל מקום</span><b>{r.ask ? "כן" : "לא"}</b></button>}
+              {txtPop.all && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!txtPop.perm} data-testid="rv-tperm"
+                onClick={() => setTxtPop(p => (p ? { ...p, perm: !p.perm } : p))}>
+                <span className="knob" aria-hidden="true" /><span>קבוע: גם בשיעורים אחרים</span><b>{txtPop.perm ? "כן" : "לא"}</b></button>}
+            </>; })()}
             <div className="rv-row" style={{ marginTop: 10 }}>
+              {!txtPop.item && txtPop.unit.t !== undefined && <button className="rv-btn" type="button" aria-label="השמע את המילה" data-testid="rv-tlisten" onClick={() => listenUnit(txtPop.unit)}><Play className="i" /></button>}
+              {txtPop.unit.kind !== "u" && txtPop.unit.kind !== "p" && <button className="rv-btn" type="button" data-testid="rv-tsure" onClick={sureTxt}><CheckCircle2 className="i" />ודאי</button>}
+              {/* סמל פלוס: פותח את מסך הכללים, עם המילה הזאת כבר בפנים */}
+              <button className="rv-btn" type="button" aria-label="כלל החלפה חדש מהמילה הזאת" data-testid="rv-tplus" onClick={() => {
+                const one = txtPop.unit.e - txtPop.unit.s === 1 && !/\s/.test(txtPop.unit.base.trim()), typed = txtPop.text.trim();
+                setRuleDraft({ from: one ? core(txtPop.unit.base) : "", to: one && typed && !/\s/.test(typed) && core(typed) !== core(txtPop.unit.base) ? typed : "", prefixes: true });
+                setTxtPop(null);
+                setRulesOpen(true);
+              }}><Plus className="i" /></button>
               {canConfirm(txtPop.unit) && <button className="rv-btn" type="button" data-testid="rv-tok" onClick={() => void confirmTxt(false)}><Check className="i" />{isSuggestion(txtPop.unit) ? "נכון כמו שכתוב" : "נכון"}</button>}
               {isLooseWord(txtPop.unit) && looseRun(shownText, txtPop.unit).flat().length > 1 && <button className="rv-btn" type="button" data-testid="rv-tokall"
                 onClick={() => void confirmTxt(true)}><CheckCircle2 className="i" />הכול נכון ({looseRun(shownText, txtPop.unit).flat().length})</button>}

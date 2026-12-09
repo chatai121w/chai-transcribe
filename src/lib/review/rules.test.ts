@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { activeRules, applyText, applyToItem, applyToItems, applyWord, applyWords, suggestWord, coversRule, isTarget, normalizePair, opNames, prevOk, sharedPrefix, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
+import { activeRules, applyText, applyToItem, applyToItems, applyWord, applyWords, suggestWord, staleEdits, isRealWord, coversRule, isTarget, normalizePair, opNames, prevOk, sharedPrefix, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
 import type { Reading, ReviewItem } from "./types";
 
 const KEDERA: Rule = { id: "a", from: ["גדרה", "גדירה", "קדרה"], to: "קדירה", prefixes: true };
@@ -212,5 +212,26 @@ describe("רמת הכלל ועריכה", () => {
     // רמה אחרת או תנאי אחר: כלל אחר
     expect(coversRule({ id: "a", from: ["צוללת"], to: "סולדת", prefixes: true }, { id: "b", from: ["צוללת"], to: "סולדת", prefixes: true, sure: false })).toBe(false);
     expect(coversRule({ id: "a", from: ["אתה"], to: "תתאה", prefixes: true, next: ["טועה"] }, { id: "b", from: ["אתה"], to: "תתאה", prefixes: true })).toBe(false);
+  });
+});
+
+describe("ממצאי הביקורת מ-09.12 (טלפון)", () => {
+  const cloud: Rule = { id: "g", from: ["גובה"], to: "גובר", prefixes: true };
+  const mine: Rule = { id: "g", from: ["גובה", "גובר"], to: "גבר", prefixes: true, edits: 1, at: 0 };
+  const min = 60 * 1000;
+  it("עריכה שלא נקלטה במחשב: העותק המקומי יורד כשהכלל בוטל שם, או אחרי חצי שעה בלי שום דבר שמחכה", () => {
+    expect(staleEdits([mine], null, false, 99 * min)).toEqual([]);                      // הכללים מהענן עוד לא הגיעו
+    expect(staleEdits([mine], [cloud], false, 10 * min)).toEqual([]);                   // עוד מוקדם
+    expect(staleEdits([mine], [cloud], true, 40 * min)).toEqual([]);                    // משהו עוד מחכה לשליחה
+    expect(staleEdits([mine], [cloud], false, 40 * min)).toEqual(["g"]);                // לא נקלטה
+    expect(staleEdits([mine], [], false, 1 * min)).toEqual(["g"]);                      // הכלל כבר לא קיים במחשב
+    expect(staleEdits([mine], [{ ...mine }], false, 40 * min)).toEqual([]);             // נקלטה: הענן מכסה
+    expect(staleEdits([{ id: "n", from: ["א"], to: "ב", prefixes: true }], [], false, 99 * min)).toEqual([]);     // כלל חדש (לא עריכה) לא נוגעים
+  });
+  it("מילה אמיתית נבדקת לפי הצורה שהכלל שומר, גם עם אותיות שימוש", () => {
+    const words = ["גדרה", "בגדרה", "אתה"];
+    expect(isRealWord("גדרה", words)).toBe(true);
+    expect(isRealWord("הגדרה", words)).toBe(false);                                     // כך הוקלד; הכלל שומר "גדרה"
+    expect(isRealWord("צולדת", words)).toBe(false);
   });
 });

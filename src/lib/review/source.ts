@@ -14,7 +14,7 @@ import { OPS_KEY, rulesFromReadings, type Rule } from "./rules";
 import { clipGet, clipSet } from "./storage";
 import type { AnswerOp, ConflictNote, CtxFix, Reading, ReviewItem, Severity } from "./types";
 import type { AnswerRow } from "./history";
-import type { RawChunk } from "./fulltext";
+import type { RawChunk, TextAudio } from "./fulltext";
 
 export const BUCKET = "review-clips";
 const sb = supabase as unknown as SupabaseClient;
@@ -71,20 +71,26 @@ export async function fetchMyAnswers(): Promise<AnswerRow[]> {
 }
 
 /** הטקסט המלא של הקלטה (09.12.2026): השורה המיוחדת "@text" שהמחשב מעלה. ריק אם המחשב עוד לא העלה. */
-export async function fetchFullText(setId: string, itemId: string): Promise<RawChunk[]> {
-  const { data, error } = await sb.from("review_items").select("readings").eq("place_key", "@text").eq("set_id", setId).eq("item_id", itemId).limit(1);
+export interface FullText { chunks: RawChunk[]; audio: TextAudio | null }
+export async function fetchFullText(setId: string, itemId: string): Promise<FullText> {
+  const { data, error } = await sb.from("review_items").select("readings,clip_path,clip_t1").eq("place_key", "@text").eq("set_id", setId).eq("item_id", itemId).limit(1);
   if (error) throw cloudError(error, "קריאת הטקסט המלא");
-  const row = ((data ?? []) as unknown as { readings: { key: string; t0?: number | null; u?: RawChunk["u"] }[] | null }[])[0];
-  return (row?.readings ?? []).map(r => ({ key: r.key, t0: r.t0 ?? null, u: r.u ?? [] }));
+  type Piece = { key: string; t0?: number | null; u?: RawChunk["u"]; t?: RawChunk["t"]; audio?: { seg?: number; pad?: number } };
+  const row = ((data ?? []) as unknown as { readings: Piece[] | null; clip_path: string | null; clip_t1: number | null }[])[0];
+  const pieces = row?.readings ?? [], cut = pieces[0]?.audio;
+  // השמע המלא (09.12.2026): תיקייה במאגר עם קטעים של חמש דקות — לנגן שנפתח בנגיעה במילה
+  const audio = row?.clip_path && row.clip_t1 && cut?.seg ? { path: row.clip_path, seg: cut.seg, pad: cut.pad ?? 0, duration: row.clip_t1 } : null;
+  return { chunks: pieces.map(r => ({ key: r.key, t0: r.t0 ?? null, u: r.u ?? [], ...(r.t ? { t: r.t } : {}) })), audio };
 }
 
 /** במצב ניסיון: הטקסט המלא ישר מהשרת שבמחשב. */
-export async function fetchMockText(target = "zilberman/lesson"): Promise<RawChunk[]> {
+export async function fetchMockText(target = "zilberman/lesson"): Promise<FullText> {
   const base = getServerUrl().replace(/\/$/, "");
   const [setId, itemId] = target.split("/");
   const r = await fetch(`${base}/lab/api/text/${encodeURIComponent(setId)}/${encodeURIComponent(itemId)}`, { cache: "no-store" });
   if (!r.ok) throw new Error("השרת שבמחשב לא ענה");
-  return ((await r.json()) as { chunks: RawChunk[] }).chunks || [];
+  // במצב ניסיון השמע המלא מגיע ישר מהמחשב, כמו בשאלות
+  return { chunks: ((await r.json()) as { chunks: RawChunk[] }).chunks || [], audio: { url: `${base}/lab/audio/${encodeURIComponent(setId)}/${encodeURIComponent(itemId)}` } };
 }
 
 /** השורה המיוחדת של כל הקלטה (09.12.2026): אליה נשלחים תיקוני מילה וכללי החלפה, והיא נושאת את הכללים שבתוקף. */
@@ -165,6 +171,8 @@ interface LabQueueItem {
   t0: number | null; t1: number | null; before: string[]; place: string; after: string[]; readings: Reading[];
   severity?: Severity | null;
   alone?: boolean; sample?: boolean; fixed?: CtxFix[];
+  /** כלל של "אחוזים גבוהים" מציע במקום הזה את הטקסט הזה. */
+  suggest?: string;
 }
 
 export async function fetchMockItems(target = "zilberman/lesson", limit = 60): Promise<ReviewItem[]> {
@@ -180,8 +188,8 @@ export async function fetchMockItems(target = "zilberman/lesson", limit = 60): P
     // דרגת המשמעות נוסעת על הנוסח הראשון — כמו שהמחשב מעלה אותה לענן
     context_after: x.after || [], readings: (x.readings || []).map((r, k) => (k !== 0 ? r : {
       ...r, ...(x.severity ? { sev: x.severity } : {}),
-      ...(x.alone || x.sample || x.fixed?.length ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}),
-        ...(x.fixed?.length ? { fixed: x.fixed } : {}) } } : {}),
+      ...(x.alone || x.sample || x.fixed?.length || x.suggest ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}),
+        ...(x.fixed?.length ? { fixed: x.fixed } : {}), ...(x.suggest ? { rule: x.suggest } : {}) } } : {}),
     })),
     old_key: x.old_key ?? null, t0: x.t0, t1: x.t1,
     clip_path: null, clip_t0: null, clip_t1: null, status: "open", conflict_note: null, audio_url: audio,

@@ -219,10 +219,15 @@ def known_reference(old_dir: str, until: float, corrections: list | None = None,
         return _with_rules(base, [False] * len(base), rules)
     import reference_corrections
     got = reference_corrections.apply([w for w, _ in base], [k for _, k in base], corrections, reference_words)
-    return _with_rules(list(zip(got["words"], got["known"])), got["verified"], rules)
+    # השכנות של כל מילה, לכללים עם תנאי: כפי שהן כתובות לפני תיקוני היד — אותן שכנות שלפיהן נקבע "המקום נפתר",
+    # ושלפיהן התור, התמלול המלא וההצעות בודקים את התנאי (תוקן 09.12 אחרי ביקורת: קודם הסרגל בדק אחרי תיקוני היד,
+    # ומקום יכול היה להיחשב "נפתר" בלי שהמילה שלו הוחלפה).
+    around = [(base[s - 1][0] if s else None, base[e][0] if e < len(base) else None) for s, e in got["origin"]]
+    return _with_rules(list(zip(got["words"], got["known"])), got["verified"], rules, around)
 
 
-def _with_rules(reference: list[tuple[str, bool]], verified: list[bool], rules: list[dict]) -> list[tuple[str, bool]]:
+def _with_rules(reference: list[tuple[str, bool]], verified: list[bool], rules: list[dict],
+                around: list | None = None) -> list[tuple[str, bool]]:
     """שכבת הכללים, מתחת להכרעות הידניות: כל מילה בסרגל שאדם לא בדק בעצמו, והיא אחת הצורות השגויות של כלל,
     מוחלפת בצורה הנכונה. מילה אחת במילה אחת — מספר המילים לא משתנה. מחיקת הכלל מחזירה הכול, כי שום קובץ לא נכתב."""
     if not rules:
@@ -230,9 +235,9 @@ def _with_rules(reference: list[tuple[str, bool]], verified: list[bool], rules: 
     import replace_rules
     out, last = [], len(reference) - 1
     for i, ((word, known), seen) in enumerate(zip(reference, verified)):
-        # השכנות כפי שהן כתובות בסרגל (אחרי תיקוני היד, לפני הכללים); המנוע בודק אותן גם אחרי הכללים בלי תנאי
-        out.append((word if seen else replace_rules.apply_word(
-            word, rules, reference[i - 1][0] if i else None, reference[i + 1][0] if i < last else None), known))
+        # השכנות כפי שהן כתובות לפני תיקוני היד ולפני הכללים; המנוע בודק אותן גם אחרי הכללים בלי תנאי
+        prev, nxt = around[i] if around else (reference[i - 1][0] if i else None, reference[i + 1][0] if i < last else None)
+        out.append((word if seen else replace_rules.apply_word(word, rules, prev, nxt), known))
     return out
 
 

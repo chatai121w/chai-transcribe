@@ -439,3 +439,37 @@ def test_text_row_carries_the_whole_text_and_word_at_is_routed():
     assert out["status"] == "applied" and out["result"]["undo"]["entry_id"] == "e1"
     body, via = Cq.seen[0]
     assert (body["s"], body["e"], body["old"], body["new"], body["set"]) == (5, 6, "גדרה", "קדירה", "zilberman")
+
+
+def test_full_audio_goes_up_in_five_minute_pieces_and_the_text_row_points_to_it():
+    """09.12.2026 — המשתמש: "שלוחץ על מילה יקפוץ למעלה נגן... שאוכל לשמוע את אותו קטע". השמע המלא עולה בקטעים של חמש
+    דקות עם חפיפה (קובץ במאגר מוגבל ל-2 מגה), ושורת הטקסט נושאת את התיקייה, את אורך ההקלטה ואת הזמן של כל מילה."""
+    segs = crs.full_segments(2040.0)                                               # 34 דקות
+    assert len(segs) == 7 and segs[0] == (0, 0.0, 315.0) and segs[1] == (1, 285.0, 615.0) and segs[-1] == (6, 1785.0, 2040.0)
+    assert all(b - a <= crs.SEG_LEN + 2 * crs.SEG_PAD for _k, a, b in segs)        # 330 שניות ב-24 קילוביט: כמגה אחד
+    assert crs.full_segments(300.0) == [(0, 0.0, 300.0)] and crs.full_segments(0) == []
+    text = {"set": "zilberman", "item": "lesson", "title": "ש", "item_title": "ל", "version": 3,
+            "chunks": [{"key": "0", "t0": 0.5, "u": ["א", ["ב ג", "ב ג", "o", "s:1", 2]], "t": [0.5, 1.2]}]}
+    plain = crs.text_row(text)
+    assert plain["clip_path"] is None and plain["readings"][0]["t"] == [0.5, 1.2] and "audio" not in plain["readings"][0]
+    row = crs.text_row(text, {"path": "u1/zilberman/lesson/full-123", "duration": 2040.04})
+    assert (row["clip_path"], row["clip_t0"], row["clip_t1"]) == ("u1/zilberman/lesson/full-123", 0.0, 2040.04)
+    assert row["readings"][0]["audio"] == {"seg": crs.SEG_LEN, "pad": crs.SEG_PAD}
+
+    class Cloud:
+        uid, sent = "u1", []
+        def upload(self, path, data, content_type="audio/ogg"):
+            self.sent.append(path)
+    cloud = Cloud()
+    q = {"set": "zilberman", "item": "lesson"}
+    assert crs.full_audio(cloud, q, None, None, None, False) is None               # אין שמע
+    import tempfile
+    with tempfile.NamedTemporaryFile(suffix=".mp3", delete=False) as fh:
+        fh.write(b"x" * 77)
+    try:
+        base = crs.full_audio_base("u1", "zilberman", "lesson", fh.name)
+        assert base == "u1/zilberman/lesson/full-77"
+        assert crs.full_audio(cloud, q, fh.name, 2040.0, base, False) == {"path": base, "duration": 2040.0} and cloud.sent == []     # כבר הועלה
+        assert crs.full_audio(cloud, q, fh.name, 2040.0, None, True) == {"path": base, "duration": 2040.0} and cloud.sent == []      # ניסיון יבש
+    finally:
+        os.remove(fh.name)

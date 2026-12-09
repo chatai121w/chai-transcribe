@@ -557,6 +557,95 @@ def test_rule_is_edited_in_place_and_an_unsure_rule_only_asks(zil):
         cq.edit_rule({**base, "id": "אין-כזה", "from": ["א"], "to": "ב"})
 
 
+def test_a_moved_place_is_found_only_when_there_is_one_candidate():
+    """ממצא הביקורת מ-09.12: כשהטקסט זז, תשובה על מקום של מילה אחת נרשמה על המופע הקרוב של אותה מילה — גם כשיש כמה.
+    עכשיו מקום של מילה אחת מועבר רק כשיש בסביבה מופע אחד; אחרת התשובה לא מוחלת, והשאלה תוצג שוב."""
+    ref = "א ב יומו ג ד יומו ה ו ז".split()
+    assert cq._relocate(ref, 2, 3, "יומו") == (2, 3)                               # לא זז
+    with pytest.raises(cq.Conflict):
+        cq._relocate(ref, 3, 4, "יומו")                                            # זז, ויש שני מופעים בסביבה
+    assert cq._relocate("א ב ג יומו ד".split(), 2, 3, "יומו") == (3, 4)             # זז, ויש רק אחד
+    assert cq._relocate(ref, 4, 6, "ד יומו") == (4, 6) and cq._relocate(ref, 3, 5, "ד יומו") == (4, 6)       # כמה מילים: כמו קודם
+    with pytest.raises(cq.Conflict):
+        cq._relocate(ref, 3, 4, "איננה")
+
+
+@needs_zil
+def test_review_findings_in_the_queue_and_the_full_text(zil):
+    """ממצאי הביקורת מ-09.12 (תור ותמלול מלא): מקום פתוח שכלל ודאי פתר אינו מוצג כפתוח; מילה שהוכרעה בשמיעה וכלל ודאי
+    מחליף מוצגת כמו בטקסט הנכון; כלל "אחוזים גבוהים" לא שואל על מילה בתוך מקום שמיעה שהוכרע; שאלות של כלל הן קלות,
+    אחרונות בתור, לא "לבד" ומוגבלות במספר; ו"מילה אמיתית" נקבעת לפי הטקסט הנכון הסופי."""
+    from relisten_rerun import known_reference
+    base = {"set": "zilberman", "item": "lesson"}
+    state = lcr.read_state(zil)
+    spans = cq._spot_spans("zilberman", zil, state)
+    sc = decisions.base_scorer("zilberman", "lesson")
+    units_at = lambda: {p: u for p, u in _positions(cq.full_text("zilberman", "lesson"))}      # noqa: E731
+
+    # --- מקום פתוח של מילה אחת עם שני נוסחים: כלל ודאי פותר אותו
+    q0 = cq.build("zilberman", "lesson")
+    target = next(x for x in q0["items"] if x["kind"] == "listen" and len(x["readings"]) == 2
+                  and all(len((r["text"] or "").split()) == 1 for r in x["readings"]))
+    sid = int(target["id"].split(":")[1])
+    a0, b0 = spans[sid]
+    assert units_at()[a0][2:4] == ["o", f"s:{sid}"]
+    open_before = cq.full_text("zilberman", "lesson")["counts"]["open"]
+    wrong, right = target["readings"][1]["text"], target["readings"][0]["text"]
+    cq.add_rule({**base, "from": [wrong], "to": right, "id": "q4", "asis": True})
+    text = cq.full_text("zilberman", "lesson")
+    unit = dict(_positions(text))[a0]
+    assert isinstance(unit, str) or unit[2] in ("r", "")                           # כבר לא "פתוח"
+    assert text["counts"]["open"] == open_before - 1
+    assert target["id"] not in {x["id"] for x in cq.build("zilberman", "lesson")["items"]}
+    cq.remove_rule({**base, "id": "q4"})
+
+    # --- מילה שהוכרעה בשמיעה: כלל ודאי מחליף אותה בטקסט הנכון, וכך היא מוצגת
+    decided = {s for s2, ab in spans.items() if (state.get("decisions") or {}).get(str(s2)) not in (None, "unclear") for s in range(*ab)}
+    corrected = {k for c in rcorr.corrections("zilberman", "lesson") for k in range(c["ref_start"], c["ref_end"])}
+    count = {}
+    for w in sc.base_ref:
+        count[w] = count.get(w, 0) + 1
+    h = next(k for k in sorted(decided) if k not in corrected and count[sc.base_ref[k]] == 1 and len(sc.base_ref[k]) >= 5
+             and sc.base_ref[k] == cq.replace_rules.core(sc.base_show[k]) and sc.base_ref[k][0] not in cq.replace_rules.PREFIX_LETTERS)
+    word = sc.base_ref[h]
+    cq.add_rule({**base, "from": [word], "to": "הוחלפהבכלל", "id": "q5", "asis": True})
+    assert known_reference(zil, ec.ZIL_UNTIL)[h][0] == "הוחלפהבכלל"
+    assert units_at()[h][:3] == [sc.base_show[h].replace(word, "הוחלפהבכלל"), sc.base_show[h], "r"]
+    # --- אותו כלל ברמת "אחוזים גבוהים": לא שואל על מילה שבתוך מקום שמיעה שהוכרע, ולא מסמן אותה בתמלול המלא
+    cq.edit_rule({**base, "id": "q5", "from": [word], "to": "הוחלפהבכלל", "sure": False})
+    assert f"r:{h}-{h + 1}" not in {x["id"] for x in cq.build("zilberman", "lesson")["items"]}
+    assert isinstance(units_at()[h], str) or units_at()[h][2] != "s"
+    cq.remove_rule({**base, "id": "q5"})
+
+    # --- כלל "אחוזים גבוהים" על מילה נפוצה: שאלות קלות, אחרונות, לא "לבד", ולכל היותר MAX_RULE_ITEMS
+    in_spot = {k for ab in spans.values() for k in range(*ab)}
+    common = max((w for k, w in enumerate(sc.base_ref) if sc.base_known[k] and k not in in_spot and len(w) >= 2), key=lambda w: count[w])
+    assert count[common] > cq.MAX_RULE_ITEMS
+    cq.add_rule({**base, "from": [common], "to": "הצעהשלכלל", "id": "q6", "asis": True, "sure": False})
+    q = cq.build("zilberman", "lesson")
+    ruled = [x for x in q["items"] if x.get("by_rule")]
+    assert len(ruled) == cq.MAX_RULE_ITEMS and q["stats"]["rule_more"] > 0
+    assert all(not x["alone"] and x["severity"]["level"] == 4 and x["tier"] == "c" for x in ruled)
+    assert all(x.get("by_rule") for x in q["items"][-len(ruled):]) and not any(x.get("by_rule") for x in q["items"][:-len(ruled)])
+    cq.remove_rule({**base, "id": "q6"})
+
+    # --- "מילה אמיתית": מילה שכל המופעים שלה תוקנו ביד אינה מילה אמיתית
+    lone = next(k for k, w in enumerate(sc.base_ref) if sc.base_known[k] and k not in in_spot and count[w] == 1 and len(w) >= 5
+                and w == cq.replace_rules.core(sc.base_show[k]) and w[0] not in cq.replace_rules.PREFIX_LETTERS and k > 30)
+    assert cq.real_words("zilberman", "lesson", [sc.base_ref[lone]]) == [sc.base_ref[lone]]
+    cq.fix_at({**base, "s": lone, "e": lone + 1, "old": sc.base_show[lone], "new": "תוקנהביד"}, via="phone")
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    assert cq.real_words("zilberman", "lesson", [sc.base_ref[lone]]) == []
+
+
+def _positions(text):
+    for c in text["chunks"]:
+        pos = int(c["key"])
+        for u in c["u"]:
+            yield pos, u
+            pos += 1 if isinstance(u, str) else u[4]
+
+
 @needs_zil
 def test_permanent_rule_is_kept_outside_the_lesson_and_still_corrects_its_ruler(zil):
     """09.12.2026 — "יהיו מילים פר שיעור, ויהיו מילים באופן קבוע": כלל קבוע נשמר ליד תיקיות השיעורים ולא בתוך השיעור,
@@ -658,6 +747,15 @@ def test_full_text_shows_every_correction_and_fix_at_changes_one_word(zil):
     after = [u for c in cq.full_text("zilberman", "lesson")["chunks"] for u in c["u"]]
     fixed = [u for u in after if not isinstance(u, str) and u[2] == "f"]
     assert [(u[0], u[1]) for u in fixed] == [("תיקוןמהטקסט", old)]
+    # 09.12.2026 — לכל יחידה יש זמן בהקלטה (לנגן של התמלול המלא), ו"ודאי" על מקום שכבר תוקן מסמן את התיקון ודאי
+    for c in text["chunks"]:
+        assert len(c["t"]) == len(c["u"]) and c["t"][0] == c["t0"] and c["t"] == sorted(c["t"])
+    rcorr.set_certain("zilberman", "lesson", rcorr.corrections("zilberman", "lesson")[0]["id"], False)
+    unit = lambda: next(u for c in cq.full_text("zilberman", "lesson")["chunks"] for u in c["u"] if not isinstance(u, str) and u[2] == "f")   # noqa: E731
+    assert len(unit()) == 5                                                        # עוד לא ודאי
+    sure = cq.fix_at({**body, "new": old, "confirm": True, "certain": True}, via="phone")
+    assert sure["saved"] and sure["certain"] == 1 and rcorr.corrections("zilberman", "lesson")[0]["certain"] is True
+    assert rcorr.corrections("zilberman", "lesson")[0]["new"] == "תיקוןמהטקסט" and unit()[5] == 1      # התיקון עצמו לא השתנה
     cq.fix_at({**body, "new": "תיקוןשני"}, via="phone")                             # תיקון שני על אותו מקום מחליף
     corrs = rcorr.corrections("zilberman", "lesson")
     assert len(corrs) == 1 and corrs[0]["new"] == "תיקוןשני" and "הטקסט המלא" in corrs[0]["source"]

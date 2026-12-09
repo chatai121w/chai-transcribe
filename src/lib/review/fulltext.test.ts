@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { baseKey, counts, expand, fixKeyOf, isFix, isLooseWord, looseRun, settled, staleSpots, type LocalFixes, type RawChunk } from "./fulltext";
+import { audioPiece, baseKey, counts, expand, fixKeyOf, fixRuns, isFix, isLooseWord, looseRun, settled, staleSpots, type LocalFixes, type RawChunk } from "./fulltext";
 
 const CHUNKS: RawChunk[] = [
   { key: "0", t0: 0.5, u: ["שמו", "את", ["הקדירה", "הגדירה", "h", "", 1], "על", ["האש הגדולה", "אש", "f", "c1", 1], "ואז"] },
@@ -73,6 +73,12 @@ describe("תשובה על מקום שעוד לא הוכרע, מתוך התמלו
     expect(staleSpots(local, new Set(), new Set(), 40 * min)).toEqual([]);                     // המקום כבר לא פתוח: נקלט
     expect(staleSpots(local, new Set(["row-1"]), new Set(), 40 * min)).toEqual([k]);
   });
+  it("כשכלל של 'אחוזים גבוהים' מציע מילה באותו מקום, תשובה והחזרה למקור עדיין יורדות", () => {
+    const hinted: RawChunk[] = [{ key: "0", t0: 1, u: ["אמר", ["צוללת", "צוללת", "s", "סולדת", 1], "סוף"] }];
+    expect(settled(hinted, "zil/one", { [fixKeyOf("zil/one", 1)]: { text: "x", opId: "a", spot: { itemId: "r", at: 0 } } })).toEqual([fixKeyOf("zil/one", 1)]);
+    expect(settled(hinted, "zil/one", { [fixKeyOf("zil/one", 1)]: { text: "", opId: "a", restore: true } })).toEqual([fixKeyOf("zil/one", 1)]);
+    expect(settled(hinted, "zil/one", { [fixKeyOf("zil/one", 1)]: { text: "צוללת", opId: "a", confirm: true } })).toEqual([]);      // אישור: מחכה שהמחשב יסמן
+  });
   it("מפתח המקום בלי הסיומת של שורה חדשה בענן", () => {
     expect(baseKey("s:12~ab12")).toBe("s:12");
     expect(baseKey("s:12")).toBe("s:12");
@@ -100,5 +106,34 @@ describe("מילים של מקום פתוח שכבר אינו בתור: מתקנ
     expect(settled(LIMBO, "zil/one", local)).toEqual([]);
     const done: RawChunk[] = [{ key: "10", t0: 5, u: ["אמר", "מובהר", "להלן", ["ברמו", "ברמו", "c", "c10", 1], "וגם", "חומה", "סוף"] }];
     expect(settled(done, "zil/one", local)).toEqual([fixKeyOf("zil/one", 13)]);
+  });
+});
+
+describe("השמעה של כל מילה, ו'רק תיקונים' (09.12.2026, 20:50)", () => {
+  const TIMED: RawChunk[] = [
+    { key: "0", t0: 10, u: ["א", ["ב ג", "ב ג", "o", "s:1", 2], "ד"], t: [10, 10.6, 12] },
+    { key: "4", t0: 301.5, u: ["ה", "ו"], t: [301.5, null] },
+  ];
+  it("כל יחידה יודעת מתי היא נאמרת ועד מתי (עד היחידה הבאה, או עד הקטע הבא)", () => {
+    const [a, b] = expand(TIMED, "zil/one");
+    expect(a.units.map(u => [u.t, u.t1])).toEqual([[10, 10.6], [10.6, 12], [12, 301.5]]);
+    expect(b.units.map(u => [u.t, u.t1])).toEqual([[301.5, 303], [undefined, undefined]]);
+    expect(expand([{ key: "0", t0: 1, u: ["א"] }], "zil/one")[0].units[0].t).toBeUndefined();          // טקסט ישן, בלי זמנים
+  });
+  it("השמע המלא: קטעים של חמש דקות עם חפיפה; במצב ניסיון קובץ אחד", () => {
+    const cloud = { path: "u/z/l/full-9", seg: 300, pad: 15, duration: 2040 };
+    expect(audioPiece(cloud, 10)).toEqual({ path: "u/z/l/full-9/0.ogg", start: 0, end: 315 });
+    expect(audioPiece(cloud, 301.5)).toEqual({ path: "u/z/l/full-9/1.ogg", start: 285, end: 615 });
+    expect(audioPiece(cloud, 2039)).toEqual({ path: "u/z/l/full-9/6.ogg", start: 1785, end: 2040 });
+    expect(audioPiece(cloud, 9999).path).toBe("u/z/l/full-9/6.ogg");                                   // אחרי הסוף: הקטע האחרון
+    expect(audioPiece({ url: "http://x/a.mp3" }, 77)).toEqual({ url: "http://x/a.mp3", start: 0, end: null });
+  });
+  it("'רק תיקונים': רק התיקונים עצמם, עם שלוש מילים מכל צד; תיקונים קרובים מתחברים", () => {
+    const words = Array.from({ length: 30 }, (_, i) => `מ${i}`) as (string | [string, string, string, string, number])[];
+    words[5] = ["תוקן5", "היה5", "f", "c1", 1]; words[7] = ["תוקן7", "היה7", "h", "", 1]; words[25] = ["תוקן25", "היה25", "r", "", 1];
+    const [c] = expand([{ key: "0", t0: 0, u: words }], "zil/one");
+    const runs = fixRuns(c.units);
+    expect(runs.map(r => [r[0].s, r[r.length - 1].s])).toEqual([[2, 10], [22, 28]]);
+    expect(fixRuns(expand([{ key: "0", t0: 0, u: ["א", "ב"] }], "zil/one")[0].units)).toEqual([]);      // אין תיקונים: אין מה להציג
   });
 });

@@ -287,3 +287,45 @@ def test_update_edits_a_rule_in_place_and_moves_it_between_lesson_and_permanent(
         rr.update(f, "אין-כזה", ["א"], "ב")
     with pytest.raises(ValueError):
         rr.update(f, "g", ["גבר"], "גבר")                                          # בלי צורה שגויה
+
+
+def test_review_findings_storage(tmp_path):
+    """ממצאי הביקורת מ-09.12 (אחסון): צורה שנוספה לכלל בזמן שהמשתמש ערך אותו לא נמחקת; שני כללים לאותה צורה ברמות
+    שונות לא חיים יחד; ביטול מבטל גם עותק שנשאר בכללים הקבועים; ושלושה תהליכים שכותבים יחד לא דורסים זה את זה."""
+    a = tmp_path / "שיעור"
+    a.mkdir()
+    f = str(a)
+    rr.add(f, ["גדרה"], "קדירה", rule_id="A")
+    rr.add(f, ["גדירה"], "קדירה", rule_id="P")                                    # כלל חדש מהטלפון: מתאחד ל-A
+    out = rr.update(f, "A", ["גדרה"], "קדירה", sure=False, seen=["גדרה"])          # העריכה נפתחה כש-A הכיל רק "גדרה"
+    assert out["from"] == ["גדרה", "גדירה"] and out["merged"] == [{"id": "P", "from": ["גדירה"]}]
+    assert rr.remove(f, "P")["from"] == ["גדירה"] and rr.load(f)[0]["from"] == ["גדרה"]          # ביטול של התוספת עדיין עובד
+    out = rr.update(f, "A", ["גדרה"], "קדירה", seen=["גדרה", "גדירה"])             # בלי הפתעה: מה שהמשתמש ראה והוריד — יורד
+    assert out["from"] == ["גדרה"]
+    # רמות שונות לאותה צורה: האחרון שנשמר קובע, והצורה יוצאת מהישן
+    b = tmp_path / "שיעור-ב"
+    b.mkdir()
+    g = str(b)
+    rr.add(g, ["גובה"], "גובר", rule_id="s1")
+    rr.add(g, ["גובה"], "גבר", rule_id="s2", sure=False)
+    assert [(r["id"], r["from"]) for r in rr.load(g)] == [("s2", ["גובה"])]
+    rr.add(g, ["גובה"], "גבר", rule_id="s3")                                       # אותו יעד, רמה אחרת: הוודאי מחליף את ה"שואל"
+    assert [(r["id"], rr.is_sure(r)) for r in rr.load(g)] == [("s3", True)]
+    # מזהה פעיל גם בכללים הקבועים (מעבר שנקטע): ביטול מבטל בשני המקומות
+    rr.add(g, ["מרשל"], 'מהרש"ל', rule_id="dup")
+    rr.add(rr.global_store(g), ["מרשל"], 'מהרש"ל', rule_id="dup") if os.makedirs(rr.global_store(g), exist_ok=True) is None else None
+    assert [r["id"] for r in rr.load(g) if r["id"] == "dup"] == ["dup", "dup"]
+    rr.remove(g, "dup")
+    assert [r["id"] for r in rr.load(g) if r["id"] == "dup"] == []
+
+
+def test_three_processes_adding_rules_together_lose_nothing(tmp_path):
+    import subprocess
+    import sys as _sys
+    f = str(tmp_path)
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import replace_rules as rr\n"
+            "for i in range(12): rr.add(sys.argv[2], ['שגוי' + sys.argv[3] + 'x' + str(i)], 'נכון' + sys.argv[3] + 'x' + str(i))\n")
+    here = os.path.dirname(os.path.abspath(__file__))
+    procs = [subprocess.Popen([_sys.executable, "-c", code, here, f, str(k)]) for k in range(3)]
+    assert [p.wait(timeout=120) for p in procs] == [0, 0, 0]
+    assert len(rr.load(f)) == 36 and rr.revision(f) == 36
