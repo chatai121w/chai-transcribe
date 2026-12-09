@@ -56,5 +56,10 @@ def cut_points(audio: Any, sampling_rate: int = 16000, low: float = LOW_SECONDS,
         cut = quietest(start + int(low * sampling_rate), start + int(high * sampling_rate))
         clips.append({"start": round(start / sampling_rate, 3), "end": round(cut / sampling_rate, 3)})
         start = cut
-    clips.append({"start": round(start / sampling_rate, 3), "end": round(total, 3)})
+    # הסוף מעוגל כלפי מטה, אף פעם לא למעלה: המנוע הופך כל זמן חזרה לדגימות, וקטע שנגמר
+    # אחרי סוף ההקלטה מפיל אותו ("non-negative timestamp expected"). נמצא בשיעור אמיתי, 09.12.2026.
+    end = int(total * 1000) / 1000.0
+    while end > 0 and int(end * sampling_rate) > len(samples):
+        end = round(end - 0.001, 3)
+    clips.append({"start": round(start / sampling_rate, 3), "end": end})
     return clips

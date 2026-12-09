@@ -123,3 +123,18 @@ def test_cut_only_respects_the_chunk_length():
     clips = calls[0]["clip_timestamps"]
     assert all(clip["end"] - clip["start"] <= 18.0 + 0.2 for clip in clips)
     assert clips[0]["start"] == 0.0 and clips[-1]["end"] == pytest.approx(100.0, abs=0.01)
+
+
+@pytest.mark.parametrize("extra_samples", [1, 7, 9, 15, 8001, 15999])
+def test_last_clip_never_ends_after_the_recording(extra_samples):
+    """המנוע הופך כל זמן לדגימות (int(שניות * 16000)) ובודק שסכום הקטעים לא ארוך מההקלטה.
+
+    כשסוף ההקלטה עוגל למעלה, הבדיקה הזו נכשלה בשיעור אמיתי והתמלול כולו נפל.
+    """
+    audio = np.zeros(16000 * 95 + extra_samples, dtype="float32")
+    clips = cut_points(audio, 16000)
+    in_samples = [{k: int(v * 16000) for k, v in clip.items()} for clip in clips]
+    assert in_samples[-1]["end"] <= len(audio)
+    assert sum(c["end"] - c["start"] for c in in_samples) <= len(audio)
+    # ועדיין לא מאבדים יותר מאלפית שנייה בסוף
+    assert len(audio) - in_samples[-1]["end"] <= 32
