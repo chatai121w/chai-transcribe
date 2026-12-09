@@ -48,8 +48,15 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
 
   it("תיקון שהוקלד עם אות שימוש משותפת נשמר בצורה הכללית", () => {
     // הכלל נשמר כפי שנכתב; האות הראשונה נחתכת רק כשהמשתמש ביקש, כי לפעמים היא חלק מהמילה ("מקדש")
-    expect(normalizePair(["הגדרה"], "הקדירה")).toEqual({ from: ["הגדרה"], to: "הקדירה" });
-    expect(normalizePair(["הגדרה"], "הקדירה", true)).toEqual({ from: ["גדרה"], to: "קדירה" });
+    // ה' הידיעה המשותפת יורדת לבד, אלא אם ביקשו לשמור כפי שנכתב — בדיוק כמו במחשב
+    expect(normalizePair(["הגדרה"], "הקדירה")).toEqual({ from: ["גדרה"], to: "קדירה" });
+    expect(normalizePair(["הגדרה"], "הקדירה", false)).toEqual({ from: ["הגדרה"], to: "הקדירה" });
+    expect(normalizePair(["והגדירה", "והגדרה"], "והקדירה")).toEqual({ from: ["גדירה", "גדרה"], to: "קדירה" });
+    expect(normalizePair(["המרשל"], 'המהרש"ל')).toEqual({ from: ["מרשל"], to: 'מהרש"ל' });
+    expect(normalizePair(["הבין"], "הבינו")).toEqual({ from: ["הבין"], to: "הבינו" });
+    expect(normalizePair(["הזיה"], "הזיעה")).toEqual({ from: ["הזיה"], to: "הזיעה" });
+    expect(normalizePair(["הגדרה", "גדירה"], "הקדירה")).toEqual({ from: ["הגדרה", "גדירה"], to: "הקדירה" });
+    expect(normalizePair(["מקדה"], "מקדא", true)).toEqual({ from: ["קדה"], to: "קדא" });
     expect(sharedPrefix("הגדרה", "הקדירה")).toBe("ה");
     expect(sharedPrefix("אמר", "אומר")).toBe("");
     expect(sharedPrefix("בין", "בן")).toBe("");
@@ -118,8 +125,15 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
     expect(isTarget("משנה", [rule])).toBe(true);
     const once = applyText("שנה אחת, המשנה אומרת ובשנה השנייה", [rule, KEDERA]).text;
     expect(applyText(once, [rule, KEDERA])).toEqual({ text: once, count: 0 });
-    const chain: Rule[] = [{ id: "1", from: ["אבג"], to: "בבב", prefixes: false }, { id: "2", from: ["בבב"], to: "גגג", prefixes: false }];
-    expect(applyWord("אבג", chain)).toBe("בבב");                                                // שרשרת לא מתגלגלת הלאה
+    // כלל חדש שממשיך כלל ישן: שתי הצורות מגיעות ליעד הסופי, גם בהחלה חוזרת — כמו במחשב
+    const chain: Rule[] = [{ id: "1", from: ["תטוא"], to: "תתוא", prefixes: true }, { id: "2", from: ["תתוא", "תתואר"], to: "תתואה", prefixes: true }];
+    expect(["תטוא", "תתוא", "תתואר", "תתואה", "ותטוא"].map(w => applyWord(w, chain))).toEqual(["תתואה", "תתואה", "תתואה", "תתואה", "ותתואה"]);
+    expect(applyText(applyText("תטוא תתוא", chain).text, chain)).toEqual({ text: "תתואה תתואה", count: 0 });
+    const hasir: Rule = { id: "h", from: ["אסיר"], to: "הסיר", prefixes: true };
+    expect(["אסיר", "האסיר", "שהאסיר", "באסיר", "הסיר"].map(w => applyWord(w, [hasir]))).toEqual(["הסיר", "הסיר", "שהסיר", "בהסיר", "הסיר"]);
+    const loop: Rule[] = [{ id: "1", from: ["אאא"], to: "בבב", prefixes: false }, { id: "2", from: ["בבב"], to: "אאא", prefixes: false }];
+    expect(["אאא", "בבב"]).toContain(applyWord("אאא", loop));
+    expect(coversRule({ id: "c", from: ["גדרה", "גדירה"], to: "קדירה", prefixes: true }, { id: "l", from: ["הגדרה"], to: "הקדירה", prefixes: true })).toBe(true);
   });
 
   it("מקום עם נוסח אחד מלכתחילה לא נעלם בגלל כלל, וכלל מאוחד מכסה את התוספת שלו", () => {

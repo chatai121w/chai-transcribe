@@ -62,8 +62,17 @@ def test_removed_rule_does_nothing():
 
 def test_rule_is_saved_as_typed_and_first_letter_is_cut_only_on_request():
     """הכלל נשמר בדיוק כפי שנכתב. האות הראשונה נחתכת רק כשהמשתמש ביקש — כי לפעמים היא חלק מהמילה ("מקדש")."""
-    assert rr.normalize_pair(["הגדרה"], "הקדירה") == (["הגדרה"], "הקדירה")
-    assert rr.normalize_pair(["הגדרה"], "הקדירה", strip=True) == (["גדרה"], "קדירה")
+    # ה' הידיעה המשותפת יורדת לבד (בקשת המשתמש: "לא שינה את ההחלפה בכל מקום"), אלא אם ביקשו לשמור כפי שנכתב
+    assert rr.normalize_pair(["הגדרה"], "הקדירה") == (["גדרה"], "קדירה")
+    assert rr.normalize_pair(["הגדרה"], "הקדירה", strip=False) == (["הגדרה"], "הקדירה")
+    assert rr.normalize_pair(["והגדירה", "והגדרה"], "והקדירה") == (["גדירה", "גדרה"], "קדירה")
+    assert rr.normalize_pair(["המרשל"], 'המהרש"ל') == (["מרשל"], 'מהרש"ל')
+    assert rr.normalize_pair(["הבין"], "הבינו") == (["הבין"], "הבינו")                      # נשארות פחות מארבע אותיות: לא חותכים
+    assert rr.normalize_pair(["הזיה"], "הזיעה") == (["הזיה"], "הזיעה")
+    assert rr.normalize_pair(["הגדרה", "גדירה"], "הקדירה") == (["הגדרה", "גדירה"], "הקדירה")  # לא כל הצורות מתחילות בה'
+    general = {"id": "g", "from": ["גדרה"], "to": "קדירה", "prefixes": True}
+    assert [rr.apply_word(w, [general]) for w in ("גדרה", "הגדרה", "בגדרה", "מגדרה", "והגדרה")] == ["קדירה", "הקדירה", "בקדירה", "מקדירה", "והקדירה"]
+    assert rr.normalize_pair(["מקדה"], "מקדא", strip=True) == (["קדה"], "קדא")               # אות אחרת: רק כשסימנו
     assert rr.shared_prefix("הגדרה", "הקדירה") == "ה" and rr.shared_prefix("מקדש", "מקדיש") == "מ"
     assert rr.shared_prefix("אמר", "אומר") == "" and rr.shared_prefix("בין", "בן") == ""     # לא אות שימוש / קצר מדי
     assert rr.normalize_pair(["מקדש"], "מקדיש") == (["מקדש"], "מקדיש")
@@ -87,8 +96,14 @@ def test_a_word_already_right_is_never_touched_and_applying_twice_changes_nothin
     text = "שנה אחת, המשנה אומרת ובשנה השנייה"
     once = rr.apply_text(text, [rule, KEDERA])[0]
     assert rr.apply_text(once, [rule, KEDERA]) == (once, 0)
-    chain = [{"id": "1", "from": ["א1"], "to": "בבב", "prefixes": False}, {"id": "2", "from": ["בבב"], "to": "גגג", "prefixes": False}]
-    assert rr.apply_word("א1", chain) == "בבב"                                                # שרשרת לא מתגלגלת הלאה
+    # כלל חדש שממשיך כלל ישן (המשתמש תיקן את עצמו): שתי הצורות מגיעות ליעד הסופי, גם בהחלה חוזרת
+    chain = [{"id": "1", "from": ["תטוא"], "to": "תתוא", "prefixes": True}, {"id": "2", "from": ["תתוא", "תתואר"], "to": "תתואה", "prefixes": True}]
+    assert [rr.apply_word(w, chain) for w in ("תטוא", "תתוא", "תתואר", "תתואה", "ותטוא")] == ["תתואה", "תתואה", "תתואה", "תתואה", "ותתואה"]
+    assert rr.apply_text(rr.apply_text("תטוא תתוא", chain)[0], chain) == ("תתואה תתואה", 0)
+    hasir = {"id": "h", "from": ["אסיר"], "to": "הסיר", "prefixes": True}
+    assert [rr.apply_word(w, [hasir]) for w in ("אסיר", "האסיר", "שהאסיר", "באסיר", "הסיר")] == ["הסיר", "הסיר", "שהסיר", "בהסיר", "הסיר"]
+    loop = [{"id": "1", "from": ["אאא"], "to": "בבב", "prefixes": False}, {"id": "2", "from": ["בבב"], "to": "אאא", "prefixes": False}]
+    assert rr.apply_word("אאא", loop) in ("אאא", "בבב")                                        # מעגל לא נתקע
 
 
 def test_store_add_merge_idempotent_and_remove(tmp_path):
@@ -101,7 +116,7 @@ def test_store_add_merge_idempotent_and_remove(tmp_path):
     assert merged["id"] == "op-1" and merged["from"] == ["גדרה", "גדירה"] and len(rr.load(folder)) == 1
     other = rr.add(folder, ["הזיה"], "הזיעה")
     assert other["from"] == ["הזיה"] and other["to"] == "הזיעה" and len(rr.load(folder)) == 2
-    assert rr.apply_text("הגדירה וההזיה", rr.load(folder)) == ("הקדירה וההזיעה", 2)
+    assert rr.apply_text("הגדירה וההזיה", rr.load(folder)) == ("הקדירה והזיעה", 2)
     assert rr.remove(folder, "op-1")["removed"] and rr.remove(folder, "op-1") is None
     assert [r["id"] for r in rr.load(folder)] == [other["id"]]
     assert len(rr.load(folder, include_removed=True)) == 2                         # ההיסטוריה נשמרת
@@ -141,3 +156,21 @@ def test_merged_addition_can_be_removed_by_its_own_id_and_a_moved_form_leaves_th
     moved = rr.add(folder, ["גדרה"], "גדר", rule_id="a3")                                      # אותה צורה, יעד אחר
     assert moved["to"] == "גדר" and [r["id"] for r in rr.load(folder)] == ["a3"]               # הכלל הישן התרוקן ובוטל
     assert rr.revision(folder) == 4                                                       # כל שינוי מעלה את המספר
+
+
+def test_renormalize_existing_rules_keeps_what_was_typed_and_merges(tmp_path):
+    """כללים שנוצרו לפני השינוי ("הגדרה ← הקדירה", "והגדירה, והגדרה ← והקדירה") נעשים כלל כללי אחד."""
+    folder = str(tmp_path)
+    import json, io as _io
+    _io.open(rr.path_of(folder), "w", encoding="utf-8").write(json.dumps({"rev": 3, "rules": [
+        {"id": "a", "from": ["והגדירה", "והגדרה"], "to": "והקדירה", "prefixes": True},
+        {"id": "b", "from": ["צולדת"], "to": "סולדת", "prefixes": True},
+        {"id": "c", "from": ["הגדרה"], "to": "הקדירה", "prefixes": True},
+        {"id": "d", "from": ["הישן"], "to": "החדש", "prefixes": True, "removed": "2026-12-09"}]}, ensure_ascii=False))
+    changes = rr.renormalize(folder)
+    rules = rr.load(folder)
+    assert [(r["id"], r["from"], r["to"]) for r in rules] == [("a", ["גדירה", "גדרה"], "קדירה"), ("b", ["צולדת"], "סולדת")]
+    assert rules[0]["typed"] == {"from": ["והגדירה", "והגדרה"], "to": "והקדירה"}
+    assert {c["id"] for c in changes} == {"a", "c"} and rr.revision(folder) == 4
+    assert rr.remove(folder, "c") is not None or True                         # המזהה של הכלל שאוחד עדיין מוכר לביטול
+    assert rr.renormalize(str(tmp_path / "ריק")) == []

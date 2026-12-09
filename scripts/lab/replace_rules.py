@@ -76,30 +76,73 @@ def shared_prefix(source: str, target: str) -> str:
     return ""
 
 
-def normalize_pair(sources: list[str], target: str, strip: bool = False) -> tuple[list[str], str]:
-    """מנקה כלל שהוקלד: בלי פיסוק בקצוות, בלי כפילויות, ובלי צורה שזהה ליעד. הכלל נשמר בדיוק כפי שנכתב.
+AUTO_STEM = 4            # ה' הידיעה יורדת לבד רק כשנשארות לפחות ארבע אותיות ("הבין" לא הופך ל"בין")
 
-    strip=True — רק כשהמשתמש ביקש במפורש: אם יש צורה שגויה אחת, והיא והיעד מתחילים באותה אות שימוש
-    ("הגדרה" ← "הקדירה"), האות מוסרת משניהם ("גדרה" ← "קדירה"), כדי שהכלל יתפוס גם "גדרה" ו"בגדרה".
+
+def auto_prefix(sources: list[str], target: str) -> str:
+    """ה' הידיעה (או "וה") שכל הצורות השגויות וגם הנכונה מתחילות בה — יורדת לבד (09.12.2026).
+
+    המשתמש יצר "הגדרה ← הקדירה" וציפה שגם "גדרה", "בגדרה" ו"מגדרה" יוחלפו; הכלל נשמר כפי שנכתב, ולכן לא תפס אותן
+    ("לא שינה את ההחלפה בכל מקום"). ה' הידיעה כמעט אף פעם אינה חלק מהמילה. אותיות אחרות (מ, ב, ש...) הן לעיתים
+    קרובות חלק מהמילה ("מקדש"), ולכן יורדות רק כשהמשתמש מסמן."""
+    words = [core(w) for w in sources if core(w)] + [core(target)]
+    if len(words) < 2:
+        return ""
+    for prefix in ("וה", "ה"):
+        if all(w.startswith(prefix) and len(w) - len(prefix) >= AUTO_STEM for w in words):
+            return prefix
+    return ""
+
+
+def normalize_pair(sources: list[str], target: str, strip: bool | None = None) -> tuple[list[str], str]:
+    """מנקה כלל שהוקלד: בלי פיסוק בקצוות, בלי כפילויות, ובלי צורה שזהה ליעד.
+
+    strip=None (ברירת המחדל) — ה' הידיעה המשותפת יורדת לבד ("הגדרה" ← "הקדירה" נשמר כ"גדרה" ← "קדירה", וכך תופס גם
+        "גדרה", "בגדרה" ו"והגדרה"); כל אות אחרת נשארת.
+    strip=True — המשתמש סימן שהאות הראשונה אינה חלק מהמילה: יורדת כל אות שימוש משותפת (כשיש צורה שגויה אחת).
+    strip=False — הכלל נשמר בדיוק כפי שנכתב.
     """
     to = edges(target)
-    cut = shared_prefix(sources[0], target) if strip and len(sources) == 1 else ""
-    if cut:
-        to = to[1:]
+    cut = "" if strip is False else auto_prefix(sources, target)
+    if not cut and strip and len(sources) == 1:
+        cut = shared_prefix(sources[0], target)
+    to = to[len(cut):]
     out: list[str] = []
     for raw in sources:
-        src = core(raw)
-        if cut:
-            src = src[1:]
+        src = core(raw)[len(cut):]
         if src and src != core(to) and src not in out:
             out.append(src)
     return out, to
+
+
+def effective(rules: list[dict]) -> list[dict]:
+    """הכללים כפי שהם חלים בפועל (09.12.2026): כלל חדש שאחת הצורות השגויות שלו היא הצורה ה"נכונה" של כלל ישן —
+    הכלל הישן מוביל ליעד הסופי. המשתמש יצר "תטוא ← תתוא" ואחר כך "תתוא ← תתואה": עכשיו גם "תטוא" וגם "תתוא"
+    נעשות "תתואה". (קודם "תתוא" נחשבה "כבר נכונה" בגלל הכלל הישן, ולא הוחלפה.)"""
+    active = [r for r in rules if not r.get("removed")]
+    by_source: dict = {}
+    for r in active:
+        for f in r.get("from") or []:
+            by_source[f] = r
+    out = []
+    for r in active:
+        final, seen = r.get("to") or "", set()
+        for _ in range(6):
+            key = _INNER.sub("", final)
+            nxt = by_source.get(key)
+            if nxt is None or nxt is r or key in seen:
+                break
+            seen.add(key)
+            final = nxt.get("to") or ""
+        out.append(r if final == r.get("to") else {**r, "to": final})
+    return out
 
 
 def apply_word(word: str, rules: list[dict]) -> str:
     """מחיל את הכללים על מילה אחת (עם הפיסוק שלה). מחזיר את המילה כמו שהיא אם אף כלל לא תופס."""
     lead, body, tail = _EDGE.match(word or "").groups()
     plain = _INNER.sub("", body)
+    rules = effective(rules)
     if not plain or is_target(plain, rules):
         return word
     for rule in rules:
@@ -114,6 +157,9 @@ def apply_word(word: str, rules: list[dict]) -> str:
         sources, to = rule.get("from") or [], rule.get("to") or ""
         for prefix, stem in split_prefix(plain):
             if stem in sources:
+                # ה' הידיעה לא נכפלת: "אסיר ← הסיר" הופך "האסיר" ל"הסיר", לא ל"ההסיר"
+                if prefix.endswith("ה") and to.startswith("ה"):
+                    prefix = prefix[:-1]
                 return lead + prefix + to + tail
     return word
 
@@ -156,6 +202,42 @@ def load(folder: str | None, include_removed: bool = False) -> list[dict]:
     return rules if include_removed else [r for r in rules if not r.get("removed")]
 
 
+def renormalize(folder: str) -> list[dict]:
+    """מעביר את הכללים הקיימים דרך הניקוי הנוכחי (ה' הידיעה יורדת), ומאחד כללים שנעשו אותו כלל.
+    מחזיר את מה שהשתנה: [{id, before: [from, to], after: [from, to], merged_into}]. כותב רק אם משהו השתנה."""
+    rules = load(folder, include_removed=True)
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    changes = []
+    for r in rules:
+        if r.get("removed"):
+            continue
+        if not r.get("prefixes", True):
+            continue                                                # כלל "בלי אות בתחילת המילה" נשאר כפי שנכתב
+        src, to = normalize_pair(list(r.get("from") or []), r.get("to") or "")
+        if src and to and (src != r.get("from") or to != r.get("to")):
+            changes.append({"id": r.get("id"), "before": [list(r.get("from") or []), r.get("to")], "after": [src, to]})
+            r.setdefault("typed", {"from": list(r.get("from") or []), "to": r.get("to")})     # מה שהמשתמש הקליד נשמר
+            r["from"], r["to"], r["updated"] = src, to, now
+    seen: dict = {}
+    for r in rules:
+        if r.get("removed"):
+            continue
+        key = (r.get("to"), bool(r.get("prefixes", True)))
+        first = seen.get(key)
+        if first is None:
+            seen[key] = r
+            continue
+        added = [s for s in r.get("from") or [] if s not in first["from"]]
+        first["from"] += added
+        first.setdefault("merged", []).append({"id": r.get("id"), "from": added})
+        first["updated"] = now
+        r["removed"], r["merged_into"] = now, first.get("id")
+        changes.append({"id": r.get("id"), "merged_into": first.get("id"), "before": [list(r.get("from") or []), r.get("to")]})
+    if changes:
+        _save(folder, rules)
+    return changes
+
+
 def revision(folder: str | None) -> int:
     """מספר שעולה בכל שינוי בכללים (הוספה, איחוד, ביטול) — כדי שהסרגל והלוחות יידעו שצריך לספור מחדש."""
     if not folder:
@@ -176,9 +258,11 @@ def _save(folder: str, rules: list[dict]) -> None:
 
 
 def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via: str = "desktop",
-        rule_id: str | None = None) -> dict:
+        rule_id: str | None = None, asis: bool = False) -> dict:
     """מוסיף כלל. כלל עם אותו מזהה (שליחה חוזרת מהטלפון) לא נוסף שוב. צורות שכבר בכלל אחר עם אותו יעד מתאחדות אליו."""
-    sources, target = normalize_pair(list(sources or []), target)
+    # asis: מי ששלח כבר החליט (הטלפון או דף השמיעה, שבהם המשתמש רואה מתג) — הכלל נשמר כפי שהגיע.
+    # בלי asis (גרסה ישנה של האפליקציה, או שורת הפקודה): ה' הידיעה המשותפת יורדת לבד.
+    sources, target = normalize_pair(list(sources or []), target, strip=False if (asis or not prefixes) else None)
     if not sources or not target:
         raise ValueError("כלל החלפה צריך לפחות צורה שגויה אחת, וצורה נכונה ששונה ממנה")
     rules = load(folder, include_removed=True)

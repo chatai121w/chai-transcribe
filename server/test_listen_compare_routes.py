@@ -198,13 +198,18 @@ def test_replace_rules_route_adds_lists_and_removes(lesson):
     # הכלל נשמר כפי שנכתב; האות המשותפת נחתכת רק כשביקשו
     kept = c.post("/listen/שיעור/rules", json={"from": ["הזיה"], "to": "הזיעה"}).get_json()["rules"]
     assert (["הזיה"], "הזיעה") in [(r["from"], r["to"]) for r in kept]
+    # ה' הידיעה יורדת לבד כשנשארות ארבע אותיות; ועם strip=False הכלל נשמר כפי שנכתב
+    auto = c.post("/listen/שיעור/rules", json={"from": ["המרשל"], "to": 'המהרש"ל'}).get_json()["rules"]
+    assert (["מרשל"], 'מהרש"ל') in [(r["from"], r["to"]) for r in auto]
+    asis = c.post("/listen/שיעור/rules", json={"from": ["הכיסוי"], "to": "הכיסויים", "strip": False}).get_json()["rules"]
+    assert (["הכיסוי"], "הכיסויים") in [(r["from"], r["to"]) for r in asis]
     cut = c.post("/listen/שיעור/rules", json={"from": ["המקדה"], "to": "המקדא", "strip": True}).get_json()["rules"]
     assert (["מקדה"], "מקדא") in [(r["from"], r["to"]) for r in cut]
     assert c.post("/listen/שיעור/rules", json={"from": ["שתי מילים"], "to": "אחת"}).status_code == 400
     assert c.post("/listen/שיעור/rules", json={"from": ["זהה"], "to": "זהה"}).status_code == 400
     first = got["rules"][0]["id"]
     left = c.post("/listen/שיעור/rules", json={"remove": first}).get_json()["rules"]
-    assert first not in [r["id"] for r in left] and len(left) == 2
+    assert first not in [r["id"] for r in left] and len(left) == 4
     assert c.post("/listen/שיעור/rules", json={"remove": first}).status_code == 400
     assert client(allowed=False).get("/listen/שיעור/rules").status_code == 403
     assert c.get("/listen/אין-כזה/rules").status_code == 404

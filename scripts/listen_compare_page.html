@@ -1190,8 +1190,22 @@ function rIsTarget(plain, rules) {
     return head.length > 0 && head.length <= 3 && [...head].every(ch => R_PREFIX.includes(ch));
   });
 }
+/** כלל חדש שממשיך כלל ישן ("תטוא ← תתוא", ואחר כך "תתוא ← תתואה"): הישן מוביל ליעד הסופי. כמו במחשב ובטלפון. */
+function rEffective(rules) {
+  const by = new Map(); rules.forEach(r => r.from.forEach(f => by.set(f, r)));
+  return rules.map(r => {
+    let fin = r.to; const seen = new Set();
+    for (let i = 0; i < 6; i++) {
+      const key = fin.replace(R_INNER, ""), nxt = by.get(key);
+      if (!nxt || nxt === r || seen.has(key)) break;
+      seen.add(key); fin = nxt.to;
+    }
+    return fin === r.to ? r : Object.assign({}, r, { to: fin });
+  });
+}
 function ruleWord(word, rules = RULES) {
   const m = R_EDGE.exec(word || ""); if (!m || !rules.length) return word;
+  rules = rEffective(rules);
   const plain = m[2].replace(R_INNER, "");
   if (!plain || rIsTarget(plain, rules)) return word;
   for (const r of rules) if (r.from.includes(plain)) return m[1] + r.to + m[3];
@@ -1199,7 +1213,7 @@ function ruleWord(word, rules = RULES) {
     if (r.prefixes === false) continue;
     for (let n = 1; n <= Math.min(3, plain.length - 3); n++) {
       if (![...plain.slice(0, n)].every(ch => R_PREFIX.includes(ch))) break;
-      if (r.from.includes(plain.slice(n))) return m[1] + plain.slice(0, n) + r.to + m[3];
+      if (r.from.includes(plain.slice(n))) { const pre = plain.slice(0, n); return m[1] + (pre.endsWith("ה") && r.to.startsWith("ה") ? pre.slice(0, -1) : pre) + r.to + m[3]; }
     }
   }
   return word;
@@ -1233,7 +1247,10 @@ function ruleDraft() {
   const prefixes = document.getElementById("rulepre").checked;
   const a = from.length === 1 ? rCore(from[0]) : "", t = rCore(to);
   const cut = prefixes && a.length > 3 && t.length > 3 && a[0] === t[0] && R_PREFIX.includes(a[0]) ? a[0] : "";
-  const strip = !!cut && document.getElementById("rulestrip").checked;
+  // ה' הידיעה המשותפת יורדת לבד (המתג מסומן מראש, ואפשר לבטל); אות אחרת יורדת רק כשמסמנים
+  const box = document.getElementById("rulestrip"), auto = cut === "ה" && a.length - 1 >= 4 && t.length - 1 >= 4;
+  if (box.dataset.cut !== cut) { box.dataset.cut = cut; box.checked = auto; }
+  const strip = !!cut && box.checked;
   return { from, to, prefixes, cut, strip, a, t };
 }
 function paintRuleHint() {

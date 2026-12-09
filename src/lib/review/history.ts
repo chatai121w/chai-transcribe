@@ -1,10 +1,7 @@
 /**
- * "נבדקו" (09.12.2026, בקשת המשתמש): רשימה של מה שכבר נענה בהקלטה, מחולקת לפי השלבים שבוצעו —
- * "אם בפעם אחת ביצעתי מדקה 1 עד דקה 3 זה יהיה חלק אחד, מ-3 עד 5 שתיים" — עם כמה נענו וכמה לא,
- * כדי שאפשר יהיה לשמוע שוב ולשנות. פונקציות טהורות בלבד; נבדקות ב-history.test.ts.
- *
- * שלב = קטע הדקות שהיה בחור כשענו (נשמר בטלפון לכל תשובה). תשובה בלי קטע שמור (מכשיר אחר, התקנה מחדש,
- * או "כל ההקלטה") משויכת לפי הזמן: תשובות שנענו ברצף, בלי הפסקה של חצי שעה, הן שלב אחד.
+ * "נבדקו" (09.12.2026): מה שכבר נענה בהקלטה, לפי הדקות של ההקלטה — אילו דקות נסגרו ואילו נשארו —
+ * כדי שאפשר יהיה לחזור לדקה, לשמוע שוב ולשנות. (גרסה ראשונה חילקה לפי "שלבים"; המשתמש ביקש לפי זמנים.)
+ * פונקציות טהורות בלבד; נבדקות ב-history.test.ts.
  */
 import type { ReviewItem } from "./types";
 import { OPS_KEY } from "./rules";
@@ -28,11 +25,8 @@ export interface HistoryAnswer {
   /** מילות המקום כפי שהיו כשענו (להצגה כשהמקום זז). */
   was: string;
 }
-export interface Stage {
-  key: string; from: number; to: number; tagged: boolean; first: string; last: string; answers: HistoryAnswer[];
-  unclear: number; notApplied: number; waiting: number;
-}
-export type StageTags = Record<string, [number, number]>;
+/** דקה אחת של ההקלטה: מה נענה בה, וכמה מקומות עוד פתוחים בה. */
+export interface MinuteCell { minute: number; answers: HistoryAnswer[]; open: number; state: "done" | "partial" | "open" | "empty" }
 
 /** התשובות שבתוקף בהקלטה: בלי פעולות מיוחדות, בלי ביטולים ובלי מה שבוטל; לכל מקום רק התשובה האחרונה. */
 export function liveAnswers(rows: AnswerRow[], recording: string): HistoryAnswer[] {
@@ -60,37 +54,26 @@ export function liveAnswers(rows: AnswerRow[], recording: string): HistoryAnswer
 
 const minuteOf = (t: number | null) => (t == null || !Number.isFinite(t) ? null : Math.floor(t / 60));
 
-function makeStage(key: string, answers: HistoryAnswer[], tag: [number, number] | null): Stage {
-  const mins = answers.map(a => minuteOf(a.item.t0)).filter((m): m is number => m != null);
-  const sorted = [...answers].sort((a, b) => (a.item.t0 ?? 0) - (b.item.t0 ?? 0) || a.at.localeCompare(b.at));
-  const times = answers.map(a => a.at).sort();
-  return {
-    key, tagged: !!tag, from: tag ? tag[0] : (mins.length ? Math.min(...mins) : 0), to: tag ? tag[1] : (mins.length ? Math.max(...mins) + 1 : 0),
-    first: times[0] ?? "", last: times[times.length - 1] ?? "", answers: sorted,
-    unclear: answers.filter(a => a.kind === "unclear").length,
-    notApplied: answers.filter(a => a.status === "conflict" || a.status === "error").length,
-    waiting: answers.filter(a => a.status === "pending" || a.status === "local").length,
-  };
-}
-
-/** מחלק את התשובות לשלבים. tags: מזהה המקום ← קטע הדקות שהיה בחור כשענו עליו. */
-export function buildStages(answers: HistoryAnswer[], tags: StageTags = {}, gapMinutes = 30): Stage[] {
-  const tagged = new Map<string, HistoryAnswer[]>(), loose: HistoryAnswer[] = [];
+/**
+ * כל הדקות של ההקלטה, מ-0 עד האחרונה שיש בה מקום (09.12.2026, בקשת המשתמש: "לפי זמנים, שתראה לי איזה זמנים
+ * נסגרו ואיזה נשארו"). דקה "בוצעה" כשיש בה תשובות ולא נשאר בה מקום פתוח. תשובה שהמקום שלה זז אינה משויכת לדקה.
+ * openTimes: הזמן (בשניות) של כל מקום שעוד פתוח.
+ */
+export function buildMinutes(answers: HistoryAnswer[], openTimes: (number | null)[]): MinuteCell[] {
+  const byMin = new Map<number, HistoryAnswer[]>(), open = new Map<number, number>();
   for (const a of answers) {
-    const t = tags[a.item.id];
-    if (t) { const k = `${t[0]}-${t[1]}`; tagged.set(k, [...(tagged.get(k) ?? []), a]); } else loose.push(a);
+    const m = a.moved ? null : minuteOf(a.item.t0);
+    if (m != null) byMin.set(m, [...(byMin.get(m) ?? []), a]);
   }
-  const out: Stage[] = [];
-  tagged.forEach((list, k) => out.push(makeStage(`t:${k}`, list, k.split("-").map(Number) as [number, number])));
-  let run: HistoryAnswer[] = [];
-  const close = () => { if (run.length) out.push(makeStage(`s:${run[0].firstAt}`, run, null)); run = []; };
-  for (const a of [...loose].sort((x, y) => x.firstAt.localeCompare(y.firstAt))) {
-    const prev = run[run.length - 1];
-    if (prev && Date.parse(a.firstAt) - Date.parse(prev.firstAt) > gapMinutes * 60000) close();
-    run.push(a);
+  for (const t of openTimes) { const m = minuteOf(t); if (m != null) open.set(m, (open.get(m) ?? 0) + 1); }
+  const all = [...byMin.keys(), ...open.keys()];
+  if (!all.length) return [];
+  const out: MinuteCell[] = [];
+  for (let m = 0; m <= Math.max(...all); m++) {
+    const list = (byMin.get(m) ?? []).sort((x, y) => (x.item.t0 ?? 0) - (y.item.t0 ?? 0)), left = open.get(m) ?? 0;
+    out.push({ minute: m, answers: list, open: left, state: list.length ? (left ? "partial" : "done") : (left ? "open" : "empty") });
   }
-  close();
-  return out.sort((a, b) => a.from - b.from || a.first.localeCompare(b.first));
+  return out;
 }
 
 export const answerText = (a: Pick<HistoryAnswer, "kind" | "text">): string =>
@@ -102,17 +85,3 @@ export function statusText(a: Pick<HistoryAnswer, "status" | "note"> & { moved?:
   if (a.status === "conflict" || a.status === "error") return "לא הוחל" + (a.note ? `: ${a.note}` : "");
   return "מחכה למחשב";
 }
-
-/** השורה שמסכמת שלב: כמה נענו, כמה "לא ברור", כמה עוד פתוחים באותן דקות. */
-export function stageLine(s: Stage, openNow: number | null): string {
-  const parts = [`נענו ${s.answers.length}`];
-  if (s.unclear) parts.push(`מהם "לא ברור" ${s.unclear}`);
-  if (s.waiting) parts.push(`מחכות למחשב ${s.waiting}`);
-  if (s.notApplied) parts.push(`לא הוחלו ${s.notApplied}`);
-  // שלב ישן (בלי קטע דקות שמור) משתרע על דקות שחופפות לשלבים אחרים, ולכן לא סופרים בו מקומות פתוחים (כדי לא לספור פעמיים)
-  if (openNow != null) parts.push(openNow ? `עוד לא נענו בדקות האלה: ${openNow}` : "לא נשארו מקומות פתוחים בדקות האלה");
-  return parts.join(" · ");
-}
-
-/** כותרת של שלב: "דקות 1–3". */
-export const stageTitle = (s: Pick<Stage, "from" | "to">): string => `דקות ${s.from}–${s.to}`;

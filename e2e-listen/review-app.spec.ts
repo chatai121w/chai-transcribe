@@ -406,9 +406,11 @@ test('"להחליף כך בכל השיעור": הכלל נוצר מהמילה, �
   await page.getByTestId('rv-ctx').nth(1).tap();                             // "הגדרה" בהקשר
   await page.getByTestId('rv-cinput').fill('הקדירה');
   await page.getByTestId('rv-call').tap();
-  // הכלל נשמר כפי שנכתב. האות המשותפת נחתכת רק כשהמשתמש מסמן שהיא אינה חלק מהמילה
-  await expect(page.getByTestId('rv-chint')).toContainText('הגדרה');
-  await expect(page.getByTestId('rv-cstrip')).toContainText('גדרה ← קדירה');
+  // ה' הידיעה המשותפת יורדת לבד (המתג מופיע דלוק), כדי שהכלל יתפוס גם "גדרה" ו"בגדרה"; אפשר לכבות ולשמור כפי שנכתב
+  await expect(page.getByTestId('rv-cstrip')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('rv-chint')).toContainText('בכל השיעור: גדרה ← קדירה');
+  await page.getByTestId('rv-cstrip').tap();
+  await expect(page.getByTestId('rv-chint')).toContainText('בכל השיעור: הגדרה ← הקדירה');
   await page.getByTestId('rv-cstrip').tap();
   await expect(page.getByTestId('rv-chint')).toContainText('בכל השיעור: גדרה ← קדירה');
   await expect(page.getByTestId('rv-chint')).toContainText('קדירה');
@@ -553,6 +555,9 @@ test('החרגה מכלל: במקום אחד המילה נשארת כמו שהי
   await page.getByTestId('rv-rules-open').tap();
   await page.getByTestId('rv-rule-from').fill('הגדרה');
   await page.getByTestId('rv-rule-to').fill('הקדירה');
+  await expect(page.getByTestId('rv-rule-strip')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('rv-rule-strip').tap();                             // כאן רוצים את הכלל בדיוק כפי שנכתב
+  await expect(page.getByTestId('rv-rule-hint')).toContainText('הגדרה');
   await page.getByTestId('rv-rule-add').tap();
   await expect(page.getByTestId('rv-rule')).toHaveCount(1);
   await page.getByTestId('rv-rules').getByRole('button', { name: 'סגור' }).click();
@@ -606,15 +611,15 @@ test('פלוס ומינוס קטנים לגודל הטקסט בשורה שמתח
   expect(parseFloat(await page.getByTestId('rv-pfix').evaluate(el => getComputedStyle(el).fontSize))).toBeLessThanOrEqual(14);
 });
 
-test('הלשונית "נבדקו": רשימה לפי השלבים שבוצעו, כמה נענו וכמה נשארו, ופתיחה של תשובה לשמיעה חוזרת, שינוי וביטול', async ({ page }) => {
-  await fakeQueue(page, STANDARD);
+test('הלשונית "נבדקו": לפי דקות ההקלטה — מה בוצע ומה נשאר; לחיצה על דקה מציגה את התשובות, ואפשר לשמוע שוב, לשנות ולמחוק', async ({ page }) => {
+  // בקשת המשתמש מ-09.12, 17:45: "לפי זמנים, שתראה לי איזה זמנים נסגרו ואיזה נשארו... בסימון בוצע, עם אפשרות לחזור"
+  await fakeQueue(page, STANDARD);                                            // מקומות בדקות 0, 1, 2, 4, 6, 9, 10, 11, 15, 18, ...
   await openRecording(page);
   const tabDone = page.getByTestId('rv-tab-done'), tabTodo = page.getByTestId('rv-tab-todo');
   await expect(tabDone).toContainText('נבדקו (0)');
   await tabDone.tap();
-  await expect(page.getByTestId('rv-nostages')).toBeVisible();
   await tabTodo.tap();
-  const stageOf = async (a: string, b: string, answers: number[]) => {       // שלב אחד: קטע דקות, וכמה תשובות (0 = הנוסח הראשון, 1 = השני)
+  const answerIn = async (a: string, b: string, answers: number[]) => {      // עונים על כמה מקומות בקטע דקות (0 = הנוסח הראשון, 1 = השני)
     await page.getByTestId('rv-range-a').fill(a);
     await page.getByTestId('rv-range-b').fill(b);
     await expect(page.getByTestId('rv-count')).toContainText(`בדקות ${a}–${b}`);
@@ -623,34 +628,36 @@ test('הלשונית "נבדקו": רשימה לפי השלבים שבוצעו, 
     await page.getByRole('button', { name: 'לכל ההקלטות' }).click();
     await page.locator('.rv-rec').first().click();
   };
-  await stageOf('0', '10', [0, 0]);                                           // שלב ראשון: שתי תשובות
-  await stageOf('10', '20', [1]);                                             // שלב שני: תשובה אחת
+  await answerIn('0', '10', [0, 0]);                                          // דקה 0 (מילה0) ודקה 1 (מילה1)
+  await answerIn('10', '20', [1]);                                            // דקה 10 (מילה6, הנוסח השני)
   await expect(tabDone).toContainText('נבדקו (3)');
   await tabDone.tap();
-  const stages = page.getByTestId('rv-stage');
-  await expect(stages).toHaveCount(2);
-  await expect(stages.nth(0)).toContainText('דקות 0–10');
-  await expect(stages.nth(0)).toContainText('נענו 2');
-  await expect(stages.nth(0)).toContainText('עוד לא נענו בדקות האלה: 4');
-  await expect(stages.nth(1)).toContainText('דקות 10–20');
-  await expect(stages.nth(1)).toContainText('נענו 1');
-  await expect(stages.nth(1)).toContainText('עוד לא נענו בדקות האלה: 3');
-  await expect(page.getByTestId('rv-hsum')).toContainText('נענו 3 מקומות, ב-2 שלבים');
-  // פתיחת שלב: התשובות שלו, עם מה שנענה
-  await stages.nth(0).locator('.rv-stage-head').tap();
-  const rows = stages.nth(0).getByTestId('rv-hrow');
-  await expect(rows).toHaveCount(2);
-  await expect(rows.nth(1)).toContainText('מילה1');
-  await expect(rows.nth(1)).toContainText('מחכה למחשב');
-  // לחיצה על תשובה: המקום נפתח שוב, עם ההשמעה, והתשובה שניתנה מוצגת בשורה משלה
+  const min = (n: number) => page.locator(`[data-testid="rv-min"][data-min="${n}"]`);
+  await expect(min(0)).toHaveAttribute('data-state', 'done');                 // בוצע
+  await expect(min(1)).toHaveAttribute('data-state', 'done');
+  await expect(min(0)).toContainText('✓');
+  await expect(min(2)).toHaveAttribute('data-state', 'open');                 // נשאר מקום אחד
+  await expect(min(2)).toContainText('1');
+  await expect(min(3)).toHaveAttribute('data-state', 'empty');                // אין מקומות בדקה הזאת
+  await expect(min(10)).toHaveAttribute('data-state', 'done');
+  await expect(page.getByTestId('rv-hsum')).toContainText('נענו 3');
+  await expect(page.getByTestId('rv-hsum')).toContainText('דקות שבוצעו 3');
+  // לחיצה על דקה: התשובות שלה
+  await min(1).tap();
+  const rows = page.getByTestId('rv-hrow');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText('מילה1');
+  // לחיצה על תשובה: המקום נפתח שוב. התשובה מוצגת על המקום המודגש עצמו (ירוק, מסגרת צהובה), בלי תיבה נוספת
   const plays = await page.evaluate(() => (window as any).__plays || 0);
-  const undoBtn = page.getByRole('button', { name: 'בטל', exact: true });
-  await rows.nth(1).tap();
-  await expect(page.getByTestId('rv-editbar')).toContainText('דקות 0–10');
-  await expect(page.getByTestId('rv-place')).toHaveText('מילה1');
-  await expect(page.getByTestId('rv-prior')).toContainText('מילה1');
-  await expect(page.getByTestId('rv-held')).toHaveCount(0);                   // התשובה הישנה אינה "נשמר" של הסבב
-  await expect(undoBtn).toBeDisabled();                                       // ולכן "בטל" לא יכול לגעת בה
+  const undoBtn = page.getByRole('button', { name: 'בטל', exact: true }), place = page.getByTestId('rv-place');
+  await rows.nth(0).tap();
+  await expect(page.getByTestId('rv-editbar')).toContainText('דקה 1');
+  await expect(place).toHaveText('מילה1');
+  await expect(place).toHaveAttribute('data-answered', '1');
+  expect(await place.evaluate(el => getComputedStyle(el).borderTopWidth)).toBe('3px');
+  await expect(page.getByTestId('rv-prior')).toHaveCount(0);                  // התיבה הירוקה הגדולה ירדה
+  await expect(page.getByTestId('rv-held')).toHaveCount(0);
+  await expect(undoBtn).toBeDisabled();                                       // "בטל" לא יכול לגעת בתשובה שרק עוברים עליה
   await page.locator('.rv-ib.big').tap();                                     // שומעים שוב
   await expect.poll(() => page.evaluate(() => (window as any).__plays || 0)).toBeGreaterThan(plays);
   await page.locator('.rv-ans').nth(1).tap();                                 // משנים את התשובה
@@ -658,37 +665,40 @@ test('הלשונית "נבדקו": רשימה לפי השלבים שבוצעו, 
   await expect(page.getByTestId('rv-editdone')).toBeVisible();
   await page.getByTestId('rv-editdone').getByRole('button', { name: 'חזרה לרשימת הנבדקו' }).click();
   await expect(tabDone).toContainText('נבדקו (3)');                           // אותה כמות: התשובה הוחלפה, לא נוספה
-  await expect(stages).toHaveCount(2);                                        // והיא נשארה בשלב שלה
-  await expect(stages.nth(0).getByTestId('rv-hrow').nth(1)).toContainText('מלה1');
-  // "השאר" עובר הלאה בלי לגעת בתשובה; "בטל" אחריו לא מבטל שום דבר (פגם חמור שנמצא בביקורת)
-  await stages.nth(0).getByTestId('rv-hrow').nth(0).tap();
-  await expect(page.getByTestId('rv-prior')).toContainText('מילה0');
-  await page.getByTestId('rv-keep').tap();
-  await expect(page.getByTestId('rv-place')).toHaveText('מילה1');
-  await expect(page.getByTestId('rv-prior')).toContainText('מלה1');
-  await expect(undoBtn).toBeDisabled();
-  // שינוי במקום הזה, ואז "בטל": מתבטל רק השינוי שנעשה עכשיו
+  await expect(min(1)).toHaveAttribute('data-state', 'done');
+  await expect(rows.nth(0)).toContainText('מלה1');                            // הדקה נשארה פתוחה ברשימה, עם התשובה החדשה
+  // "הבא" משאיר את התשובה כמו שהיא
+  await min(0).tap();
+  await rows.nth(0).tap();
+  await expect(place).toHaveText('מילה0');
+  await page.getByRole('button', { name: 'הבא', exact: true }).tap();
+  await expect(page.getByTestId('rv-editdone')).toBeVisible();
+  await page.getByTestId('rv-editdone').getByRole('button', { name: 'חזרה לרשימת הנבדקו' }).click();
+  await expect(tabDone).toContainText('נבדקו (3)');
+  // שינוי ואז "בטל": מתבטל רק השינוי שנעשה עכשיו
+  await min(1).tap();
+  await rows.nth(0).tap();
   await toggle(page, 'rv-advance');                                           // נשארים בשאלה אחרי תשובה
   await page.locator('.rv-ans').nth(0).tap();
   await expect(page.getByTestId('rv-held')).toContainText('מילה1');
   await undoBtn.tap();
   await expect(page.getByTestId('rv-held')).toBeHidden();
   await page.getByTestId('rv-editbar').getByRole('button', { name: 'חזרה לרשימה' }).tap();
-  await expect(tabDone).toContainText('נבדקו (2)');                           // מילה0 נשארה; התשובה של מילה1 בוטלה (היא הוחלפה ואז בוטלה)
-  await expect(stages.nth(0).getByTestId('rv-hrow')).toHaveCount(1);
-  await expect(stages.nth(0).getByTestId('rv-hrow').nth(0)).toContainText('מילה0');
-  // מחיקה מפורשת של תשובה: כפתור נפרד, עם שם ברור
-  await stages.nth(0).getByTestId('rv-hrow').nth(0).tap();
+  await expect(tabDone).toContainText('נבדקו (2)');
+  await expect(min(1)).toHaveAttribute('data-state', 'open');                 // הדקה חזרה ל"נשאר"
+  // מחיקה מפורשת של תשובה: בחלונית של המקום המודגש
+  await min(0).tap();
+  await rows.nth(0).tap();
+  await place.tap();
   await page.getByTestId('rv-delete').tap();
   await expect(page.locator('.rv-toast')).toContainText('התשובה נמחקה');
-  await expect(page.getByTestId('rv-prior')).toHaveCount(0);
+  await expect(place).not.toHaveAttribute('data-answered', '1');
   await page.getByTestId('rv-editbar').getByRole('button', { name: 'חזרה לרשימה' }).tap();
   await expect(tabDone).toContainText('נבדקו (1)');
-  await expect(stages).toHaveCount(1);
-  // "לענות על מה שנשאר": חוזרים ללשונית הבדיקה עם אותן דקות
-  await stages.nth(0).locator('.rv-stage-head').tap();
-  await page.getByTestId('rv-stage-rest').tap();
-  await expect(page.getByTestId('rv-count')).toContainText('בדקות 10–20');
+  // דקה שנשאר בה מקום: "לענות" מחזיר ללשונית הבדיקה עם הדקה הזאת
+  await min(2).tap();
+  await page.getByTestId('rv-min-rest').tap();
+  await expect(page.getByTestId('rv-count')).toContainText('בדקות 2–3');
 });
 
 test('כמה שפחות הסברים: במקום משפט ההסבר רק "23/25", המתגים מאחורי סמל בפס העליון, ומתחת למשפט רק זמן וגודל טקסט', async ({ page }) => {
@@ -708,4 +718,19 @@ test('כמה שפחות הסברים: במקום משפט ההסבר רק "23/25
   await closeQuick(page);
   const top = await page.locator('.rv-top-row').boundingBox();
   expect(top!.height).toBeLessThan(50);                                         // בלי שורה נוספת בפס העליון
+});
+
+test('כשהסינון מסתיר את כל מה שנשאר: "התחל" כבוי, וכפתור אחד מציג את כל המקומות שנשארו', async ({ page }) => {
+  const LIGHT = { level: 0, label: 'קל', why: 'אות אחת', rank: 1 };
+  const light = STANDARD.slice(0, 3).map(q => ({ ...q, severity: LIGHT }));       // נשארו רק מקומות קלים
+  await fakeQueue(page, light);
+  await openRecording(page);
+  await page.getByTestId('rv-onlysig').tap();                                  // "רק משמעותיים": לא נשאר כלום
+  await expect(page.getByRole('button', { name: 'התחל' })).toBeDisabled();
+  await expect(page.getByTestId('rv-show-all')).toContainText('הצג את כל 3 המקומות שנשארו');
+  await page.getByTestId('rv-show-all').tap();
+  await expect(page.getByTestId('rv-onlysig')).toHaveAttribute('aria-checked', 'false');
+  await expect(page.getByRole('button', { name: 'התחל' })).toBeEnabled();
+  expect(await count(page)).toBe(3);
+  await expect(page.getByTestId('rv-show-all')).toHaveCount(0);
 });

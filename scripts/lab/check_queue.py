@@ -704,7 +704,7 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
             s, e = _relocate(ref, a, b, str(body.get("old_key") or ""))
         else:
             if a not in spans:
-                raise Conflict("המקום כבר הוכרע או שאינו בדף השמיעה. התור יתרענן.")
+                raise Conflict("לא הוחל: המקום כבר הוכרע")
             if d > LISTEN_NEAR:
                 raise ValueError("במקום כזה אפשר לתקן רק את שלוש המילים הקרובות למקום המודגש, מכל צד")
             s, e = spans[a]
@@ -715,10 +715,10 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
         else:
             # המילה לא במקום המחושב. אם המקום המחושב שייך למקום שמיעה אחר — שם המילה כבר הוכרעה אחרת, ולא מחפשים מילה זהה בסביבה
             if any(x <= guess < y for sid, (x, y) in spans.items() if not (kind == "listen" and sid == a)):
-                raise Conflict("המילה הזאת שייכת למקום אחר, שכבר הוכרע. התור יתרענן.")
+                raise Conflict("לא הוחל: המילה שייכת למקום אחר, שכבר הוכרע")
             hits = [j for j in range(guess - 3, guess + 4) if 0 <= j < len(ref) and not s <= j < e and ref[j] == old[0]]
             if len(hits) != 1:                                       # אין, או שיש כמה מילים זהות בסביבה: לא מנחשים איזו
-                raise Conflict("המילה לא נמצאה במקום שבו הוצגה. התור יתרענן.")
+                raise Conflict("לא הוחל: המילה כבר לא כתובה במקום הזה")
             idx = hits[0]
         if any(x <= idx < y for x, y in other_refs if not (kind == "ref" and (x, y) == (s, e))):
             raise Conflict("המילה הזאת היא חלק משאלה אחרת בתור. תקן אותה בתשובה על השאלה ההיא")
@@ -762,6 +762,21 @@ def _after_ruler_change(set_id: str, item_id: str, ticket, session: str, row: di
         pass
 
 
+def renormalize_rules(set_id: str, item_id: str, via: str = "desktop") -> list[dict]:
+    """מעביר את כללי ההחלפה הקיימים דרך הניקוי הנוכחי (replace_rules.renormalize), עם רישום השינוי בסרגל."""
+    item_id = ec.resolve_item(set_id, item_id)
+    folder = listen_folder(set_id, item_id)
+    if not folder:
+        return []
+    ticket = _before_ruler_change(set_id, item_id)
+    changes = replace_rules.renormalize(folder)
+    if changes:
+        with _CACHE_LOCK:
+            _CACHE.pop((set_id, item_id), None)
+        _after_ruler_change(set_id, item_id, ticket, "", {"action": "rules-renormalize", "via": via, "changes": changes})
+    return changes
+
+
 def _rules_folder(body: dict) -> tuple[str, str, str]:
     if not isinstance(body, dict):
         raise ValueError("בקשה לא תקינה")
@@ -792,7 +807,7 @@ def add_rule(body: dict, via: str = "desktop") -> dict:
         return {"dry_run": True, "kind": "rule", "saved": False, "rule": trial, "resolved": stats.get("rule", 0)}
     ticket = _before_ruler_change(set_id, item_id)
     rule = replace_rules.add(folder, sources, target, prefixes=body.get("prefixes", True) is not False, via=via,
-                             rule_id=str(body.get("id") or "")[:60] or None)
+                             rule_id=str(body.get("id") or "")[:60] or None, asis=bool(body.get("asis")))
     with _CACHE_LOCK:
         _CACHE.pop((set_id, item_id), None)
     _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),
@@ -826,7 +841,7 @@ def _relocate(ref: list[str], s: int, e: int, old_key: str) -> tuple[int, int]:
         for st in (s + d, s - d):
             if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words:
                 return st, st + n
-    raise Conflict("המקום זז בסרגל ולא נמצא. התור יתרענן.")
+    raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
 
 
 def _decide_ref(set_id, item_id, s, e, decision, text, certain, source, session, via, dry, old_key) -> dict:

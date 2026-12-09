@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { answerText, buildStages, liveAnswers, stageLine, stageTitle, statusText, type AnswerRow } from "./history";
+import { answerText, buildMinutes, liveAnswers, statusText, type AnswerRow } from "./history";
 import type { ReviewItem } from "./types";
 import { OPS_KEY } from "./rules";
 
@@ -37,43 +37,10 @@ describe("נבדקו: התשובות שבתוקף, והחלוקה לשלבים (
     expect(answerText({ kind: "pick", text: "" })).toBe("(כלום — המילים לא נאמרו)");
   });
 
-  it("שלב = קטע הדקות שהיה בחור כשענו: דקות 1–3 חלק אחד, 3–5 חלק שני, גם באותה ישיבה", () => {
-    const live = liveAnswers([ans("1", a, T("10:00")), ans("2", b, T("10:01")), ans("3", c, T("10:02")), ans("4", d, T("10:03"), { kind: "unclear", chosen_text: null })], "zil/one");
-    const stages = buildStages(live, { a: [1, 3], b: [1, 3], c: [3, 5], d: [3, 5] });
-    expect(stages.map(stageTitle)).toEqual(["דקות 1–3", "דקות 3–5"]);
-    expect(stages.map(s => s.answers.map(x => x.id))).toEqual([["1", "2"], ["3", "4"]]);
-    expect(stages[1].unclear).toBe(1);
-    expect(stageLine(stages[1], 2)).toBe('נענו 2 · מהם "לא ברור" 1 · עוד לא נענו בדקות האלה: 2');
-    expect(stageLine(stages[0], 0)).toBe("נענו 2 · לא נשארו מקומות פתוחים בדקות האלה");
-  });
-
-  it("חזרה לאותו קטע בזמן אחר נשארת אותו שלב", () => {
-    const live = liveAnswers([ans("1", a, T("10:00")), ans("2", b, T("15:00"))], "zil/one");
-    expect(buildStages(live, { a: [1, 3], b: [1, 3] }).length).toBe(1);
-  });
-
-  it("תשובות בלי קטע שמור: לפי הזמן — הפסקה של יותר מחצי שעה פותחת שלב חדש, והדקות נגזרות מהמקומות", () => {
-    const live = liveAnswers([ans("1", a, T("10:00")), ans("2", b, T("10:10")), ans("3", c, T("11:30")), ans("4", d, T("11:31"))], "zil/one");
-    const stages = buildStages(live);
-    expect(stages.map(stageTitle)).toEqual(["דקות 1–3", "דקות 3–5"]);
-    expect(stages.every(s => !s.tagged)).toBe(true);
-  });
-
-  it("תשובה ששונתה שעות אחר כך נשארת בשלב שבו המקום נענה בפעם הראשונה", () => {
-    const rows = [ans("1", a, T("10:00")), ans("2", b, T("10:01")), ans("u", a, T("16:00"), { kind: "undo", undo_of: "1" }),
-      ans("3", a, T("16:01"), { kind: "typed", chosen_text: null, typed_text: "אחרת" })];
-    const stages = buildStages(liveAnswers(rows, "zil/one"));
-    expect(stages.length).toBe(1);
-    expect(stages[0].answers.map(x => [x.item.id, x.text])).toEqual([["a", "אחרת"], ["b", "נכון"]]);
-  });
-
   it("מצב התשובה: הוחל, מחכה למחשב, או לא הוחל עם ההערה", () => {
     const live = liveAnswers([ans("1", a, T("10:00")), ans("2", b, T("10:01"), { status: "pending" }), ans("3", c, T("10:02"), { status: "local" }),
       ans("4", d, T("10:03"), { status: "conflict", conflict_note: "כבר הוכרע אחרת" })], "zil/one");
     expect(live.map(statusText)).toEqual(["הוחל במחשב", "מחכה למחשב", "מחכה למחשב", "לא הוחל: כבר הוכרע אחרת"]);
-    const s = buildStages(live)[0];
-    expect([s.waiting, s.notApplied]).toEqual([2, 1]);
-    expect(stageLine(s, 0)).toContain("מחכות למחשב 2 · לא הוחלו 1");
   });
 
   it("ביטול שהמחשב לא ביצע (נדחה או דולג) לא מוריד את התשובה מהרשימה; ביטול שמחכה או בוצע כן", () => {
@@ -92,8 +59,22 @@ describe("נבדקו: התשובות שבתוקף, והחלוקה לשלבים (
     expect(statusText(live[0])).toContain("המקום זז");
   });
 
-  it("שלב ישן, בלי קטע דקות שמור, לא סופר מקומות פתוחים (כדי לא לספור אותם פעמיים בשלבים חופפים)", () => {
-    const s = buildStages(liveAnswers([ans("1", a, T("10:00"))], "zil/one"))[0];
-    expect(stageLine(s, null)).toBe("נענו 1");
+  it("לפי דקות ההקלטה: דקה שנענתה ואין בה מקום פתוח היא 'בוצע'; דקה עם מקום פתוח 'נשאר'; ודקה בלי מקומות ריקה", () => {
+    // תשובות בדקות 1, 2, 3 (שתיים בדקה 1); מקומות פתוחים בדקות 3 ו-5
+    const live = liveAnswers([ans("1", a, T("10:00")), ans("2", item("a2", 100), T("10:05")), ans("3", b, T("10:01")), ans("4", c, T("10:02"))], "zil/one");
+    const mins = buildMinutes(live, [190, 310, null]);
+    expect(mins.map(m => m.minute)).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(mins.map(m => m.state)).toEqual(["empty", "done", "done", "partial", "empty", "open"]);
+    expect(mins[1].answers.map(x => x.id)).toEqual(["1", "2"]);          // לפי הסדר בהקלטה (70 שניות, אחר כך 100)
+    expect([mins[3].open, mins[5].open]).toEqual([1, 1]);
+    expect(buildMinutes([], [])).toEqual([]);
+  });
+
+  it("תשובה שהמקום שלה זז אינה משויכת לדקה (הזמן שבשורה הוא של מקום אחר)", () => {
+    const reused = item("r1", 1725, { old_key: "יומו" });
+    const live = liveAnswers([ans("1", reused, T("10:19"), { old_key: "אפילו" }), ans("2", a, T("10:20"))], "zil/one");
+    const mins = buildMinutes(live, []);
+    expect(mins.filter(m => m.answers.length).map(m => m.minute)).toEqual([1]);
+    expect(live.filter(x => x.moved).map(x => x.id)).toEqual(["1"]);
   });
 });

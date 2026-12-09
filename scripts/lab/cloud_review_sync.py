@@ -253,7 +253,7 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
                                "place": base_key(op.get("place"))}, via=VIA)
         elif kind == "rule":
             res = cq.add_rule({**base, "id": op.get("id") or str(ans.get("id") or ""), "from": op.get("from"),
-                               "to": op.get("to"), "prefixes": op.get("prefixes", True)}, via=VIA)
+                               "to": op.get("to"), "prefixes": op.get("prefixes", True), "asis": bool(op.get("asis"))}, via=VIA)
         elif kind == "rule-off":
             res = cq.remove_rule({**base, "id": op.get("id")}, via=VIA)
         elif kind == "undo" and op.get("entry"):

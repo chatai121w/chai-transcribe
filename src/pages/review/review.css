@@ -356,3 +356,16 @@
 .rv-whyb{flex:none;border:1px solid var(--line);background:var(--opt);color:var(--muted);border-radius:99px;padding:1px 9px;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;min-height:22px}
 .rv-why{align-items:center;flex-wrap:wrap;gap:6px}
 .rv-sheet .rv-auto{width:100%;margin-bottom:8px}
+
+/* 09.12.2026 — "נבדקו" לפי דקות ההקלטה: ירוק = בוצע, צהוב = נשאר, אפור = אין מקומות */
+.rv-mins{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin:0 0 10px}
+.rv-min{display:grid;place-items:center;gap:0;min-height:44px;border-radius:10px;border:1.5px solid var(--line);background:var(--opt);color:var(--fg);padding:2px 0;line-height:1.1}
+.rv-min b{font-size:15px;font-variant-numeric:tabular-nums}
+.rv-min small{font-size:11px;min-height:12px;font-variant-numeric:tabular-nums}
+.rv-min.done{border-color:#2f7a4a;background:rgba(47,122,74,.16);color:#1f5a35}
+.rv-min.partial,.rv-min.open{border-color:#c9a227;background:rgba(201,162,39,.16)}
+.rv-min.empty{opacity:.35}
+.rv-min.moved{grid-column:span 2}
+.rv-min[aria-pressed="true"]{box-shadow:0 0 0 3px var(--iring)}
+/* מצב עריכה: התשובה שכבר ניתנה מוצגת במקום המודגש — ירוק, עם מסגרת צהובה חזקה */
+.rv-sent mark.answered{background:rgba(47,122,74,.20);color:#1f5a35;border:3px solid #e0b100;border-radius:8px;padding:0 5px;font-weight:700}

@@ -74,21 +74,54 @@ export function sharedPrefix(source: string, target: string): string {
   return s.length > MIN_STEM && t.length > MIN_STEM && s[0] === t[0] && PREFIX_LETTERS.includes(s[0]) ? s[0] : "";
 }
 
+const AUTO_STEM = 4;
+
 /**
- * מנקה כלל שהוקלד: בלי פיסוק בקצוות, בלי כפילויות, ובלי צורה שזהה ליעד. הכלל נשמר בדיוק כפי שנכתב.
- * strip — רק כשהמשתמש ביקש: צורה אחת שחולקת אות שימוש עם היעד ("הגדרה" ← "הקדירה") נשמרת בלי האות ("גדרה" ← "קדירה").
+ * ה' הידיעה (או "וה") שכל הצורות השגויות וגם הנכונה מתחילות בה — יורדת לבד (09.12.2026): המשתמש יצר
+ * "הגדרה ← הקדירה" וציפה שגם "גדרה" ו"בגדרה" יוחלפו. רק כשנשארות לפחות ארבע אותיות ("הבין" לא הופך ל"בין").
  */
-export function normalizePair(sources: string[], target: string, strip = false): { from: string[]; to: string } {
-  let to = edges(target);
-  const cut = strip && sources.length === 1 ? sharedPrefix(sources[0], target) : "";
-  if (cut) to = to.slice(1);
+export function autoPrefix(sources: string[], target: string): string {
+  const words = [...sources.map(core).filter(Boolean), core(target)];
+  if (words.length < 2) return "";
+  for (const p of ["וה", "ה"]) if (words.every(w => w.startsWith(p) && w.length - p.length >= AUTO_STEM)) return p;
+  return "";
+}
+
+/**
+ * מנקה כלל שהוקלד: בלי פיסוק בקצוות, בלי כפילויות, ובלי צורה שזהה ליעד. אותה התנהגות כמו במחשב:
+ * strip לא נמסר — ה' הידיעה המשותפת יורדת לבד; true — יורדת כל אות שימוש משותפת (צורה אחת); false — כפי שנכתב.
+ */
+export function normalizePair(sources: string[], target: string, strip?: boolean): { from: string[]; to: string } {
+  let cut = strip === false ? "" : autoPrefix(sources, target);
+  if (!cut && strip && sources.length === 1) cut = sharedPrefix(sources[0], target);
+  const to = edges(target).slice(cut.length);
   const out: string[] = [];
   for (const raw of sources) {
-    let s = core(raw);
-    if (cut) s = s.slice(1);
+    const s = core(raw).slice(cut.length);
     if (s && s !== core(to) && !out.includes(s)) out.push(s);
   }
   return { from: out, to };
+}
+
+/**
+ * הכללים כפי שהם חלים בפועל: כלל חדש שאחת הצורות השגויות שלו היא הצורה ה"נכונה" של כלל ישן — הישן מוביל ליעד הסופי
+ * ("תטוא ← תתוא" ואחר כך "תתוא ← תתואה": שתיהן נעשות "תתואה").
+ */
+export function effective(rules: Rule[]): Rule[] {
+  const bySource = new Map<string, Rule>();
+  for (const r of rules) for (const f of r.from) bySource.set(f, r);
+  return rules.map(r => {
+    let final = r.to;
+    const seen = new Set<string>();
+    for (let i = 0; i < 6; i++) {
+      const key = final.replace(INNER, "");
+      const nxt = bySource.get(key);
+      if (!nxt || nxt === r || seen.has(key)) break;
+      seen.add(key);
+      final = nxt.to;
+    }
+    return final === r.to ? r : { ...r, to: final };
+  });
 }
 
 /** מחיל את הכללים על מילה אחת (עם הפיסוק שלה). */
@@ -97,11 +130,13 @@ export function applyWord(word: string, rules: Rule[]): string {
   if (!m) return word;
   const [, lead, body, tail] = m;
   const plain = body.replace(INNER, "");
+  rules = effective(rules);
   if (!plain || isTarget(plain, rules)) return word;
   for (const rule of rules) if (rule.from.includes(plain)) return lead + rule.to + tail;
   for (const rule of rules) {
     if (!rule.prefixes) continue;
-    for (const [prefix, stem] of splitPrefix(plain)) if (rule.from.includes(stem)) return lead + prefix + rule.to + tail;
+    // ה' הידיעה לא נכפלת: "אסיר ← הסיר" הופך "האסיר" ל"הסיר", לא ל"ההסיר"
+    for (const [prefix, stem] of splitPrefix(plain)) if (rule.from.includes(stem)) return lead + (prefix.endsWith("ה") && rule.to.startsWith("ה") ? prefix.slice(0, -1) : prefix) + rule.to + tail;
   }
   return word;
 }
@@ -189,8 +224,13 @@ export function activeRules(cloud: Rule[], local: Rule[], removed: string[]): Ru
 }
 
 /** האם הכלל covers מכיל את הכלל rule: אותו מזהה, או אותה צורה נכונה וכל הצורות השגויות שלו (המחשב מאחד כללים כאלה). */
-export const coversRule = (covers: Rule, rule: Rule): boolean =>
-  covers.id === rule.id || (covers.to === rule.to && rule.from.every(f => covers.from.includes(f)));
+export const coversRule = (covers: Rule, rule: Rule): boolean => {
+  if (covers.id === rule.id) return true;
+  if (covers.to === rule.to && rule.from.every(f => covers.from.includes(f))) return true;
+  // עותק מקומי מגרסה ישנה ("הגדרה ← הקדירה") מול הכלל כפי שהמחשב שומר אותו היום ("גדרה ← קדירה")
+  const n = rule.prefixes ? normalizePair(rule.from, rule.to) : { from: rule.from, to: rule.to };
+  return covers.to === n.to && n.from.length > 0 && n.from.every(f => covers.from.includes(f));
+};
 
 /** המטען של פעולה מיוחדת, כפי שהוא נשלח בשדה names. */
 export const opNames = (payload: Record<string, unknown>): string[] => [OPS_MARK, JSON.stringify(payload)];
