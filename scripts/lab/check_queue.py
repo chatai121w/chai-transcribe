@@ -205,6 +205,8 @@ def build(set_id: str, item_id: str) -> dict:
         items += _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
     if folder and sc.mode in ("known", "spots"):
         items += _listen_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
+    if folder and sc.mode == "known" and PARTIAL_PLACES:
+        items += _partial_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state)
     # 09.12.2026 — כללי ההחלפה של ההקלטה ("כל X הוא Y"): מקום שהכלל פותר לא נשאל, והנוסחים מוצגים אחרי הכלל
     rules = replace_rules.load(folder)
     items = with_rules(items, rules, stats)
@@ -521,6 +523,61 @@ def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
                     "before": show[max(0, s - CTX):s], "place": " ".join(show[s:e]), "after": show[e:e + CTX],
                     "fixed": ctx_fixes(corrs, s, e, show[max(0, s - CTX):s], show[e:e + CTX], ec._to_words(sc)),
                     "readings": _public_readings(groups, ref_key, " ".join(show[s:e])), "expect": None})
+    return out
+
+
+# 09.12.2026 (אושר בידי המשתמש: "כן תבצע את ההמלצה שלך") — מקום שמיעה פתוח שתוקנה בו רק מילה אחת ביד יצא מהתור כולו,
+# ושאר המילים שלו נשארו בלי הכרעה ובלי שאלה (19 מקומות ו-73 מילים בשיעור זילברמן, והלוח הראה "הכול נבדק").
+# עכשיו המילים שנשארו חוזרות לתור כשאלות רגילות של "מקום בטקסט": מקום יוצא מהתור רק כשכל המילים שלו הוכרעו.
+PARTIAL_PLACES = False          # יופעל אחרי בדיקות וביקורת
+
+
+def partial_runs(set_id: str, folder: str, state: dict, corrs: list[dict], n: int) -> list[tuple[int, int, int]]:
+    """רצפי המילים שעוד לא הוכרעו בתוך מקום שמיעה פתוח שכבר תוקן חלק ממנו ביד: (מספר המקום, התחלה, סוף).
+    רצף ארוך נחתך לחלקים של עד MAX_SPAN מילים. מקום פתוח בלי שום תיקון אינו כאן: הוא נשאל כמקום שמיעה שלם."""
+    decided = state.get("decisions") or {}
+    taken = [(int(c["ref_start"]), int(c["ref_end"])) for c in corrs if c.get("spot") is None]
+    out = []
+    for sid, (a, b) in sorted(_spot_spans(set_id, folder, state).items(), key=lambda x: x[1]):
+        b = min(b, n)
+        if decided.get(str(sid)) is not None or b <= a:
+            continue
+        covered = [any(x <= k < y for x, y in taken) for k in range(a, b)]
+        if not any(covered):
+            continue
+        k = 0
+        while k < len(covered):
+            if covered[k]:
+                k += 1
+                continue
+            j = k
+            while j < len(covered) and not covered[j] and j - k < MAX_SPAN:
+                j += 1
+            out.append((sid, a + k, a + j))
+            k = j
+    return out
+
+
+def _partial_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state) -> list[dict]:
+    """שאלה רגילה ("מקום בטקסט") לכל רצף מילים שנשאר בלי הכרעה במקום שתוקן רק בחלקו. התשובה נשמרת כתיקון של הטקסט
+    הנכון, כמו בכל מקום בטקסט: בחירה במה שכתוב מאשרת אותו, ונוסח אחר או כתיבה מתקנים."""
+    ref, show, n = sc.base_ref, sc.base_show, len(sc.base_ref)
+    cands = [c for c in al["cands"] if c[0] in rows]
+    times = sc.times
+    out = []
+    for sid, s, e in partial_runs(set_id, folder, state, corrs, n):
+        ref_key = " ".join(ref[s:e])
+        groups = _group({c[0]: _reading(c, s, e) for c in cands}, fams)
+        readings = _public_readings(groups, ref_key, " ".join(show[s:e]))
+        other = sum(len(g["names"]) for g in groups if g["key"] != ref_key)
+        t0, t1 = (times[s][0], times[e - 1][1]) if times and e - 1 < len(times) else (None, None)
+        out.append({"id": f"r:{s}-{e}", "kind": "ref", "tier": "b", "score": round(other - 0.001 * (e - s), 3),
+                    "why": "נשאר בלי הכרעה במקום שתוקנה בו מילה אחרת",
+                    "ref_start": s, "ref_end": e, "old_key": ref_key, "spot_id": None,
+                    "t0": round(t0, 2) if t0 is not None else None, "t1": round(t1, 2) if t1 is not None else None,
+                    "before": show[max(0, s - CTX):s], "place": " ".join(show[s:e]), "after": show[e:e + CTX],
+                    "fixed": ctx_fixes(corrs, s, e, show[max(0, s - CTX):s], show[e:e + CTX], ec._to_words(sc)),
+                    "readings": readings, "expect": None, "partial": sid})
     return out
 
 
@@ -883,6 +940,8 @@ def full_text(set_id: str, item_id: str) -> dict:
     to_words = ec._to_words(sc)
     corrs = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None]
     live = {int(c["ref_start"]): c for c in rcorr.apply(ref, None, corrs, to_words)["applied"]}
+    # רצף מילים שנשאר בלי הכרעה במקום שתוקן בחלקו: הוא שאלה בתור (r:התחלה-סוף), וכאן יחידה אחת עם אותו מזהה
+    asked = {s: e for _sid, s, e in partial_runs(set_id, folder, state, corrs, n)} if folder and PARTIAL_PLACES else {}
     counts = {"fixed": 0, "confirmed": 0, "unclear": 0, "rule": 0, "open": 0, "heard": 0}
     chunks, units, start, i = [], [], 0, 0
 
@@ -919,6 +978,13 @@ def full_text(set_id: str, item_id: str) -> dict:
             i = e
             continue
         word = show[i]
+        run_end = asked.get(i)
+        if run_end and i in open_at and not any(k in live for k in range(i, run_end)):
+            text = " ".join(show[i:run_end])
+            counts["open"] += 1
+            units.append([text, text, "o", f"r:{i}-{run_end}", run_end - i])
+            i = run_end
+            continue
         whole = open_from.get(i)
         if whole and not any(k in live for k in range(i, whole[1])):
             sid, e = whole                                          # מקום פתוח שלם: יחידה אחת, עם המזהה שלו בתור

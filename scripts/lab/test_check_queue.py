@@ -665,6 +665,60 @@ def test_missing_words_are_added_next_to_a_word_from_the_full_text(zil):
     assert unit[:3] == [old + " חסרהאחת חסרהשתיים", old, "f"] and unit[4] == 1
 
 
+@needs_zil
+def test_a_partly_fixed_place_keeps_asking_about_the_words_that_are_left(zil, monkeypatch):
+    """09.12.2026 (אושר: "כן תבצע את ההמלצה שלך") — מקום שמיעה פתוח שתוקנה בו רק מילה אחת יצא מהתור כולו, ושאר המילים
+    שלו נשארו בלי הכרעה ובלי שאלה. עכשיו כל רצף שנשאר הוא שאלה רגילה בתור; המקום יוצא רק כשכל המילים שלו הוכרעו.
+    התמלול המלא מציג כל רצף כזה כיחידה אחת עם המזהה של השאלה שלו, כדי שאפשר יהיה לענות עליו גם משם."""
+    monkeypatch.setattr(cq, "PARTIAL_PLACES", True)
+    state = lcr.read_state(zil)
+    spans = cq._spot_spans("zilberman", zil, state)
+    sc = decisions.base_scorer("zilberman", "lesson")
+    base = {"set": "zilberman", "item": "lesson"}
+    opened = sorted((ab, sid) for sid, ab in spans.items() if (state.get("decisions") or {}).get(str(sid)) is None)
+    (a, b), sid = next(x for x in opened if x[0][1] - x[0][0] >= 4)                # מקום פתוח של ארבע מילים לפחות
+    ids = lambda: {x["id"]: x for x in cq.build("zilberman", "lesson")["items"]}   # noqa: E731
+    total0 = cq.build("zilberman", "lesson")["total"]
+    assert f"s:{sid}" in ids() and not any(x.get("partial") for x in ids().values())           # בלי תיקון: נשאל כמקום שלם
+    assert cq.partial_runs("zilberman", zil, state, [], len(sc.base_ref)) == []
+    # תיקון של המילה השנייה בלבד (כמו שנעשה במחשב ב-08.12)
+    decisions.decide("zilberman", "lesson", {"decision": "word", "ref_start": a + 1, "ref_end": a + 2, "new": "תוקנהבמחשב", "certain": False})
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    now = ids()
+    assert f"s:{sid}" not in now                                                   # המקום השלם כבר לא נשאל...
+    left = [(a, a + 1)] + [(k, min(k + cq.MAX_SPAN, b)) for k in range(a + 2, b, cq.MAX_SPAN)]
+    assert all(f"r:{s}-{e}" in now for s, e in left)                               # ...אבל כל רצף שנשאר נשאל
+    q = now[f"r:{a}-{a + 1}"]
+    assert q["kind"] == "ref" and q["tier"] == "b" and q["partial"] == sid and q["place"] == sc.base_show[a] and q["old_key"] == sc.base_ref[a]
+    assert any(r["is_ref"] for r in q["readings"]) and q["t0"] is not None
+    assert cq.build("zilberman", "lesson")["total"] == total0 - 1 + len(left)
+    # בתמלול המלא: כל רצף הוא יחידה אחת, עם אותו מזהה כמו בתור
+    units = dict(_positions(cq.full_text("zilberman", "lesson")))
+    for s, e in left:
+        assert units[s] == [" ".join(sc.base_show[s:e]), " ".join(sc.base_show[s:e]), "o", f"r:{s}-{e}", e - s]
+    assert units[a + 1][2] == "f"
+    # עונים על הרצפים, כמו מהטלפון: "כך נכון" על הראשון, ותיקון על השאר
+    res = cq.decide({**base, "id": f"r:{a}-{a + 1}", "answer": {"text": sc.base_show[a]}, "old_key": sc.base_ref[a]}, via="phone")
+    assert res["saved"]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    assert f"r:{a}-{a + 1}" not in ids() and all(f"r:{s}-{e}" in ids() for s, e in left[1:])
+    for s, e in left[1:]:
+        cq.decide({**base, "id": f"r:{s}-{e}", "answer": {"typed": "תוקן מהתור"}, "old_key": " ".join(sc.base_ref[s:e])}, via="phone")
+        decisions.wait_idle("zilberman", "lesson", timeout=120)
+    after = ids()
+    assert not any(x.get("partial") == sid for x in after.values()) and f"s:{sid}" not in after     # עכשיו המקום באמת גמור
+    fresh = ec.Scorer("zilberman", "lesson")
+    own = [c for c in rcorr.corrections("zilberman", "lesson") if c.get("spot") is None]
+    got = rcorr.apply(fresh.base_ref, fresh.base_known, own, ec._to_words(fresh))
+    origin_known = [k for k, (s0, _e0) in zip(got["known"], got["origin"]) if a <= s0 < b]
+    assert origin_known and all(origin_known)                                      # כל המילים של המקום ידועות ונספרות
+    assert not any(not isinstance(u, str) and u[2] == "o" for p, u in _positions(cq.full_text("zilberman", "lesson")) if a <= p < b)
+    # הכלל כבוי: ההתנהגות הישנה (לבדיקת נסיגה)
+    monkeypatch.setattr(cq, "PARTIAL_PLACES", False)
+    cq._CACHE.clear()
+    assert not any(x.get("partial") for x in ids().values())
+
+
 def _positions(text):
     for c in text["chunks"]:
         pos = int(c["key"])
