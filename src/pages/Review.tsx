@@ -20,10 +20,11 @@ import { makeAnswer, Outbox } from "@/lib/review/outbox";
 import { ReviewPlayer } from "@/lib/review/player";
 import {
   answerCurrent, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordingKey, recordings, selectItems,
-  severityOf, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
+  checkedLine, checkedRanges, severityOf, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
-  clipBlob, fetchConflicts, fetchMockItems, fetchOpenItems, mockAllowed, NotReady, prefetchClips, sendAnswer,
+  clipBlob, fetchConflicts, fetchDoneMarks, fetchMockItems, fetchOpenItems, mockAllowed, NotReady, prefetchClips, sendAnswer,
+  type DoneMark,
 } from "@/lib/review/source";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
@@ -33,6 +34,7 @@ import "./review/review.css";
 const PREF_KEY = "review-prefs";
 const SNAP_KEY = "items-snapshot";
 const NOTES_KEY = "conflict-notes";
+const DONE_KEY = "done-marks";
 const SPEEDS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
 const BOOSTS = [0.5, 1, 2, 3, 4, 6];
 const REPEATS: [number, string][] = [[1, "פעם אחת"], [2, "פעמיים"], [3, "שלוש"], [0, "בלי סוף"]];
@@ -81,6 +83,9 @@ export default function Review() {
   const [online, setOnline] = useState(navigator.onLine);
   const [pending, setPending] = useState(0);
   const [pendingIds, setPendingIds] = useState<string[]>([]);
+  /** מקומות שכבר נענו או נסגרו בענן (רק הקלטה וזמן), ומה שנענה כאן מאז שהדף נפתח — להצגת "כבר נבדקו: דקות…". */
+  const [doneMarks, setDoneMarks] = useState<DoneMark[]>([]);
+  const [sessionDone, setSessionDone] = useState<Record<string, DoneMark>>({});
   const [screen, setScreen] = useState<Screen>("home");
   const [recording, setRecording] = useState<string | null>(null);
   const [q, setQ] = useState<QueueState>(emptyQueue);
@@ -204,6 +209,7 @@ export default function Review() {
       setCloudState("ok");
       await kvSet(SNAP_KEY, fresh);
       fetchConflicts().then(n => { setNotes(n); void kvSet(NOTES_KEY, n); }).catch(() => undefined);
+      fetchDoneMarks().then(d => { setDoneMarks(d); void kvSet(DONE_KEY, d); }).catch(() => undefined);
       // קטעים של מקומות שכבר לא בתור — נמחקים מהטלפון
       void clipPrune(new Set(fresh.map(i => i.clip_path).filter(Boolean) as string[]))
         // הקטעים של המקומות הראשונים בתור — כבר עכשיו, כדי שהבדיקה תעבוד גם אם החיבור ייפול
@@ -225,6 +231,8 @@ export default function Review() {
         if (alive && snap?.length) { setItems(snap); setLoaded(true); }
         const n = await kvGet<ConflictNote[]>(NOTES_KEY);
         if (alive && n) setNotes(n);
+        const d = await kvGet<DoneMark[]>(DONE_KEY);
+        if (alive && d) setDoneMarks(d);
       }
       await load(true);
       void flush();
@@ -377,6 +385,7 @@ export default function Review() {
       await outbox.add(makeAnswer({ item_id: held.itemId, kind: "undo", undo_of: held.opId, label: cur?.place }));
       void flush();
     }
+    setSessionDone(m => { const c = { ...m }; delete c[held.itemId]; return c; });
     setHeld(null);
   };
 
@@ -395,6 +404,7 @@ export default function Review() {
     setLastOp(JSON.stringify({ kind: op.kind, chosen: op.chosen_text, typed: op.typed_text, certain: op.certain }));
     if (DRY) say("מצב ניסיון — התשובה לא נשמרה", false, 1200);
     else await outbox.add(op);
+    setSessionDone(m => ({ ...m, [cur.id]: { set_id: cur.set_id, item_id: cur.item_id, t0: cur.t0 } }));
     const after = answerCurrent(q, op.id);
     if (prefs.advance) window.setTimeout(() => goNext(after), 140);
     else {
@@ -439,6 +449,7 @@ export default function Review() {
       await outbox.add(makeAnswer({ item_id: undone.itemId, kind: "undo", undo_of: undone.answerId, label: state.byId[undone.itemId]?.place }));
       void flush();
     }
+    setSessionDone(m => { const c = { ...m }; delete c[undone.itemId]; return c; });
     resetQuestion();
     setQ(state);
     setScreen("question");
@@ -619,6 +630,13 @@ export default function Review() {
     all.forEach(i => { c[i.tier] += 1; });
     const n = selected.filter(i => !pendingIds.includes(i.id)).length;
     const lastMinute = Math.ceil(Math.max(0, ...whole.map(i => i.t0 ?? 0)) / 60);
+    // אילו דקות כבר נבדקו: מה שנסגר בענן (גם מהמחשב), מה שמחכה בטלפון לשליחה, ומה שנענה מאז שהדף נפתח
+    const answeredHere = new Set([...pendingIds, ...Object.keys(sessionDone)]);
+    const checked = checkedLine(checkedRanges(whole.filter(i => !answeredHere.has(i.id)), [
+      ...doneMarks.filter(d => `${d.set_id}/${d.item_id}` === recording),
+      ...whole.filter(i => pendingIds.includes(i.id) && !sessionDone[i.id]),
+      ...Object.values(sessionDone).filter(d => `${d.set_id}/${d.item_id}` === recording),
+    ]));
     const chip = (v: Tier | "", t: string) => (
       <button type="button" aria-pressed={prefs.tier === v} onClick={() => { setPrefs({ tier: v }); setQ(mergeItems(emptyQueue(), selectItems(items, recording, v, range, prefs.onlySig), pendingIds)); }}>{t}</button>
     );
@@ -643,6 +661,7 @@ export default function Review() {
           </div>
           {/* עבודה בשלבים (09.12.2026): רק קטע אחד של ההקלטה בכל פעם. נשמר לכל הקלטה, גם אחרי סגירת האפליקציה */}
           <h3 className="rv-small rv-muted" style={{ margin: "16px 0 8px" }}>אילו דקות{lastMinute ? ` (ההקלטה: עד דקה ${lastMinute})` : ""}</h3>
+          {checked && <p className="rv-checked" data-testid="rv-checked"><Check className="i" />{checked}</p>}
           <div className={`rv-range ${range ? "on" : ""}`}>
             <label>מדקה<input type="number" inputMode="numeric" min={0} step={1} aria-label="מדקה" data-testid="rv-range-a" value={rangeDraft.a}
               onFocus={e => e.currentTarget.select()} onChange={e => typeRange({ a: e.target.value })}

@@ -41,6 +41,19 @@ export async function fetchOpenItems(): Promise<ReviewItem[]> {
   }
 }
 
+/** מקומות שכבר נענו או נסגרו (בטלפון או במחשב): רק ההקלטה והזמן — כדי להציג אילו דקות כבר נבדקו. */
+export interface DoneMark { set_id: string; item_id: string; t0: number | null }
+export async function fetchDoneMarks(): Promise<DoneMark[]> {
+  const out: DoneMark[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("review_items").select("set_id,item_id,t0").neq("status", "open")
+      .order("id", { ascending: true }).range(from, from + 999);
+    if (error) throw cloudError(error, "קריאת המקומות שנבדקו");
+    out.push(...((data ?? []) as unknown as DoneMark[]));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
 /** הערות מהמחשב: תשובות שלא הוחלו כי המקום כבר הוכרע אחרת. */
 export async function fetchConflicts(): Promise<ConflictNote[]> {
   const { data, error } = await sb.from("review_answers")

@@ -211,3 +211,46 @@ test('דרגת המשמעות מוצגת ליד השאלה, ויש מתג "רק 
   expect(['הכי חמור', 'מהותי', 'בינוני']).toContain((await sev.innerText()).trim());   // התור מתחיל במשמעותיים
   await expect(sev).toHaveAttribute('title', /.+/);                                    // עם הסבר למה
 });
+
+test('בכניסה להקלטה כתוב אילו דקות כבר נבדקו, כולל מקום קל שנשאר', async ({ page }) => {
+  // נתונים מלאכותיים בלבד: התור מוחלף בחמישה מקומות ידועים, והשמע בקובץ שקט — שום דבר אמיתי לא נקרא ולא נשמר
+  const rd = (a: string, b: string, sev: object) => [
+    { text: a, key: a, count: 3, families: ['שלנו'], names: ['א'], is_ref: true, is_main: true, sev },
+    { text: b, key: b, count: 1, families: ['אחר'], names: ['ב'], is_ref: false, is_main: false },
+  ];
+  const big = { level: 2, label: 'מהותי', why: 'מילה אחרת', rank: 3 }, small = { level: 4, label: 'קל', why: 'אות אחת שונה', rank: 1 };
+  const it = (id: string, t0: number, a: string, b: string, severity: object) => ({
+    id, kind: 'listen', tier: 'b', why: '', old_key: null, t0, t1: t0 + 1, before: ['לפני'], place: a, after: ['אחרי'],
+    readings: rd(a, b, severity).map(r => ({ ...r, sev: undefined })), severity,
+  });
+  const queue = { set: 'fake', item: 'one', title: 'מבחן מלאכותי', item_title: 'הקלטה מלאכותית', items: [
+    it('p0', 30, 'ראשון', 'ראשונה', big), it('p1', 70, 'שני', 'שנייה', big), it('p2', 79, 'בן', 'בין', small),
+    it('p3', 130, 'שלישי', 'שלישית', big), it('p4', 250, 'רביעי', 'רביעית', big)] };
+  await page.route('**/lab/api/queue/**', r => r.fulfill({ json: queue }));
+  const wav = Buffer.alloc(44 + 8000); wav.write('RIFF', 0); wav.writeUInt32LE(36 + 8000, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(8000, 40); wav.fill(128, 44);
+  await page.route('**/lab/audio/**', r => r.fulfill({ body: wav, contentType: 'audio/wav' }));
+
+  await openRecording(page);
+  await expect(page.getByTestId('rv-checked')).toHaveCount(0);             // עוד לא נבדק כלום — אין שורה
+  await page.getByTestId('rv-range-a').fill('1');
+  await page.getByTestId('rv-range-b').fill('3');
+  expect(await count(page)).toBe(3);
+  await page.getByTestId('rv-onlysig').tap();                              // בלי המקום הקל
+  expect(await count(page)).toBe(2);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  for (let i = 0; i < 2; i++) { await page.locator('.rv-ans').first().click(); await page.waitForTimeout(350); }
+  await expect(page.locator('.rv-done .rv-h1')).toHaveText('סיימת את דקות 1–3');
+  await page.getByRole('button', { name: 'הקלטה אחרת' }).click();          // יוצאים ונכנסים שוב להקלטה
+  await page.locator('.rv-rec').first().click();
+  await expect(page.getByTestId('rv-checked')).toHaveText('כבר נבדקו: דקות 1–3 (נשאר מקום קל אחד)');
+  await page.getByTestId('rv-onlysig').tap();                              // עונים גם על הקל: ההערה נעלמת
+  await page.getByRole('button', { name: 'התחל' }).click();
+  // במצב ניסיון התשובות לא נשמרות, ולכן שתי השאלות הקודמות חוזרות יחד עם המקום הקל
+  for (let i = 0; i < 3; i++) { await page.locator('.rv-ans').first().click(); await page.waitForTimeout(350); }
+  await expect(page.locator('.rv-done .rv-h1')).toHaveText('סיימת את דקות 1–3');
+  await page.getByRole('button', { name: 'הקלטה אחרת' }).click();
+  await page.locator('.rv-rec').first().click();
+  await expect(page.getByTestId('rv-checked')).toHaveText('כבר נבדקו: דקות 1–3');
+});
