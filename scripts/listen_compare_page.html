@@ -341,6 +341,67 @@ label.opt .who{display:inline-flex;align-items:center;gap:5px}
 #winfopop dt{color:var(--muted)} #winfopop dd{margin:0;font-weight:600;min-width:0;overflow-wrap:anywhere}
 #winfopop code{font:12px ui-monospace,Consolas,monospace;color:var(--muted);direction:ltr;unicode-bidi:isolate}
 #winfopop .wclose{float:left;width:26px;height:26px;padding:0;border-radius:50%;background:var(--ibg);border:1.3px solid var(--iring);color:var(--iglyph);display:inline-grid;place-items:center}
+/* ---- נגן ליד כל שאלה (09.12.2026): זמן, פס שלוחצים עליו כדי לקפוץ, וסמלים שפותחים חלונית מהירות וחלונית עוצמה ---- */
+.fplay{flex-wrap:wrap}
+.fplay .clipbar{height:14px;cursor:pointer;min-width:140px;overflow:visible}
+.fplay .clipbar>i{border-radius:99px}
+.fplay .clipbar>b.cknob{position:absolute;top:50%;width:18px;height:18px;border-radius:50%;background:var(--ibg);border:3px solid var(--iring);transform:translate(50%,-50%);inset-inline-start:0;pointer-events:none}
+.ftime{flex:none;font:13px ui-monospace,Consolas,monospace;color:var(--muted);direction:ltr;unicode-bidi:isolate;min-width:92px;text-align:center}
+.pill.open,.mvol.open{box-shadow:0 0 0 4px var(--ihalo)}
+.pill.boosted{border-color:var(--accent)}
+[data-ratelabel],[data-vollabel] bdi{direction:ltr;unicode-bidi:isolate}
+.mvol{flex:none;width:30px;height:30px;padding:0;border-radius:50%;display:inline-grid;place-items:center;background:var(--ibg);border:1.5px solid var(--iring);color:var(--iglyph)}
+.mvol.boosted{border-color:var(--accent);background:var(--mark)}
+/* ---- קטע לפי דקות, בצע שוב, ותצוגת "שורה מול שורה" (09.12.2026) ---- */
+.rangebox{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:999px;border:1.5px solid var(--iring);background:var(--ibg);font-size:14px;white-space:nowrap}
+.rangebox.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--ihalo)}
+.rangebox input{width:58px;height:26px;border-radius:8px;padding:0 6px;font-size:14px;text-align:center}
+.rangebox button{height:26px;border-radius:999px;padding:0 9px;font-size:13px}
+.rangebox .rstep{width:26px;padding:0;display:inline-grid;place-items:center}
+.rangebox .rinfo{font-weight:700;color:var(--ok)}
+#redobtn:disabled,#undobtn:disabled{opacity:.45;cursor:default}
+body.linesmode .onlylist.seg,body.linesmode #order{display:none}
+.linebar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px;padding:8px 12px;border-radius:12px;background:var(--card);border:1px solid var(--line);font-size:14px}
+.linebar select{height:30px;border-radius:999px;padding:0 8px;max-width:230px}
+.linebar .legend{display:inline-flex;gap:10px;flex-wrap:wrap;color:var(--muted)}
+.linebar .legend span{display:inline-flex;align-items:center;gap:4px}
+.linebar .sw{display:inline-block;width:14px;height:14px;border-radius:4px}
+.lines{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-family:var(--optfont),"Assistant",serif;font-size:var(--optsize);line-height:var(--lh)}
+.ln{display:grid;grid-template-columns:auto 1fr;gap:0 10px;padding:8px 12px;border-bottom:1px solid var(--line);align-items:start}
+.ln:last-child{border-bottom:0}
+.ln.nowline{background:var(--ihalo)}
+.ln .lplay{grid-row:1 / span 2;display:flex;flex-direction:column;align-items:center;gap:2px;font:12px ui-monospace,Consolas,monospace;color:var(--muted)}
+.ln .lplay button{width:30px;height:30px;padding:0;border-radius:50%;display:inline-grid;place-items:center}
+.ln .lrow{display:flex;gap:8px;align-items:baseline;min-width:0}
+.ln .lname{flex:none;width:8.5em;font:600 12px "Assistant",sans-serif;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-top:.35em}
+.ln .ltext{min-width:0;overflow-wrap:anywhere}
+.ln .lrow.b .ltext{color:var(--muted)}
+.lw,.ls{border-radius:5px;padding:0 2px;cursor:pointer;transition:background .1s}
+.lw:hover,.ls:hover{outline:1px dashed var(--accent);background:var(--mark)}
+.lw.now{background:var(--accent);color:var(--onaccent)}
+.ls.diff{background:var(--mark);color:var(--fg);font-weight:700}
+.ls.soft{border-bottom:2px dotted var(--muted)}
+.ls.picked,.lw.yes{background:var(--okbg);color:var(--ok);font-weight:700}
+.ls.sure,.lw.sure{box-shadow:inset 0 -3px 0 var(--ok)}
+.ls.rejected,.lw.no{text-decoration:line-through;text-decoration-color:#c0392b;text-decoration-thickness:2px;opacity:.75;background:rgba(192,57,43,.10)}
+.ls.unclear{background:var(--line);color:var(--muted)}
+.lfix{background:var(--okbg);color:var(--ok);font-weight:700;border-radius:5px;padding:0 4px;margin-inline-start:3px}
+.lfix.del{text-decoration:line-through}
+.ls.open,.lw.open{outline:2px solid var(--accent)}
+.lempty{padding:18px;text-align:center;color:var(--muted)}
+#wpop.wide2{width:340px}
+#wpop .yn{display:flex;gap:6px;margin-top:8px}
+#wpop .yn button{flex:1;height:36px;font-weight:700;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;gap:4px}
+#wpop .yn .yes{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
+#wpop .yn .sure{background:var(--ok);border-color:var(--ok);color:#fff}
+#wpop .yn .no{background:#c0392b;border-color:#c0392b;color:#fff}
+#wpop .yn button.on{box-shadow:0 0 0 3px var(--ihalo)}
+#wpop .sugg{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+#wpop .sugg button{border-radius:999px;padding:2px 10px;font-size:15px;max-width:100%;text-align:start}
+#wpop .sugg button small{color:var(--muted);font-size:11px;margin-inline-start:5px}
+#wpop .sugg button.rej{text-decoration:line-through;opacity:.6}
+#wpop .hint{font-size:12px;color:var(--muted);margin-top:5px}
+#wpop .wclose2{float:left;width:26px;height:26px;padding:0;border-radius:50%;display:inline-grid;place-items:center}
 /* גודל הטקסט שנבחר חל בכל התצוגות, לא רק במיקוד */
 label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-height:var(--lh)}
 </style></head><body>
@@ -351,7 +412,7 @@ label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-heig
  <button id="savechip" class="savechip" title="ההחלטות נשמרות לבד במחשב בכל שינוי. לחיצה — שמירה עכשיו">…</button>
  <span class="grow"></span>
  <span class="seg" id="views" title="צורת התצוגה">
-  <button data-v="focus">מיקוד</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button>
+  <button data-v="focus">מיקוד</button><button data-v="cards">כרטיסים</button><button data-v="cols">עמודות</button><button data-v="table">טבלה מרוכזת</button><button data-v="flow">טקסט רציף</button><button data-v="lines" title="כל הטקסט, שורה מול שורה מול מנוע אחר. לחיצה על מילה: כן, ודאי, לא, או תיקון בכתב">שורה מול שורה</button>
  </span>
  <span class="hgroup">
   <button class="ibtn" id="themebtn" title="ערכת צבעים" aria-label="ערכת צבעים"><span data-ic="theme"></span></button>
@@ -378,10 +439,16 @@ label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-heig
  <select id="order" title="סדר המקומות"><option value="rand">מדגם אקראי (מספיק כ-100)</option><option value="seq">לפי הסדר</option><option value="answered">לפי סדר שהכרעתי</option></select>
  <span class="seg onlylist" id="showfilter" title="אילו מקומות להציג"><button data-f="all">הכול</button><button data-f="open">רק מה שלא נענה</button><button data-f="done">רק מה שנענה</button></span>
  <button id="next" class="onlylist tbtn"><span data-ic="next"></span>למקום הבא<span class="wide"> שלא הוכרע</span></button>
+ <span class="rangebox" id="rangebox" title="עבודה בשלבים: רק קטע אחד של ההקלטה בכל פעם. חל על כל התצוגות">
+  <span data-ic="clock"></span><span>קטע: מדקה</span><input id="r0" type="number" min="0" step="1" inputmode="numeric" placeholder="התחלה" aria-label="מדקה">
+  <span>עד דקה</span><input id="r1" type="number" min="0" step="1" inputmode="numeric" placeholder="סוף" aria-label="עד דקה">
+  <button id="rprev" class="rstep" title="הקטע הקודם, באותו אורך"><span data-ic="prev"></span></button><button id="rnext" class="rstep" title="הקטע הבא, באותו אורך"><span data-ic="next"></span></button>
+  <button id="rall" title="ביטול הקטע: כל ההקלטה">הכול</button><b id="rinfo" class="rinfo"></b></span>
  <span class="grow"></span>
  <span class="hgroup">
   <button id="markbtn" class="tbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)"><span data-ic="mark"></span>סימון מילים</button>
   <button id="undobtn" class="tbtn" disabled title="אין מה לבטל"><span data-ic="undo"></span>בטל<span class="wide"> פעולה אחרונה</span></button>
+  <button id="redobtn" class="tbtn" disabled title="אין מה לבצע שוב"><span data-ic="redo"></span><span class="wide">בצע שוב</span></button>
  </span>
  <span class="hsep"></span>
  <span class="hgroup">
@@ -402,9 +469,9 @@ label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-heig
 <div class="pop" id="spdpop" hidden role="dialog" aria-label="מהירות ההשמעה"><h4>מהירות ההשמעה</h4>
  <div class="pchips spchips"></div>
  <div class="pslide"><button class="stepb" data-sp="-" title="לאט יותר">−</button><input type="range" id="sprange" min="0.4" max="1.6" step="0.05"><button class="stepb" data-sp="+" title="מהר יותר">+</button><b id="spval">×1.00</b></div></div>
-<div class="pop" id="volpop" hidden role="dialog" aria-label="הגברת עוצמה"><h4>הגברת עוצמה</h4>
+<div class="pop" id="volpop" hidden role="dialog" aria-label="עוצמת הקול"><h4>עוצמת הקול — הגברה או הנמכה</h4>
  <div class="pchips bochips"></div>
- <div class="pslide"><button class="stepb" data-bo="-" title="פחות חזק">−</button><input type="range" id="borange" min="1" max="8" step="0.5"><button class="stepb" data-bo="+" title="יותר חזק">+</button><b id="boval">רגיל</b></div>
+ <div class="pslide"><button class="stepb" data-bo="-" title="להנמיך">−</button><input type="range" id="borange" min="0.25" max="8" step="0.25"><button class="stepb" data-bo="+" title="להגביר">+</button><b id="boval">רגיל</b></div>
  <button id="clarity" class="ptoggle" title="מסנן רחש נמוך ומגביר את החלקים השקטים, כך שמילה שנאמרה בשקט נשמעת ברורה"><span data-ic="wave"></span><span><b>הבהרת דיבור</b><small>מסנן רחש נמוך ומגביר את החלקים השקטים</small></span></button></div>
 <div class="pop" id="themepop" hidden role="dialog" aria-label="ערכת צבעים"><h4>ערכת צבעים</h4><div class="themes" id="themelist"></div>
  <details style="margin-top:10px"><summary class="num">ערכות נוספות</summary><div class="themes" id="themelist2" style="margin-top:8px"></div></details>
@@ -427,6 +494,8 @@ const ICONS = {
   chart: '<path d="M4 20h16"/><path d="M7 16.5v-5M12 16.5V6M17 16.5v-8"/>',
   doc: '<path d="M7 3.5h7l4.5 4.5v12.5H7z"/><path d="M14 3.5V8h4.5"/><path d="M10 13h5.5M10 16.5h5.5"/>',
   undo: '<path d="M9 13.5L4.5 9 9 4.5"/><path d="M4.5 9H14a5.5 5.5 0 0 1 0 11h-3"/>',
+  redo: '<path d="M15 13.5L19.5 9 15 4.5"/><path d="M19.5 9H10a5.5 5.5 0 0 0 0 11h3"/>',
+  check2: '<path d="M2.5 12.5l4 4L15 8"/><path d="M11 15.5l1.5 1.5L21.5 8"/>',
   mark: '<path d="M7.5 4v6a4.5 4.5 0 0 0 9 0V4"/><path d="M5 20h14"/>',
   download: '<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5"/><path d="M5 19.5h14"/>',
   next: '<path d="M14.5 6l-6 6 6 6"/>',
@@ -511,6 +580,7 @@ function progress() {
   el.innerHTML = `${I("check")}<b>הוכרעו ${done} מתוך ${total}</b><span class="cbar"><i style="width:${pct}%"></i></span>` +
     (rand ? `<span class="cgoal">${done >= goal ? "הגעת ליעד המדגם" : `עוד ${goal - done} ליעד של ${goal}`}</span>` : `<span class="cgoal">${pct}%</span>`);
   // ליד "החל על הטקסט": מה בדיוק ייכנס לטקסט
+  paintRange();
   const ab = document.getElementById("applybtn");
   if (ab) ab.title = `בונה את הטקסט הסופי רק מהמקומות שכבר הוכרעו: ${done} מתוך ${total}. בשאר נשאר הנוסח הבסיסי. ההחלטות נשמרות לבד, ואפשר לחזור אחר כך ולהמשיך מאותו מקום.`;
 }
@@ -533,26 +603,44 @@ function setRef(spot, value, input) {
   try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (e) {}
 }
 function fadeIfHidden(spot) {
-  if (showFilter !== "open" || !isDone(spot.id) || view === "focus" || view === "flow") return;
+  if (showFilter !== "open" || !isDone(spot.id) || view === "focus" || view === "flow" || view === "lines") return;
   const el = document.querySelector(`#s${spot.id}, tr[data-id="${spot.id}"]`); if (!el) return;
   setTimeout(() => { el.classList.add("gone"); setTimeout(() => { if (isDone(spot.id)) el.remove(); }, 500); }, 900);
 }
 /* ---------- זמני ההכרעות, וביטול פעולה אחרונה (05.12.2026) ---------- */
 let times = {}; try { times = JSON.parse(localStorage.getItem(KEY + ":times") || "{}"); } catch (e) {}
 function saveTimes() { try { localStorage.setItem(KEY + ":times", JSON.stringify(times)); } catch (e) {} }
-const undoStack = [];
-function remember(entry) { undoStack.push(entry); if (undoStack.length > 200) undoStack.shift(); updateUndo(); }
-function rememberDecision(spot) {
-  remember({ kind: "decision", id: spot.id, value: saved[spot.id], ref: refs[spot.id], time: times[spot.id],
-    mm: !!meta.mismatch[spot.id], bulk: !!meta.bulk[spot.id] });
+/* ביטול ובצע שוב (09.12.2026): שתי מחסניות, נשמרות בדפדפן כדי שיעבדו גם אחרי טעינה מחדש של הדף.
+   כל רשומה מחזיקה את המצב שהיה *לפני* הפעולה; בביטול שומרים את המצב הנוכחי במחסנית השנייה, וכך גם בכיוון ההפוך. */
+const undoStack = [], redoStack = [];
+try { const st = JSON.parse(localStorage.getItem(KEY + ":undo") || "{}"); (st.u || []).forEach(x => undoStack.push(x)); (st.r || []).forEach(x => redoStack.push(x)); } catch (e) {}
+function saveStacks() {
+  let keep = 60;
+  while (keep >= 0) {
+    try { localStorage.setItem(KEY + ":undo", JSON.stringify({ u: undoStack.slice(-keep), r: redoStack.slice(-keep) })); return; } catch (e) { keep = keep > 10 ? Math.floor(keep / 2) : keep - 5; }
+  }
 }
-function rememberMarks(spot) { remember({ kind: "marks", id: spot.id, marks: JSON.stringify(wmarks) }); }
+function remember(entry) { undoStack.push(entry); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; saveStacks(); updateUndo(); }
+function snapDecision(id) {
+  return { kind: "decision", id, value: saved[id], ref: refs[id], time: times[id], mm: !!meta.mismatch[id], bulk: !!meta.bulk[id],
+    sure: !!meta.sure[id], no: meta.no[id] ? meta.no[id].slice() : null };
+}
+function snapMarks(id) { return { kind: "marks", id, marks: JSON.stringify(wmarks) }; }
+function snapWord(idx) { return { kind: "word", idx, value: meta.words[idx] ? JSON.stringify(meta.words[idx]) : null }; }
+function snapNow(e) { return e.kind === "decision" ? snapDecision(e.id) : e.kind === "marks" ? snapMarks(e.id) : snapWord(e.idx); }
+function rememberDecision(spot) { remember(snapDecision(spot.id)); }
+function rememberMarks(spot) { remember(snapMarks(spot.id)); }
+function rememberWord(idx) { remember(snapWord(idx)); }
 /* mismatch: "המילים לא קשורות להקלטה" (08.12.2026). נשמר כ"לא ברור" (כך שאינו נספר בסיכום, בכלי הספירה
    ובטקסט הסופי — שם נשאר הנוסח הבסיסי), ובנוסף מסומן ב-meta.mismatch, כדי שיוצג וייספר בנפרד. */
-function setDecision(spot, value, input, bulk, mismatch) {
+function setDecision(spot, value, input, bulk, mismatch, sure) {
   rememberDecision(spot); setRef(spot, value, input); saved[spot.id] = value;
   if (bulk && value != null) meta.bulk[spot.id] = true; else delete meta.bulk[spot.id];
   if (mismatch && value === "unclear") meta.mismatch[spot.id] = true; else delete meta.mismatch[spot.id];
+  if (sure && value != null && value !== "unclear") meta.sure[spot.id] = true; else delete meta.sure[spot.id];
+  if (value != null && value !== "unclear" && meta.no[spot.id]) {       // מה שנבחר כנכון כבר אינו "נדחה"
+    meta.no[spot.id] = meta.no[spot.id].filter(k => k !== keyOf(value)); if (!meta.no[spot.id].length) delete meta.no[spot.id];
+  }
   if (value == null) { delete meta.errtype[spot.id]; delete meta.gold[spot.id]; }
   saveMeta();
   if (value == null) delete times[spot.id]; else times[spot.id] = Date.now();
@@ -561,26 +649,45 @@ function setDecision(spot, value, input, bulk, mismatch) {
 function updateUndo() {
   const b = document.getElementById("undobtn"); if (!b) return;
   b.disabled = !undoStack.length; b.title = undoStack.length ? `בטל את הפעולה האחרונה (Ctrl+Z) — עוד ${undoStack.length} אחורה` : "אין מה לבטל";
+  const r = document.getElementById("redobtn"); if (!r) return;
+  r.disabled = !redoStack.length; r.title = redoStack.length ? `בצע שוב את מה שבוטל (Ctrl+Y) — עוד ${redoStack.length}` : "אין מה לבצע שוב";
 }
-function undo() {
-  const e = undoStack.pop(); if (!e) return; updateUndo();
-  const spot = byId[e.id];
+function applyEntry(e) {
   if (e.kind === "decision") {
     if (e.value == null) { delete saved[e.id]; } else saved[e.id] = e.value;
     if (e.ref) refs[e.id] = e.ref; else delete refs[e.id];
     if (e.time) times[e.id] = e.time; else delete times[e.id];
     if (e.mm) meta.mismatch[e.id] = true; else delete meta.mismatch[e.id];
     if (e.bulk) meta.bulk[e.id] = true; else delete meta.bulk[e.id];
+    if (e.sure) meta.sure[e.id] = true; else delete meta.sure[e.id];
+    if (e.no && e.no.length) meta.no[e.id] = e.no.slice(); else delete meta.no[e.id];
     saveMeta();
     try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (err) {}
     saveTimes(); persist();
+  } else if (e.kind === "word") {
+    if (e.value == null) delete meta.words[e.idx]; else meta.words[e.idx] = JSON.parse(e.value);
+    saveMeta();
   } else {
     wmarks = JSON.parse(e.marks);
     try { localStorage.setItem(KEY + ":wmarks", JSON.stringify(wmarks)); } catch (err) {}
   }
-  // מראים את המקום שהשתנה
-  if (view === "focus") { fSession = Math.max(0, fSession - (e.kind === "decision" ? 1 : 0)); showFocus(spot, false); }
+}
+function showChanged(e, label) {
+  closePop();
+  const spot = e.kind === "word" ? null : byId[e.id];
+  alertBox(`${label}: ${spot ? `מקום ${spot.id + 1}` : "מילה בטקסט"}`, 1600);
+  if (view === "lines") { drawLines(); const el = spot ? document.querySelector(`.ls[data-id="${spot.id}"]`) : document.querySelector(`.lw[data-bi="${e.idx}"]`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("open"); setTimeout(() => el.classList.remove("open"), 1200); } return; }
+  if (!spot) return;
+  if (view === "focus") { fSession = Math.max(0, fSession - (e.kind === "decision" ? 1 : 0)); showFocus(spot, false, false); }
   else { draw(); const el = document.querySelector(`#s${spot.id}, tr[data-id="${spot.id}"]`); if (el) { el.scrollIntoView({ block: "center" }); el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 900); } }
+}
+function undo() {
+  const e = undoStack.pop(); if (!e) return;
+  redoStack.push(snapNow(e)); applyEntry(e); saveStacks(); updateUndo(); showChanged(e, "בוטל");
+}
+function redo() {
+  const e = redoStack.pop(); if (!e) return;
+  undoStack.push(snapNow(e)); applyEntry(e); saveStacks(); updateUndo(); showChanged(e, "בוצע שוב");
 }
 function choose(spot, value, input, mismatch) {
   setDecision(spot, value, input, false, mismatch); refresh(spot);
@@ -589,11 +696,62 @@ function choose(spot, value, input, mismatch) {
   fadeIfHidden(spot);
 }
 function variantOf(spot, name) { return spot.variants.find(v => v.who.includes(name)); }
+/* נוסח שתוקנה בו מילה ("סימון מילים"): בחירה בו שומרת את הנוסח *המתוקן*, ולא את המקורי (09.12.2026).
+   קודם התיקון נשמר רק כסימון בצד, והטקסט הסופי קיבל את הנוסח בלי התיקון. */
+function fixedVariantText(spot, v) {
+  const wheres = new Set(v.who.map(n => "נוסח: " + n));
+  const marks = Object.values(wmarks).filter(m => m.spot === spot.id && wheres.has(m.where) && m.fix);
+  if (!marks.length) return null;
+  const words = String(v.text).split(" ").filter(Boolean), seen = new Set();
+  marks.sort((x, y) => y.i - x.i || (y.at || 0) - (x.at || 0)).forEach(m => {
+    if (seen.has(m.i) || m.i >= words.length) return; seen.add(m.i); words.splice(m.i, m.n || 1, m.fix);
+  });
+  const out = words.join(" ");
+  return keyOf(out) === keyOf(v.text) ? null : out;
+}
+function refOf(text) { return { dataset: { refBefore: "", refMid: text, refAfter: "" } }; }   // תיקון של המקום עצמו, בלי הקשר
+function variantChoice(spot, v) {
+  const fixed = fixedVariantText(spot, v);
+  return fixed === null ? [v.text, null] : [fixed, refOf(v.text)];
+}
+function chooseVariant(spot, v) { const [value, ref] = variantChoice(spot, v); choose(spot, value, ref); }
 function isCustom(spot) { const v = saved[spot.id]; return v != null && v !== "unclear" && !spot.variants.some(x => x.text === v); }
 let showFilter = "all";
 try { showFilter = localStorage.getItem(PREF + ":filter") || (localStorage.getItem(PREF + ":hideDone") === "1" ? "open" : "all"); } catch (e) {}
+/* ---------- עבודה בשלבים: קטע לפי דקות (09.12.2026) ----------
+   workRange = [מדקה, עד דקה] או null. חל על כל התצוגות: רק המקומות (והשורות) שמתחילים בתוך הקטע. נשמר לכל שיעור. */
+let workRange = null;
+try { const r = JSON.parse(localStorage.getItem(KEY + ":range") || "null"); if (Array.isArray(r) && r[1] > r[0]) workRange = r; } catch (e) {}
+function lastSecond() { const t = DATA.main_times; return (player.duration && isFinite(player.duration)) ? player.duration : (t && t.length ? t[t.length - 1][1] : 0); }
+function spotAt(spot) { return spotTimes(spot)[0]; }
+function inRange(t) { return !workRange || (t >= workRange[0] * 60 && t < workRange[1] * 60); }
+function rangeSpots() { return workRange ? DATA.spots.filter(s => inRange(spotAt(s))) : DATA.spots; }
+function rangeLabel() { return workRange ? `דקות ${workRange[0]}–${workRange[1]}` : ""; }
+function paintRange() {
+  const a = document.getElementById("r0"), b = document.getElementById("r1"); if (!a) return;
+  if (document.activeElement !== a) a.value = workRange ? workRange[0] : "";
+  if (document.activeElement !== b) b.value = workRange ? workRange[1] : "";
+  document.getElementById("rangebox").classList.toggle("on", !!workRange);
+  const info = document.getElementById("rinfo");
+  if (!workRange) { info.textContent = ""; return; }
+  const inside = rangeSpots(), done = inside.filter(s => isDone(s.id)).length;
+  info.textContent = `${done} מתוך ${inside.length}`; info.title = `בקטע הזה הוכרעו ${done} מתוך ${inside.length} מקומות`;
+}
+function setRange(r) {
+  workRange = r && r[1] > r[0] ? [Math.max(0, r[0]), r[1]] : null;
+  try { localStorage.setItem(KEY + ":range", JSON.stringify(workRange)); } catch (e) {}
+  closePop(); fSpot = null; fHistory = []; draw(); progress();
+  window.scrollTo(0, 0);
+}
+function stepRange(dir) {
+  const len = workRange ? workRange[1] - workRange[0] : 5;
+  const a = workRange ? workRange[0] + dir * len : 0;
+  if (a < 0) { alertBox("זה הקטע הראשון", 1800); return; }
+  if (a * 60 >= lastSecond()) { alertBox("זה הקטע האחרון של ההקלטה", 1800); return; }
+  setRange([a, a + len]);
+}
 function order() {
-  let list = DATA.spots.slice();
+  let list = rangeSpots().slice();
   if (document.getElementById("order").value === "rand") {
     let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
@@ -686,7 +844,9 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") document.get
 /* ---------- מהמעבדה (05.12.2026): סוג שגיאה, הערת בודק, אישור לאימון, הכרעה מרוכזת ---------- */
 const ERROR_TYPES = [["asr-word", "שגיאת זיהוי"], ["torah-term", "מונח תורני"], ["aramaic", "ארמית"], ["name", "שם תנא/אמורא"],
   ["punctuation", "פיסוק"], ["segmentation", "חלוקה"], ["editorial", "עריכת ניסוח"], ["other", "אחר"]];
-let meta = { errtype: {}, notes: {}, gold: {}, bulk: {}, mismatch: {} };
+/* sure: "ודאי" למקום; no: נוסחים שנדחו ("לא") בלי לדעת עדיין מה נכון; words: סימון או תיקון של מילה שכל המנועים
+   כתבו זהה, לפי מקומה בנוסח הבסיסי (09.12.2026, תצוגת "שורה מול שורה") */
+let meta = { errtype: {}, notes: {}, gold: {}, bulk: {}, mismatch: {}, sure: {}, no: {}, words: {} };
 try { meta = { ...meta, ...JSON.parse(localStorage.getItem(KEY + ":meta") || "{}") }; } catch (e) {}
 function saveMeta() { try { localStorage.setItem(KEY + ":meta", JSON.stringify(meta)); } catch (e) {} }
 function metaRow(spot) {
@@ -789,7 +949,8 @@ function miniPlayer(spot) {
   return `<div class="mini" data-mini="${spot.id}"><button class="mplay" data-play>${I("play")}השמע</button>
     <div class="mbar" data-mbar title="לחץ כדי לקפוץ בתוך הקטע. החלק הירוק — המילים להכרעה (לחיצה עליו משמיעה רק אותן)"><i></i><em class="zone" data-zone style="${zoneStyle(spot)}"></em></div><span class="mtime">${mmss(spot.start)}</span>
     <span class="mspd" title="מהירות ההשמעה">${I("gauge")}<button data-rstep="-">−</button><input type="range" min="0.4" max="1.6" step="0.05" value="${rate}" data-rrange><button data-rstep="+">+</button><b data-rateval>×${rate.toFixed(2)}</b>
-    ${MINI_SPEEDS.map(r => `<button class="mchip ${r === rate ? "on" : ""}" data-rchip="${r}">${r === 1 ? "רגיל" : "×" + r}</button>`).join("")}</span></div>`;
+    ${MINI_SPEEDS.map(r => `<button class="mchip ${r === rate ? "on" : ""}" data-rchip="${r}">${r === 1 ? "רגיל" : "×" + r}</button>`).join("")}</span>
+    <button class="mvol ${boost !== 1 || clarity ? "boosted" : ""}" data-popbtn="volpop" title="עוצמת הקול: להגביר או להנמיך">${I("volume")}</button></div>`;
 }
 document.addEventListener("click", e => {
   const st = e.target.closest("[data-rstep]"); if (st) { e.stopPropagation(); setRate(rate + (st.dataset.rstep === "+" ? 0.05 : -0.05)); return; }
@@ -839,7 +1000,10 @@ function clearSelection() { document.querySelectorAll(".w.sel").forEach(x => x.c
 let marking = false;
 function setMarking(on) { marking = on; document.body.classList.toggle("marking", on); document.getElementById("markbtn").classList.toggle("on", on); }
 document.getElementById("markbtn").onclick = () => setMarking(!marking);
-function closePop() { document.getElementById("wpop").hidden = true; clearSelection(); }
+function closePop() {
+  const pop = document.getElementById("wpop"); pop.hidden = true; pop.classList.remove("wide2"); pop.onclick = null; clearSelection();
+  document.querySelectorAll(".lines .open").forEach(x => x.classList.remove("open"));
+}
 function openPop(span) {
   const spot = byId[span.dataset.s], where = span.dataset.where;
   // הקבוצה: כל המילים שנבחרו, לפי הסדר; אם המילה כבר בתוך סימון קיים — הסימון כולו
@@ -900,9 +1064,23 @@ document.addEventListener("keydown", e => {
 });
 
 document.getElementById("undobtn").onclick = undo;
+document.getElementById("redobtn").onclick = redo;
+/* Ctrl+Z מבטל, Ctrl+Y או Ctrl+Shift+Z מבצע שוב. מזהים לפי המקש הפיזי (code), ולכן זה עובד גם כשהמקלדת בעברית
+   (שם המקש נותן "ז" ו"ט"). בתוך שדה כתיבה שיש בו טקסט שעוד לא נשמר — הדפדפן מבטל את ההקלדה, כרגיל. */
+function undoKey(e) {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return null;
+  const isZ = e.code === "KeyZ" || (!e.code && /^[zZז]$/.test(e.key)), isY = e.code === "KeyY" || (!e.code && /^[yYט]$/.test(e.key));
+  if (!isZ && !isY) return null;
+  return isY || e.shiftKey ? "redo" : "undo";
+}
 document.addEventListener("keydown", e => {
-  if ((e.ctrlKey || e.metaKey) && (e.key === "z" || e.key === "Z" || e.key === "ז") && !e.target.closest("input,textarea")) { e.preventDefault(); undo(); }
-});
+  const what = undoKey(e); if (!what) return;
+  const t = e.target;
+  const typing = t && t.matches && t.matches("textarea, input:not([type]), input[type=text]") && t.value !== t.defaultValue;
+  if (typing) return;
+  e.preventDefault(); e.stopPropagation();
+  if (what === "redo") redo(); else undo();
+}, true);
 
 /* ---------- הטקסט הסופי, סיכום הדיוק, והחזרה לעורך (05.12.2026) ---------- */
 const normW = w => keyOf(w);
@@ -921,7 +1099,15 @@ function decidedMid(spot) {
   const endOk = after.every((w, i) => normW(typed[typed.length - after.length + i]) === normW(w));
   if (startOk && endOk && typed.length >= before.length + after.length)
     return { mid: typed.slice(before.length, typed.length - after.length).join(" "), full: null };
-  return { mid: null, full: { text: typed.join(" "), nb: before.length, na: after.length, ref } };
+  /* 09.12.2026: מי שהקליד רק את המקום עצמו (בלי המילים שלפני ואחרי) — זה התיקון של המקום, וההקשר נשאר.
+     קודם זה נחשב "החלפת כל החלון", ו"החל על הטקסט" מחק את מילות ההקשר. כמו בכלי הספירה: פחות משתי
+     מילות הקשר שמופיעות במה שנכתב = נכתב רק המקום. ואם נכתב חלק מההקשר — מחליפים רק את החלק שנכתב. */
+  const tset = new Set(typed.map(normW));
+  const bHits = before.map((w, i) => tset.has(normW(w)) ? i : -1).filter(i => i >= 0);
+  const aHits = after.map((w, i) => tset.has(normW(w)) ? i : -1).filter(i => i >= 0);
+  if (bHits.length + aHits.length < 2) return { mid: typed.join(" "), full: null };
+  const nb = bHits.length ? before.length - Math.min(...bHits) : 0, na = aHits.length ? Math.max(...aHits) + 1 : 0;
+  return { mid: null, full: { text: typed.join(" "), nb, na, ref } };
 }
 function buildFinal() {
   const words = DATA.base_words.slice(), repl = [];
@@ -931,10 +1117,18 @@ function buildFinal() {
     const [b0, b1] = spot.base;
     if (d.mid !== null) { repl.push([b0, b1, d.mid]); return; }
     // תיקון שכלל גם את ההקשר: מחליפים את כל הטווח, אבל רק אם ההקשר שהוצג הוא באמת המילים שבבסיס
-    const before = (d.full.ref.before || "").split(/\s+/).filter(Boolean), after = (d.full.ref.after || "").split(/\s+/).filter(Boolean);
+    const allBefore = (d.full.ref.before || "").split(/\s+/).filter(Boolean), allAfter = (d.full.ref.after || "").split(/\s+/).filter(Boolean);
+    const before = allBefore.slice(allBefore.length - d.full.nb), after = allAfter.slice(0, d.full.na);
     const s0 = b0 - before.length, e0 = b1 + after.length;
     const same = s0 >= 0 && before.every((w, i) => normW(words[s0 + i]) === normW(w)) && after.every((w, i) => normW(words[b1 + i]) === normW(w));
     if (same) repl.push([s0, e0, d.full.text]); else skipped++;
+  });
+  // תיקוני מילים שכל המנועים כתבו זהה (תצוגת "שורה מול שורה"): לפי מקום המילה בנוסח הבסיסי
+  Object.entries(meta.words).forEach(([bi, m]) => {
+    if (!m || m.v !== "fix") return;
+    const i = +bi; if (!(i >= 0 && i < words.length)) return;
+    if (m.word && normW(words[i]) !== normW(m.word)) { skipped++; return; }      // הטקסט הבסיסי השתנה מאז
+    repl.push([i, i + 1, m.fix || ""]);
   });
   repl.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const out = []; let at = 0, overlapped = 0;
@@ -962,6 +1156,7 @@ document.getElementById("sumbtn").onclick = () => {
   const box = document.getElementById("sheetBody");
   box.innerHTML = `<h3 style="margin:0 0 6px">${I("chart")} כמה כל נוסח צדק — לפי ${n} הכרעות ששמעת${bulkN ? ` (בלי ${bulkN} מרוכזות)` : ""}</h3>
     <p class="num" style="margin:0 0 6px">לא נספרו: ${mmN} מקומות שסומנו "המילים לא קשורות להקלטה" · ${unclearN} מקומות "לא שומעים ברור".</p>
+    <p class="num" style="margin:0 0 6px">סומנו "ודאי": ${Object.keys(meta.sure).length} מקומות · תיקוני מילים בטקסט: ${Object.values(meta.words).filter(m => m && m.v === "fix").length} · מילים שאושרו: ${Object.values(meta.words).filter(m => m && (m.v === "yes" || m.v === "sure")).length}</p>
     <table class="pairs"><tr><th>נוסח</th><th>צדק</th><th>אחוז</th></tr>${rows.map(r => `<tr><td>${esc(r.name)}</td><td>${r.right} מתוך ${n}</td><td><b>${n ? Math.round(100 * r.right / n) : 0}%</b></td></tr>`).join("")}</table>
     <p class="num">זה אחוז המקומות החלוקים שבהם הנוסח צדק — לא אחוז הדיוק בכל הטקסט (במילים שכולם הסכימו, כולם צודקים). הדיוק המלא: בכלי הספירה במחשב.</p>
     <div class="extra"><button data-savefile title="הורדת קובץ גיבוי של ההחלטות (הן נשמרות לבד במחשב גם בלי זה)">${I("download")}שמור החלטות לקובץ</button><button data-close>סגור</button></div>`;
@@ -972,6 +1167,7 @@ document.getElementById("sumbtn").onclick = () => {
 function learningAndGold() {
   const corrections = [];
   Object.values(wmarks).forEach(m => { if (m.fix && m.word && m.fix !== m.word) corrections.push({ original: m.word, corrected: m.fix }); });
+  Object.values(meta.words).forEach(m => { if (m && m.v === "fix" && m.fix && m.word && normW(m.fix) !== normW(m.word)) corrections.push({ original: m.word, corrected: m.fix }); });
   DATA.spots.forEach(spot => {
     if (!isCustom(spot)) return;
     const d = decidedMid(spot), bv = variantOf(spot, SHOW);
@@ -1045,7 +1241,7 @@ async function loadFromComputer() {
     Object.entries(st.decisions || {}).forEach(([k, v]) => { if (saved[k] == null && v != null) { saved[k] = v; added++; } });
     Object.entries(st.refs || {}).forEach(([k, v]) => { if (!refs[k]) refs[k] = v; });
     Object.entries(st.times || {}).forEach(([k, v]) => { if (!times[k]) times[k] = v; }); saveTimes();
-    ["errtype", "notes", "gold", "bulk", "mismatch"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
+    ["errtype", "notes", "gold", "bulk", "mismatch", "sure", "no", "words"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
     (st.word_marks || []).forEach(m => { const k = `${m.spot}|${m.where}|${m.i}`; if (!wmarks[k]) wmarks[k] = m; });
     try {
       localStorage.setItem(KEY, JSON.stringify(saved)); localStorage.setItem(KEY + ":ref", JSON.stringify(refs));
@@ -1084,7 +1280,7 @@ function cardHtml(spot) {
   return h + "</div>" + extraControls(spot);
 }
 function wireCard(div, spot) {
-  div.querySelectorAll("label.opt").forEach(l => l.onclick = () => choose(spot, spot.variants[+l.dataset.i].text));
+  div.querySelectorAll("label.opt").forEach(l => l.onclick = () => chooseVariant(spot, spot.variants[+l.dataset.i]));
   wireExtra(div, spot);
 }
 
@@ -1103,7 +1299,7 @@ function colsHtml(spot) {
   return h + "</div>" + extraControls(spot);
 }
 function wireCols(div, spot) {
-  div.querySelectorAll(".col").forEach(c => c.onclick = () => choose(spot, variantOf(spot, c.dataset.name).text));
+  div.querySelectorAll(".col").forEach(c => c.onclick = () => chooseVariant(spot, variantOf(spot, c.dataset.name)));
   wireExtra(div, spot);
 }
 
@@ -1138,9 +1334,10 @@ document.addEventListener("click", e => {
   }
   draw();
 });
-function alertBox(text) {
+function alertBox(text, ms = 4500) {
+  document.querySelectorAll(".toast").forEach(x => x.remove());
   const d = document.createElement("div"); d.className = "toast"; d.textContent = text; document.body.appendChild(d);
-  setTimeout(() => d.remove(), 4500);
+  setTimeout(() => d.remove(), ms);
 }
 function tableHtml(list) {
   let h = bulkBar() + `<div class="tablewrap"><table class="grid"><tr><th></th><th></th><th>זמן</th>${DATA.names.map(n => `<th>${esc(n)}</th>`).join("")}<th>אחר / דילוג</th></tr>`;
@@ -1159,7 +1356,7 @@ function wireTableRow(tr) {
   const pk = tr.querySelector("[data-pick]");
   if (pk) pk.onchange = () => { if (pk.checked) picked.add(spot.id); else picked.delete(spot.id);
     const bar = document.querySelector(".bulkbar"); if (bar) { bar.outerHTML = bulkBar(); } };
-  tr.querySelectorAll("td.cell").forEach(td => td.onclick = () => choose(spot, variantOf(spot, td.dataset.name).text));
+  tr.querySelectorAll("td.cell").forEach(td => td.onclick = () => chooseVariant(spot, variantOf(spot, td.dataset.name)));
   wireExtra(tr, spot);
 }
 
@@ -1206,17 +1403,21 @@ function ring(done, total) {
   return `<svg class="ring" viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="${r}"/><circle class="fg" cx="32" cy="32" r="${r}" transform="rotate(-90 32 32)" stroke-dasharray="${c}" stroke-dashoffset="${off}"/><text x="32" y="37" text-anchor="middle">${done}</text></svg>`;
 }
 function focusHtml(spot) {
-  const done = DATA.spots.filter(s => isDone(s.id)).length, total = DATA.spots.length;
+  const pool = rangeSpots(), done = pool.filter(s => isDone(s.id)).length, total = pool.length;
   const rand = document.getElementById("order").value === "rand";
-  const goal = rand ? Math.min(100, total) : total;
+  const goal = rand && !workRange ? Math.min(100, total) : total;
   const perDecision = fSession >= 5 ? (Date.now() - fStarted) / fSession / 1000 : 12;
   const left = Math.max(0, goal - done), minutes = Math.max(1, Math.round(left * perDecision / 60));
   let h = `<div class="fcard entering" id="fcard"><div class="fhead">${ring(done, goal)}<div class="fmeta">
-    <div class="big">${rand ? `מדגם הוגן: ${done} מתוך ${goal}` : `הוכרעו ${done} מתוך ${total}`}</div>
+    <div class="big">${workRange ? `קטע ${rangeLabel()}: הוכרעו ${done} מתוך ${total}` : rand ? `מדגם הוגן: ${done} מתוך ${goal}` : `הוכרעו ${done} מתוך ${total}`}</div>
     <div class="small">מקום ${spot.id + 1} · דקה ${mmss(spot.start)} · נשארו בערך ${minutes} דקות עבודה</div></div>
     <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "הסתר שמות"}</button></div>
     <div class="fplay"><button class="playbig" id="fplay" title="השמע / עצור (רווח)">${I("play")}</button>
-    <div class="clipbar" title="החלק הירוק — המילים להכרעה; לחיצה עליו משמיעה רק אותן"><i id="fbar"></i><em class="zone" data-zone style="${zoneStyle(spot)}"></em></div><span id="fhint" class="small" hidden>לחץ על כפתור ההשמעה או על רווח כדי לשמוע</span>
+    <div class="clipbar" data-fseek title="לחיצה או גרירה על הפס — קפיצה למקום הזה בקטע. החלק הירוק — המילים להכרעה; לחיצה עליו משמיעה רק אותן"><i id="fbar"></i><em class="zone" data-zone style="${zoneStyle(spot)}"></em><b class="cknob" id="fknob"></b></div>
+    <span class="ftime" id="ftime" title="איפה ההשמעה עכשיו / סוף הקטע">${mmss(windowOf(spot)[0])} / ${mmss(windowOf(spot)[1])}</span>
+    <button class="pill" data-popbtn="spdpop" title="מהירות ההשמעה: להאט או להאיץ">${I("gauge")}<span data-ratelabel>×${rate.toFixed(2)}</span></button>
+    <button class="pill ${boost !== 1 || clarity ? "boosted" : ""}" data-popbtn="volpop" title="עוצמת הקול: להגביר או להנמיך">${I("volume")}<span data-vollabel>${volText()}</span></button>
+    <span id="fhint" class="small" hidden>לחץ על כפתור ההשמעה או על רווח כדי לשמוע</span>
 
 </div>
     <div class="ctxrow"><span class="ctxlabel">${I("search")} הקשר — בטקסט ובהשמעה:</span>
@@ -1234,18 +1435,27 @@ function focusHtml(spot) {
   h += `</div>${metaRow(spot)}<div class="fextra"><input type="text" id="fcustom" class="${custom ? "on" : ""}" value="${esc(custom)}" placeholder="אף אחד לא צדק? כתוב מה נאמר (אפשר עם ההקשר) ולחץ אשר או Enter"><button class="confirm" id="fconfirm">${I("check")}אשר</button>
     <button class="chip ${saved[spot.id] === "unclear" && !mm ? "on" : ""}" id="funclear">0 · לא שומעים ברור</button>
     <button class="chip mmbtn ${mm ? "on" : ""}" id="fmismatch" title="הנוסחים כאן לא תואמים בכלל למה שנשמע בהקלטה. המקום ייחשב כמוכרע, לא ייספר בסיכום, ובטקסט הסופי יישאר הנוסח הבסיסי (מקש L)">${I("ban")} המילים לא קשורות להקלטה</button>
-    <button class="chip" id="fback">${I("prev")} הקודם</button><button class="chip" id="fskip">דלג ${I("next")}</button></div></div>
+    <button class="chip" id="fback">${I("prev")} הקודם</button><button class="chip ${isDone(spot.id) ? "confirm" : ""}" id="fskip">${isDone(spot.id) ? "למקום הבא" : "דלג"} ${I("next")}</button></div></div>
     <div class="keys"><kbd>1</kbd>–<kbd>${spot.variants.length}</kbd> בחירה · <kbd>רווח</kbd> השמע שוב · <kbd>0</kbd> לא ברור · <kbd>L</kbd> לא קשורות להקלטה · <kbd>+</kbd> / <kbd>−</kbd> יותר או פחות הקשר · <kbd>←</kbd> דלג · <kbd>→</kbd> הקודם</div>`;
   return h;
 }
-function showFocus(spot, push = true) {
+function showFocus(spot, push = true, autoplay = true) {
   const box = document.getElementById("list");
-  if (!spot) { box.innerHTML = `<div class="focus"><div class="fcard donecard"><h2>${I("checkc")} סיימת!</h2><p>כל המקומות הוכרעו, וההחלטות כבר נשמרו לבד. אפשר ללחוץ "החל על הטקסט" למעלה.</p></div></div>`; return; }
+  if (!spot && workRange) {
+    fSpot = null;
+    const n = rangeSpots().length, allDone = DATA.spots.every(s => isDone(s.id));
+    box.innerHTML = `<div class="focus"><div class="fcard donecard"><h2>${I("checkc")} סיימת את הקטע</h2><p>${n ? `כל ${n} המקומות ב${rangeLabel()} הוכרעו` : `אין מקומות חלוקים ב${rangeLabel()}`}, וההחלטות כבר נשמרו לבד.</p>
+      <div class="fextra">${allDone ? "" : `<button class="confirm" id="fnextrange">${I("next")}לקטע הבא</button>`}<button class="chip" id="fallrange">כל ההקלטה</button></div></div></div>`;
+    const nx = document.getElementById("fnextrange"); if (nx) nx.onclick = () => stepRange(1);
+    document.getElementById("fallrange").onclick = () => setRange(null);
+    return;
+  }
+  if (!spot) { fSpot = null; box.innerHTML = `<div class="focus"><div class="fcard donecard"><h2>${I("checkc")} סיימת!</h2><p>כל המקומות הוכרעו, וההחלטות כבר נשמרו לבד. אפשר ללחוץ "החל על הטקסט" למעלה.</p></div></div>`; return; }
   if (push && fSpot && fSpot.id !== spot.id) fHistory.push(fSpot.id);
   fSpot = spot;
   box.innerHTML = `<div class="focus">${focusHtml(spot)}</div>`;
   const card = document.getElementById("fcard");
-  card.querySelectorAll(".fopt").forEach(b => b.onclick = () => focusChoose(spot.variants[+b.dataset.i].text, b));
+  card.querySelectorAll(".fopt").forEach(b => b.onclick = () => focusChooseVariant(spot.variants[+b.dataset.i], b));
   document.getElementById("fplay").onclick = () => togglePlay(spot);
   card.querySelectorAll("[data-ctx]").forEach(b => b.onclick = () => {
     const k = b.dataset.ctx, step = 1;
@@ -1261,11 +1471,20 @@ function showFocus(spot, push = true) {
   input.onkeydown = e => { if (e.key === "Enter" && input.value.trim()) { e.preventDefault(); focusChoose(input.value.trim(), null, input); } };
   document.getElementById("fconfirm").onclick = () => { if (input.value.trim()) focusChoose(input.value.trim(), null, input); else input.focus(); };
   player.playbackRate = rate;
-  play(spot);
+  if (autoplay) play(spot);
 }
-function focusChoose(value, button, input, mismatch) {
-  const spot = fSpot; setDecision(spot, value, input, false, mismatch); fSession++;
-  if (input) { input.classList.add("on"); input.parentElement.classList.add("flash"); }
+function focusChooseVariant(v, button) { const [value, ref] = variantChoice(fSpot, v); focusChoose(value, button, null, false, ref); }
+function focusChoose(value, button, input, mismatch, ref) {
+  const spot = fSpot; setDecision(spot, value, input || ref || null, false, mismatch); fSession++;
+  if (input) {
+    /* 09.12.2026: תיקון בכתב נשמר, אבל *לא* מעביר למקום הבא. קודם Enter בשדה העביר מיד הלאה, עוד לפני
+       שהמשתמש סיים עם המקום. עוברים הלאה רק בלחיצה על "למקום הבא" (שמקבל את המיקוד — Enter נוסף), או בחץ שמאלה. */
+    showFocus(spot, false, false);
+    const nx = document.getElementById("fskip"); if (nx) nx.focus();
+    const field = document.getElementById("fcustom"); if (field) field.parentElement.classList.add("flash");
+    alertBox("התיקון נשמר. למקום הבא: Enter, או החץ שמאלה", 2600);
+    return;
+  }
   if (button) { document.querySelectorAll(".fopt").forEach(b => b.classList.remove("on")); button.classList.add("on"); }
   const card = document.getElementById("fcard");
   setTimeout(() => {
@@ -1316,14 +1535,275 @@ document.addEventListener("keydown", e => {
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= 9) {
     const opts = document.querySelectorAll(".fopt");
-    if (opts[n - 1]) focusChoose(fSpot.variants[+opts[n - 1].dataset.i].text, opts[n - 1]);
+    if (opts[n - 1]) focusChooseVariant(fSpot.variants[+opts[n - 1].dataset.i], opts[n - 1]);
   }
 });
 player.addEventListener("timeupdate", () => {
   const bar = document.getElementById("fbar"); if (!bar || !fSpot) return;
+  if (fDrag) return;
   const w = playWin || [fSpot.start, fSpot.end];
-  const f = (player.currentTime - w[0]) / Math.max(0.1, w[1] - w[0]);
-  bar.style.width = Math.max(0, Math.min(1, f)) * 100 + "%";
+  paintFocusBar((player.currentTime - w[0]) / Math.max(0.1, w[1] - w[0]), player.currentTime, w[1]);
+});
+/* לחיצה או גרירה על הפס שליד השאלה: קופצים למקום הזה בתוך הקטע, וממשיכים להשמיע משם עד סוף הקטע */
+let fDrag = false;
+function paintFocusBar(f, now, end) {
+  f = Math.max(0, Math.min(1, f));
+  const bar = document.getElementById("fbar"), knob = document.getElementById("fknob"), time = document.getElementById("ftime");
+  if (bar) bar.style.width = f * 100 + "%";
+  if (knob) knob.style.insetInlineStart = f * 100 + "%";
+  if (time) time.textContent = mmss(now) + " / " + mmss(end);
+}
+function focusSeekAt(e, commit) {
+  const el = document.querySelector("[data-fseek]"); if (!el || !fSpot) return;
+  const box = el.getBoundingClientRect(), f = Math.max(0, Math.min(1, (box.right - e.clientX) / box.width));    // מימין לשמאל
+  const [w0, w1] = windowOf(fSpot), t = w0 + f * (w1 - w0);
+  paintFocusBar(f, t, w1);
+  if (!commit) return;
+  cancelLoop(); lastPlayed = fSpot; playWin = [w0, w1]; stopAt = w1;
+  player.currentTime = t; player.play().catch(() => {});
+}
+document.addEventListener("pointerdown", e => {
+  const el = e.target.closest("[data-fseek]"); if (!el || e.target.closest("[data-zone]")) return;
+  fDrag = true; try { el.setPointerCapture(e.pointerId); } catch (err) {} focusSeekAt(e, false);
+});
+document.addEventListener("pointermove", e => { if (fDrag) focusSeekAt(e, false); });
+document.addEventListener("pointerup", e => { if (!fDrag) return; fDrag = false; focusSeekAt(e, true); });
+document.addEventListener("pointercancel", () => { fDrag = false; });
+
+/* ---------- שורה מול שורה (09.12.2026) ----------
+   כל הטקסט, שורה אחר שורה: למעלה נוסח אחד (ברירת מחדל: הנוסח הבסיסי), ומתחתיו מנוע אחר. מקום ששני הנוסחים חלוקים
+   בו מודגש. לחיצה על מילה פותחת חלונית: כן · ודאי · לא · תיקון בכתב (Enter שומר). "ודאי" כולל "כן".
+   מילה שכל המנועים כתבו זהה אפשר גם לאשר, לתקן או למחוק — זה נשמר לפי מקומה בנוסח הבסיסי. */
+const SPOTS_BY_BASE = DATA.spots.slice().sort((x, y) => x.base[0] - y.base[0] || x.id - y.id);
+/* לכל מילה בנוסח הבסיסי שמחוץ למקומות החלוקים: המילה המקבילה בנוסח הזמנים (שם כל הנוסחים זהים, מילה מול מילה) */
+const BASE_MAIN = (() => {
+  const map = new Int32Array(DATA.base_words.length).fill(-1); let bi = 0, last = null;
+  for (const sp of SPOTS_BY_BASE) {
+    for (; bi < sp.base[0] && bi < map.length; bi++) map[bi] = sp.a - (sp.base[0] - bi);
+    bi = Math.max(bi, sp.base[1]); last = sp;
+  }
+  for (; bi < map.length; bi++) map[bi] = last ? last.b + (bi - last.base[1]) : bi;
+  return map;
+})();
+function wordTime(mi) { const t = DATA.main_times; return t && t.length ? t[Math.max(0, Math.min(t.length - 1, mi))] : null; }
+let lineA = SHOW, lineB = DATA.names.find(n => n !== SHOW && n === DATA.main) || DATA.names.find(n => n !== SHOW) || SHOW;
+try {
+  const a = localStorage.getItem(KEY + ":lineA"), b = localStorage.getItem(KEY + ":lineB");
+  if (DATA.names.includes(a)) lineA = a; if (DATA.names.includes(b)) lineB = b;
+} catch (e) {}
+let lineWords = 12; try { lineWords = Math.max(6, Math.min(24, +(localStorage.getItem(PREF + ":linew") || 12))); } catch (e) {}
+let LINES = [], lineClock = [], nowEl = null, lastLineSpot = null;
+function buildLines() {
+  const items = []; let bi = 0;
+  for (const sp of SPOTS_BY_BASE) {
+    for (; bi < sp.base[0]; bi++) items.push({ bi });
+    items.push({ spot: sp }); bi = Math.max(bi, sp.base[1]);
+  }
+  for (; bi < DATA.base_words.length; bi++) items.push({ bi });
+  const count = (sp, n) => { const v = variantOf(sp, n); return v && v.text ? v.text.split(" ").filter(Boolean).length : 0; };
+  const width = it => it.spot ? Math.max(1, count(it.spot, lineA), count(it.spot, lineB)) : 1;
+  const rows = []; let cur = [], w = 0;
+  items.forEach(it => { const k = width(it); if (cur.length && w + k > lineWords) { rows.push(cur); cur = []; w = 0; } cur.push(it); w += k; });
+  if (cur.length) rows.push(cur);
+  const at = (it, end) => { const t = wordTime(it.spot ? (end ? Math.max(it.spot.a, it.spot.b - 1) : it.spot.a) : BASE_MAIN[it.bi]); return t ? t[end ? 1 : 0] : 0; };
+  return rows.map((its, n) => ({ n, items: its, t0: at(its[0], false), t1: at(its[its.length - 1], true) }));
+}
+function decidedText(spot) {
+  const d = saved[spot.id]; if (d == null || d === "unclear") return null;
+  const dm = decidedMid(spot); return dm && dm.mid !== null ? dm.mid : d;
+}
+function lineItemHtml(it, name, row) {
+  if (!it.spot) {
+    const m = meta.words[it.bi], t = wordTime(BASE_MAIN[it.bi]);
+    const cls = m ? (m.v === "fix" ? "no" : m.v) : "";
+    const fix = m && m.v === "fix" ? `<span class="lfix ${m.fix ? "" : "del"}">${m.fix ? esc(m.fix) : "נמחקה"}</span>` : "";
+    return `<span class="lw ${cls}" data-bi="${it.bi}"${row === "a" && t ? ` data-t="${t[0]}"` : ""}>${esc(DATA.base_words[it.bi])}</span>${fix}`;
+  }
+  const sp = it.spot, v = variantOf(sp, name), other = variantOf(sp, row === "a" ? lineB : lineA);
+  const text = v ? v.text : "", d = saved[sp.id], t = wordTime(sp.a);
+  let cls = keyOf(text) !== keyOf(other ? other.text : "") ? "diff" : "soft", extra = "";
+  if (d === "unclear") cls += " unclear";
+  else if (d != null) {
+    const dt = decidedText(sp), mine = keyOf(dt) === keyOf(text), theirs = keyOf(dt) === keyOf(other ? other.text : "");
+    if (mine) cls += " picked" + (meta.sure[sp.id] ? " sure" : "");
+    else {
+      cls += " rejected";
+      // ההכרעה אינה אף אחד משני הנוסחים שמוצגים: מראים אותה בשורה העליונה, ליד המקום
+      if (row === "a" && !theirs) extra = `<span class="lfix ${dt ? "" : "del"} ${meta.sure[sp.id] ? "sure" : ""}">${dt ? esc(dt) : "לא נאמר"}</span>`;
+    }
+  } else if ((meta.no[sp.id] || []).includes(keyOf(text))) cls += " rejected";
+  return `<span class="ls ${cls}" data-id="${sp.id}"${row === "a" && t ? ` data-t="${t[0]}"` : ""}>${text ? esc(text) : "∅"}</span>${extra}`;
+}
+function lineHtml(L) {
+  const row = (name, r) => `<div class="lrow ${r}"><span class="lname" title="${esc(name)}">${esc(name)}</span><span class="ltext">${L.items.map(it => lineItemHtml(it, name, r)).join(" ")}</span></div>`;
+  return `<div class="ln" data-ln="${L.n}"><div class="lplay"><button data-lplay title="השמע את השורה">${I("play")}</button><span>${mmss(L.t0)}</span></div>${row(lineA, "a")}${row(lineB, "b")}</div>`;
+}
+function drawLines() {
+  const box = document.getElementById("list"), y = window.scrollY, had = !!box.querySelector(".lines");
+  LINES = buildLines();
+  const shown = LINES.filter(L => inRange(L.t0));
+  const opts = sel => DATA.names.map(n => `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
+  const open = rangeSpots().filter(sp => !isDone(sp.id)).length;
+  box.innerHTML = `<div class="linebar">
+    <span>שורה עליונה:</span><select id="lineA" title="הנוסח שבשורה העליונה">${opts(lineA)}</select>
+    <span>מול:</span><select id="lineB" title="המנוע שמשווים אליו, בשורה התחתונה">${opts(lineB)}</select>
+    <span class="ctxbox" title="כמה מילים בכל שורה"><span>מילים בשורה</span><button data-lw="-">−</button><b class="ctxnum">${lineWords}</b><button data-lw="+">+</button></span>
+    <button id="lnext" class="tbtn" title="קופץ למקום הבא שעוד לא הוכרע, ופותח אותו (גם: חץ שמאלה)">${I("next")}להבדל הבא שלא הוכרע</button>
+    <span class="num"><b>${open}</b> מקומות פתוחים${workRange ? ` ב${rangeLabel()}` : ""}</span>
+    <span class="legend"><span><i class="sw" style="background:var(--mark)"></i>שני הנוסחים חלוקים</span><span><i class="sw" style="background:var(--okbg)"></i>נבחר</span><span><i class="sw" style="background:rgba(192,57,43,.28)"></i>נדחה</span><span>לחיצה על מילה: כן · ודאי · לא · תיקון</span></span></div>
+    <div class="lines">${shown.length ? shown.map(lineHtml).join("") : `<div class="lempty">אין טקסט ב${rangeLabel() || "הקלטה"}</div>`}</div>`;
+  document.getElementById("lineA").onchange = e => { lineA = e.target.value; try { localStorage.setItem(KEY + ":lineA", lineA); } catch (err) {} drawLines(); };
+  document.getElementById("lineB").onchange = e => { lineB = e.target.value; try { localStorage.setItem(KEY + ":lineB", lineB); } catch (err) {} drawLines(); };
+  box.querySelectorAll("[data-lw]").forEach(b => b.onclick = () => {
+    lineWords = Math.max(6, Math.min(24, lineWords + (b.dataset.lw === "+" ? 2 : -2)));
+    try { localStorage.setItem(PREF + ":linew", lineWords); } catch (err) {} drawLines();
+  });
+  document.getElementById("lnext").onclick = nextDiff;
+  nowEl = null;
+  lineClock = [...box.querySelectorAll(".lrow.a [data-t]")].map(el => [+el.dataset.t, el]);
+  if (had) window.scrollTo(0, y);
+}
+function playRange(from, to) {
+  cancelLoop(); lastPlayed = null; playWin = [Math.max(0, from), to];
+  player.playbackRate = rate; player.currentTime = playWin[0]; stopAt = to; player.play().catch(() => {});
+}
+function placePop(pop, el) {
+  pop.hidden = false;
+  const box = el.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, box.left + box.width / 2 - w / 2)) + "px";
+  pop.style.top = (box.bottom + h + 10 < window.innerHeight ? box.bottom + 6 : Math.max(8, box.top - h - 6)) + "px";
+}
+function reopenLine(selector, emptyInput) {
+  const el = document.querySelector(selector); if (el) openLinePop(el, { emptyInput, quiet: true });
+}
+function openLinePop(el, opt = {}) {
+  closePop();
+  const pop = document.getElementById("wpop"); pop.classList.add("wide2"); el.classList.add("open");
+  const rowA = el.closest(".lrow").classList.contains("a");
+  const close = `<button class="wclose2" data-a="close" title="סגור (Esc)">${I("x")}</button>`;
+  const yn = (isYes, isSure, isNo) => `<div class="yn"><button class="yes ${isYes ? "on" : ""}" data-a="yes" title="זה מה שנאמר">${I("check")}כן</button>
+    <button class="sure ${isSure ? "on" : ""}" data-a="sure" title="זה מה שנאמר, ואני בטוח. כולל 'כן' — אין צורך ללחוץ על שניהם">${I("check2")}ודאי</button>
+    <button class="no ${isNo ? "on" : ""}" data-a="no" title="זה לא מה שנאמר">${I("x")}לא</button>
+    <button data-a="play" title="השמע">${I("play")}</button></div>`;
+  let onAction, playIt;
+  if (el.classList.contains("ls")) {
+    const spot = byId[el.dataset.id], rowName = rowA ? lineA : lineB, v = variantOf(spot, rowName) || { text: "", who: [rowName] };
+    const text = v.text, d = saved[spot.id], rejected = meta.no[spot.id] || [], dt = decidedText(spot);
+    const isThis = dt !== null && keyOf(dt) === keyOf(text), sure = !!meta.sure[spot.id];
+    const left = spot.variants.filter(x => !rejected.includes(keyOf(x.text)));
+    const start = opt.emptyInput ? (left.length === 1 ? left[0].text : "") : (dt !== null && !isThis ? dt : text);
+    const sel = `.lrow.${rowA ? "a" : "b"} .ls[data-id="${spot.id}"]`;
+    lastLineSpot = spot.id;
+    pop.innerHTML = `${close}<div class="wh">"${text ? esc(text) : "∅ (לא נאמר)"}"</div>
+      <div class="where">מקום ${spot.id + 1} · דקה ${mmss(spotAt(spot))} · כך כתב: ${esc(whoShort(v.who))}</div>
+      ${d != null ? `<div class="where">ההכרעה עכשיו: <b>${d === "unclear" ? "לא שומעים ברור" : dt ? esc(dt) : "∅ (לא נאמר)"}</b>${sure ? " · ודאי" : ""}</div>` : ""}
+      ${yn(isThis && !sure, isThis && sure, rejected.includes(keyOf(text)))}
+      <div class="sugg">${spot.variants.map((x, i) => `<button data-sg="${i}" class="${rejected.includes(keyOf(x.text)) ? "rej" : ""}" title="${esc(x.who.join(", "))}">${x.text ? esc(x.text) : "∅ (לא נאמר)"}<small>${esc(whoShort(x.who))}</small></button>`).join("")}</div>
+      <div class="row"><input type="text" value="${esc(start)}" placeholder="מה נאמר באמת"><button class="confirm" data-a="save" title="שמור (Enter)">${I("check")}</button></div>
+      <div class="hint">לחיצה על אפשרות מעתיקה אותה לשדה · Enter שומר · Esc סוגר</div>
+      <div class="row">${d != null ? '<button data-a="clear">בטל החלטה</button>' : ""}<button data-a="unclear">${I("ear")}לא שומעים ברור</button></div>`;
+    const input = pop.querySelector("input"); let emptyPick = false;
+    playIt = () => togglePlay(spot);
+    onAction = (a, btn) => {
+      if (a === "sg") { const x = spot.variants[+btn.dataset.sg]; input.value = x.text; emptyPick = !x.text; input.focus(); input.select(); return; }
+      if (a === "yes" || a === "sure") { const [value, ref] = variantChoice(spot, v); setDecision(spot, value, ref, false, false, a === "sure"); closePop(); drawLines(); return; }
+      if (a === "no") {
+        rememberDecision(spot);
+        const k = keyOf(text); meta.no[spot.id] = [...new Set([...(meta.no[spot.id] || []), k])];
+        if (dt !== null && keyOf(dt) === k) { delete saved[spot.id]; delete refs[spot.id]; delete times[spot.id]; delete meta.sure[spot.id]; saveTimes(); try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (e) {} }
+        saveMeta(); persist(); drawLines(); reopenLine(sel, true); return;
+      }
+      if (a === "save") {
+        const val = input.value.trim();
+        if (!val && !emptyPick) { input.focus(); input.style.outline = "3px solid #c0392b"; setTimeout(() => input.style.outline = "", 700); return; }
+        const same = spot.variants.find(x => keyOf(x.text) === keyOf(val) && (val || !x.text));
+        if (same) { const [value, ref] = same.text === val || !val ? [same.text, null] : [val, refOf(text)]; setDecision(spot, value, ref); }
+        else setDecision(spot, val, refOf(text));
+        closePop(); drawLines(); return;
+      }
+      if (a === "clear") { setDecision(spot, null); closePop(); drawLines(); return; }
+      if (a === "unclear") { setDecision(spot, "unclear"); closePop(); drawLines(); return; }
+    };
+    if (!opt.quiet) play(spot);
+  } else {
+    const bi = +el.dataset.bi, word = DATA.base_words[bi], m = meta.words[bi], t = wordTime(BASE_MAIN[bi]) || [0, 0];
+    const sel = `.lrow.${rowA ? "a" : "b"} .lw[data-bi="${bi}"]`;
+    const state = !m ? "" : m.v === "fix" ? (m.fix ? "תוקנה ל: " + m.fix : "נמחקה") : m.v === "sure" ? "ודאי" : m.v === "yes" ? "כן" : "לא";
+    pop.innerHTML = `${close}<div class="wh">"${esc(word)}"</div>
+      <div class="where">מילה בטקסט · דקה ${mmss(t[0])} · כל המנועים כתבו כך</div>
+      ${m ? `<div class="where">הסימון עכשיו: <b>${esc(state)}</b></div>` : ""}
+      ${yn(m && m.v === "yes", m && m.v === "sure", m && m.v === "no")}
+      <div class="row"><input type="text" value="${opt.emptyInput ? "" : esc(m && m.v === "fix" && m.fix ? m.fix : word)}" placeholder="המילה הנכונה"><button class="confirm" data-a="save" title="שמור (Enter)">${I("check")}</button></div>
+      <div class="hint">Enter שומר את מה שכתוב · אפשר לכתוב כמה מילים במקום אחת · Esc סוגר</div>
+      <div class="row"><button data-a="del" title="המילה לא נאמרה בכלל">מחק את המילה</button>${m ? '<button data-a="clear">בטל סימון</button>' : ""}</div>`;
+    const input = pop.querySelector("input");
+    const put = val => { rememberWord(bi); if (val) meta.words[bi] = { ...val, word, at: Date.now() }; else delete meta.words[bi]; saveMeta(); };
+    playIt = () => { if (!player.paused && !lastPlayed) player.pause(); else playRange(t[0] - 1.5, t[1] + 1.5); };
+    onAction = a => {
+      if (a === "yes" || a === "sure") { put({ v: a }); closePop(); drawLines(); return; }
+      if (a === "no") { put({ v: "no" }); drawLines(); reopenLine(sel, true); return; }
+      if (a === "del") { put({ v: "fix", fix: "" }); closePop(); drawLines(); return; }
+      if (a === "clear") { put(null); closePop(); drawLines(); return; }
+      if (a === "save") {
+        const val = input.value.trim();
+        if (!val) { input.focus(); input.style.outline = "3px solid #c0392b"; setTimeout(() => input.style.outline = "", 700); return; }
+        put(val === word ? { v: "yes" } : { v: "fix", fix: val }); closePop(); drawLines(); return;
+      }
+    };
+    if (!opt.quiet) playRange(t[0] - 1.2, t[1] + 1.2);
+  }
+  pop.onclick = e => {
+    const b = e.target.closest("[data-a],[data-sg]"); if (!b) return;
+    e.stopPropagation();
+    const a = b.dataset.sg !== undefined ? "sg" : b.dataset.a;
+    if (a === "close") { closePop(); return; }
+    if (a === "play") { playIt(); return; }
+    onAction(a, b);
+  };
+  const input = pop.querySelector("input");
+  input.onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); onAction("save"); } if (e.key === "Escape") closePop(); };
+  placePop(pop, el);
+  input.focus(); input.select();
+}
+function nextDiff() {
+  const pool = SPOTS_BY_BASE.filter(sp => inRange(spotAt(sp)) && !isDone(sp.id));
+  if (!pool.length) { alertBox(workRange ? `כל המקומות ב${rangeLabel()} הוכרעו` : "כל המקומות הוכרעו", 2400); return; }
+  const after = lastLineSpot != null && byId[lastLineSpot] ? byId[lastLineSpot].base[0] : -1;
+  const sp = pool.find(x => x.base[0] > after) || pool[0];
+  const el = document.querySelector(`.lrow.a .ls[data-id="${sp.id}"]`); if (!el) return;
+  el.scrollIntoView({ block: "center" }); openLinePop(el);
+}
+document.addEventListener("click", e => {
+  if (view !== "lines") return;
+  const lp = e.target.closest("[data-lplay]");
+  if (lp) {
+    const L = LINES[+lp.closest(".ln").dataset.ln]; if (!L) return;
+    const same = playWin && !lastPlayed && Math.abs(playWin[0] - Math.max(0, L.t0 - 0.2)) < 0.01;
+    if (same && !player.paused) player.pause(); else playRange(L.t0 - 0.2, L.t1 + 0.3);
+    return;
+  }
+  const w = e.target.closest(".lines .lw, .lines .ls"); if (w) openLinePop(w);
+});
+document.addEventListener("keydown", e => {
+  if (view !== "lines" || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target.closest && e.target.closest("input,textarea,select")) return;
+  if (e.key === "ArrowLeft") { e.preventDefault(); nextDiff(); }
+  if (e.key === " ") { e.preventDefault(); document.getElementById("pplay").click(); }
+});
+/* בזמן ההשמעה: המילה שנשמעת עכשיו מסומנת בשורה העליונה, והדף נגלל אחריה (כשאין חלונית פתוחה) */
+player.addEventListener("timeupdate", () => {
+  if (view !== "lines" || !lineClock.length) return;
+  const t = player.currentTime + 0.05; let lo = 0, hi = lineClock.length - 1, at = -1;
+  while (lo <= hi) { const mid = (lo + hi) >> 1; if (lineClock[mid][0] <= t) { at = mid; lo = mid + 1; } else hi = mid - 1; }
+  const el = at >= 0 ? lineClock[at][1] : null;
+  if (el === nowEl) return;
+  if (nowEl) nowEl.classList.remove("now");
+  nowEl = el; if (!el) return;
+  el.classList.add("now");
+  if (!player.paused && document.getElementById("wpop").hidden) {
+    const r = el.getBoundingClientRect(), top = document.querySelector("header").getBoundingClientRect().bottom;
+    if (r.bottom > window.innerHeight - 30 || r.top < top + 10) el.scrollIntoView({ block: "center" });
+  }
 });
 
 /* ---------- ציור ---------- */
@@ -1336,6 +1816,8 @@ function refresh(spot) {
     div.className = "spot" + (isDone(spot.id) ? " done" : "");
     div.innerHTML = view === "cards" ? cardHtml(spot) : colsHtml(spot);
     (view === "cards" ? wireCard : wireCols)(div, spot);
+  } else if (view === "lines") {
+    drawLines();
   } else if (view === "table") {
     const tr = document.querySelector(`tr[data-id="${spot.id}"]`); if (!tr) return;
     const tmp = document.createElement("tbody"); tmp.innerHTML = tableHtml([spot]).match(/<tr data-id[\s\S]*<\/tr>/)[0];
@@ -1349,9 +1831,12 @@ function draw() {
   document.querySelectorAll("#views button").forEach(b => b.classList.toggle("on", b.dataset.v === view));
   document.getElementById("sheet").hidden = true;
   const box = document.getElementById("list"); box.innerHTML = "";
-  document.querySelector("main details").hidden = view === "focus";
+  document.querySelector("main details").hidden = view === "focus" || view === "lines";
   document.body.classList.toggle("focusmode", view === "focus");
-  if (view === "focus") {
+  document.body.classList.toggle("linesmode", view === "lines");
+  if (view === "lines") {
+    drawLines();
+  } else if (view === "focus") {
     showFocus(fSpot && !isDone(fSpot.id) ? fSpot : nextFocus(), false);
   } else if (view === "table") {
     box.innerHTML = tableHtml(order()); box.querySelectorAll("tr[data-id]").forEach(wireTableRow);
@@ -1546,9 +2031,27 @@ document.querySelectorAll("#showfilter button").forEach(b => b.onclick = () => {
 });
 paintFilter();
 document.getElementById("next").onclick = () => {
-  const s = order().find(x => !isDone(x.id)) || DATA.spots.find(x => !isDone(x.id)); if (!s) return;
+  if (view === "lines") { nextDiff(); return; }
+  const s = order().find(x => !isDone(x.id)) || (workRange ? null : DATA.spots.find(x => !isDone(x.id)));
+  if (!s) { alertBox(workRange ? "כל המקומות בקטע הזה הוכרעו" : "כל המקומות הוכרעו", 2200); return; }
   if (view === "flow") openSheet(s); scrollTo(s); play(s);
 };
+/* קטע לפי דקות: שדות, חצים ו"הכול" */
+(() => {
+  const a = document.getElementById("r0"), b = document.getElementById("r1");
+  const read = () => {
+    const x = a.value.trim() === "" ? null : +a.value, y = b.value.trim() === "" ? null : +b.value;
+    if (x === null && y === null) { setRange(null); return; }
+    const from = x === null ? 0 : x, to = y === null ? from + 5 : y;
+    if (!(to > from)) { alertBox("הסוף צריך להיות אחרי ההתחלה", 2200); paintRange(); return; }
+    setRange([from, to]);
+  };
+  a.onchange = read; b.onchange = read;
+  [a, b].forEach(x => x.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); x.blur(); } }));
+  document.getElementById("rprev").onclick = () => stepRange(-1);
+  document.getElementById("rnext").onclick = () => stepRange(1);
+  document.getElementById("rall").onclick = () => setRange(null);
+})();
 function saveToFile() {
   const blob = new Blob([JSON.stringify(snapshot(), null, 1)], { type: "application/json" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "החלטות-השוואה.json"; a.click();
@@ -1562,7 +2065,7 @@ function setRate(r) {
   document.getElementById("spval").textContent = "×" + rate.toFixed(2);
   document.getElementById("spdlabel").textContent = "×" + rate.toFixed(2);
   document.querySelectorAll(".spchips button").forEach(b => b.classList.toggle("on", +b.dataset.r === rate));
-  document.querySelectorAll("[data-rateval]").forEach(x => x.textContent = "×" + rate.toFixed(2));
+  document.querySelectorAll("[data-rateval],[data-ratelabel]").forEach(x => x.textContent = "×" + rate.toFixed(2));
   document.querySelectorAll("[data-rrange]").forEach(x => { if (+x.value !== rate) x.value = rate; });
   document.querySelectorAll("[data-rchip]").forEach(x => x.classList.toggle("on", +x.dataset.rchip === rate));
   try { localStorage.setItem(PREF + ":rate", rate); } catch (e) {}
@@ -1579,7 +2082,7 @@ setRate(rate);
    לבקשת המשתמש: מקום שלא שומעים בו מה נאמר — להגביר מעבר לעוצמה המקורית (עד פי 8).
    "הבהרת דיבור" מסננת רחש נמוך (מזגן, זמזום) ודוחסת את העוצמה, כך שהחלקים השקטים עולים.
    בסוף השרשרת יש מגביל, כדי שהגברה חזקה לא תיצור צרימה בחלקים הרועשים. */
-const BOOSTS = [1, 2, 3, 4, 6];
+const BOOSTS = [0.5, 1, 2, 3, 4, 6];
 let boost = 1, clarity = false, actx = null, nodes = null;
 try { boost = +(localStorage.getItem(PREF + ":boost") || 1) || 1; clarity = localStorage.getItem(PREF + ":clarity") === "1"; } catch (e) {}
 function audioGraph() {
@@ -1604,43 +2107,56 @@ function wireAudio() {
   gain.connect(limit); limit.connect(actx.destination);
   gain.gain.value = boost;
 }
+function volText() { return (boost === 1 ? "עוצמה רגילה" : `עוצמה <bdi>×${boost}</bdi>`) + (clarity ? " · הבהרה" : ""); }
 function setBoost(b) {
-  boost = Math.round(Math.max(1, Math.min(8, b)) * 2) / 2;
-  if ((boost > 1 || clarity) && audioGraph()) wireAudio();
+  // 09.12.2026: אפשר גם להנמיך (עד רבע), לא רק להגביר. מתחת לרגיל — בקפיצות של רבע; מעל — של חצי
+  const v = Math.max(0.25, Math.min(8, b));
+  boost = v < 1 ? Math.round(v * 4) / 4 : Math.round(v * 2) / 2;
+  if ((boost !== 1 || clarity || actx) && audioGraph()) wireAudio();
   document.getElementById("borange").value = boost;
   document.getElementById("boval").textContent = boost === 1 ? "רגיל" : "×" + boost;
   document.querySelectorAll(".bochips button").forEach(x => x.classList.toggle("on", +x.dataset.b === boost));
   document.getElementById("clarity").classList.toggle("on", clarity);
-  document.getElementById("vollabel").innerHTML = (boost === 1 ? "עוצמה רגילה" : `עוצמה <bdi>×${boost}</bdi>`) + (clarity ? " · הבהרה" : "");
-  document.getElementById("volbtn").classList.toggle("boosted", boost > 1 || clarity);
+  document.getElementById("vollabel").innerHTML = volText();
+  document.getElementById("volbtn").classList.toggle("boosted", boost !== 1 || clarity);
+  document.querySelectorAll("[data-vollabel]").forEach(x => { x.innerHTML = volText(); });
+  document.querySelectorAll('[data-popbtn="volpop"]').forEach(x => x.classList.toggle("boosted", boost !== 1 || clarity));
   try { localStorage.setItem(PREF + ":boost", boost); localStorage.setItem(PREF + ":clarity", clarity ? "1" : "0"); } catch (e) {}
 }
 document.querySelector(".bochips").innerHTML = BOOSTS.map(b => `<button data-b="${b}">${b === 1 ? "רגיל" : "×" + b}</button>`).join("");
 document.querySelectorAll(".bochips button").forEach(x => x.onclick = () => setBoost(+x.dataset.b));
-document.querySelector('[data-bo="-"]').onclick = () => setBoost(boost - 0.5);
-document.querySelector('[data-bo="+"]').onclick = () => setBoost(boost + 0.5);
+document.querySelector('[data-bo="-"]').onclick = () => setBoost(boost - (boost <= 1 ? 0.25 : 0.5));
+document.querySelector('[data-bo="+"]').onclick = () => setBoost(boost + (boost < 1 ? 0.25 : 0.5));
 document.getElementById("borange").oninput = e => setBoost(+e.target.value);
 document.getElementById("clarity").onclick = () => { clarity = !clarity; setBoost(boost); };
 player.addEventListener("play", () => { if (actx && actx.state === "suspended") actx.resume(); });
 setBoost(boost);
 /* ---------- חלוניות קטנות: נפתחות מתחת לכפתור, נסגרות בלחיצה בחוץ או ב-Esc (08.12.2026) ---------- */
 const POPS = { spdbtn: "spdpop", volbtn: "volpop", themebtn: "themepop" };
+let popAnchor = null;
 function closePopovers() {
   Object.entries(POPS).forEach(([b, p]) => { document.getElementById(p).hidden = true; document.getElementById(b).classList.remove("open"); });
+  if (popAnchor) popAnchor.classList.remove("open"); popAnchor = null;
 }
-function togglePopover(btnId) {
-  const pop = document.getElementById(POPS[btnId]), btn = document.getElementById(btnId), wasOpen = !pop.hidden;
+/* פותח חלונית מתחת לכפתור שנלחץ — גם כפתור בראש הדף וגם הכפתור שליד השאלה (09.12.2026) */
+function openPopAt(popId, btn) {
+  const pop = document.getElementById(popId), wasOpen = !pop.hidden && popAnchor === btn;
   closePopovers(); if (wasOpen) return;
-  if (btnId === "themebtn") paintThemes();
-  pop.hidden = false; btn.classList.add("open");
-  const r = btn.getBoundingClientRect(), w = pop.offsetWidth;
+  if (popId === "themepop") paintThemes();
+  pop.hidden = false; btn.classList.add("open"); popAnchor = btn;
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
   // מימין לשמאל: הצד הימני של החלונית מיושר לצד הימני של הכפתור, בלי לצאת מהמסך
   pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + "px";
-  pop.style.top = (r.bottom + 8) + "px";
+  pop.style.top = (r.bottom + 8 + h < window.innerHeight ? r.bottom + 8 : Math.max(8, r.top - h - 8)) + "px";
 }
+function togglePopover(btnId) { openPopAt(POPS[btnId], document.getElementById(btnId)); }
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-popbtn]"); if (!b) return;
+  e.stopPropagation(); e.preventDefault(); openPopAt(b.dataset.popbtn, b);
+}, true);
 Object.keys(POPS).forEach(b => document.getElementById(b).addEventListener("click", e => { e.stopPropagation(); togglePopover(b); }));
 document.addEventListener("pointerdown", e => {
-  if (e.target.closest(".pop") || Object.keys(POPS).some(b => e.target.closest("#" + b))) return;
+  if (e.target.closest(".pop") || e.target.closest("[data-popbtn]") || Object.keys(POPS).some(b => e.target.closest("#" + b))) return;
   closePopovers();
 }, true);
 document.addEventListener("keydown", e => { if (e.key === "Escape") closePopovers(); });
@@ -1652,6 +2168,7 @@ const pwin = document.getElementById("pwin"), ptip = document.getElementById("pt
 let dragging = false;
 function curWindow() {
   // הקטע הנוכחי: בתצוגת מיקוד — המקום שעל המסך; אחרת — המקום האחרון שהושמע
+  if (view === "lines") return playWin;
   const s = view === "focus" && fSpot ? fSpot : lastPlayed;
   return s ? windowOf(s) : null;
 }

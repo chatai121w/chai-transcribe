@@ -113,6 +113,17 @@ body.qz{min-height:100dvh;display:flex;flex-direction:column;touch-action:manipu
  font-variant-numeric:tabular-nums}
 .qz-chip.on{border-color:var(--iring);background:var(--iring);color:var(--onaccent)}
 
+.qz-chip{display:inline-flex;align-items:center;gap:6px}
+/* ---------- חלונית מהירות וחלונית עוצמה, מעל הפקדים (09.12.2026) ---------- */
+.qz-drop{position:fixed;z-index:35;inset-inline:12px;max-width:440px;margin-inline:auto;background:var(--card);border:2px solid var(--iring);
+ border-radius:18px;box-shadow:0 12px 30px rgba(0,0,0,.24);padding:12px 14px}
+.qz-drop[hidden]{display:none}
+.qz-drop h2{font-size:16px;margin:0 0 8px;display:flex;align-items:center;gap:8px}
+.qz-slide{display:flex;align-items:center;gap:10px;margin:4px 0 12px}
+.qz-slide input[type=range]{flex:1;min-width:0;height:40px;accent-color:var(--accent)}
+.qz-slide button{width:46px;height:46px;flex:none;border-radius:50%;border:2px solid var(--iring);background:var(--ibg);color:var(--iglyph);font-size:24px;font-weight:700;line-height:1}
+.qz-slide b{min-width:56px;text-align:center;font-variant-numeric:tabular-nums;direction:ltr;unicode-bidi:isolate}
+
 /* ---------- חלונית תחתונה: הגדרות משניות ---------- */
 .qz-sheet-back{position:fixed;inset:0;z-index:40;background:rgba(10,14,25,.42);animation:qzFade .2s ease both}
 .qz-sheet{position:fixed;inset-inline:0;bottom:0;z-index:41;max-height:82dvh;overflow:auto;background:var(--card);

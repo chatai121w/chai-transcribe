@@ -213,6 +213,35 @@ def render(data: dict) -> str:
     return page.replace("__DATA__", payload).replace("__AUDIO__", html.escape(data["audio"]))
 
 
+def rerender(folder: str, backup_tag: str | None = None) -> str | None:
+    """מרענן רק את קובץ הדף מתוך השוואה.json הקיים, אחרי שינוי בתבנית. המקומות לא מחושבים מחדש, ולכן המספור
+    וההכרעות השמורות נשארים בדיוק כמו שהם. backup_tag: שומר פעם אחת עותק של הדף הקודם, בשם עם התווית."""
+    data_path, page = os.path.join(folder, "השוואה.json"), os.path.join(folder, "השוואה-בשמיעה.html")
+    if not os.path.isfile(data_path):
+        return None
+    with io.open(data_path, encoding="utf-8") as handle:
+        data = json.load(handle)
+    fresh = render(data)
+    if os.path.isfile(page):
+        if io.open(page, encoding="utf-8").read() == fresh:
+            return None
+        backup = f"{page}.לפני-{backup_tag}.bak" if backup_tag else None
+        if backup and not os.path.isfile(backup):
+            os.replace(page, backup)
+    with io.open(page, "w", encoding="utf-8") as handle:
+        handle.write(fresh)
+    return page
+
+
+def rerender_all(root: str, backup_tag: str | None = None) -> list[str]:
+    done = []
+    for data_path in sorted(glob.glob(os.path.join(root, "*", "השוואה.json")) + glob.glob(os.path.join(root, "reviews", "*", "השוואה.json"))):
+        page = rerender(os.path.dirname(data_path), backup_tag)
+        if page:
+            done.append(page)
+    return done
+
+
 def edit_distance(x: list[str], y: list[str]) -> int:
     row = list(range(len(y) + 1))
     for i, a in enumerate(x, 1):
@@ -365,12 +394,24 @@ PAGE_FILE = os.path.join(HERE, "scripts", "listen_compare_page.html")  # תבנ�
 def main() -> int:
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", line_buffering=True)
     parser = argparse.ArgumentParser()
-    parser.add_argument("--dir", required=True)
+    parser.add_argument("--dir")
+    parser.add_argument("--rerender", action="store_true", help="לרענן את הדף מהנתונים הקיימים אחרי שינוי בתבנית (בלי --dir: כל הדפים)")
+    parser.add_argument("--backup-tag", help="עם --rerender: לשמור עותק של הדף הקודם בשם עם התווית הזאת")
     parser.add_argument("--main", default="מאומן-שני", help="הנוסח שהדף מציג כבסיס (חייבים לו זמנים)")
     parser.add_argument("--audio", default="audio.mp3", help="קובץ השמע, יחסית לתיקייה")
     parser.add_argument("--until", type=float, default=1e9, help="רק מילים שמתחילות לפני השנייה הזאת")
     parser.add_argument("--score", help="קובץ ההחלטות שהדף שמר")
     args = parser.parse_args()
+    if args.rerender:
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "benchmark_private")
+        pages = [rerender(args.dir, args.backup_tag)] if args.dir else rerender_all(root, args.backup_tag)
+        pages = [p for p in pages if p]
+        print(f"רועננו {len(pages)} דפים" + ("" if pages else " (אין שינוי)"))
+        for page in pages:
+            print("  " + page)
+        return 0
+    if not args.dir:
+        parser.error("חסר --dir")
     if args.score:
         score(args.dir, args.score)
         return 0

@@ -137,3 +137,27 @@ def test_create_review_from_editor(tmp_path, monkeypatch):
     # נוסח ראשי בלי זמנים — נדחה
     bad = {**form, "main": "דיוק מרבי", "transcript_id": "z", "audio": (io.BytesIO(b"\xff\xfb0"), "a.mp3")}
     assert c.post("/listen/create", data=bad, content_type="multipart/form-data").status_code == 400
+
+
+def test_rerender_keeps_spots_and_decisions(tmp_path, monkeypatch):
+    """09.12.2026: רענון הדף אחרי שינוי בתבנית לא נוגע בנתוני המקומות ולא בהכרעות; ובלי שינוי — לא כותב כלום."""
+    import io
+    import json
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import listen_compare as lc
+    folder = tmp_path / "שיעור"
+    folder.mkdir()
+    data = {"audio": "a.mp3", "names": ["א", "ב"], "main": "א", "base": "א", "spots": [{"id": 0, "a": 1, "b": 2}], "main_words": ["x", "y"]}
+    (folder / "השוואה.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (folder / "השוואה-בשמיעה.html").write_text("דף ישן", encoding="utf-8")
+    (folder / "החלטות-שמורות.json").write_text('{"decisions": {"0": "y"}}', encoding="utf-8")
+    page = lc.rerender(str(folder), backup_tag="בדיקה")
+    assert page and "דף ישן" not in io.open(page, encoding="utf-8").read()
+    assert (folder / "השוואה-בשמיעה.html.לפני-בדיקה.bak").read_text(encoding="utf-8") == "דף ישן"       # הדף הקודם נשמר
+    assert json.loads((folder / "השוואה.json").read_text(encoding="utf-8")) == data                    # המקומות לא זזו
+    assert json.loads((folder / "החלטות-שמורות.json").read_text(encoding="utf-8")) == {"decisions": {"0": "y"}}
+    assert '"spots": [{"id": 0, "a": 1, "b": 2}]' in io.open(page, encoding="utf-8").read()
+    assert lc.rerender(str(folder), backup_tag="בדיקה") is None                                         # אין שינוי — אין כתיבה
+    assert lc.rerender(str(tmp_path / "אין")) is None

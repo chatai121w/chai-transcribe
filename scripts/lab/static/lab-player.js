@@ -16,7 +16,7 @@
   "use strict";
   const KEY = "lab-player";
   const SPEEDS = [0.5, 0.6, 0.7, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
-  const BOOSTS = [1, 2, 3, 4, 6];
+  const BOOSTS = [0.5, 1, 2, 3, 4, 6];            // 09.12.2026: אפשר גם להנמיך
   const REPEATS = [[1, "פעם אחת"], [2, "פעמיים"], [3, "שלוש פעמים"], [0, "בלי סוף"]];
   const GAP = 0.6;                                     // הפסקה בין חזרות, בשניות
   const DEF = { rate: 1, boost: 1, clarity: false, textB: 4, textA: 4, audioB: 1.0, audioA: 0.8, linked: false, repeat: 1 };
@@ -65,12 +65,22 @@
       return `<div class="lab-slide"><span style="min-width:120px">${label}</span><button class="lab-step" type="button" data-step="${id}" data-d="-">−</button>
         <b>${value}${unit}</b><button class="lab-step" type="button" data-step="${id}" data-d="+">+</button></div>`;
     }
-    function paintPop() {
+    function paintPop(keepSlider) {
       if (!popKind) return;
+      /* בזמן גרירת המחוון לא בונים את החלונית מחדש (זה היה קוטע את הגרירה אחרי צעד אחד) — רק מעדכנים את המספר והכפתורים */
+      const slider = keepSlider && pop.querySelector("input[type=range]");
+      if (slider) {
+        const b = pop.querySelector(".lab-slide b");
+        if (popKind === "spd") { if (b) b.textContent = "×" + st.rate.toFixed(2); pop.querySelectorAll("[data-rate]").forEach(x => x.setAttribute("aria-pressed", String(+x.dataset.rate === st.rate))); }
+        if (popKind === "vol") { if (b) b.textContent = st.boost === 1 ? "רגיל" : "×" + st.boost; pop.querySelectorAll("[data-boost]").forEach(x => x.setAttribute("aria-pressed", String(+x.dataset.boost === st.boost))); }
+        return;
+      }
       if (popKind === "spd") pop.innerHTML = `<h2>${icon("gauge")}מהירות ההשמעה</h2>${chips(SPEEDS.map(r => [r, r === 1 ? "רגיל" : "×" + r]), st.rate, "data-rate")}
         <div class="lab-slide" style="margin-top:8px"><button class="lab-step" type="button" data-sp="-">−</button><input type="range" min="0.4" max="1.6" step="0.05" value="${st.rate}" data-srange>
         <button class="lab-step" type="button" data-sp="+">+</button><b>×${st.rate.toFixed(2)}</b></div>`;
-      if (popKind === "vol") pop.innerHTML = `<h2>${icon("volume")}הגברת עוצמה</h2>${chips(BOOSTS.map(b => [b, b === 1 ? "רגיל" : "×" + b]), st.boost, "data-boost")}
+      if (popKind === "vol") pop.innerHTML = `<h2>${icon("volume")}עוצמת הקול — הגברה או הנמכה</h2>${chips(BOOSTS.map(b => [b, b === 1 ? "רגיל" : "×" + b]), st.boost, "data-boost")}
+        <div class="lab-slide" style="margin-top:8px"><button class="lab-step" type="button" data-bo="-" title="להנמיך">−</button><input type="range" min="0.25" max="8" step="0.25" value="${st.boost}" data-brange>
+        <button class="lab-step" type="button" data-bo="+" title="להגביר">+</button><b>${st.boost === 1 ? "רגיל" : "×" + st.boost}</b></div>
         <label class="lab-check" style="margin-top:10px"><input type="checkbox" data-clarity ${st.clarity ? "checked" : ""}><span><b>הבהרת דיבור</b><br>
         <span class="lab-muted lab-small">מסנן רחש נמוך ומגביר את החלקים השקטים, כך שמילה שנאמרה בשקט נשמעת ברורה</span></span></label>`;
       if (popKind === "rep") pop.innerHTML = `<h2>${icon("undo")}חזרה</h2><p class="lab-muted lab-small">כמה פעמים להשמיע כל מקום, עם הפסקה קצרה ביניהן.
@@ -100,12 +110,16 @@
       else if (t.dataset.boost) setBoost(+t.dataset.boost);
       else if (t.dataset.repeat != null && t.closest("[data-repeat]")) setRepeat(+t.closest("[data-repeat]").dataset.repeat);
       else if (t.dataset.sp) setRate(st.rate + (t.dataset.sp === "+" ? 0.05 : -0.05));
+      else if (t.dataset.bo) setBoost(st.boost + (t.dataset.bo === "+" ? (st.boost < 1 ? 0.25 : 0.5) : -(st.boost <= 1 ? 0.25 : 0.5)));
       else if (t.dataset.step) {
         const k = t.dataset.step, d = t.dataset.d === "+" ? 1 : -1;
         setCtx({ [k]: k.startsWith("audio") ? Math.round((st[k] + d * 0.5) * 10) / 10 : st[k] + d });
       }
     });
-    pop.addEventListener("input", e => { if (e.target.dataset.srange != null) setRate(+e.target.value); });
+    pop.addEventListener("input", e => {
+      if (e.target.dataset.srange != null) setRate(+e.target.value, true);
+      if (e.target.dataset.brange != null) setBoost(+e.target.value, true);
+    });
     pop.addEventListener("change", e => {
       if (e.target.dataset.clarity != null) { st.clarity = e.target.checked; setBoost(st.boost); }
       if (e.target.dataset.linked != null) setCtx({ linked: e.target.checked });
@@ -115,15 +129,16 @@
     function labels() {
       $("spdl").textContent = "×" + st.rate.toFixed(2);
       $("voll").textContent = (st.boost === 1 ? "עוצמה רגילה" : "עוצמה ×" + st.boost) + (st.clarity ? " · הבהרה" : "");
+      bar.querySelector('[data-pop="spd"]').classList.toggle("on", st.rate !== 1);
       $("repl").textContent = loopKey ? "לולאה" : (REPEATS.find(r => r[0] === st.repeat) || REPEATS[0])[1];
       $("ctxl").textContent = `הקשר ${st.textB}–${st.textA}` + (st.linked ? " · ביחד" : "");
-      bar.querySelector('[data-pop="vol"]').classList.toggle("on", st.boost > 1 || st.clarity);
+      bar.querySelector('[data-pop="vol"]').classList.toggle("on", st.boost !== 1 || st.clarity);
       bar.querySelector('[data-pop="rep"]').classList.toggle("on", !!loopKey || st.repeat !== 1);
     }
-    function setRate(r) {
+    function setRate(r, sliding) {
       st.rate = Math.round(Math.max(0.4, Math.min(1.6, r)) * 100) / 100;
       audio.playbackRate = st.rate; audio.defaultPlaybackRate = st.rate;
-      save(); labels(); paintPop();
+      save(); labels(); paintPop(sliding);
     }
     function audioGraph() {
       if (actx) return true;
@@ -147,10 +162,11 @@
       gain.connect(limit); limit.connect(actx.destination);
       gain.gain.value = st.boost;
     }
-    function setBoost(b) {
-      st.boost = Math.round(Math.max(1, Math.min(8, b)) * 2) / 2;
-      if ((st.boost > 1 || st.clarity || actx) && audioGraph()) wire();
-      save(); labels(); paintPop();
+    function setBoost(b, sliding) {
+      const v = Math.max(0.25, Math.min(8, b));              // מתחת לרגיל בקפיצות של רבע, מעליו של חצי
+      st.boost = v < 1 ? Math.round(v * 4) / 4 : Math.round(v * 2) / 2;
+      if ((st.boost !== 1 || st.clarity || actx) && audioGraph()) wire();
+      save(); labels(); paintPop(sliding);
     }
     function setRepeat(n) { st.repeat = n; save(); labels(); paintPop(); }
     function cycleRepeat() { const i = REPEATS.findIndex(r => r[0] === st.repeat); setRepeat(REPEATS[(i + 1) % REPEATS.length][0]); }
@@ -229,7 +245,7 @@
     ["play", "pause", "ended", "loadedmetadata", "seeked"].forEach(ev => audio.addEventListener(ev, () => paint()));
     audio.playbackRate = st.rate;
     audio.addEventListener("loadedmetadata", () => { audio.playbackRate = st.rate; });
-    if (st.boost > 1 || st.clarity) audio.addEventListener("play", () => { if (!actx && audioGraph()) wire(); }, { once: true });
+    if (st.boost !== 1 || st.clarity) audio.addEventListener("play", () => { if (!actx && audioGraph()) wire(); }, { once: true });
     labels(); paint();
 
     /* לדף הבדיקה בטלפון (09.12.2026): אותו מנגנון השמעה, עם פקדים משלו */

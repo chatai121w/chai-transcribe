@@ -215,6 +215,19 @@
     const f = document.getElementById("listenframe"), p = (META.listen || [])[LISTEN_AT];
     if (f && p && f.dataset.src !== p.url) { f.dataset.src = p.url; f.src = p.url; }
   }
+  /* 09.12.2026: Ctrl+Z / Ctrl+Y כשהסמן מחוץ לדף השמיעה המשובץ (למשל אחרי לחיצה על לשונית) — מעבירים אליו.
+     בלי זה המקשים לא הגיעו לדף השמיעה, והביטול "לא עבד". לפי המקש הפיזי, ולכן גם במקלדת עברית. */
+  document.addEventListener("keydown", e => {
+    const f = document.getElementById("listenframe");
+    if (!f || !f.offsetParent || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+    if (e.target.closest && e.target.closest("input,textarea,select,[contenteditable]")) return;
+    const z = e.code === "KeyZ", y = e.code === "KeyY";
+    if (!z && !y) return;
+    let w = null; try { w = f.contentWindow; } catch (err) { w = null; }
+    if (!w || typeof w.undo !== "function" || typeof w.redo !== "function") return;
+    e.preventDefault(); e.stopImmediatePropagation();        // רק דף השמיעה — לא גם הביטול של "הכרעות על הסרגל"
+    if (y || e.shiftKey) w.redo(); else w.undo();
+  });
 
   /* =================================================================== דירוג */
   const CAT_ORDER = ["ours", "correction", "prompt-lab", "external-before", "external-submitted"];

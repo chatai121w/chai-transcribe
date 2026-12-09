@@ -30,8 +30,8 @@
   const TIER_LETTER = { a: "א", b: "ב", c: "ג" };
   const SHOW_FIRST = 6;                         // כמה נוסחים מוצגים מיד; השאר בלחיצה על "עוד"
   const TIER_NAME = { a: "חשד חזק", b: "עוד לא הוכרע", c: "חשד חלש" };
-  const SPEEDS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
-  const BOOSTS = [1, 2, 3, 4, 6];
+  const SPEEDS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
+  const BOOSTS = [0.5, 1, 2, 3, 4, 6];
   const REPEATS = [[1, "פעם אחת"], [2, "פעמיים"], [3, "שלוש"], [0, "בלי סוף"]];
   const THEMES = [["paper", "שמנת", "#f7f3ea"], ["white", "לבן", "#ffffff"], ["navy", "כחול כהה", "#0d1526"], ["night", "לילה", "#17150f"]];
   const mmss = t => t == null ? "—" : Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
@@ -358,17 +358,19 @@
       <div class="qz-times"><span id="tcur">0:00</span><span id="tend">0:00</span></div>
       <div class="qz-ctrl">
         <button class="qz-ib" type="button" id="undo" aria-label="בטל את התשובה האחרונה">${I("undo")}</button>
-        <button class="qz-chip" type="button" id="spd" aria-label="מהירות: 0.8 או רגיל"></button>
+        <button class="qz-chip" type="button" id="spd" aria-label="מהירות ההשמעה: להאט או להאיץ" aria-haspopup="dialog">${I("gauge")}<span id="spdl"></span></button>
         <div class="mid"><button class="qz-ib" type="button" id="again" aria-label="השמע שוב מההתחלה">${I("reset")}</button>
           <button class="qz-ib big" type="button" id="pp" aria-label="השמע או עצור">${I("play")}</button>
           <button class="qz-ib" type="button" id="loop" aria-label="חזרה בלי סוף על המקום" aria-pressed="false">${I("undo")}</button></div>
-        <button class="qz-ib" type="button" id="aset" aria-label="הגדרות השמעה">${I("volume")}</button></div></div>`;
+        <button class="qz-ib" type="button" id="aset" aria-label="עוצמת הקול: להגביר או להנמיך" aria-haspopup="dialog">${I("volume")}</button></div></div>`;
     $("undo").onclick = undoLast;
     $("again").onclick = play;
     $("pp").onclick = () => { unlockAudio(); if (!PLAYER.win()) play(); else PLAYER.toggle(); };
     $("loop").onclick = () => { if (!CUR) return; const on = !PLAYER.isLooping(CUR.id); PLAYER.loopKey(on ? CUR.id : null); paintDock(); if (on && !PLAYER.playing()) play(); };
-    $("aset").onclick = () => openSheet("audio");
-    $("spd").onclick = () => { PLAYER.setRate(PLAYER.rate() === 1 ? 0.8 : 1); paintDock(); };
+    /* 09.12.2026: כל סמל פותח חלונית קטנה מעל הפקדים — מחוון, כפתורי פחות ויותר, וערכים מוכנים.
+       קודם כפתור המהירות רק החליף בין 0.8 לרגיל, והעוצמה הייתה רק בתוך חלון ההגדרות הגדול. */
+    $("aset").onclick = () => openDrop("vol");
+    $("spd").onclick = () => openDrop("spd");
     const seek = $("seek");
     let drag = false;
     const frac = e => { const r = seek.getBoundingClientRect(); return Math.max(0, Math.min(1, (r.right - e.clientX) / r.width)); };   // מימין לשמאל
@@ -393,11 +395,61 @@
     $("tcur").textContent = mmss(now);
     $("tend").textContent = w ? mmss(w[1]) : (CUR ? mmss(CUR.t1) : "0:00");
     $("pp").innerHTML = I(PLAYER.playing() ? "pause" : "play");
-    $("spd").textContent = "×" + (Math.round(PLAYER.rate() * 100) / 100);
+    $("spdl").textContent = "×" + (Math.round(PLAYER.rate() * 100) / 100);
     $("spd").classList.toggle("on", PLAYER.rate() !== 1);
+    const pst = PLAYER.ctx();
+    $("aset").classList.toggle("on", pst.boost !== 1 || !!pst.clarity);
     const looping = CUR && PLAYER.isLooping(CUR.id);
     $("loop").setAttribute("aria-pressed", String(!!looping));
     $("undo").disabled = !HISTORY.length;
+  }
+
+  /* ---------------------------------------------------------------- חלונית מהירות וחלונית עוצמה (מעל הפקדים) */
+  let dropKind = null;
+  function closeDrop() { const d = $("qzdrop"); if (d) d.hidden = true; dropKind = null; }
+  function paintDrop(keepSlider) {
+    const d = $("qzdrop"); if (!d || !dropKind) return;
+    const st = PLAYER.ctx(), spd = dropKind === "spd";
+    const label = spd ? "×" + st.rate.toFixed(2) : (st.boost === 1 ? "רגיל" : "×" + st.boost);
+    if (keepSlider && d.querySelector("input[type=range]")) {            // בזמן גרירה: רק המספר והכפתורים, בלי לבנות מחדש
+      d.querySelector(".qz-slide b").textContent = label;
+      d.querySelectorAll("[data-v]").forEach(b => b.setAttribute("aria-pressed", String(+b.dataset.v === (spd ? st.rate : st.boost))));
+      return;
+    }
+    const list = spd ? SPEEDS : BOOSTS, cur = spd ? st.rate : st.boost;
+    d.innerHTML = `<h2>${I(spd ? "gauge" : "volume")}${spd ? "מהירות ההשמעה" : "עוצמת הקול"}</h2>
+      <div class="qz-slide"><button type="button" data-d="-1" aria-label="${spd ? "לאט יותר" : "להנמיך"}">−</button>
+        <input type="range" aria-label="${spd ? "מהירות" : "עוצמה"}" min="${spd ? 0.4 : 0.25}" max="${spd ? 1.6 : 8}" step="${spd ? 0.05 : 0.25}" value="${cur}">
+        <button type="button" data-d="1" aria-label="${spd ? "מהר יותר" : "להגביר"}">+</button><b>${label}</b></div>
+      <div class="qz-chips">${list.map(v => `<button type="button" data-v="${v}" aria-pressed="${v === cur}">${v === 1 ? "רגיל" : "×" + v}</button>`).join("")}</div>
+      ${spd ? "" : `<div class="qz-chips" style="margin-top:8px"><button type="button" data-clarity aria-pressed="${!!st.clarity}">הבהרת דיבור</button></div>`}`;
+  }
+  function openDrop(kind) {
+    if (!PLAYER) return;
+    let d = $("qzdrop");
+    if (!d) {
+      d = document.createElement("section"); d.id = "qzdrop"; d.className = "qz-drop"; d.setAttribute("role", "dialog"); d.hidden = true;
+      document.body.appendChild(d);
+      const set = (v, sliding) => { if (dropKind === "spd") PLAYER.setRate(v); else PLAYER.setBoost(v); paintDrop(sliding); paintDock(); };
+      d.addEventListener("input", e => { if (e.target.type === "range") set(+e.target.value, true); });
+      d.addEventListener("click", e => {
+        const t = e.target.closest("button"); if (!t) return;
+        const st = PLAYER.ctx();
+        if (t.dataset.v) set(+t.dataset.v);
+        else if (t.hasAttribute("data-clarity")) { PLAYER.setClarity(!st.clarity); paintDrop(); paintDock(); }
+        else if (t.dataset.d) {
+          const up = +t.dataset.d > 0;
+          if (dropKind === "spd") set(st.rate + (up ? 0.05 : -0.05));
+          else set(st.boost + (up ? (st.boost < 1 ? 0.25 : 0.5) : -(st.boost <= 1 ? 0.25 : 0.5)));
+        }
+      });
+      document.addEventListener("pointerdown", e => { if (dropKind && !e.target.closest("#qzdrop") && !e.target.closest("#spd") && !e.target.closest("#aset")) closeDrop(); }, true);
+      document.addEventListener("keydown", e => { if (e.key === "Escape" && dropKind) closeDrop(); });
+    }
+    if (dropKind === kind) { closeDrop(); return; }
+    dropKind = kind; paintDrop();
+    d.hidden = false;
+    d.style.bottom = (window.innerHeight - $("dock").getBoundingClientRect().top + 8) + "px";
   }
 
   /* ---------------------------------------------------------------- חלונית תחתונה */
@@ -450,6 +502,10 @@
   /* ---------------------------------------------------------------- מקלדת (כשפותחים במחשב) */
   function onKey(e) {
     if (e.target.closest("input,textarea") || !$("sheet").hidden || !CUR) return;
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {                 // Ctrl+Z מבטל את התשובה האחרונה — לפי המקש הפיזי, גם במקלדת עברית
+      if (e.code === "KeyZ" && !e.shiftKey) { e.preventDefault(); undoLast(); }
+      return;
+    }
     if (e.key === " ") { e.preventDefault(); $("pp").click(); }
     else if (/^[1-9]$/.test(e.key)) { const b = document.querySelector(`[data-r="${+e.key - 1}"]`); if (b) b.click(); }
     else if (e.key === "u" || e.key === "ו") undoLast();
