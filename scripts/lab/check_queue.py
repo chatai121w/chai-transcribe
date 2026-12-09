@@ -197,8 +197,14 @@ def build(set_id: str, item_id: str) -> dict:
         items += _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
     if folder and sc.mode in ("known", "spots"):
         items += _listen_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
+    # 09.12.2026 — דרגת המשמעות של ההבדל (scripts/lab/severity.py), והסדר לפי חשד ומשמעות יחד:
+    # קודם כל המקומות המשמעותיים (בינוני ומעלה), לפי רמת החשד ואז לפי המשמעות; הקלים והלא-מהותיים — בסוף.
+    import severity
+    for q in items:
+        q["severity"] = severity.classify([r.get("text") or "" for r in q.get("readings") or []] or [q.get("place") or "", ""])
     order = {"a": 0, "b": 1, "c": 2}
-    items.sort(key=lambda q: (order[q["tier"]], -q["score"], q["t0"] if q["t0"] is not None else 1e9))
+    items.sort(key=lambda q: (0 if q["severity"]["level"] in severity.SIGNIFICANT else 1, order[q["tier"]],
+                              -q["severity"]["rank"], -q["score"], q["t0"] if q["t0"] is not None else 1e9))
     counts = {t: sum(1 for q in items if q["tier"] == t) for t in "abc"}
     item_title = next((x["title"] for x in ec.list_items(set_id) if x["id"] == item_id), item_id)
     out = {"set": set_id, "item": item_id, "title": ec.SETS[set_id]["title"], "item_title": item_title,

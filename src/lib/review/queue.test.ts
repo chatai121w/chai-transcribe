@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   answerCurrent, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordings, selectItems,
-  skipCurrent, undoLast, visibleReadings,
-} from "./queue";
+  skipCurrent, undoLast, visibleReadings, checkedLine, checkedRanges } from "./queue";
 import type { ReviewItem } from "./types";
 
 const item = (id: string, priority: number, extra: Partial<ReviewItem> = {}): ReviewItem => ({
@@ -67,6 +66,16 @@ describe("התור", () => {
       item("d", 3, { set_id: "clean-gemara", item_id: "x" })];
     expect(selectItems(items, "zilberman/lesson").map(i => i.id)).toEqual(["a", "b"]);
     expect(selectItems(items, "zilberman/lesson", "b").map(i => i.id)).toEqual(["b"]);
+    // 09.12.2026 — קטע לפי דקות: רק מקומות שמתחילים בתוך הקטע (הסוף לא כלול); מקום בלי זמן רק ב"כל ההקלטה"
+    const timed = [item("x", 0, { t0: 30 }), item("y", 1, { t0: 60 }), item("z", 2, { t0: 119.9 }), item("w", 3, { t0: 120 }), item("n", 4, { t0: null })];
+    expect(selectItems(timed, null, "", [1, 2]).map(i => i.id)).toEqual(["y", "z"]);
+    expect(selectItems(timed, null, "", [0, 1]).map(i => i.id)).toEqual(["x"]);
+    expect(selectItems(timed, null, "", null).map(i => i.id)).toEqual(["x", "y", "z", "w", "n"]);
+    // 09.12.2026 — רק משמעותיים: בינוני ומעלה; מקום בלי דרגה לא מוסתר
+    const rd = (rank: number) => [{ text: "א", key: "א", count: 1, families: [], names: [], is_ref: true, is_main: false, sev: { level: 0, label: "", why: "", rank } }];
+    const graded = [item("q0", 0, { readings: rd(0) }), item("q1", 1, { readings: rd(1) }), item("q2", 2, { readings: rd(2) }), item("q4", 3, { readings: rd(4) }), item("old", 4)];
+    expect(selectItems(graded, null, "", null, true).map(i => i.id)).toEqual(["q2", "q4", "old"]);
+    expect(selectItems(graded, null, "", null, false).length).toBe(5);
     const recs = recordings(items);
     expect(recs.find(r => r.key === "zilberman/lesson")).toMatchObject({ total: 2, counts: { a: 1, b: 1, c: 0 } });
   });
@@ -76,5 +85,33 @@ describe("התור", () => {
     expect(visibleReadings([1, 2, 3, 4, 5, 6, 7, 8, 9], false)).toEqual({ shown: [1, 2, 3, 4, 5, 6], hidden: 3 });
     expect(readingLine({ count: 5, families: ["גוגל", "מילאי"], is_ref: false })).toBe("כתבו כך: 5 · גוגל, מילאי");
     expect(readingLine({ count: 0, families: [], is_ref: true })).toContain("אף נוסח");
+  });
+});
+
+describe("אילו דקות כבר נבדקו (09.12.2026)", () => {
+  const rd = (rank: number) => [{ text: "א", key: "א", count: 1, families: [], names: [], is_ref: true, is_main: false, sev: { level: 0, label: "", why: "", rank } }];
+  const open = (sec: number, rank = 3) => ({ t0: sec, readings: rd(rank) });
+  const done = (...secs: number[]) => secs.map(t0 => ({ t0 }));
+
+  it("דקה בדוקה = לא נשאר בה מקום משמעותי פתוח; הקטע מוצג מדקה עד דקה, והסוף לא כלול", () => {
+    // המקרה של המשתמש: ענה על דקות 1 עד 3; בדקה 1 נשאר מקום קל; דקות 0 ו-4 עוד פתוחות
+    const r = checkedRanges([open(30), open(79.8, 1), open(250)], done(74, 128, 137, 146, 178, 200, 230));
+    expect(r).toEqual([{ from: 1, to: 4, done: 7, light: 1 }]);
+    expect(checkedLine(r)).toBe("כבר נבדקו: דקות 1–4 (נשאר מקום קל אחד)");
+  });
+
+  it("מקום משמעותי פתוח שובר את הקטע; דקה בלי מקומות מחברת; קטע בלי עבודה לא מוצג", () => {
+    const r = checkedRanges([open(190), open(600, 0), open(610, 1)], done(10, 130, 420, 540));
+    // דקה 0 ודקה 2 נבדקו (דקה 1 ריקה ומחברת); דקה 3 פתוחה; 7 עד 9 נבדקו (8 ריקה); דקה 10: רק קלים, בלי עבודה
+    expect(r).toEqual([{ from: 0, to: 3, done: 2, light: 0 }, { from: 7, to: 10, done: 2, light: 0 }]);
+    expect(checkedLine(r)).toBe("כבר נבדקו: דקות 0–3 · 7–10");
+    expect(checkedLine([{ from: 2, to: 5, done: 3, light: 4 }])).toBe("כבר נבדקו: דקות 2–5 (נשארו 4 מקומות קלים)");
+  });
+
+  it("בלי תשובות אין שורה; מקום בלי זמן לא מפיל; מקום בלי דרגה נחשב משמעותי", () => {
+    expect(checkedRanges([open(10)], [])).toEqual([]);
+    expect(checkedLine([])).toBe("");
+    expect(checkedRanges([{ t0: null, readings: rd(4) }], [{ t0: null }, { t0: 70 }])).toEqual([{ from: 1, to: 2, done: 1, light: 0 }]);
+    expect(checkedRanges([{ t0: 65, readings: [] }], done(70))).toEqual([]);
   });
 });

@@ -142,6 +142,10 @@ def item_row(q: dict, it: dict, priority: int) -> dict:
     readings = [{"text": r.get("text") or "", "key": r.get("key") or "", "count": int(r.get("count") or 0),
                  "families": list(r.get("families") or []), "names": list(r.get("names") or [])[:12],
                  "is_ref": bool(r.get("is_ref")), "is_main": bool(r.get("is_main"))} for r in it.get("readings") or []]
+    # דרגת המשמעות נוסעת בתוך הנוסח הראשון (09.12.2026): כך היא מגיעה לאפליקציה בלי לשנות את הטבלה בענן
+    sev = it.get("severity")
+    if sev and readings:
+        readings[0]["sev"] = {"level": int(sev["level"]), "label": sev["label"], "why": sev["why"], "rank": int(sev["rank"])}
     row = {"set_id": q["set"], "item_id": q["item"], "set_title": q.get("title") or "", "item_title": q.get("item_title") or "",
            "place_key": it["id"], "kind": it["kind"], "spot_id": it.get("spot_id"), "ref_start": it.get("ref_start"),
            "ref_end": it.get("ref_end"), "old_key": it.get("old_key") or "", "tier": it["tier"], "priority": priority,

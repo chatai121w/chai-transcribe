@@ -15,6 +15,16 @@ export interface Reading {
   names: string[];
   is_ref: boolean;
   is_main: boolean;
+  /** דרגת המשמעות של ההבדל במקום (09.12.2026). המחשב שם אותה על הנוסח הראשון, כדי לא לשנות את הטבלה בענן. */
+  sev?: Severity;
+}
+
+/** דרגת המשמעות: rank עולה עם המשמעות — 0 לא מהותי, 1 קל, 2 בינוני, 3 מהותי, 4 הכי חמור. */
+export interface Severity {
+  level: number;
+  label: string;
+  why: string;
+  rank: number;
 }
 
 /** מקום לבדיקה. */

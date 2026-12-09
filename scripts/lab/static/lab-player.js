@@ -95,9 +95,9 @@
       if (popKind === kind && !pop.hidden) { closePop(); return; }
       popKind = kind; paintPop(); pop.hidden = false;
       bar.querySelectorAll("[data-pop]").forEach(b => b.setAttribute("aria-expanded", b === btn ? "true" : "false"));
-      const r = btn.getBoundingClientRect(), w = pop.offsetWidth;
+      const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
       pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.right - w)) + "px";
-      pop.style.top = (r.bottom + 8) + "px";
+      pop.style.top = (r.bottom + 8 + h < window.innerHeight ? r.bottom + 8 : Math.max(8, r.top - h - 8)) + "px";   // אין מקום למטה — נפתח מעל הכפתור
     }
     function closePop() { pop.hidden = true; popKind = null; bar.querySelectorAll("[data-pop]").forEach(b => b.setAttribute("aria-expanded", "false")); }
     bar.querySelectorAll("[data-pop]").forEach(b => b.addEventListener("click", e => { e.stopPropagation(); openPop(b.dataset.pop, b); }));
@@ -258,6 +258,9 @@
     return {
       setBoost, setRepeat, setClarity: on => { st.clarity = !!on; setBoost(st.boost); }, seekInWindow,
       win: () => (win ? win.slice() : null), playing: () => !audio.paused || !!gapTimer,
+      /* 09.12.2026 — נגן קטן ליד כל שאלה: איזה מקום מתנגן עכשיו, ופתיחת חלונית המהירות או העוצמה מכפתור שבכרטיס
+         (הכפתור צריך data-pop, כדי שלחיצה עליו לא תיחשב "לחיצה בחוץ") */
+      key: () => curKey, openPop: (kind, btn) => openPop(kind, btn),
       audio, bar, playWindow, toggle, stop, setRate, setCtx, cycleRepeat,
       ctx: () => ({ ...st }), rate: () => st.rate,
       loopKey: setLoop, isLooping: k => !!k && loopKey === k, looping: () => loopKey,

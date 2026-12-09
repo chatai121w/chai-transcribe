@@ -4,6 +4,7 @@
  * ורענון מהענן לא מקפיץ את השאלה הנוכחית ולא מחזיר שאלות שכבר נענו.
  * פונקציות טהורות בלבד (בלי דפדפן) — נבדקות ב-queue.test.ts.
  */
+import type { Severity } from "./types";
 import type { ReviewItem, Tier } from "./types";
 
 export interface QueueState {
@@ -24,11 +25,76 @@ export const emptyQueue = (): QueueState => ({
 const byPriority = (a: ReviewItem, b: ReviewItem) => a.priority - b.priority || a.place_key.localeCompare(b.place_key);
 
 /** רק מקומות פתוחים, של ההקלטה שנבחרה, ברמת החשד שנבחרה. */
-export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = ""): ReviewItem[] {
+/** קטע של ההקלטה, בדקות: [מדקה, עד דקה). null = כל ההקלטה. */
+export type MinuteRange = [number, number] | null;
+
+/** האם המקום מתחיל בתוך הקטע. מקום בלי זמן שייך רק ל"כל ההקלטה". */
+export function inMinuteRange(it: Pick<ReviewItem, "t0">, range: MinuteRange): boolean {
+  if (!range) return true;
+  return it.t0 != null && it.t0 >= range[0] * 60 && it.t0 < range[1] * 60;
+}
+
+/** קטע של דקות שכבר נבדק: [from, to) — הסוף לא כלול, כמו בבחירת הדקות. light: מקומות קלים שנשארו בו פתוחים. */
+export interface CheckedRange { from: number; to: number; done: number; light: number }
+
+/**
+ * אילו דקות של ההקלטה כבר נבדקו (09.12.2026) — המשתמש: "שיהיה כתוב, כשאכנס לשיעור, שמדקה X עד Y כבר סומן".
+ * דקה נחשבת בדוקה כשלא נשאר בה מקום משמעותי פתוח. דקה בלי מקומות בכלל מחברת בין דקות בדוקות, אבל קטע
+ * מוצג רק אם יש בו לפחות מקום אחד שנענה, והוא מתחיל ומסתיים בדקה שבאמת נעשתה בה עבודה.
+ * open: המקומות שעוד פתוחים בהקלטה; done: מקומות שכבר נענו (בענן, במחשב, או בטלפון ועוד לא נשלחו).
+ */
+export function checkedRanges(open: Pick<ReviewItem, "t0" | "readings">[], done: { t0: number | null }[]): CheckedRange[] {
+  const minute = (t: number | null) => (t == null || !Number.isFinite(t) ? null : Math.floor(t / 60));
+  const sig = new Map<number, number>(), light = new Map<number, number>(), ok = new Map<number, number>();
+  const add = (m: Map<number, number>, k: number | null) => { if (k != null) m.set(k, (m.get(k) || 0) + 1); };
+  open.forEach(it => add(isSignificant(it) ? sig : light, minute(it.t0)));
+  done.forEach(d => add(ok, minute(d.t0)));
+  if (!ok.size) return [];
+  const last = Math.max(...ok.keys(), ...sig.keys(), ...light.keys());
+  const out: CheckedRange[] = [];
+  let run: number[] = [];
+  const close = () => {
+    const worked = run.filter(m => ok.has(m));
+    if (worked.length) {
+      const from = worked[0], to = worked[worked.length - 1] + 1;
+      let l = 0, d = 0;
+      for (let m = from; m < to; m++) { l += light.get(m) || 0; d += ok.get(m) || 0; }
+      out.push({ from, to, done: d, light: l });
+    }
+    run = [];
+  };
+  for (let m = 0; m <= last; m++) { if (sig.has(m)) close(); else run.push(m); }
+  close();
+  return out;
+}
+
+/** השורה שמוצגת בכניסה להקלטה. ריק כשעוד לא נבדק כלום. */
+export function checkedLine(ranges: CheckedRange[]): string {
+  if (!ranges.length) return "";
+  const one = (r: CheckedRange) => `${r.from}–${r.to}` + (r.light ? ` (${r.light === 1 ? "נשאר מקום קל אחד" : `נשארו ${r.light} מקומות קלים`})` : "");
+  return `כבר נבדקו: דקות ${ranges.map(one).join(" · ")}`;
+}
+
+/** דרגת המשמעות של ההבדל במקום, אם המחשב חישב אותה. */
+export function severityOf(it: Pick<ReviewItem, "readings">): Severity | null {
+  return it.readings.find(r => r.sev)?.sev ?? null;
+}
+
+/** משמעותי = בינוני ומעלה. מקום בלי דרגה (הועלה לפני 09.12.2026) לא מוסתר. */
+export function isSignificant(it: Pick<ReviewItem, "readings">): boolean {
+  const s = severityOf(it);
+  return !s || s.rank >= 2;
+}
+
+/** `range` (09.12.2026): עבודה בשלבים — רק המקומות שמתחילים בין הדקות האלה. `significantOnly`: בלי קלים ולא-מהותיים. */
+export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = "", range: MinuteRange = null,
+  significantOnly = false): ReviewItem[] {
   return items
     .filter(it => it.status === "open")
     .filter(it => !recording || recordingKey(it) === recording)
     .filter(it => !tier || it.tier === tier)
+    .filter(it => inMinuteRange(it, range))
+    .filter(it => !significantOnly || isSignificant(it))
     .sort(byPriority);
 }
 

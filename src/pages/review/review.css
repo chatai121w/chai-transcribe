@@ -109,6 +109,62 @@
 .rv-chip{min-height:52px;min-width:52px;border-radius:99px;border:2px solid var(--line);background:var(--opt);padding:0 10px;font-weight:700;
  font-variant-numeric:tabular-nums}
 .rv-chip.on{border-color:var(--iring);background:var(--iring);color:var(--onaccent)}
+.rv-chip{display:inline-flex;align-items:center;justify-content:center;gap:4px}
+.rv-chip .i{width:18px;height:18px}
+.rv-chip.open,.rv-ib.open{box-shadow:0 0 0 4px var(--ihalo, rgba(120,120,160,.25))}
+/* חלונית המהירות וחלונית העוצמה, מתחת לסמלים (09.12.2026) */
+.rv-drop{margin-top:8px;padding:10px 10px 8px;border-radius:16px;border:2px solid var(--iring);background:var(--opt)}
+.rv-slide{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.rv-slide input[type=range]{flex:1;min-width:0;height:40px;accent-color:var(--accent)}
+.rv-slide button{width:46px;height:46px;flex:none;border-radius:50%;border:2px solid var(--iring);background:var(--ibg);color:var(--iglyph);font-size:24px;font-weight:700;line-height:1}
+.rv-slide b{min-width:58px;text-align:center;font-variant-numeric:tabular-nums;font-size:17px;direction:ltr;unicode-bidi:isolate}
+.rv-times{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;font-family:"Assistant",sans-serif;padding:0 2px;margin-top:-2px}
+/* דרגת המשמעות של ההבדל, ליד רמת החשד (09.12.2026) */
+.rv-sev.r4{border-color:#b23b2e;color:#b23b2e;background:rgba(178,59,46,.10)}
+.rv-sev.r3{border-color:#b7791f;color:#8a5a12;background:rgba(183,121,31,.12)}
+.rv-sev.r1,.rv-sev.r0{opacity:.75}
+/* המילה המודגשת נפתחת בנגיעה (09.12.2026) */
+.rv-sent mark.tap{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rv-sent mark.tap:active{filter:brightness(.92)}
+.rv-sent mark.tap.empty{display:inline-block;min-width:2.2em}
+.rv-wpop{z-index:73}
+.rv-wpop-word{font-family:var(--optfont, "Frank Ruhl Libre"),serif;font-size:calc(var(--rv-size) * 1.25);justify-content:center;margin:6px 0 2px}
+.rv-yn{display:flex;gap:8px}
+.rv-yn button{flex:1;min-height:56px;border-radius:16px;border:2px solid var(--line);background:var(--opt);font-weight:700;font-size:17px;display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.rv-yn button .i{width:20px;height:20px}
+.rv-yn .yes{border-color:#2f7a4a;color:#2f7a4a}
+.rv-yn .sure{background:#2f7a4a;border-color:#2f7a4a;color:#fff}
+.rv-yn .no{background:#b23b2e;border-color:#b23b2e;color:#fff}
+.rv-yn .no.on{box-shadow:0 0 0 4px rgba(178,59,46,.28)}
+.rv-yn .play{flex:0 0 56px}
+.rv-sugg button{display:inline-flex;align-items:baseline;gap:6px;font-family:var(--optfont, "Frank Ruhl Libre"),serif;font-size:var(--rv-size)}
+.rv-sugg button small{font-family:"Assistant",sans-serif;font-size:12px;opacity:.7}
+.rv-sugg button.rej{text-decoration:line-through;opacity:.55}
+.rv-wtype{display:flex;gap:8px;margin-top:12px}
+.rv-wtype input{flex:1;min-width:0;min-height:52px;border-radius:14px;border:2px solid var(--iring);background:var(--opt);color:var(--fg);padding:0 12px;font-size:var(--rv-size);font-family:var(--optfont, "Frank Ruhl Libre"),serif}
+/* המתג "אחרי תשובה: לשאלה הבאה, עם השמעה", והשורה "נשמר" כשהוא כבוי */
+.rv-auto{display:flex;align-items:center;gap:8px;width:100%;min-height:48px;margin-bottom:10px;padding:6px 12px;border-radius:14px;border:2px solid var(--line);background:var(--opt);color:var(--fg);font-size:15px;text-align:start}
+.rv-auto .i{width:18px;height:18px;flex:none}
+.rv-auto span:not(.knob){flex:1}
+.rv-auto b{font-size:13px}
+.rv-auto .knob{flex:none;width:40px;height:24px;border-radius:99px;background:var(--line);position:relative;transition:background .15s}
+.rv-auto .knob::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:inset-inline-start .15s}
+.rv-auto[aria-checked="true"]{border-color:var(--iring)}
+.rv-auto[aria-checked="true"] .knob{background:var(--iring)}
+.rv-auto[aria-checked="true"] .knob::after{inset-inline-start:19px}
+.rv-held{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;padding:10px 12px;border-radius:14px;border:2px solid #2f7a4a;background:rgba(47,122,74,.10)}
+.rv-held span{flex:1;min-width:120px}
+.rv-held .i{width:18px;height:18px;vertical-align:-3px;color:#2f7a4a}
+/* קטע לפי דקות במסך הפתיחה של הקלטה */
+/* אילו דקות כבר נבדקו — מוצג בכניסה להקלטה (09.12.2026) */
+.rv-checked{display:flex;align-items:flex-start;gap:8px;margin:0 0 10px;padding:10px 12px;border-radius:12px;border:1px solid #2e7d4f;background:rgba(46,125,79,.10);color:var(--fg);font-size:15px;line-height:1.5}
+.rv-checked .i{width:18px;height:18px;flex:none;margin-top:2px;color:#2e7d4f}
+.rv-range{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:4px}
+.rv-range label{display:inline-flex;align-items:center;gap:6px;font-size:15px}
+.rv-range input{width:74px;height:48px;border-radius:12px;border:2px solid var(--line);background:var(--opt);color:var(--fg);font-size:18px;text-align:center}
+.rv-range.on input{border-color:var(--iring)}
+.rv-range button{min-height:48px;border-radius:99px;border:2px solid var(--line);background:var(--opt);padding:0 14px;font-weight:600}
+.rv-range button[aria-pressed="true"]{border-color:var(--iring);background:var(--iring);color:var(--onaccent)}
 .rv-seekrow{display:flex;align-items:center;gap:8px;margin-top:6px}
 .rv-seek{position:relative;flex:1 1 auto;min-width:40px;height:40px;display:flex;align-items:center;touch-action:none;cursor:pointer}
 .rv-seek .bar{position:absolute;inset-inline:0;height:8px;border-radius:99px;background:var(--line);overflow:hidden}
