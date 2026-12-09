@@ -285,7 +285,7 @@ export async function syncPreferencesDown(userId: string): Promise<void> {
     cuda_preset: (data as Record<string, unknown>).cuda_preset as string ?? 'balanced',
     cuda_fast_mode: (data as Record<string, unknown>).cuda_fast_mode as boolean ?? true,
     cuda_compute_type: (data as Record<string, unknown>).cuda_compute_type as string ?? 'int8_float16',
-    cuda_beam_size: (data as Record<string, unknown>).cuda_beam_size as number ?? 1,
+    cuda_beam_size: (data as Record<string, unknown>).cuda_beam_size as number ?? 5, // 09.12.2026: נמדד, 5 עדיף
     cuda_no_condition_prev: (data as Record<string, unknown>).cuda_no_condition_prev as boolean ?? true,
     cuda_vad_aggressive: (data as Record<string, unknown>).cuda_vad_aggressive as boolean ?? false,
     cuda_hotwords: (data as Record<string, unknown>).cuda_hotwords as string ?? '',
