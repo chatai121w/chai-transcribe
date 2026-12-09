@@ -12,7 +12,7 @@ import { getServerUrl } from "@/lib/serverConfig";
 import { SendError, type SendResult } from "./outbox";
 import { OPS_KEY, rulesFromReadings, type Rule } from "./rules";
 import { clipGet, clipSet } from "./storage";
-import type { AnswerOp, ConflictNote, Reading, ReviewItem, Severity } from "./types";
+import type { AnswerOp, ConflictNote, CtxFix, Reading, ReviewItem, Severity } from "./types";
 
 export const BUCKET = "review-clips";
 const sb = supabase as unknown as SupabaseClient;
@@ -132,7 +132,7 @@ interface LabQueueItem {
   id: string; kind: "ref" | "listen"; tier: "a" | "b" | "c"; why: string; old_key?: string | null;
   t0: number | null; t1: number | null; before: string[]; place: string; after: string[]; readings: Reading[];
   severity?: Severity | null;
-  alone?: boolean; sample?: boolean;
+  alone?: boolean; sample?: boolean; fixed?: CtxFix[];
 }
 
 export async function fetchMockItems(target = "zilberman/lesson", limit = 60): Promise<ReviewItem[]> {
@@ -148,7 +148,8 @@ export async function fetchMockItems(target = "zilberman/lesson", limit = 60): P
     // דרגת המשמעות נוסעת על הנוסח הראשון — כמו שהמחשב מעלה אותה לענן
     context_after: x.after || [], readings: (x.readings || []).map((r, k) => (k !== 0 ? r : {
       ...r, ...(x.severity ? { sev: x.severity } : {}),
-      ...(x.alone || x.sample ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}) } } : {}),
+      ...(x.alone || x.sample || x.fixed?.length ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}),
+        ...(x.fixed?.length ? { fixed: x.fixed } : {}) } } : {}),
     })),
     old_key: x.old_key ?? null, t0: x.t0, t1: x.t1,
     clip_path: null, clip_t0: null, clip_t1: null, status: "open", conflict_note: null, audio_url: audio,

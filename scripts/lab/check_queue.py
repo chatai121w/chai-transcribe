@@ -238,6 +238,32 @@ STRONG_WITNESS = re.compile(r"מילאי|מתקן-שומע|ניאון")
 SAMPLE_FILE = "מדגם-אקראי.json"
 
 
+def ctx_fixes(corrs: list[dict], s: int, e: int, before: list[str], after: list[str], to_words, reach: int = CTX) -> list[dict]:
+    """מילות ההקשר של שאלה שכבר תוקנו ביד (תיקון של מילה אחת בטקסט הנכון), כדי שהטלפון יציג אותן מתוקנות
+    גם בשאלות סמוכות וגם אחרי סגירה ופתיחה. keep: המילה אושרה כמו שהיא (מוחרגת מכללי ההחלפה).
+    נכנסת רק מילה שבאמת כתובה באותו מרחק בהקשר שמוצג — אחרת לא מסמנים כלום."""
+    out = []
+    for c in corrs:
+        if c.get("spot") is not None or int(c["ref_end"]) - int(c["ref_start"]) != 1:
+            continue
+        idx, old = int(c["ref_start"]), to_words(c.get("old") or "")
+        if len(old) != 1:
+            continue
+        if s - reach <= idx < s:
+            side, d = "before", s - idx
+            shown = before[-d] if d <= len(before) else None
+        elif e <= idx < e + reach:
+            side, d = "after", idx - e + 1
+            shown = after[d - 1] if d <= len(after) else None
+        else:
+            continue
+        if shown is None or to_words(shown) != old:
+            continue
+        keep = bool(c.get("confirmed"))
+        out.append({"side": side, "d": d, "old": shown, "new": shown if keep else (c.get("new") or ""), "id": c.get("id"), "keep": keep})
+    return out
+
+
 def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) -> list[dict]:
     """מחיל את כללי ההחלפה של ההקלטה על התור: כל נוסח עובר דרך הכללים, ונוסחים שנעשו זהים מתאחדים.
     מקום שנשאר בו נוסח אחד בלבד — הכלל פתר אותו, והוא לא נשאל. ההקשר והמקום המודגש לא משתנים כאן."""
@@ -428,6 +454,7 @@ def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
                     "ref_start": s, "ref_end": e, "old_key": ref_key, "spot_id": None,
                     "t0": round(t0, 2) if t0 is not None else None, "t1": round(t1, 2) if t1 is not None else None,
                     "before": show[max(0, s - CTX):s], "place": " ".join(show[s:e]), "after": show[e:e + CTX],
+                    "fixed": ctx_fixes(corrs, s, e, show[max(0, s - CTX):s], show[e:e + CTX], ec._to_words(sc)),
                     "readings": _public_readings(groups, ref_key, " ".join(show[s:e])), "expect": None})
     return out
 
@@ -488,6 +515,8 @@ def _listen_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, sta
                     "t0": spot.get("start"), "t1": spot.get("end"),
                     "before": (spot.get("before") or "").split()[-CTX:], "place": main_v["text"] if main_v else "",
                     "after": (spot.get("after") or "").split()[:CTX],
+                    "fixed": ctx_fixes(corrs, span[0], span[1], (spot.get("before") or "").split()[-CTX:],
+                                       (spot.get("after") or "").split()[:CTX], ec._to_words(sc), LISTEN_NEAR) if span else [],
                     "readings": _public_readings(groups, None, None, main_key), "expect": None})
     return out
 
@@ -654,11 +683,18 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
     if len(old) != 1:
         raise ValueError("אפשר לתקן מילה אחת בכל פעם")
     new = _clean(body.get("new"))
-    if to_words(new) == old:
-        raise ValueError("התיקון זהה למילה שכבר כתובה")
-    session = str(body.get("session") or "")[:40]
-    source = (VIA_HE.get(via, VIA_HE["desktop"]) + " · תיקון מילה בהקשר")[:160]
     folder = listen_folder(set_id, item_id)
+    keep = to_words(new) == old
+    if keep:
+        # אותה מילה בדיוק: יש לזה משמעות רק כשכלל החלפה של השיעור משנה אותה — אז זו החרגה: "כאן המילה נכונה כמו שהיא".
+        # ההכרעה מסמנת את המילה כבדוקה, ולכן הכלל לא מחליף אותה (לא בסרגל ולא בתצוגה). אפשר לבטל כמו כל תיקון.
+        shown = _clean(body.get("old"))
+        rules = replace_rules.load(folder) if folder else []
+        if not rules or replace_rules.apply_word(shown, rules) == shown:
+            raise ValueError("התיקון זהה למילה שכבר כתובה")
+        new = shown
+    session = str(body.get("session") or "")[:40]
+    source = (VIA_HE.get(via, VIA_HE["desktop"]) + (" · נשארת כמו שהיא, למרות כלל ההחלפה" if keep else " · תיקון מילה בהקשר"))[:160]
     # שאלות אחרות בתור, מסוג "מקום בטקסט", של יותר ממילה אחת: מילה מתוכן מתקנים בתשובה על השאלה שלהן
     other_refs = [(q["ref_start"], q["ref_end"]) for q in build(set_id, item_id)["items"]
                   if q.get("kind") == "ref" and q.get("ref_end", 0) - q.get("ref_start", 0) > 1]
@@ -699,7 +735,7 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
             return {"dry_run": True, "kind": "word", "saved": False, "index": idx}
         res = decisions.decide(set_id, item_id, req)
     entry = res.get("entry") or {}
-    return {"kind": "word", "saved": True, "entry": entry, "index": idx, "version": res.get("version"),
+    return {"kind": "word", "saved": True, "keep": keep, "entry": entry, "index": idx, "version": res.get("version"),
             "undo": {"kind": "ref", "entry_id": entry.get("id"), "seq": (res.get("log") or {}).get("seq")}, "rescoring": True}
 
 

@@ -149,6 +149,9 @@
 /* המילה המודגשת נפתחת בנגיעה (09.12.2026) */
 .rv-sent mark.tap{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .rv-sent mark.tap:active{filter:brightness(.92)}
+.rv-sent mark .pw{border-bottom:2px dotted currentColor;padding:1px 1px;cursor:pointer}
+.rv-sent mark .pw.fixed{color:var(--ok);background:var(--okbg);border-radius:6px;padding:0 3px;border-bottom-style:solid}
+.rv-sent .rv-pfix{margin:10px 0 0}
 .rv-sent mark.tap.empty{display:inline-block;min-width:2.2em}
 .rv-wpop{z-index:73}
 .rv-wpop-word{font-family:var(--optfont, "Frank Ruhl Libre"),serif;font-size:calc(var(--rv-size) * 1.25);justify-content:center;margin:6px 0 2px}

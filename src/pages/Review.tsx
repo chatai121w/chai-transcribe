@@ -26,6 +26,7 @@ import {
   clipBlob, fetchConflicts, fetchDoneMarks, fetchMockItems, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
+import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
 import { activeRules, applyToItems, core, coversRule, normalizePair, opNames, resolvedBy, sharedPrefix, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
@@ -137,7 +138,7 @@ export default function Review() {
   /** 09.12.2026 — תיקון של מילה מההקשר (לא המקום המודגש), וכללי החלפה לכל ההקלטה ("כל X הוא Y"). */
   const [ctxPop, setCtxPop] = useState<null | { side: "before" | "after"; d: number; word: string; shown: string; text: string; all: boolean;
     /** כשהמילה היא מתוך אחד הנוסחים שבבחירות: מספר הנוסח ומספר המילה בו. */
-    opt?: { ri: number; wi: number };
+    opt?: { wi: number };
     /** בכלל לכל השיעור: האות הראשונה, המשותפת לשגויה ולנכונה, אינה חלק מהמילה (רק כשהמשתמש סימן). */
     strip?: boolean }>(null);
   /** 09.12.2026 — תיקון מילה במילה בתוך נוסח: המילים שתוקנו ביד גוברות כשמאשרים את הנוסח, ושאר המילים מאושרות כמו שהן. */
@@ -150,6 +151,8 @@ export default function Review() {
   const [localRules, setLocalRules] = useState(() => (DRY ? { rules: {}, removed: [] } : readLocalRules()));
   /** תיקוני מילה שנעשו מאז שהדף נפתח: "מקום|צד|מרחק" ← הטקסט החדש ומזהה הפעולה (לביטול). */
   const [wordFixes, setWordFixes] = useState<WordFixes>(() => (DRY ? {} : readWordFixes()));
+  /** תיקונים מהמחשב שבוטלו כאן ועוד לא ירדו מהרשימה שבענן (לפי מזהה התיקון). */
+  const [undone, setUndone] = useState<string[]>([]);
   useEffect(() => { if (DRY) return; try { localStorage.setItem(LOCAL_RULES_KEY, JSON.stringify(localRules)); } catch { /* */ } }, [localRules, DRY]);
   useEffect(() => {
     if (DRY) return;
@@ -508,6 +511,11 @@ export default function Review() {
   const popYes = (certain: boolean) => {
     if (!cur) return;
     const r = placeReading();
+    if ((!r || r.text !== cur.place) && Object.keys(placeFixes()).length) {       // המקום אינו אחד הנוסחים: שומרים אותו עם המילים שנקבעו
+      const text = piecesText(mergeFixes(placeWords(), placeFixes(), placeWords()));
+      void answer(text ? "typed" : "pick", text, undefined, undefined, certain || undefined);
+      return;
+    }
     if (r) chooseReading(r, cur.readings.indexOf(r), certain || undefined);
     else void answer("pick", cur.place, undefined, undefined, certain || undefined);
   };
@@ -563,62 +571,92 @@ export default function Review() {
     if (await createRule(sources, ruleDraft.to.trim(), ruleDraft.prefixes, ruleDraft.strip)) setRuleDraft({ from: "", to: "", prefixes: true, strip: false });
   };
   const fixKey = (side: string, d: number) => `${cur?.id}|${side}|${d}`;
-  const optKey = (ri: number, wi: number) => `${cur?.id}|o${ri}|${wi}`;
+  /** 09.12.2026 (16:10) — מילים נקבעות רק במקום המודגש שלמעלה. המפתח: השאלה ומספר המילה במקום. */
+  const optKey = (wi: number) => `${cur?.id}|p|${wi}`;
   const readingWords = (r: Reading) => (r.text || "").split(/\s+/).filter(Boolean);
-  /** הנוסח כפי שיישמר: המילים שתוקנו ביד במקום המילים המקוריות (מילה שנמחקה יוצאת). */
-  const fixedReading = (r: Reading, ri: number): { text: string; changed: boolean } => {
-    const words = readingWords(r);
-    let changed = false;
-    const out = words.map((w, wi) => { const f = optFixes[optKey(ri, wi)]; if (f === undefined || f === w) return w; changed = true; return f; }).filter(Boolean);
-    return { text: out.join(" "), changed };
+  const placeWords = () => (cur?.place || "").split(/\s+/).filter(Boolean);
+  /** המילים שהמשתמש קבע במקום המודגש של השאלה הזאת: מספר המילה ← מה שנקבע ("" = לא נאמרה; אותה מילה = אושרה). */
+  const placeFixes = (): Record<number, string> => {
+    const out: Record<number, string> = {};
+    placeWords().forEach((_, wi) => { const f = optFixes[optKey(wi)]; if (f !== undefined) out[wi] = f; });
+    return out;
   };
-  /** אישור של נוסח: אם תוקנו בו מילים ביד, נשמר הנוסח המתוקן. */
+  /** הנוסח כפי שיישמר: המילים שנקבעו למעלה גוברות, ושאר המילים הן של הנוסח שנבחר (גם של מתמלל אחר). */
+  const fixedReading = (r: Reading): { text: string; changed: boolean; pieces: Piece[] } => {
+    const words = readingWords(r), pieces = mergeFixes(placeWords(), placeFixes(), words);
+    const text = piecesText(pieces);
+    return { text, changed: text !== words.join(" "), pieces };
+  };
+  /** אישור של נוסח: אם נקבעו מילים למעלה, נשמר הנוסח עם המילים שנקבעו. */
   const chooseReading = (r: Reading, ri: number, certain?: boolean) => {
-    const f = fixedReading(r, ri);
+    const f = fixedReading(r);
     if (f.changed && f.text) void answer("typed", f.text, r, ri, certain);
     else if (f.changed) void answer("pick", "", undefined, undefined, certain);      // כל המילים נמחקו: "המילים לא נאמרו"
     else void answer("pick", r.text, r, ri, certain);
   };
-  const openOpt = (ri: number, wi: number, word: string) => {
-    const fixed = optFixes[optKey(ri, wi)];
-    setCtxPop({ side: "before", d: 0, word, shown: word, text: fixed !== undefined ? fixed : word, all: false, opt: { ri, wi } });
+  const openOpt = (wi: number, word: string) => {
+    const fixed = optFixes[optKey(wi)];
+    setCtxPop({ side: "before", d: 0, word, shown: word, text: fixed !== undefined && fixed !== "" ? fixed : word, all: false, opt: { wi } });
   };
   const openCtx = (side: "before" | "after", d: number, word: string, shownWord: string) => {
-    const fixed = wordFixes[fixKey(side, d)];
+    const fixed = fixOf(side, d);
     setCtxPop({ side, d, word, shown: shownWord, text: fixed ? fixed.text : shownWord, all: false });
+  };
+  /** התיקון של מילת הקשר: מה שנעשה כאן, או מה שהמחשב כבר שמר (גם משאלה סמוכה, וגם אחרי סגירה ופתיחה). */
+  const fixOf = (side: string, d: number): { text: string; opId: string; entry?: string; keep?: boolean } | undefined => {
+    const local = wordFixes[fixKey(side, d)];
+    if (local) return local;
+    const c = cur ? (flagsOf(cur).fixed ?? []).find(f => f.side === side && f.d === d && !undone.includes(f.id)) : undefined;
+    return c ? { text: c.new, opId: "", entry: c.id, keep: c.keep } : undefined;
+  };
+  /** מבטל תיקון קיים: מושך אותו מתור השליחה, או שולח ביטול (לפי הפעולה שנשלחה מכאן, או לפי מזהה התיקון במחשב). */
+  const cancelFix = async (f: { opId: string; entry?: string }, word: string): Promise<boolean> => {
+    if (f.opId) {
+      if (!DRY && !(await outbox.withdraw(f.opId)) && !(await sendOp({ op: "undo", of: f.opId }, `ביטול תיקון: ${word}`))) return false;
+      return true;
+    }
+    if (f.entry) {
+      if (!(await sendOp({ op: "undo", entry: f.entry }, `ביטול תיקון: ${word}`))) return false;
+      setUndone(u => [...u, f.entry as string].slice(-100));
+    }
+    return true;
   };
   /** האם אפשר לתקן את המילה הזאת לבדה (ולא רק בכלל לכל השיעור). */
   const canFixAlone = (d: number) => !!cur && (cur.kind === "ref" || d <= LISTEN_NEAR);
   const saveCtx = async (remove = false) => {
     if (!cur || !ctxPop) return;
     const text = remove ? "" : ctxPop.text.trim();
-    if (ctxPop.opt) {                                                  // מילה מתוך נוסח: נשמרת כאן, ונכנסת כשמאשרים את הנוסח
+    if (ctxPop.opt) {                                                  // מילה מהמקום המודגש: נקבעת כאן, ונכנסת לכל נוסח שייבחר
       if (!remove && !text) { say("כתוב את המילה הנכונה, או לחץ \"המילה לא נאמרה\"", true); return; }
-      const k = optKey(ctxPop.opt.ri, ctxPop.opt.wi);
-      if (text === ctxPop.word) setOptFixes(m => { const c = { ...m }; delete c[k]; return c; });
-      else setOptFixes(m => ({ ...m, [k]: text }));
+      const k = optKey(ctxPop.opt.wi);
+      setOptFixes(m => ({ ...m, [k]: text }));                        // גם מילה שנשמרה כמו שהיא נקבעת (אושרה)
       if (ctxPop.all && text && text !== ctxPop.word) await createRule([ctxPop.word], text, true, !!ctxPop.strip);
-      else if (text !== ctxPop.word) say(`תוקן בנוסח: ${ctxPop.word} ← ${text || "(לא נאמרה)"}. עכשיו אשר את הנוסח`, false, 3600);
+      else say(text === ctxPop.word ? `נקבע: "${text}" נכונה כמו שהיא. היא תגבר על כל נוסח שתבחר`
+        : `נקבע: ${ctxPop.word} ← ${text || "(לא נאמרה)"}. עכשיו אשר למעלה, או בחר נוסח מלמטה`, false, 3800);
       setCtxPop(null);
       return;
     }
     const key = fixKey(ctxPop.side, ctxPop.d);
     if (!remove && !text) { say("כתוב את המילה הנכונה, או לחץ \"המילה לא נאמרה\"", true); return; }
-    const prev = wordFixes[key];
+    const prev = fixOf(ctxPop.side, ctxPop.d);
     if (!remove && !prev && text === ctxPop.shown && !ctxPop.all) { say("לא שינית את המילה"); return; }
     if (prev && text === prev.text) { say("לא שינית את המילה"); return; }
-    // כלל של השיעור מציג את המילה אחרת, והמשתמש כתב את מה שכתוב באמת: אין מה לשלוח
+    // כלל של השיעור מציג את המילה אחרת, והמשתמש כתב את מה שכתוב באמת: זו החרגה — "כאן המילה נכונה כמו שהיא"
     if (!remove && !prev && text === ctxPop.word && ctxPop.word !== ctxPop.shown) {
-      say("בטקסט כבר כתוב כך. כלל ההחלפה של השיעור מציג את המילה אחרת; כדי להשאיר אותה, בטל את הכלל", true, 6500);
+      if (!canFixAlone(ctxPop.d)) { say("המילה הזאת רחוקה מהמקום המודגש, ולכן אי אפשר להחריג אותה מהכלל מכאן", true, 5000); return; }
+      const kept = await sendOp({ op: "word", place: cur.place_key, side: ctxPop.side, d: ctxPop.d, old: ctxPop.word, new: ctxPop.word, old_key: cur.old_key },
+        `נשארת כמו שהיא: ${ctxPop.word}`);
+      if (!kept) return;
+      setWordFixes(m => ({ ...m, [key]: { text: ctxPop.word, opId: kept } }));
+      say(`נשמר: כאן נשארת "${ctxPop.word}", למרות הכלל של השיעור` + (DRY ? " (מצב ניסיון)" : ""), false, 4200);
+      setCtxPop(null);
       return;
     }
-    if (prev && !remove && text === ctxPop.word) { await undoCtx(); return; }      // חזרה למילה המקורית = ביטול התיקון
+    if (prev && !prev.keep && !remove && text === ctxPop.word) { await undoCtx(); return; }      // חזרה למילה המקורית = ביטול התיקון
     let did = false;
     if (canFixAlone(ctxPop.d) && (prev || text !== ctxPop.shown)) {
       if (prev) {                                                     // תיקון שני לאותה מילה: קודם מבטלים את הראשון, ורק אז שולחים חדש
-        if (DRY || !(await outbox.withdraw(prev.opId))) {
-          if (!(await sendOp({ op: "undo", of: prev.opId }, `ביטול תיקון: ${ctxPop.word}`))) return;
-        }
+        if (!(await cancelFix(prev, ctxPop.word))) return;
         await new Promise(r => window.setTimeout(r, 8));              // כדי שהביטול ייווצר לפני התיקון החדש
       }
       const sent = await sendOp({ op: "word", place: cur.place_key, side: ctxPop.side, d: ctxPop.d, old: ctxPop.word, new: text, old_key: cur.old_key },
@@ -635,18 +673,16 @@ export default function Review() {
   const undoCtx = async () => {
     if (!ctxPop) return;
     if (ctxPop.opt) {
-      const k = optKey(ctxPop.opt.ri, ctxPop.opt.wi);
+      const k = optKey(ctxPop.opt.wi);
       setOptFixes(m => { const c = { ...m }; delete c[k]; return c; });
       setCtxPop(null);
-      say("התיקון בוטל");
+      say("המילה כבר לא קבועה");
       return;
     }
     const key = fixKey(ctxPop.side, ctxPop.d);
-    const fixed = wordFixes[key];
+    const fixed = fixOf(ctxPop.side, ctxPop.d);
     if (!fixed) return;
-    if (!DRY && !(await outbox.withdraw(fixed.opId))) {
-      if (!(await sendOp({ op: "undo", of: fixed.opId }, `ביטול תיקון: ${ctxPop.word}`))) return;
-    }
+    if (!(await cancelFix(fixed, ctxPop.word))) return;
     setWordFixes(m => { const c = { ...m }; delete c[key]; return c; });
     setCtxPop(null);
     say("התיקון בוטל");
@@ -947,6 +983,10 @@ export default function Review() {
     const bWords = cur.context_before.slice(cut), aWords = cur.context_after.slice(0, prefs.textA);
     const bOrig = (cur.orig?.before ?? cur.context_before).slice(cut), aOrig = (cur.orig?.after ?? cur.context_after).slice(0, prefs.textA);
     const { shown, hidden } = visibleReadings(cur.readings, expanded);
+    // 09.12.2026: כשהמתג "תיקון מילה במילה" פועל, גם במקום המודגש שלמעלה כל מילה נוגעים בה לבדה ומתקנים רק אותה
+    const pWords = placeWords(), pFixes = placeFixes(), hasFixes = Object.keys(pFixes).length > 0;
+    const placeEdit = (editWords || hasFixes) && pWords.length > 0;
+    const pFixedText = hasFixes ? piecesText(mergeFixes(pWords, pFixes, pWords)) : "";
     const room = marginsInClip({ t0: cur.t0, t1: cur.t1, clip_t0: cur.clip_t0, clip_t1: cur.clip_t1, hasClip: !cur.audio_url });
     return (
       <div className="rv-q rv-qs" key={cur.id}>
@@ -962,19 +1002,28 @@ export default function Review() {
           <div className="rv-card rv-sent">
             {/* 09.12.2026: נגיעה במילה המודגשת פותחת את האפשרויות (כן, ודאי, לא, נוסחים, כתיבה) — כמו לחיצה על מילה במחשב.
                 נגיעה בכל מילה אחרת פותחת חלונית תיקון: לתקן את המילה, לסמן שלא נאמרה, או להחליף אותה בכל השיעור. */}
-            {bWords.map((w, k) => { const d = bWords.length - k; const fx = wordFixes[fixKey("before", d)]; return (
+            {bWords.map((w, k) => { const d = bWords.length - k; const fx = fixOf("before", d); return (
               <span key={`b${k}`} className={`ctx w ${fx ? "fixed" : ""}`} role="button" tabIndex={0} data-testid="rv-ctx" data-d={d}
                 onClick={() => openCtx("before", d, bOrig[k] ?? w, w)}>{fx ? (fx.text || "∅") : w}{" "}</span>); })}
             <mark className={`${cur.place ? "" : "empty"} tap`} role="button" tabIndex={0} data-testid="rv-place"
               aria-label={`המקום המודגש: ${cur.place || "כלום"}. נגיעה פותחת אפשרויות`} title="נגיעה פותחת אפשרויות: כן, ודאי, לא, או תיקון"
-              onClick={openWordPop} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openWordPop(); } }}>{cur.place || " "}</mark>
-            {aWords.map((w, k) => { const d = k + 1; const fx = wordFixes[fixKey("after", d)]; return (
+              onClick={openWordPop} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openWordPop(); } }}>{placeEdit
+                ? pWords.map((w, wi) => { const f = pFixes[wi]; const fx = f !== undefined; return (
+                  <span key={wi} className={`pw ${fx ? "fixed" : ""}`} data-testid="rv-pw" title={fx ? "המילה הזאת נקבעה" : "נגיעה קובעת את המילה הזאת"}
+                    onClick={e => { e.stopPropagation(); openOpt(wi, w); }}>{fx ? (f || "∅") : w}{wi < pWords.length - 1 ? " " : ""}</span>); })
+                : (cur.place || " ")}</mark>
+            {aWords.map((w, k) => { const d = k + 1; const fx = fixOf("after", d); return (
               <span key={`a${k}`} className={`ctx w ${fx ? "fixed" : ""}`} role="button" tabIndex={0} data-testid="rv-ctx-after" data-d={d}
                 onClick={() => openCtx("after", d, aOrig[k] ?? w, w)}>{" "}{fx ? (fx.text || "∅") : w}</span>); })}
             <div className="rv-when">
               <span><Clock className="i" style={{ width: 14, height: 14, verticalAlign: -2 }} /> {mmss(cur.t0)}{cur.t1 != null ? "–" + mmss(cur.t1) : ""}</span>
-              <span>{cur.kind === "listen" ? "מודגש: הנוסח הראשי" : "מודגש: מה שבטקסט הנכון עכשיו"}</span>
+              <span>{placeEdit ? "נגיעה במילה מודגשת קובעת אותה" : cur.kind === "listen" ? "מודגש: הנוסח הראשי" : "מודגש: מה שבטקסט הנכון עכשיו"}</span>
             </div>
+            {hasFixes && <div className="rv-held rv-pfix" data-testid="rv-pfix">
+              <span><Pencil className="i" /> עם מה שקבעת: <b>{pFixedText || "(כלום — המילים לא נאמרו)"}</b>
+                <small className="rv-muted"> · אשר, או בחר נוסח מלמטה: המילים שקבעת יגברו</small></span>
+              <button className="rv-btn primary" type="button" data-testid="rv-pfix-ok" onClick={() => popYes(false)}><Check className="i" />אשר</button>
+            </div>}
           </div>
           {clipState === "missing" && <div className="rv-note">{cur.t0 == null ? "אין זמן למקום הזה, ולכן אין קטע שמע." : "קטע השמע לא הורד עדיין (צריך חיבור פעם אחת)."}</div>}
         </div>
@@ -989,19 +1038,20 @@ export default function Review() {
             <span><CheckCircle2 className="i" /> נשמר: <b>{held.shown}</b></span>
             <button className="rv-btn primary" type="button" data-testid="rv-next" onClick={goHeld}><SkipForward className="i" />לשאלה הבאה</button>
           </div>}
-          {/* 09.12.2026 — תיקון מילה במילה: כשהמתג פועל, נגיעה במילה בתוך נוסח מתקנת רק אותה. אחר כך מאשרים את הנוסח:
-              המילים שתוקנו ביד גוברות, ושאר המילים מאושרות כמו שהן. */}
+          {/* 09.12.2026 — תיקון מילה במילה: כשהמתג פועל, נגיעה במילה במקום המודגש שלמעלה קובעת אותה (תיקון, אישור או
+              "לא נאמרה"). המילים שנקבעו גוברות על כל נוסח שנבחר; שאר המילים הן של הנוסח שנבחר. */}
           <button type="button" className="rv-auto" role="switch" aria-checked={editWords} data-testid="rv-editwords"
-            onClick={() => { const on = !editWords; setPrefs({ editWords: on }); say(on ? "נגיעה במילה בתוך נוסח מתקנת רק אותה. אחר כך מאשרים את הנוסח" : "נגיעה בנוסח מאשרת אותו", false, 3200); }}>
-            <span className="knob" aria-hidden="true" /><Pencil className="i" /><span>תיקון מילה במילה בתוך נוסח</span><b>{editWords ? "פועל" : "כבוי"}</b></button>
+            onClick={() => { const on = !editWords; setPrefs({ editWords: on }); say(on ? "נגיעה במילה במקום המודגש שלמעלה קובעת אותה. המילים שקבעת יגברו על כל נוסח שתבחר" : "נגיעה במקום המודגש פותחת את האפשרויות", false, 3600); }}>
+            <span className="knob" aria-hidden="true" /><Pencil className="i" /><span>תיקון מילה במילה במקום המודגש</span><b>{editWords ? "פועל" : "כבוי"}</b></button>
           <div className="rv-answers" role="group" aria-label="מה נאמר?">
             {shown.map((r, i) => (
-              <button key={i} type="button" className={`rv-ans ${r.text ? "" : "empty"} ${hit === i ? "hit" : ""} ${editWords ? "editing" : ""}`} onClick={() => chooseReading(r, i)}>
+              <button key={i} type="button" className={`rv-ans ${r.text ? "" : "empty"} ${hit === i ? "hit" : ""}`} onClick={() => chooseReading(r, i)}>
                 <span className="n" aria-hidden="true">{i + 1}</span>
-                <span className="t"><b>{r.text ? readingWords(r).map((w, wi) => { const f = optFixes[optKey(i, wi)]; const fx = f !== undefined && f !== w; return (
-                  <span key={wi} className={`ow ${fx ? "fixed" : ""}`} data-testid="rv-ow"
-                    onClick={editWords ? e => { e.stopPropagation(); openOpt(i, wi, w); } : undefined}>{fx ? (f || "∅") : w}{" "}</span>); })
-                  : "(כלום — המילים לא נאמרו)"}</b><small>{readingLine(r)}{editWords ? " · נגיעה במילה מתקנת אותה; נגיעה במספר מאשרת את הנוסח" : ""}</small></span>
+                {/* הנוסח מוצג כפי שיישמר: המילים שנקבעו למעלה (בירוק) ושאר המילים של הנוסח הזה */}
+                <span className="t"><b>{(() => { const f = hasFixes ? fixedReading(r) : null;
+                  if (f) return f.pieces.length ? f.pieces.map((p, wi) => <span key={wi} className={`ow ${p.fixed ? "fixed" : ""}`} data-testid="rv-ow">{p.text}{" "}</span>) : "(כלום — המילים לא נאמרו)";
+                  return r.text ? readingWords(r).map((w, wi) => <span key={wi} className="ow" data-testid="rv-ow">{w}{" "}</span>) : "(כלום — המילים לא נאמרו)"; })()}</b>
+                  <small>{readingLine(r)}{hasFixes ? " · עם המילים שקבעת למעלה" : ""}</small></span>
                 {r.is_ref ? <span className="tag">בטקסט הנכון</span> : r.is_main ? <span className="tag">בנוסח הראשי</span> : null}
               </button>
             ))}
@@ -1201,8 +1251,8 @@ export default function Review() {
   /** החלונית של מילה מההקשר: לתקן, לסמן שלא נאמרה, או להחליף בכל השיעור. */
   const ctxPopView = () => {
     if (!ctxPop || !cur || screen !== "question") return null;
-    const optFixed = ctxPop.opt ? optFixes[optKey(ctxPop.opt.ri, ctxPop.opt.wi)] : undefined;
-    const fixed = ctxPop.opt ? (optFixed !== undefined && optFixed !== ctxPop.word ? { text: optFixed, opId: "" } : undefined) : wordFixes[fixKey(ctxPop.side, ctxPop.d)];
+    const optFixed = ctxPop.opt ? optFixes[optKey(ctxPop.opt.wi)] : undefined;
+    const fixed = ctxPop.opt ? (optFixed !== undefined ? { text: optFixed, opId: "" } : undefined) : fixOf(ctxPop.side, ctxPop.d);
     const alone = ctxPop.opt ? true : canFixAlone(ctxPop.d);
     const text = ctxPop.text.trim();
     const cut = text && text !== ctxPop.word ? sharedPrefix(ctxPop.word, text) : "";
@@ -1215,7 +1265,7 @@ export default function Review() {
         <div className="rv-sheet-in">
           <h2 className="rv-wpop-word">"{ctxPop.shown}"</h2>
           <p className="rv-muted rv-small" style={{ margin: "0 0 10px" }}>{fixed ? "המילה הזאת כבר תוקנה כאן. אפשר לשנות או לבטל."
-            : ctxPop.opt ? "תקן רק את המילה הזאת. אחר כך אשר את הנוסח: התיקון שלך יגבר, ושאר המילים יאושרו כמו שהן."
+            : ctxPop.opt ? "תקן את המילה, או שמור אותה כמו שהיא כדי לקבוע אותה. המילים שקבעת גוברות על כל נוסח שתבחר; שאר המילים נלקחות מהנוסח שבחרת."
             : alone ? "המילה שגויה? כתוב את המילה הנכונה." : "המילה הזאת רחוקה מהמקום המודגש, ולכן אפשר לתקן אותה רק ככלל לכל השיעור."}</p>
           <div className="rv-wtype">
             <input type="text" dir="rtl" autoComplete="off" aria-label="המילה הנכונה" placeholder="המילה הנכונה" data-testid="rv-cinput" value={ctxPop.text}

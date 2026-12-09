@@ -18,8 +18,12 @@ export interface Reading {
   /** דרגת המשמעות של ההבדל במקום (09.12.2026). המחשב שם אותה על הנוסח הראשון, כדי לא לשנות את הטבלה בענן. */
   sev?: Severity;
   /** סימונים מהמחשב, על הנוסח הראשון (09.12.2026): הטקסט שלנו לבד מול המקורות החזקים; המקום במדגם האקראי. */
-  flags?: { alone?: boolean; sample?: boolean };
+  flags?: { alone?: boolean; sample?: boolean; fixed?: CtxFix[] };
 }
+
+/** מילת הקשר שכבר תוקנה ביד במחשב (09.12.2026): הצד, המרחק מהמקום המודגש, המילה הישנה והחדשה, ומזהה התיקון (לביטול).
+    keep: המילה אושרה כמו שהיא — מוחרגת מכללי ההחלפה של השיעור. */
+export interface CtxFix { side: "before" | "after"; d: number; old: string; new: string; id: string; keep?: boolean }
 
 /** דרגת המשמעות: rank עולה עם המשמעות — 0 לא מהותי, 1 קל, 2 בינוני, 3 מהותי, 4 הכי חמור. */
 export interface Severity {

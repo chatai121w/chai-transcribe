@@ -453,7 +453,7 @@ test('כלל שפותר את השאלה הנוכחית: עוברים לשאלה 
   await expect(page.getByTestId('rv-place')).toHaveText('בגדירה');           // נשארים בשאלה שנענתה, כמו שהמתג קובע
 });
 
-test('המתג "תיקון מילה במילה בתוך נוסח" נשמר אחרי סגירה ופתיחה', async ({ page }) => {
+test('המתג "תיקון מילה במילה" נשמר אחרי סגירה ופתיחה', async ({ page }) => {
   await fakeQueue(page, STANDARD);
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
@@ -463,32 +463,103 @@ test('המתג "תיקון מילה במילה בתוך נוסח" נשמר אח�
   await page.locator('.rv-rec').first().click({ timeout: 40_000 });
   await page.getByRole('button', { name: 'התחל' }).click();
   await expect(page.getByTestId('rv-editwords')).toHaveAttribute('aria-checked', 'true');
-  await page.getByTestId('rv-ow').first().tap();                        // נגיעה במילה פותחת תיקון, לא שומרת תשובה
+  await page.getByTestId('rv-pw').first().tap();                        // נגיעה במילה שלמעלה פותחת תיקון, לא שומרת תשובה
   await expect(page.getByTestId('rv-cpop')).toBeVisible();
 });
 
-test('תיקון מילה במילה בתוך נוסח: המילים שתוקנו ביד גוברות, ושאר הנוסח מאושר כמו שהוא', async ({ page }) => {
+test('מילים שנקבעו למעלה גוברות על נוסח של מתמלל אחר שנבחר מלמטה; שאר המילים שלו נשארות', async ({ page }) => {
+  // בקשת המשתמש מ-09.12, 16:10: משנים רק בטקסט שלמעלה; מה שסומן קובע; נוסח שנבחר מלמטה מקבל את המילים שנקבעו
   const long = { id: 'r:50-55', kind: 'ref', tier: 'b', why: '', old_key: 'x', t0: 50, t1: 55, before: ['לפני'], place: 'ויש מחמירים בכיסוי דאפילו בשביל', after: ['אחרי'],
-    readings: two('ויש מחמירים בכיסוי דאפילו בשביל', 'ויש מחמירים בכיסוי דאף על פי'), severity: BIG };
+    readings: two('ויש מחמירים בכיסוי דאפילו בשביל', 'ויש מחמירים בכסוי דאף על פי'), severity: BIG };
   await fakeQueue(page, [long, place('r:60-61', 60, 'אמר', 'אומר', 'הוא', 'כך')]);
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
   const second = page.locator('.rv-ans').nth(1);
-  await second.getByTestId('rv-ow').nth(1).tap();                            // המתג כבוי: נגיעה במילה מאשרת את כל הנוסח, כמו תמיד
-  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: 'ויש מחמירים בכיסוי דאף על פי', typed: null, certain: false });
+  await second.getByTestId('rv-ow').nth(1).tap();                            // נגיעה בנוסח שלמטה תמיד בוחרת אותו — שם לא מתקנים מילים
+  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: 'ויש מחמירים בכסוי דאף על פי', typed: null, certain: false });
   await page.getByRole('button', { name: 'בטל' }).click();
-  await expect(page.getByTestId('rv-place')).toHaveText('ויש מחמירים בכיסוי דאפילו בשביל');
   await page.getByTestId('rv-editwords').tap();                              // מפעילים "תיקון מילה במילה"
-  await expect(page.getByTestId('rv-editwords')).toHaveAttribute('aria-checked', 'true');
-  await second.getByTestId('rv-ow').nth(1).tap();                            // "מחמירים" בנוסח השני
-  await expect(page.getByTestId('rv-cpop')).toContainText('התיקון שלך יגבר');
-  await page.getByTestId('rv-cinput').fill('מקילים');
+  await second.getByTestId('rv-ow').nth(1).tap();                            // גם כשהמתג פועל: למטה רק בוחרים
+  await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
+  await page.getByRole('button', { name: 'בטל' }).click();
+  await page.getByTestId('rv-pw').nth(2).tap();                              // למעלה: "בכיסוי"
+  await expect(page.getByTestId('rv-cpop')).toContainText('גוברות על כל נוסח');
+  await page.getByTestId('rv-cinput').fill('בבישול');
   await page.getByTestId('rv-csave').tap();
-  await expect(second.getByTestId('rv-ow').nth(1)).toHaveText(/מקילים/);
-  await expect(second.getByTestId('rv-ow').nth(1)).toHaveClass(/fixed/);
-  await expect(page.getByTestId('rv-place')).toHaveText('ויש מחמירים בכיסוי דאפילו בשביל');   // עוד לא נענה
-  await second.getByTestId('rv-ow').nth(5).tap();                            // "פי": מוחקים אותה
+  await page.getByTestId('rv-pw').nth(1).tap();                              // "מחמירים": נכונה כמו שהיא — נקבעת בלי שינוי
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.getByTestId('rv-pw').nth(1)).toHaveClass(/fixed/);
+  await expect(page.getByTestId('rv-pfix')).toContainText('ויש מחמירים בבישול דאפילו בשביל');
+  // הנוסח של המתמלל האחר מוצג כפי שיישמר: המילים שקבעתי בירוק, והשאר שלו
+  await expect(second).toContainText('ויש מחמירים בבישול דאף על פי');
+  await expect(second.locator('.ow.fixed')).toHaveCount(2);
+  await second.locator('.n').tap();                                          // בוחרים את הנוסח שלו
+  expect(await lastAnswer(page)).toEqual({ kind: 'typed', chosen: null, typed: 'ויש מחמירים בבישול דאף על פי', certain: false });
+});
+
+test('המתג "תיקון מילה במילה": גם במקום המודגש שלמעלה נוגעים במילה אחת ומתקנים רק אותה, ואז מאשרים', async ({ page }) => {
+  // בקשת המשתמש מ-09.12, 16:05: "תיקון מילה זה רק בחלק העליון" — בלי לרדת לרשימת הנוסחים
+  const long = { id: 's:7', kind: 'listen', tier: 'b', why: '', old_key: 'x', t0: 50, t1: 60, before: ['שזה', 'נקרא'], after: ['אם', 'בישלו'],
+    place: 'נת ברנת צדיקי סילביית הרמוא', readings: two('נת ברנת צדיקי סילביית הרמוא', 'נותן טעם בר נותן טעם'), severity: BIG };
+  await fakeQueue(page, [long, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-pw')).toHaveCount(0);                     // המתג כבוי: המקום המודגש הוא יחידה אחת
+  await page.getByTestId('rv-editwords').tap();
+  await expect(page.getByTestId('rv-pw')).toHaveCount(5);                     // חמש מילים, כל אחת לבדה
+  await page.getByTestId('rv-pw').nth(3).tap();                               // "סילביית"
+  await expect(page.getByTestId('rv-cpop')).toContainText('סילביית');
+  await expect(page.getByTestId('rv-wpop')).toHaveCount(0);                   // לא נפתחה החלונית של כל המקום
+  await page.getByTestId('rv-cinput').fill('שולחן');
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.getByTestId('rv-pw').nth(3)).toHaveText(/שולחן/);         // המילה מוצגת מתוקנת, במקום עצמו
+  await expect(page.getByTestId('rv-pw').nth(3)).toHaveClass(/fixed/);
+  await expect(page.getByTestId('rv-pfix')).toContainText('נת ברנת צדיקי שולחן הרמוא');
+  await expect(page.locator('.rv-ans').nth(1)).toContainText('שולחן');        // גם הנוסח האחר שלמטה מוצג עם המילה שנקבעה
+  await page.getByTestId('rv-pw').nth(2).tap();                               // "צדיקי": לא נאמרה
   await page.getByTestId('rv-cdel').tap();
-  await second.locator('.n').tap();                                          // מאשרים את הנוסח (נגיעה במספר)
-  expect(await lastAnswer(page)).toEqual({ kind: 'typed', chosen: null, typed: 'ויש מקילים בכיסוי דאף על', certain: false });
+  await expect(page.getByTestId('rv-pfix')).toContainText('נת ברנת שולחן הרמוא');
+  await page.getByTestId('rv-pfix-ok').tap();                                 // מאשרים מלמעלה
+  expect(await lastAnswer(page)).toEqual({ kind: 'typed', chosen: null, typed: 'נת ברנת שולחן הרמוא', certain: false });
+});
+
+test('מילת הקשר שכבר תוקנה במחשב מוצגת מתוקנת גם בשאלה אחרת, ואפשר לבטל אותה', async ({ page }) => {
+  const first = { ...place('r:10-11', 10, 'אמר', 'אומר', 'על הגדרה הזאת הוא', 'שזה מותר לכתחילה') } as any;
+  first.fixed = [{ side: 'before', d: 3, old: 'הגדרה', new: 'הקדירה', id: 'e-77' }];
+  await fakeQueue(page, [first, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const word = page.locator('[data-testid="rv-ctx"][data-d="3"]');
+  await expect(word).toHaveText(/הקדירה/);                                    // מוצג התיקון, לא המילה הישנה
+  await expect(word).toHaveClass(/fixed/);
+  await word.tap();
+  await expect(page.getByTestId('rv-cpop')).toContainText('כבר תוקנה');
+  await page.getByTestId('rv-cundo').tap();
+  await expect(page.locator('.rv-toast')).toContainText('התיקון בוטל');
+  await expect(word).toHaveText(/הגדרה/);                                     // חזרה המילה המקורית
+  await expect(word).not.toHaveClass(/fixed/);
+});
+
+test('החרגה מכלל: במקום אחד המילה נשארת כמו שהיא, למרות כלל ההחלפה של השיעור', async ({ page }) => {
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  await page.getByTestId('rv-rules-open').tap();
+  await page.getByTestId('rv-rule-from').fill('הגדרה');
+  await page.getByTestId('rv-rule-to').fill('הקדירה');
+  await page.getByTestId('rv-rule-add').tap();
+  await expect(page.getByTestId('rv-rule')).toHaveCount(1);
+  await page.getByTestId('rv-rules').getByRole('button', { name: 'סגור' }).click();
+  await page.getByRole('button', { name: 'התחל' }).click();
+  for (let i = 0; i < 2; i++) { await page.locator('.rv-ans').first().click(); await page.waitForTimeout(350); }
+  await expect(page.getByTestId('rv-place')).toHaveText('אמר');
+  const word = page.getByTestId('rv-ctx').nth(1);
+  await expect(word).toHaveText(/הקדירה/);                                    // הכלל מציג את המילה מוחלפת
+  await word.tap();
+  await page.getByTestId('rv-cinput').fill('הגדרה');                          // כאן נאמר באמת "הגדרה"
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.locator('.rv-toast')).toContainText('כאן נשארת "הגדרה"');
+  await expect(word).toHaveText(/הגדרה/);
+  await expect(word).toHaveClass(/fixed/);
+  await word.tap();                                                          // פתיחה חוזרת: המילה רשומה כקבועה, ואפשר לבטל
+  await expect(page.getByTestId('rv-cundo')).toBeVisible();
 });

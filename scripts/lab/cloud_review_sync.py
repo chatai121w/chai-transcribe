@@ -147,7 +147,9 @@ def item_row(q: dict, it: dict, priority: int) -> dict:
     if sev and readings:
         readings[0]["sev"] = {"level": int(sev["level"]), "label": sev["label"], "why": sev["why"], "rank": int(sev["rank"])}
     # סימונים לאפליקציה, באותה דרך: "הטקסט שלנו לבד" (ראשונים בתור) ו"במדגם האקראי"
-    flags = {k: True for k in ("alone", "sample") if it.get(k)}
+    flags: dict = {k: True for k in ("alone", "sample") if it.get(k)}
+    if it.get("fixed"):                                              # מילות הקשר שכבר תוקנו ביד (או הוחרגו מכלל)
+        flags["fixed"] = [{k: f.get(k) for k in ("side", "d", "old", "new", "id", "keep")} for f in it["fixed"]][:24]
     if flags and readings:
         readings[0]["flags"] = flags
     row = {"set_id": q["set"], "item_id": q["item"], "set_title": q.get("title") or "", "item_title": q.get("item_title") or "",
@@ -253,6 +255,9 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
                                "to": op.get("to"), "prefixes": op.get("prefixes", True)}, via=VIA)
         elif kind == "rule-off":
             res = cq.remove_rule({**base, "id": op.get("id")}, via=VIA)
+        elif kind == "undo" and op.get("entry"):
+            # ביטול של תיקון מילה לפי המזהה שלו במחשב — לתיקון שנעשה במכשיר אחר או לפני שהאפליקציה נסגרה
+            res = cq.undo({**base, "undo": {"kind": "ref", "entry_id": str(op.get("entry"))}}, via=VIA)
         elif kind == "undo":
             target = (lookup(str(op.get("of") or "")) if lookup else None) or {}
             token = (target.get("apply_result") or {}).get("undo")
@@ -266,7 +271,7 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
                 "result": {"current": getattr(e, "current", None) or {}}}
     except (KeyError, ValueError) as e:
         return {"status": "error", "note": str(e.args[0] if e.args else e), "result": None}
-    small = {k: res.get(k) for k in ("kind", "saved", "undo", "dry_run", "index", "resolved") if k in res}
+    small = {k: res.get(k) for k in ("kind", "saved", "undo", "dry_run", "index", "resolved", "keep") if k in res}
     if res.get("rule"):
         small["rule"] = {k: res["rule"].get(k) for k in ("id", "from", "to", "prefixes")}
     return {"status": "applied", "note": None, "result": small}
