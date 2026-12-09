@@ -43,6 +43,9 @@ class TranscribeSettings:
     # רגישות גלאי הדיבור במצב מנות (0.1 עד 0.9). None = ברירת המחדל של המנוע (0.5).
     # נשלח רק במדידה: ההשערה היא שסף נמוך יותר שומר מילים שנאמרות בשקט.
     vad_threshold: float | None = None
+    # True = חום 0 בלבד, בלי ניסיון חוזר בחום גבוה (רלוונטי רק לתמלול הרציף; במצב מנות
+    # המנוע ממילא משתמש רק בחום הראשון). None = ברירת המחדל של המנוע. נשלח רק במדידה.
+    no_temperature_fallback: bool | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     @property
@@ -170,6 +173,7 @@ def resolve_transcribe_settings(
         compression_ratio_threshold=optional_threshold(form.get("compression_ratio_threshold")),
         vad_filter=optional_flag(form.get("vad_filter")),
         vad_threshold=optional_threshold(form.get("vad_threshold"), low=0.1, high=0.9),
+        no_temperature_fallback=True if optional_flag(form.get("no_temperature_fallback")) else None,
     )
 
 
@@ -203,6 +207,8 @@ def build_transcribe_kwargs(
         "hotwords": hotwords,
         "initial_prompt": prompt,
     }
+    if settings.no_temperature_fallback:
+        common["temperature"] = 0.0
     if settings.compression_ratio_threshold is not None:
         common["compression_ratio_threshold"] = settings.compression_ratio_threshold
     if settings.fast_mode:

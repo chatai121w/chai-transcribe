@@ -242,3 +242,14 @@ def test_the_batched_speech_threshold_is_passed_only_when_sent():
     assert s.vad_threshold == 0.35
     assert resolve({"vad_threshold": "5"}).vad_threshold is None       # מחוץ לטווח
     assert resolve({}).vad_threshold is None
+
+
+def test_the_temperature_fallback_can_be_switched_off_only_when_sent():
+    for fast in (True, False):
+        _, kwargs = _build(_Settings(fast_mode=fast), "he", prompt=None, hotwords=None)
+        assert "temperature" not in kwargs                       # כמו קודם: ברירת המחדל של המנוע
+        _, kwargs = _build(_Settings(fast_mode=fast, no_temperature_fallback=True), "he", prompt=None, hotwords=None)
+        assert kwargs["temperature"] == 0.0
+    assert resolve({"no_temperature_fallback": "1"}).no_temperature_fallback is True
+    assert resolve({"no_temperature_fallback": "0"}).no_temperature_fallback is None
+    assert resolve({}).no_temperature_fallback is None
