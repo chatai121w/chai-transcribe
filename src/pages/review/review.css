@@ -393,6 +393,7 @@
 .rv-ftrun{margin:0 0 6px;padding:2px 0;border-bottom:1px dashed var(--line)}
 .rv-ft .ftw .add{font-weight:700;color:#0b4a8f;background:rgba(11,74,143,.12);border-radius:5px;padding:0 2px;text-decoration:underline;text-underline-offset:4px}
 .rv-ftplayer .rv-seek{margin-inline:12px}
+.rv-ftopen{background:rgba(201,162,39,.22);border-color:#c9a227}
 .rv-ftgap{border:0;background:transparent;color:var(--muted);font:inherit;font-weight:700;padding:0 6px;cursor:pointer}
 .rv-ft .ftw.last{background:rgba(47,122,74,.20);color:#1f5a35;outline:2px solid #e0b100;outline-offset:-1px;border-radius:6px}
 .rv-ft .ftw.ks{border-bottom:2px dashed #b8860b}

@@ -773,7 +773,8 @@ test('התמלול המלא: כל הטקסט עם כל התיקונים; לחי�
   const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
   await expect(page.getByTestId('rv-ftw')).toHaveCount(12);                  // כל הטקסט, מההתחלה עד הסוף
   await expect(page.getByTestId('rv-ft')).toContainText('שמו את הקדירה על האש הגדולה ואז');
-  await expect(page.getByTestId('rv-ft-sum')).toContainText('2 תיקונים · 1 פתוחים');
+  await expect(page.getByTestId('rv-ft-sum')).toContainText('2 תיקונים');
+  await expect(page.getByTestId('rv-ft-open')).toHaveText('1 פתוחים');
   await expect(w(2)).toHaveAttribute('data-kind', 'h');                       // השתנה בהכרעה בשמיעה
   await expect(w(4)).toHaveAttribute('data-kind', 'f');                       // תוקן ביד
   await expect(w(7)).toHaveAttribute('data-kind', 'o');                       // עוד לא הוכרע
@@ -951,7 +952,7 @@ test('התמלול המלא: מקום פתוח שכבר אינו בתור — מ
   await page.getByTestId('rv-tab-text').tap();
   const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
   const lastOp = async () => JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-lastop')) || 'null');
-  await expect(page.getByTestId('rv-ft-sum')).toContainText('4 פתוחים');
+  await expect(page.getByTestId('rv-ft-open')).toHaveText('4 פתוחים');
   // תיקון של מילה פתוחה
   await longPress(page, '[data-testid="rv-ftw"][data-s="1"]');
   await expect(page.getByTestId('rv-tpop')).toBeVisible();
@@ -973,7 +974,7 @@ test('התמלול המלא: מקום פתוח שכבר אינו בתור — מ
   expect(await lastOp()).toEqual({ op: 'word-at', s: 4, e: 6, old: 'וכן נוהגים', new: 'וכן נוהגים', confirm: true });
   await expect(w(4)).toHaveAttribute('data-kind', 'p');
   await expect(w(5)).toHaveAttribute('data-kind', 'p');
-  await expect(page.getByTestId('rv-ft-sum')).not.toContainText('פתוחים');      // לא נשאר מקום פתוח
+  await expect(page.getByTestId('rv-ft-open')).toHaveCount(0);      // לא נשאר מקום פתוח
   // ביטול אישור: שתי המילים של אותה פעולה חוזרות להיות פתוחות
   await longPress(page, '[data-testid="rv-ftw"][data-s="4"]');
   await page.getByTestId('rv-trestore').tap();
@@ -1222,7 +1223,7 @@ test('הקלטה שכל המקומות שלה נענו ממשיכה להופיע
   const rec = page.locator('.rv-rec');
   await expect(rec).toHaveCount(1, { timeout: 40_000 });
   await expect(rec).toContainText('הקלטה מלאכותית');
-  await expect(page.getByTestId('rv-rec-done')).toContainText('הכול נבדק');
+  await expect(page.getByTestId('rv-rec-done')).toContainText('התור ריק');
   await rec.click();
   await expect(page.getByTestId('rv-count')).toContainText('אין כרגע מקומות לבדיקה');
   await expect(page.locator('.rv-h1')).toContainText('הקלטה מלאכותית');
@@ -1428,4 +1429,85 @@ test('התמלול המלא, תצוגה "נקי": בלי שום סימון, ומ
   expect(await page.evaluate(() => localStorage.getItem('review-ft-clean'))).toBe('1');
   await page.getByTestId('rv-ft-clean').tap();
   await expect(marked).toHaveCount(6);                                         // שניים מהמחשב, וארבעה שנעשו עכשיו
+});
+
+test('התמלול המלא: הכפתור "N פתוחים" מציג רק את המקומות שעוד לא הוכרעו, וכל אחד שנסגר יורד מהרשימה', async ({ page }) => {
+  // המשתמש (09.12, 23:05): "איפה 75 הקשים, למה לא רואה אותם" — הם היו מפוזרים בטקסט, ובתצוגה הנקייה בלי שום סימון
+  const TEXT = { chunks: [
+    { key: '0', t0: 5, u: ['אחת', 'שתיים', 'שלוש', 'ארבע', 'חמש', ['מובהר', 'מובהר', 'o', 'w:22', 1], ['להלן', 'להלום', 'f', 'c9', 1], ['ברמו', 'ברמו', 'o', 'w:22', 1],
+      'שש', 'שבע', 'שמונה', 'תשע', 'עשר', 'אחת-עשרה', 'שתים-עשרה'], t: [5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] },
+    { key: '15', t0: 70, u: ['קטע', 'בלי', 'מקומות', 'פתוחים'], t: [70, 71, 72, 73] },
+    { key: '19', t0: 130, u: ['עוד', ['נוהגים', 'נוהגים', 'o', 'w:40', 1], 'כך'], t: [130, 131, 132] },
+  ] };
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const btn = page.getByTestId('rv-ft-open');
+  await expect(btn).toHaveText('3 פתוחים');
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(22);
+  await page.getByTestId('rv-ft-clean').tap();                                 // גם מהתצוגה הנקייה, שבה אין סימונים
+  await btn.tap();
+  await expect(btn).toHaveAttribute('aria-checked', 'true');
+  await expect(page.getByTestId('rv-ft-clean')).toHaveAttribute('aria-checked', 'false');
+  // רק שני הקטעים שיש בהם מקום פתוח, עם שלוש מילים מכל צד; הקטע האמצעי לא מוצג
+  await expect(page.getByTestId('rv-ftrun')).toHaveCount(2);
+  await expect(page.locator('[data-testid="rv-ftw"][data-kind="o"]')).toHaveCount(3);
+  await expect(page.getByTestId('rv-ft')).not.toContainText('בלי');
+  await expect(page.getByTestId('rv-ft')).not.toContainText('אחת-עשרה');
+  await expect(page.getByTestId('rv-ft')).toContainText('שלוש');
+  // סוגרים מקום אחד: הוא יורד מהרשימה, והמספר יורד
+  await longPress(page, '[data-testid="rv-ftw"][data-s="20"]');
+  await page.getByTestId('rv-tok').tap();
+  await expect(btn).toHaveText('2 פתוחים');
+  await expect(page.getByTestId('rv-ftrun')).toHaveCount(1);
+  // "הכול נכון" על השאר: לא נשאר כלום
+  await longPress(page, '[data-testid="rv-ftw"][data-s="5"]');
+  await page.getByTestId('rv-tok').tap();
+  await longPress(page, '[data-testid="rv-ftw"][data-s="7"]');
+  await page.getByTestId('rv-tok').tap();
+  await expect(page.getByTestId('rv-ft-noopen')).toContainText('לא נשארו מקומות פתוחים');
+  await btn.tap();                                                             // חזרה לכל הטקסט
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(22);
+});
+
+test('תור ריק אינו "הכול נבדק": מילים שעוד לא הוכרעו נספרות בלוח הדקות, ויש כפתור שמוביל אליהן', async ({ page }) => {
+  // המשתמש (09.12, 23:00): "כתוב שנבדקו הכול... זה אפילו אם יש כאלה שדילגתי או לא עניתי? זה נראה שהכול נענה. מה הולך פה?"
+  // 73 מילים של מקומות שיצאו מהתור לא נספרו, והלוח סימן ✓ על כל הדקות
+  const TEXT = { chunks: [
+    { key: '0', t0: 5, u: ['אחת', 'שתיים', ['מובהר', 'מובהר', 'o', 'w:22', 1], ['להלן', 'להלום', 'f', 'c9', 1], ['ברמו', 'ברמו', 'o', 'w:22', 1], 'שש'], t: [5, 6, 10, 11, 12, 13] },
+    { key: '6', t0: 70, u: ['קטע', 'בלי', 'מקומות', 'פתוחים'], t: [70, 71, 72, 73] },
+    { key: '10', t0: 130, u: ['עוד', ['נוהגים', 'נוהגים', 'o', 'w:40', 1], 'כך'], t: [130, 131, 132] },
+  ] };
+  await fakeQueue(page, []);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await page.goto(SITE + '/review?mock=1');
+  await expect(page.locator('.rv-rec')).toHaveCount(1, { timeout: 40_000 });
+  await expect(page.getByTestId('rv-rec-done')).toContainText('התור ריק');      // לא "הכול נבדק"
+  await page.locator('.rv-rec').click();
+  // לשונית "לבדיקה": התור ריק, אבל כתוב כמה מילים עוד לא הוכרעו
+  await expect(page.getByTestId('rv-count')).toContainText('אין כרגע מקומות לבדיקה');
+  await expect(page.getByTestId('rv-open-words-todo')).toContainText('נשארו 3 מילים שעוד לא הוכרעו');
+  await expect(page.locator('.rv-card')).not.toContainText('כבר נבדקו');
+  // לשונית "נבדקו": הדקות שיש בהן מילים פתוחות אינן מסומנות כבוצעו
+  await page.getByTestId('rv-tab-done').tap();
+  await expect(page.getByTestId('rv-hsum')).toContainText('מילים שעוד לא הוכרעו 3');
+  await expect(page.getByTestId('rv-hsum')).toContainText('דקות שנשארו 2');
+  const min = (m: number) => page.locator(`[data-testid="rv-min"][data-min="${m}"]`);
+  await expect(min(0)).toHaveAttribute('data-state', 'open');
+  await expect(min(0)).toContainText('2');
+  await expect(min(1)).toHaveAttribute('data-state', 'empty');
+  await expect(min(2)).toHaveAttribute('data-state', 'open');
+  // מהדקה: כפתור שמוביל לתמלול המלא, בתצוגה של המקומות הפתוחים בלבד
+  await min(0).tap();
+  await page.getByTestId('rv-min-words').tap();
+  await expect(page.getByTestId('rv-tab-text')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByTestId('rv-ft-open')).toHaveAttribute('aria-checked', 'true');
+  await expect(page.locator('[data-testid="rv-ftw"][data-kind="o"]')).toHaveCount(3);
+  // סוגרים את כולן: הלוח מתעדכן
+  for (const s of [2, 4, 11]) { await longPress(page, `[data-testid="rv-ftw"][data-s="${s}"]`); await page.getByTestId('rv-tok').tap(); }
+  await page.getByTestId('rv-tab-done').tap();
+  await expect(page.getByTestId('rv-open-words')).toHaveCount(0);
+  await page.getByTestId('rv-tab-todo').tap();
+  await expect(page.getByTestId('rv-open-words-todo')).toHaveCount(0);
 });

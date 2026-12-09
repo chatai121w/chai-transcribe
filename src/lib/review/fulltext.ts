@@ -25,9 +25,9 @@ export function audioPiece(audio: TextAudio, t: number): { url?: string; path?: 
  * "רק תיקונים": מכל קטע נשארים רק התיקונים עצמם, עם ctx מילים מכל צד. תיקונים קרובים מתחברים לרצף אחד.
  * (קודם הוצגו קטעים שלמים שיש בהם תיקון — ובשיעור עם מאות תיקונים זה היה כל הטקסט, והכפתור נראה כאילו אינו עובד.)
  */
-export function fixRuns(units: TextUnit[], ctx = 3): TextUnit[][] {
+export function fixRuns(units: TextUnit[], ctx = 3, wanted: (u: TextUnit) => boolean = isFix): TextUnit[][] {
   const keep = units.map(() => false);
-  units.forEach((u, i) => { if (isFix(u)) for (let k = Math.max(0, i - ctx); k <= Math.min(units.length - 1, i + ctx); k++) keep[k] = true; });
+  units.forEach((u, i) => { if (wanted(u)) for (let k = Math.max(0, i - ctx); k <= Math.min(units.length - 1, i + ctx); k++) keep[k] = true; });
   const out: TextUnit[][] = [];
   let run: TextUnit[] = [];
   units.forEach((u, i) => { if (keep[i]) run.push(u); else if (run.length) { out.push(run); run = []; } });

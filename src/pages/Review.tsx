@@ -188,6 +188,8 @@ export default function Review() {
   useEffect(() => { try { localStorage.setItem("review-ft-clean", cleanView ? "1" : "0"); } catch { /* */ } }, [cleanView]);
   /** המקום (מספר המילה) של התיקון האחרון שנעשה מהתמלול המלא. */
   const [lastFix, setLastFix] = useState<number | null>(null);
+  /** תצוגה של המקומות שעוד לא הוכרעו בלבד (09.12.2026, המשתמש: "איפה הקשים, למה לא רואה אותם"). */
+  const [openOnly, setOpenOnly] = useState(false);
   useEffect(() => { setLastFix(null); }, [recording]);
   const [txtPop, setTxtPop] = useState<null | { unit: TextUnit; text: string;
     /** מקום שעוד לא הוכרע: המקום בתור הבדיקה שהתשובה נשמרת עליו. */
@@ -543,7 +545,7 @@ export default function Review() {
   }, [recording, MOCK]);
   // הטקסט המלא נטען כשפותחים את הלשונית: קודם מה ששמור בטלפון, ואחר כך מהענן (או מהמחשב, במצב ניסיון)
   useEffect(() => {
-    if (startTab !== "text" || !recording) return;
+    if (!recording) return;                                          // נטען בכניסה להקלטה ובכל מעבר לשונית: לפיו סופרים מילים שעוד לא הוכרעו
     let alive = true;
     const [setId, itemId] = recording.split("/");
     setTextState("loading");
@@ -1386,7 +1388,7 @@ export default function Review() {
               <div className="rv-muted rv-small">{r.setTitle}</div>
               {r.total ? <div className="rv-counts">
                 <span>חשד חזק <b>{r.counts.a}</b></span><span>לא הוכרע <b>{r.counts.b}</b></span><span>חשד חלש <b>{r.counts.c}</b></span>
-              </div> : <div className="rv-counts" data-testid="rv-rec-done"><span><CheckCircle2 className="i" /> הכול נבדק · נבדקו והתמלול המלא בפנים</span></div>}
+              </div> : <div className="rv-counts" data-testid="rv-rec-done"><span><CheckCircle2 className="i" /> התור ריק · נבדקו והתמלול המלא בפנים</span></div>}
             </button>
           ))}
         </div>
@@ -1414,7 +1416,11 @@ export default function Review() {
     const lastMinute = Math.ceil(Math.max(0, ...whole.map(i => i.t0 ?? 0)) / 60);
     // אילו דקות כבר נבדקו: מה שנסגר בענן (גם מהמחשב), מה שמחכה בטלפון לשליחה, ומה שנענה מאז שהדף נפתח
     const answeredHere = new Set([...pendingIds, ...Object.keys(sessionDone)]);
-    const checked = checkedLine(checkedRanges(whole.filter(i => !answeredHere.has(i.id)), [
+    // 09.12.2026 (המשתמש: "זה נראה שהכול נענה. מה הולך פה?") — מילים שעוד לא הוכרעו ואינן בתור (מקום שתוקנה בו מילה ביד)
+    // נספרות גם הן: הדקה שלהן אינה "בוצעה", ויש כפתור שמוביל אליהן בתמלול המלא.
+    const looseTimes = shownText.flatMap(c => c.units).filter(isLooseWord).map(u => u.t ?? null);
+    const goOpenWords = () => { setOpenOnly(true); setOnlyFixes(false); setCleanView(false); setStartTab("text"); };
+    const checked = checkedLine(checkedRanges([...whole.filter(i => !answeredHere.has(i.id)), ...looseTimes.map(t0 => ({ t0, readings: [] }))], [
       ...doneMarks.filter(d => `${d.set_id}/${d.item_id}` === recording),
       ...whole.filter(i => pendingIds.includes(i.id) && !sessionDone[i.id]),
       ...Object.values(sessionDone).filter(d => `${d.set_id}/${d.item_id}` === recording),
@@ -1443,12 +1449,15 @@ export default function Review() {
             {tabs}
             {!chunks.length ? <p className="rv-lead" data-testid="rv-ft-empty">{textState === "loading" ? "טוען את הטקסט..." : textState === "error" ? "הטקסט לא נטען. צריך חיבור." : "המחשב עוד לא העלה את הטקסט של ההקלטה הזאת."}</p> : <>
               <div className="rv-ftbar">
-                <span className="rv-small rv-muted" data-testid="rv-ft-sum">{tc.fixed} תיקונים{tc.open ? ` · ${tc.open} פתוחים` : ""}{tc.hints ? ` · ${tc.hints} הצעות של כללים` : ""}</span>
+                <span className="rv-small rv-muted" data-testid="rv-ft-sum">{tc.fixed} תיקונים{tc.hints ? ` · ${tc.hints} הצעות של כללים` : ""}</span>
+                {/* המקומות שעוד לא הוכרעו: כפתור שמציג רק אותם, כדי שיהיה קל למצוא ולסיים אותם */}
+                {(tc.open > 0 || openOnly) && <button type="button" className="rv-ftonly rv-ftopen" role="switch" aria-checked={openOnly} data-testid="rv-ft-open"
+                  title="להציג רק את המקומות שעוד לא הוכרעו" onClick={() => { setOpenOnly(v => !v); setOnlyFixes(false); setCleanView(false); }}>{tc.open} פתוחים</button>}
                 <button type="button" className="rv-zoombtn" aria-label="הקטן את הטקסט" disabled={prefs.size <= 14} onClick={() => setPrefs({ size: clamp(prefs.size - 2, 14, 34) })}>א−</button>
                 <button type="button" className="rv-zoombtn" aria-label="הגדל את הטקסט" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
-                <button type="button" className="rv-ftonly" role="switch" aria-checked={onlyFixes} data-testid="rv-ft-only" onClick={() => { setOnlyFixes(v => !v); setCleanView(false); }}>רק תיקונים</button>
+                <button type="button" className="rv-ftonly" role="switch" aria-checked={onlyFixes} data-testid="rv-ft-only" onClick={() => { setOnlyFixes(v => !v); setCleanView(false); setOpenOnly(false); }}>רק תיקונים</button>
                 <button type="button" className="rv-ftonly" role="switch" aria-checked={cleanView} data-testid="rv-ft-clean" title="כל הטקסט בלי סימונים; מסומן רק התיקון האחרון"
-                  onClick={() => { setCleanView(v => !v); setOnlyFixes(false); }}>נקי</button>
+                  onClick={() => { setCleanView(v => !v); setOnlyFixes(false); setOpenOnly(false); }}>נקי</button>
               </div>
               {/* נגיעה במילה: הנגן קופץ לכאן, נשאר למעלה בזמן הגלילה, ומשמיע את המקום. לחיצה ארוכה: תיקון */}
               {txtItem && <div className="rv-ftplayer" data-testid="rv-ftplayer">
@@ -1470,12 +1479,13 @@ export default function Review() {
                         return <>{add.before && <b className="add" data-testid="rv-ftadd">{add.before} </b>}{add.same}{add.after && <b className="add" data-testid="rv-ftadd"> {add.after}</b>}</>;
                       })()}{" "}</span>); };
                   // "רק תיקונים": רק התיקונים עצמם, כל אחד עם שלוש מילים מכל צד (ולא קטעים שלמים)
-                  if (onlyFixes) return chunks.map(c => ({ c, runs: fixRuns(c.units) })).filter(x => x.runs.length).map(({ c, runs }) => (
+                  if (openOnly && !tc.open) return <p className="rv-lead" data-testid="rv-ft-noopen">לא נשארו מקומות פתוחים. כל המילים הוכרעו.</p>;
+                  if (onlyFixes || openOnly) return chunks.map(c => ({ c, runs: fixRuns(c.units, 3, openOnly ? (u => u.kind === "o") : undefined) })).filter(x => x.runs.length).map(({ c, runs }) => (
                     <div key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>
                       {runs.map(run => { const first = c.units[0].s, last = c.units[c.units.length - 1].s;
                         // שלוש נקודות: יש כאן מילים שלא מוצגות (הן לא חסרות). נגיעה מציגה את כל הטקסט
                         const gap = (k: string) => <button key={k} type="button" className="rv-ftgap" data-testid="rv-ftgap" aria-label="יש כאן מילים שלא מוצגות. הצג את כל הטקסט"
-                          onClick={() => { setOnlyFixes(false); say("מוצג כל הטקסט"); }}>…</button>;
+                          onClick={() => { setOnlyFixes(false); setOpenOnly(false); say("מוצג כל הטקסט"); }}>…</button>;
                         return <p key={run[0].s} className="rv-ftrun" data-testid="rv-ftrun">{run[0].s !== first && gap("a")}{run.map(word)}{run[run.length - 1].s !== last && gap("b")}</p>; })}
                     </div>));
                   return chunks.map(c => <p key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>{c.units.map(word)}</p>);
@@ -1490,7 +1500,8 @@ export default function Review() {
       // 09.12.2026 (בקשת המשתמש): לפי הדקות של ההקלטה — אילו דקות נסגרו ואילו נשארו. לחיצה על דקה מציגה את התשובות שלה
       const stillOpen = whole.filter(i => !answeredHere.has(i.id));
       const openIds = new Set(stillOpen.map(i => i.id));
-      const mins = buildMinutes(history, stillOpen.map(i => i.t0));
+      const mins = buildMinutes(history, [...stillOpen.map(i => i.t0), ...looseTimes]);
+      const inQueue = (minute: number) => stillOpen.filter(i => i.t0 != null && Math.floor(i.t0 / 60) === minute).length;
       const movedList = history.filter(a => a.moved);
       const cell = typeof openMin === "number" ? mins.find(m => m.minute === openMin) : undefined;
       const list = openMin === "moved" ? movedList : (cell?.answers ?? []);
@@ -1502,7 +1513,9 @@ export default function Review() {
             <h1 className="rv-h1" style={{ marginTop: 0 }}>{recTitle}</h1>
             {tabs}
             {!mins.length && !movedList.length ? <p className="rv-lead" data-testid="rv-nostages">עוד לא ענית על מקומות בהקלטה הזאת.</p> : <>
-              <p className="rv-small rv-muted" style={{ margin: "0 0 8px" }} data-testid="rv-hsum">נענו {history.length} · נשארו {stillOpen.length} · דקות שבוצעו {doneCount} · דקות שנשארו {leftCount}</p>
+              <p className="rv-small rv-muted" style={{ margin: "0 0 8px" }} data-testid="rv-hsum">נענו {history.length} · נשארו {stillOpen.length}{looseTimes.length ? ` · מילים שעוד לא הוכרעו ${looseTimes.length}` : ""} · דקות שבוצעו {doneCount} · דקות שנשארו {leftCount}</p>
+              {looseTimes.length > 0 && <button className="rv-btn" type="button" style={{ margin: "0 0 10px" }} data-testid="rv-open-words" onClick={goOpenWords}>
+                <FileText className="i" />{looseTimes.length} מילים שעוד לא הוכרעו · הצג בתמלול המלא</button>}
               <div className="rv-mins" data-testid="rv-mins">
                 {mins.map(m => (
                   <button key={m.minute} type="button" className={`rv-min ${m.state}`} data-testid="rv-min" data-min={m.minute} data-state={m.state}
@@ -1516,8 +1529,10 @@ export default function Review() {
               {(cell || openMin === "moved") && <div className="rv-stage-body" data-testid="rv-min-body">
                 <div className="rv-row">
                   <b style={{ flex: 1 }}>{openMin === "moved" ? "מקומות שזזו" : `דקה ${cell!.minute}`} · נענו {list.length}{cell?.open ? ` · נשארו ${cell.open}` : ""}</b>
-                  {cell && cell.open > 0 && <button className="rv-btn primary" type="button" data-testid="rv-min-rest"
-                    onClick={() => { applyRange([cell.minute, cell.minute + 1]); setStartTab("todo"); }}>לענות על {cell.open}</button>}
+                  {cell && cell.open > 0 && (inQueue(cell.minute) > 0
+                    ? <button className="rv-btn primary" type="button" data-testid="rv-min-rest"
+                      onClick={() => { applyRange([cell.minute, cell.minute + 1]); setStartTab("todo"); }}>לענות על {inQueue(cell.minute)}</button>
+                    : <button className="rv-btn primary" type="button" data-testid="rv-min-words" onClick={goOpenWords}>לתמלול המלא</button>)}
                 </div>
                 {list.map((a, i) => { const txt = answerText(a), same = a.kind !== "unclear" && txt === a.item.place; return (
                   <button key={a.id} type="button" className="rv-hrow" data-testid="rv-hrow"
@@ -1541,6 +1556,9 @@ export default function Review() {
           {tabs}
           <p className="rv-lead" style={{ margin: 0 }} data-testid="rv-count">{n ? `${n} מקומות לבדיקה${range ? ` בדקות ${range[0]}–${range[1]}` : ""}, מהחשוד ביותר. בכל אחד שומעים ובוחרים מה נאמר.`
             : range ? `אין מקומות לבדיקה בדקות ${range[0]}–${range[1]}.` : "אין כרגע מקומות לבדיקה בהקלטה הזאת."}</p>
+          {/* התור ריק, אבל זה לא אומר שהכול הוכרע: מילים של מקומות שיצאו מהתור מחכות בתמלול המלא */}
+          {looseTimes.length > 0 && <button className="rv-btn primary" type="button" style={{ marginTop: 10, width: "100%" }} data-testid="rv-open-words-todo" onClick={goOpenWords}>
+            <FileText className="i" />נשארו {looseTimes.length} מילים שעוד לא הוכרעו · הצג אותן</button>}
           <div className="rv-counts" style={{ marginTop: 12 }}>
             <span>חשד חזק (שירותים חיצוניים מסכימים נגד הטקסט הנכון) <b>{c.a}</b></span>
             <span>עוד לא הוכרע בשמיעה <b>{c.b}</b></span><span>חשד חלש <b>{c.c}</b></span>
