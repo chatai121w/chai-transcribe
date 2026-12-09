@@ -18,6 +18,12 @@ export interface Rule {
   pending?: boolean;
   /** תנאי (09.12.2026): הכלל חל רק כשהמילה הקודמת היא אחת מאלה, עם או בלי אותיות שימוש ("יד" ← גם "היד", "שהיד"). */
   after?: string[];
+  /** תנאי (09.12.2026): הכלל חל רק כשהמילה הבאה היא אחת מאלה ("אתה" ← "תתאה" רק לפני "טועה" / "גבר"). */
+  next?: string[];
+  /** רמת הכלל: חסר או true — "ודאי", מחליף לבד. false — "אחוזים גבוהים": רק מציע, והמשתמש מאשר. */
+  sure?: boolean;
+  /** כמה פעמים הכלל נערך. עותק מקומי שנערך יותר מהעותק שבענן גובר עליו, עד שהמחשב מתעדכן. */
+  edits?: number;
   /** כלל קבוע (09.12.2026): חל בכל השיעורים, ולא רק בשיעור שבו נוצר. */
   scope?: "global";
 }
@@ -114,24 +120,30 @@ const prefixed = (longer: string, shorter: string): boolean => {
   return head.length <= MAX_PREFIX && [...head].every(ch => PREFIX_LETTERS.includes(ch));
 };
 
+const near = (cond: string[], forms: string[]): boolean => forms.some(f => !!f && cond.some(a => prefixed(f, a) || prefixed(a, f)));
+
 /** כלל עם תנאי "רק אחרי המילה..." חל רק כשהמילה הקודמת מתאימה; כלל בלי תנאי חל תמיד. כמו במחשב. */
 export function prevOk(rule: Rule, prev?: string | null): boolean {
   if (!rule.after?.length) return true;
-  const p = core(prev || "");
-  return !!p && rule.after.some(a => prefixed(p, a) || prefixed(a, p));
+  return near(rule.after, [core(prev || "")]);
 }
+
+/** כלל עם תנאי על המילה הצמודה: "רק אחרי..." או "רק לפני...". */
+export const hasCondition = (r: Rule): boolean => !!(r.after?.length || r.next?.length);
+/** "ודאי" (מחליף לבד) — ברירת המחדל, וכל הכללים הישנים. */
+export const isSure = (r: Rule): boolean => r.sure !== false;
 
 /**
  * הכללים כפי שהם חלים בפועל: כלל חדש שאחת הצורות השגויות שלו היא הצורה ה"נכונה" של כלל ישן — הישן מוביל ליעד הסופי
- * ("תטוא ← תתוא" ואחר כך "תתוא ← תתואה": שתיהן נעשות "תתואה").
+ * ("תטוא ← תתוא" ואחר כך "תתוא ← תתואה": שתיהן נעשות "תתואה"). כלל עם תנאי אינו חלק משרשרת.
  */
 export function effective(rules: Rule[]): Rule[] {
   const bySource = new Map<string, Rule>();
-  for (const r of rules) if (!r.after?.length) for (const f of r.from) bySource.set(f, r);      // כלל עם תנאי אינו חלק משרשרת
+  for (const r of rules) if (!hasCondition(r)) for (const f of r.from) bySource.set(f, r);
   return rules.map(r => {
     let final = r.to;
     const seen = new Set<string>();
-    for (let i = 0; i < (r.after?.length ? 0 : 6); i++) {
+    for (let i = 0; i < (hasCondition(r) ? 0 : 6); i++) {
       const key = final.replace(INNER, "");
       const nxt = bySource.get(key);
       if (!nxt || nxt === r || seen.has(key)) break;
@@ -142,34 +154,76 @@ export function effective(rules: Rule[]): Rule[] {
   });
 }
 
-/** מחיל את הכללים על מילה אחת (עם הפיסוק שלה). */
-export function applyWord(word: string, rules: Rule[], prev?: string | null): string {
+/** המילה (בלי פיסוק) אחרי הכלל הראשון שתופס אותה, או null. צורה שכתובה במפורש קודמת לפירוק אותיות שימוש. */
+function match(plain: string, rules: Rule[]): string | null {
+  for (const rule of rules) if (rule.from.includes(plain)) return rule.to;
+  for (const rule of rules) {
+    if (!rule.prefixes) continue;
+    // ה' הידיעה לא נכפלת: "אסיר ← הסיר" הופך "האסיר" ל"הסיר", לא ל"ההסיר"
+    for (const [prefix, stem] of splitPrefix(plain)) if (rule.from.includes(stem)) return (prefix.endsWith("ה") && rule.to.startsWith("ה") ? prefix.slice(0, -1) : prefix) + rule.to;
+  }
+  return null;
+}
+
+/** שלב א: הכללים בלי תנאי. מילה שכבר כתובה בצורה הנכונה של אחד מהם לא משתנה. */
+function basicWord(plain: string, basic: Rule[]): string {
+  if (!plain || isTarget(plain, basic)) return plain;
+  return match(plain, basic) ?? plain;
+}
+
+export type RuleLevel = "sure" | "all";
+
+/**
+ * מחיל את הכללים על מילה אחת (עם הפיסוק שלה). אותה התנהגות כמו במחשב (replace_rules.apply_word):
+ * קודם כלל עם תנאי, ואחריו הכללים בלי תנאי. בכלל עם תנאי, המילה והשכנות נבדקות כפי שנכתבו וגם אחרי הכללים בלי תנאי.
+ * level "sure" — רק כללים ודאיים; "all" — גם "אחוזים גבוהים" (כך מחשבים מה להציע).
+ */
+export function applyWord(word: string, rules: Rule[], prev?: string | null, next?: string | null, level: RuleLevel = "sure"): string {
   const m = EDGE.exec(word || "");
   if (!m) return word;
   const [, lead, body, tail] = m;
   const plain = body.replace(INNER, "");
-  rules = effective(rules).filter(r => prevOk(r, prev));
-  if (!plain || isTarget(plain, rules)) return word;
-  for (const rule of rules) if (rule.from.includes(plain)) return lead + rule.to + tail;
-  for (const rule of rules) {
-    if (!rule.prefixes) continue;
-    // ה' הידיעה לא נכפלת: "אסיר ← הסיר" הופך "האסיר" ל"הסיר", לא ל"ההסיר"
-    for (const [prefix, stem] of splitPrefix(plain)) if (rule.from.includes(stem)) return lead + (prefix.endsWith("ה") && rule.to.startsWith("ה") ? prefix.slice(0, -1) : prefix) + rule.to + tail;
+  if (!plain) return word;
+  const active = rules.filter(r => level === "all" || isSure(r));
+  const basic = effective(active.filter(r => !hasCondition(r)));
+  const fixed = basicWord(plain, basic);
+  const cond = active.filter(hasCondition);
+  if (cond.length) {
+    const p = core(prev || ""), n = core(next || "");
+    const before = p ? [p, basicWord(p, basic)] : [], behind = n ? [n, basicWord(n, basic)] : [];
+    const ok = cond.filter(r => (!r.after?.length || near(r.after, before)) && (!r.next?.length || near(r.next, behind)));
+    const both = (r: Rule) => Number(!!r.after?.length) + Number(!!r.next?.length);
+    const sorted = [...ok.filter(r => both(r) === 2), ...ok.filter(r => both(r) < 2)];       // שני תנאים קודמים לתנאי אחד
+    for (const form of [...new Set([plain, fixed])]) {
+      const hit = match(form, sorted);
+      if (hit !== null) return lead + hit + tail;
+    }
   }
-  return word;
+  return fixed === plain ? word : lead + fixed + tail;
+}
+
+/** מה כלל של "אחוזים גבוהים" מציע לכתוב במקום המילה (null אם אין הצעה). */
+export function suggestWord(word: string, rules: Rule[], prev?: string | null, next?: string | null): string | null {
+  if (rules.every(isSure)) return null;
+  const now = applyWord(word, rules, prev, next), then = applyWord(word, rules, prev, next, "all");
+  return then !== now ? then : null;
+}
+
+/** מחיל את הכללים על רשימת מילים. כל מילה רואה את שכנותיה כפי שנכתבו (לפני ההחלפה). */
+export function applyWords(words: string[], rules: Rule[], prev?: string | null, next?: string | null, level: RuleLevel = "sure"): string[] {
+  const last = words.length - 1;
+  return words.map((w, i) => applyWord(w, rules, i ? words[i - 1] : prev, i < last ? words[i + 1] : next, level));
 }
 
 /** מחיל את הכללים על טקסט שלם: רווחים נשמרים. */
-export function applyText(text: string, rules: Rule[], prev?: string | null): { text: string; count: number } {
+export function applyText(text: string, rules: Rule[], prev?: string | null, next?: string | null, level: RuleLevel = "sure"): { text: string; count: number } {
   if (!rules.length || !text) return { text, count: 0 };
-  let count = 0, before = prev;
-  const out = text.replace(/\S+/g, w => {
-    const n = applyWord(w, rules, before);
-    before = w;
-    if (n !== w) count++;
-    return n;
-  });
-  return { text: out, count };
+  const parts = text.split(/(\s+)/);
+  const at = parts.map((x, i) => (x && !/^\s+$/.test(x) ? i : -1)).filter(i => i >= 0);
+  const out = applyWords(at.map(i => parts[i]), rules, prev, next, level);
+  let count = 0;
+  at.forEach((i, k) => { if (out[k] !== parts[i]) { count++; parts[i] = out[k]; } });
+  return { text: parts.join(""), count };
 }
 
 const keyOf = (text: string) => text.split(/\s+/).map(core).filter(Boolean).join(" ");
@@ -182,9 +236,11 @@ const keyOf = (text: string) => text.split(/\s+/).map(core).filter(Boolean).join
 export function applyToItem(item: ReviewItem, rules: Rule[]): ReviewItem | null {
   if (!rules.length) return item;
   const merged = new Map<string, Reading>();
-  const last = item.context_before[item.context_before.length - 1];      // המילה שלפני המקום, לכללים עם תנאי
+  const last = item.context_before[item.context_before.length - 1];      // המילה שלפני המקום ושאחריו, לכללים עם תנאי
+  const first = item.context_after[0];
+  const placeWords = (item.place || "").split(/\s+/).filter(Boolean);
   for (const r of item.readings) {
-    const text = applyText(r.text || "", rules, last).text;
+    const text = applyText(r.text || "", rules, last, first).text;
     const key = keyOf(text);
     const g = merged.get(key);
     if (!g) { merged.set(key, { ...r, text, names: [...r.names], families: [...r.families] }); continue; }
@@ -196,9 +252,9 @@ export function applyToItem(item: ReviewItem, rules: Rule[]): ReviewItem | null 
   }
   if (merged.size <= 1 && item.readings.length > 1) return null;      // רק מקום שהכלל באמת איחד בו נוסחים
   return {
-    ...item, readings: [...merged.values()], place: applyText(item.place || "", rules, last).text,
-    context_before: item.context_before.map((w, k) => applyWord(w, rules, k ? item.context_before[k - 1] : null)),
-    context_after: item.context_after.map((w, k) => applyWord(w, rules, k ? item.context_after[k - 1] : (item.place || "").split(/\s+/).filter(Boolean).pop() ?? null)),
+    ...item, readings: [...merged.values()], place: applyText(item.place || "", rules, last, first).text,
+    context_before: applyWords(item.context_before, rules, null, placeWords[0] ?? first ?? null),
+    context_after: applyWords(item.context_after, rules, placeWords[placeWords.length - 1] ?? last ?? null, null),
     orig: item.orig ?? { before: item.context_before, after: item.context_after, place: item.place },
   };
 }
@@ -224,16 +280,22 @@ export function seenCount(items: ReviewItem[], rule: Rule): number {
   let n = 0;
   for (const it of items) {
     const words = [...it.context_before, ...(it.place || "").split(/\s+/), ...it.context_after];
-    n += words.filter(w => w && applyWord(w, [rule]) !== w).length;
+    const clean = words.filter(Boolean), after = applyWords(clean, [{ ...rule, sure: true }]);
+    n += clean.filter((w, i) => after[i] !== w).length;
   }
   return n;
 }
 
 /** הכללים מהשורה המיוחדת שבענן: כל כלל נוסע כ"נוסח" (text = הנכון, names = השגויות, key = מזהה, is_main = אותיות שימוש). */
 export function rulesFromReadings(readings: Reading[]): Rule[] {
-  return (readings || []).filter(r => r.key && r.text).map(r => {
-    const extra = r as Reading & { after?: string[]; scope?: string };
-    return { id: r.key, from: [...r.names], to: r.text, prefixes: r.is_main !== false, ...(extra.after?.length ? { after: [...extra.after] } : {}),
+  // כלל עם תנאי "לפני" או ברמת "אחוזים גבוהים" נוסע עם text ריק והיעד ב-to: גרסה ישנה של האפליקציה מתעלמת ממנו,
+  // במקום להחיל אותו ככלל ודאי בלי תנאי.
+  type Extra = Reading & { after?: string[]; next?: string[]; scope?: string; sure?: boolean; edits?: number; to?: string };
+  return (readings || []).filter(r => r.key && (r.text || (r as Extra).to)).map(r => {
+    const extra = r as Extra;
+    return { id: r.key, from: [...r.names], to: r.text || extra.to || "", prefixes: r.is_main !== false,
+      ...(extra.after?.length ? { after: [...extra.after] } : {}), ...(extra.next?.length ? { next: [...extra.next] } : {}),
+      ...(extra.sure === false ? { sure: false } : {}), ...(extra.edits ? { edits: extra.edits } : {}),
       ...(extra.scope === "global" ? { scope: "global" as const } : {}) };
   });
 }
@@ -243,21 +305,41 @@ export function rulesFromReadings(readings: Reading[]): Rule[] {
  * כלל מקומי נחשב מאושר כשבענן יש כלל עם אותו יעד שמכיל את כל הצורות שלו (המחשב מאחד כללים עם אותו יעד).
  */
 export function activeRules(cloud: Rule[], local: Rule[], removed: string[]): Rule[] {
-  const kept = cloud.filter(r => !removed.includes(r.id));
+  // כלל שנערך בטלפון ועוד לא חזר מהמחשב: העותק המקומי (שנערך יותר פעמים) מחליף את העותק שבענן
+  const kept = cloud.filter(r => !removed.includes(r.id) && !local.some(l => l.id === r.id && (l.edits ?? 0) > (r.edits ?? 0)));
   const waiting = local.filter(l => !removed.includes(l.id) && !cloud.some(c => coversRule(c, l)));
   return [...kept, ...waiting.map(r => ({ ...r, pending: true }))];
 }
 
 /** האם הכלל covers מכיל את הכלל rule: אותו מזהה, או אותה צורה נכונה וכל הצורות השגויות שלו (המחשב מאחד כללים כאלה). */
 export const coversRule = (covers: Rule, rule: Rule): boolean => {
-  if (covers.id === rule.id) return true;
-  if ([...(covers.after ?? [])].sort().join(" ") !== [...(rule.after ?? [])].sort().join(" ")) return false;     // תנאי אחר: כלל אחר
+  if (covers.id === rule.id) return (covers.edits ?? 0) >= (rule.edits ?? 0);                                    // אותו כלל: מכוסה, אלא אם נערך כאן מאז
+  const cond = (r: Rule) => [...(r.after ?? [])].sort().join(" ") + "|" + [...(r.next ?? [])].sort().join(" ") + "|" + isSure(r);
+  if (cond(covers) !== cond(rule)) return false;                                                                  // תנאי אחר או רמה אחרת: כלל אחר
   if ((covers.scope === "global") !== (rule.scope === "global")) return false;                                    // כלל קבוע וכלל של השיעור: שני כללים
   if (covers.to === rule.to && rule.from.every(f => covers.from.includes(f))) return true;
   // עותק מקומי מגרסה ישנה ("הגדרה ← הקדירה") מול הכלל כפי שהמחשב שומר אותו היום ("גדרה ← קדירה")
   const n = rule.prefixes ? normalizePair(rule.from, rule.to) : { from: rule.from, to: rule.to };
   return covers.to === n.to && n.from.length > 0 && n.from.every(f => covers.from.includes(f));
 };
+
+/**
+ * האם הצורה ה"שגויה" היא מילה אמיתית — כתובה כך (לבד או עם אותיות שימוש) בין המילים הידועות של השיעור.
+ * כלל ודאי בלי תנאי על מילה כזאת עלול לקלקל מקום שבו היא נכונה (נמדד 09.12: 29% מהמקומות), ולכן המסך מסמן
+ * לה מראש "אחוזים גבוהים". אותה בדיקה כמו במחשב (check_queue.real_words).
+ */
+export function isRealWord(form: string, words: Iterable<string>, prefixes = true): boolean {
+  const plain = core(form);
+  if (!plain) return false;
+  const probe: Rule[] = [{ id: "p", from: [plain], to: " ", prefixes }];
+  for (const w of words) if (applyWord(w, probe) !== w) return true;
+  return false;
+}
+
+/** שורת התיאור של כלל: "אחרי יד: לפני טועה: צוללת ← סולדת". */
+export function ruleLine(r: Pick<Rule, "from" | "to" | "after" | "next">): string {
+  return `${r.after?.length ? `אחרי ${r.after.join(", ")}: ` : ""}${r.next?.length ? `לפני ${r.next.join(", ")}: ` : ""}${r.from.join(", ")} ← ${r.to}`;
+}
 
 /** המטען של פעולה מיוחדת, כפי שהוא נשלח בשדה names. */
 export const opNames = (payload: Record<string, unknown>): string[] => [OPS_MARK, JSON.stringify(payload)];

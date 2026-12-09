@@ -208,6 +208,8 @@ def build(set_id: str, item_id: str) -> dict:
     # 09.12.2026 — כללי ההחלפה של ההקלטה ("כל X הוא Y"): מקום שהכלל פותר לא נשאל, והנוסחים מוצגים אחרי הכלל
     rules = replace_rules.load(folder)
     items = with_rules(items, rules, stats)
+    if sc.mode == "known" and any(not replace_rules.is_sure(r) for r in rules):
+        items += _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, rules, items)
     # 09.12.2026 — דרגת המשמעות של ההבדל (scripts/lab/severity.py), והסדר לפי חשד ומשמעות יחד:
     # קודם כל המקומות המשמעותיים (בינוני ומעלה), לפי רמת החשד ואז לפי המשמעות; הקלים והלא-מהותיים — בסוף.
     import severity
@@ -272,10 +274,12 @@ def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) 
     if not rules:
         return items
     out = []
+    unsure = any(not replace_rules.is_sure(r) for r in rules)
     for q in items:
         merged: dict = {}
+        prev, nxt = (q.get("before") or [None])[-1], (q.get("after") or [None])[0]
         for r in q.get("readings") or []:
-            text = replace_rules.apply_text(r.get("text") or "", rules, (q.get("before") or [None])[-1])[0]
+            text = replace_rules.apply_text(r.get("text") or "", rules, prev, nxt)[0]
             key = " ".join(c for c in (replace_rules.core(w) for w in text.split()) if c)     # כמו בטלפון: סימן שעומד לבד לא נספר
             g = merged.get(key)
             if g is None:
@@ -293,7 +297,58 @@ def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) 
             continue
         # ההקשר והמקום נשארים כפי שהם כתובים בטקסט: הטלפון מציג אותם אחרי הכלל בעצמו, ותיקון של מילה
         # נשלח חזרה לפי המילה המקורית — אחרת המחשב לא ימצא אותה.
-        out.append({**q, "readings": list(merged.values())})
+        q = {**q, "readings": list(merged.values())}
+        if unsure:
+            # כלל של "אחוזים גבוהים" לא מאחד ולא סוגר: הוא רק מציע. ההצעה נשלחת עם המקום, והטלפון מציג אותה ראשונה.
+            place = q.get("place") or ""
+            now = replace_rules.apply_text(place, rules, prev, nxt)[0]
+            then = " ".join(replace_rules.apply_words(place.split(), rules, prev, nxt, level="all"))
+            if then != now:
+                q["suggest"] = then
+        out.append(q)
+    return out
+
+
+def _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, rules, items) -> list[dict]:
+    """מקומות שבהם כל המנועים הסכימו (ולכן אינם בתור), אבל כלל של "אחוזים גבוהים" מציע מילה אחרת (09.12.2026).
+    כל מקום כזה נשאל כשאלה רגילה, קלה: המילה שכתובה מול ההצעה של הכלל. "כן" על ההצעה הוא תיקון יד רגיל; בחירה במילה
+    שכתובה מאשרת אותה, והכלל לא יציע שם שוב. מילה שאדם כבר תיקן או אישר, ומקום שכבר נשאל — לא נשאלים שוב."""
+    ref, show, n = sc.base_ref, sc.base_show, len(sc.base_ref)
+    busy = [not k for k in (sc.base_known or [True] * n)]
+    for sid, (s, e) in _spot_spans(set_id, folder, state).items():
+        if (state.get("decisions") or {}).get(str(sid)) is None:    # מקום שמיעה פתוח: ההצעה מוצגת בתוך השאלה שלו
+            for k in range(s, min(e, n)):
+                busy[k] = True
+    for c in corrs:
+        if c.get("spot") is None:
+            for k in range(max(0, int(c["ref_start"])), min(n, int(c["ref_end"]))):
+                busy[k] = True
+    for q in items:
+        if q.get("ref_start") is not None:
+            for k in range(max(0, int(q["ref_start"])), min(n, int(q["ref_end"]))):
+                busy[k] = True
+    cands = [c for c in al["cands"] if c[0] in rows]
+    times = sc.times
+    out = []
+    for i in range(n):
+        if busy[i]:
+            continue
+        hint = replace_rules.suggest_word(show[i], rules, show[i - 1] if i else None, show[i + 1] if i + 1 < n else None)
+        if not hint:
+            continue
+        groups = _group({c[0]: _reading(c, i, i + 1) for c in cands}, fams)
+        readings = _public_readings(groups, ref[i], show[i])
+        hint_key = " ".join(ec._to_words(sc)(hint))
+        if not any(r["key"] == hint_key for r in readings):
+            readings.append({"text": hint, "key": hint_key, "count": 0, "names": [], "families": [], "external": 0,
+                             "is_ref": False, "is_main": False})
+        t0, t1 = (times[i][0], times[i][1]) if times and i < len(times) else (None, None)
+        out.append({"id": f"r:{i}-{i + 1}", "kind": "ref", "tier": "c", "score": 0.4, "why": "כלל של \"אחוזים גבוהים\" מציע כאן מילה אחרת",
+                    "ref_start": i, "ref_end": i + 1, "old_key": ref[i], "spot_id": None,
+                    "t0": round(t0, 2) if t0 is not None else None, "t1": round(t1, 2) if t1 is not None else None,
+                    "before": show[max(0, i - CTX):i], "place": show[i], "after": show[i + 1:i + 1 + CTX],
+                    "fixed": ctx_fixes(corrs, i, i + 1, show[max(0, i - CTX):i], show[i + 1:i + 1 + CTX], ec._to_words(sc)),
+                    "readings": readings, "expect": None, "suggest": hint})
     return out
 
 
@@ -692,7 +747,8 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
         # ההכרעה מסמנת את המילה כבדוקה, ולכן הכלל לא מחליף אותה (לא בסרגל ולא בתצוגה). אפשר לבטל כמו כל תיקון.
         shown = _clean(body.get("old"))
         rules = replace_rules.load(folder) if folder else []
-        if not rules or replace_rules.apply_word(shown, rules) == shown:
+        loose = [{**r, "after": [], "next": [], "sure": True} for r in rules]      # בלי התנאים: המקום המדויק עוד לא ידוע כאן
+        if not rules or replace_rules.apply_word(shown, loose) == shown:
             raise ValueError("התיקון זהה למילה שכבר כתובה")
         new = shown
     session = str(body.get("session") or "")[:40]
@@ -855,10 +911,15 @@ def full_text(set_id: str, item_id: str) -> dict:
             counts["heard"] += 1
             units.append([word, heard_at[i], "h", "", 1])
         else:
-            ruled = replace_rules.apply_word(word, rules, show[i - 1] if i else None) if rules else word
+            around = (show[i - 1] if i else None, show[i + 1] if i + 1 < n else None)
+            ruled = replace_rules.apply_word(word, rules, *around) if rules else word
+            hint = replace_rules.suggest_word(word, rules, *around) if rules else None
             if ruled != word:
                 counts["rule"] += 1
                 units.append([ruled, word, "r", "", 1])
+            elif hint:                                              # כלל של "אחוזים גבוהים" מציע כאן מילה אחרת
+                counts["suggest"] = counts.get("suggest", 0) + 1
+                units.append([word, word, "s", hint, 1])
             else:
                 units.append(word)
         i += 1
@@ -963,19 +1024,24 @@ def add_rule(body: dict, via: str = "desktop") -> dict:
     if any(len(x.split()) != 1 for x in sources + [target]):
         raise ValueError("כלל החלפה הוא של מילה אחת במילה אחת")
     after = body.get("after") if isinstance(body.get("after"), list) else []
-    after = [_clean(a) for a in after[:6] if _clean(a) and len(_clean(a).split()) == 1]     # תנאי: רק אחרי אחת מהמילים האלה
+    after = _cond_list(after)                                       # תנאי: רק אחרי אחת מהמילים האלה
+    nxt = _cond_list(body.get("next"))                              # תנאי: רק לפני אחת מהמילים האלה
+    # הרמה: מה שהמשתמש בחר; בלי בחירה (גרסה ישנה, שורת הפקודה) — "ודאי", כמו תמיד. המסכים מסמנים מראש
+    # "אחוזים גבוהים" כשצורה שגויה היא מילה אמיתית בשיעור (real_words): נמדד 09.12 שכלל כזה מקלקל 29% מהמקומות.
+    sure = bool(body["sure"]) if isinstance(body.get("sure"), bool) else True
     before = build(set_id, item_id)["total"]
     if body.get("dry_run"):
         clean_from, clean_to = replace_rules.normalize_pair(sources, target)
         trial = {"id": "trial", "from": clean_from, "to": clean_to, "prefixes": body.get("prefixes", True) is not False,
-                 "after": [replace_rules.core(a) for a in after]}
+                 "after": [replace_rules.core(a) for a in after], "next": [replace_rules.core(a) for a in nxt], "sure": sure}
         stats: dict = {}
         with_rules(build(set_id, item_id)["items"], [trial], stats)
-        return {"dry_run": True, "kind": "rule", "saved": False, "rule": trial, "resolved": stats.get("rule", 0)}
+        return {"dry_run": True, "kind": "rule", "saved": False, "rule": trial, "resolved": stats.get("rule", 0),
+                "real": real_words(set_id, item_id, clean_from, trial["prefixes"])}
     ticket = _before_ruler_change(set_id, item_id)
     rule = replace_rules.add(folder, sources, target, prefixes=body.get("prefixes", True) is not False, via=via,
                              rule_id=str(body.get("id") or "")[:60] or None, asis=bool(body.get("asis")), after=after,
-                             scope="global" if body.get("scope") == "global" else "lesson")
+                             scope="global" if body.get("scope") == "global" else "lesson", nxt=nxt, sure=sure)
     with _CACHE_LOCK:
         _CACHE.pop((set_id, item_id), None)
         if body.get("scope") == "global":
@@ -983,6 +1049,56 @@ def add_rule(body: dict, via: str = "desktop") -> dict:
     _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),
                         {"action": "rule", "via": via, "from": rule["from"], "to": rule["to"], "rule": rule["id"]})
     return {"kind": "rule", "saved": True, "rule": rule, "resolved": max(0, before - build(set_id, item_id)["total"])}
+
+
+def _cond_list(words) -> list[str]:
+    """מילות תנאי של כלל ("רק אחרי..." / "רק לפני..."): עד 12, מילה אחת כל אחת."""
+    words = words if isinstance(words, list) else []
+    return [_clean(a) for a in words[:12] if _clean(a) and len(_clean(a).split()) == 1]
+
+
+def real_words(set_id: str, item_id: str, forms: list[str], prefixes: bool = True) -> list[str]:
+    """אילו מהצורות ה"שגויות" הן מילים אמיתיות בשיעור — כתובות כך, כמילה ידועה, בטקסט הנכון (לבד או עם אותיות שימוש).
+    כלל ודאי בלי תנאי על מילה כזאת עלול לקלקל מקום שבו היא נכונה; בשביל זה יש "אחוזים גבוהים" ותנאים."""
+    item_id = ec.resolve_item(set_id, item_id)
+    sc = decisions.base_scorer(set_id, item_id)
+    ref = getattr(sc, "base_ref", None) or []
+    known = getattr(sc, "base_known", None) or [True] * len(ref)
+    words = {replace_rules.core(w) for w, k in zip(ref, known) if k}
+    out = []
+    for form in forms:
+        plain = replace_rules.core(_clean(form))
+        probe = [{"id": "p", "from": [plain], "to": "\u0000", "prefixes": prefixes}]
+        if plain and any(replace_rules.apply_word(w, probe) != w for w in words):
+            out.append(plain)
+    return out
+
+
+def edit_rule(body: dict, via: str = "desktop") -> dict:
+    """עריכה של כלל קיים (09.12.2026): body.id, from, to, prefixes, after, next, sure, scope. המזהה נשאר.
+    מספר המילים בטקסט לא משתנה (מילה במילה), ולכן תיקוני היד וההכרעות לא זזים; הטקסט הנכון והתור מחושבים מחדש."""
+    set_id, item_id, folder = _rules_folder(body)
+    rule_id = str(body.get("id") or "")[:60]
+    sources = body.get("from") if isinstance(body.get("from"), list) else []
+    sources = [_clean(x) for x in sources[:30] if _clean(x)]
+    target = _clean(body.get("to"))
+    if any(len(x.split()) != 1 for x in sources + [target]):
+        raise ValueError("כלל החלפה הוא של מילה אחת במילה אחת")
+    if not replace_rules.find(folder, rule_id):
+        raise ValueError("אין כלל כזה, או שכבר בוטל")
+    scope = body.get("scope") if body.get("scope") in ("lesson", "global") else None
+    if body.get("dry_run"):
+        return {"dry_run": True, "kind": "rule-edit", "saved": False}
+    before = build(set_id, item_id)["total"]
+    ticket = _before_ruler_change(set_id, item_id)
+    rule = replace_rules.update(folder, rule_id, sources, target, prefixes=body.get("prefixes", True) is not False,
+                                after=_cond_list(body.get("after")), nxt=_cond_list(body.get("next")),
+                                sure=body.get("sure", True) is not False, scope=scope, via=via)
+    with _CACHE_LOCK:
+        _CACHE.clear()                                              # כלל קבוע (לפני או אחרי העריכה) נוגע לכל ההקלטות
+    _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),
+                        {"action": "rule-edit", "via": via, "from": rule["from"], "to": rule["to"], "rule": rule["id"]})
+    return {"kind": "rule-edit", "saved": True, "rule": rule, "resolved": before - build(set_id, item_id)["total"]}
 
 
 def remove_rule(body: dict, via: str = "desktop") -> dict:

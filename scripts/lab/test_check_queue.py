@@ -496,6 +496,68 @@ def test_open_place_that_left_the_queue_is_fixed_and_confirmed_word_by_word(zil)
 
 
 @needs_zil
+def test_rule_is_edited_in_place_and_an_unsure_rule_only_asks(zil):
+    """09.12.2026 — המשתמש: "יהיה גם עריכה, הוספה, מחיקה... ואני אומר: ודאי, או אחוזים גבוהים". עריכה שומרת על המזהה
+    ומחשבת מחדש את הטקסט הנכון. כלל של "אחוזים גבוהים" לא משנה את הטקסט הנכון ולא סוגר מקומות: הוא פותח שאלה קלה
+    בכל מקום שהוא מציע בו מילה אחרת, והטקסט המלא מסמן את המקום."""
+    from relisten_rerun import known_reference
+    before_ref = known_reference(zil, ec.ZIL_UNTIL)
+    sc = decisions.base_scorer("zilberman", "lesson")
+    base = {"set": "zilberman", "item": "lesson"}
+    q0 = cq.build("zilberman", "lesson")
+    asked = set()
+    for x in q0["items"]:
+        if x.get("ref_start") is not None:
+            asked.update(range(x["ref_start"], x["ref_end"]))
+    spans = cq._spot_spans("zilberman", zil, lcr.read_state(zil))
+    in_spot = {k for a0, b0 in spans.values() for k in range(a0, b0)}
+    # מילה ידועה, ארוכה, שמופיעה פעם אחת, לא במקום שמיעה ולא בשאלה קיימת
+    count = {}
+    for w in sc.base_ref:
+        count[w] = count.get(w, 0) + 1
+    i = next(k for k, w in enumerate(sc.base_ref) if sc.base_known[k] and count[w] == 1 and len(w) >= 5 and k not in in_spot
+             and k not in asked and k > 20 and w == cq.replace_rules.core(sc.base_show[k]) and w[0] not in cq.replace_rules.PREFIX_LETTERS)
+    word = sc.base_ref[i]
+    assert cq.real_words("zilberman", "lesson", [word, "מילהשאיןבשיעור"]) == [word]
+    # כלל ודאי: המילה מוחלפת בטקסט הנכון
+    cq.add_rule({**base, "from": [word], "to": "מוחלפתודאי", "id": "e1", "asis": True, "sure": True})
+    assert known_reference(zil, ec.ZIL_UNTIL)[i][0] == "מוחלפתודאי"
+    # עריכה: יעד אחר, באותו מזהה
+    out = cq.edit_rule({**base, "id": "e1", "from": [word], "to": "מוחלפתאחרת"})
+    assert out["saved"] and out["rule"]["id"] == "e1" and out["rule"]["edits"] == 1
+    assert known_reference(zil, ec.ZIL_UNTIL)[i][0] == "מוחלפתאחרת"
+    assert [(r["id"], r["to"]) for r in cq.build("zilberman", "lesson")["rules"]] == [("e1", "מוחלפתאחרת")]
+    # עריכה: תנאי שאינו מתקיים — הכלל כבר לא תופס; תנאי שמתקיים ("רק לפני" המילה הבאה) — תופס
+    cq.edit_rule({**base, "id": "e1", "from": [word], "to": "מוחלפתאחרת", "after": ["מילהשאיןבשיעור"]})
+    assert known_reference(zil, ec.ZIL_UNTIL) == before_ref
+    cq.edit_rule({**base, "id": "e1", "from": [word], "to": "מוחלפתאחרת", "next": [sc.base_show[i + 1]]})
+    assert known_reference(zil, ec.ZIL_UNTIL)[i][0] == "מוחלפתאחרת"
+    # "אחוזים גבוהים": הטקסט הנכון חוזר למקור, ונפתחת שאלה קלה במקום הזה, עם ההצעה של הכלל
+    version = ec.ref_version("zilberman", "lesson")
+    cq.edit_rule({**base, "id": "e1", "from": [word], "to": "מוחלפתאחרת", "sure": False})
+    assert known_reference(zil, ec.ZIL_UNTIL) == before_ref
+    assert ec.ref_version("zilberman", "lesson") > version
+    q = cq.build("zilberman", "lesson")
+    hit = next(x for x in q["items"] if x["id"] == f"r:{i}-{i + 1}")
+    hint = sc.base_show[i].replace(word, "מוחלפתאחרת")                             # הפיסוק שצמוד למילה נשמר
+    assert hit["tier"] == "c" and hit["suggest"] == hint and hit["place"] == sc.base_show[i]
+    assert {r["text"] for r in hit["readings"]} >= {hint} and any(r["is_ref"] for r in hit["readings"])
+    assert q["total"] == q0["total"] + 1                                           # שום מקום לא נסגר, ואחד נפתח
+    units, pos, mine = [u for c in cq.full_text("zilberman", "lesson")["chunks"] for u in c["u"]], 0, None
+    for u in units:
+        if pos == i:
+            mine = u
+        pos += 1 if isinstance(u, str) else u[4]
+    assert mine == [sc.base_show[i], sc.base_show[i], "s", hint, 1]
+    # "לא כאן": אישור של המילה כמו שהיא — הכלל לא מציע שם שוב
+    cq.fix_at({**base, "s": i, "e": i + 1, "old": sc.base_show[i], "new": sc.base_show[i], "confirm": True}, via="phone")
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    assert f"r:{i}-{i + 1}" not in {x["id"] for x in cq.build("zilberman", "lesson")["items"]}
+    with pytest.raises(ValueError):
+        cq.edit_rule({**base, "id": "אין-כזה", "from": ["א"], "to": "ב"})
+
+
+@needs_zil
 def test_permanent_rule_is_kept_outside_the_lesson_and_still_corrects_its_ruler(zil):
     """09.12.2026 — "יהיו מילים פר שיעור, ויהיו מילים באופן קבוע": כלל קבוע נשמר ליד תיקיות השיעורים ולא בתוך השיעור,
     מתקן את הסרגל של השיעור כמו כלל רגיל, מופיע בתור מסומן "קבוע", וביטול מחזיר הכול."""

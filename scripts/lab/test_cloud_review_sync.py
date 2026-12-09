@@ -353,6 +353,10 @@ def test_ops_row_is_closed_shape_and_carries_the_rules():
     perm = crs.ops_row({**q, "rules": [{"id": "g1", "from": ["מרשל"], "to": 'מהרש"ל', "prefixes": True, "scope": "global"},
                                         {"id": "y1", "from": ["צוללת"], "to": "סולדת", "prefixes": True, "after": ["יד"]}]})
     assert [(r.get("scope"), r.get("after")) for r in perm["readings"]] == [("global", None), (None, ["יד"])]
+    # כלל עם תנאי "לפני" או ברמת "אחוזים גבוהים" נוסע עם text ריק והיעד ב-to (אפליקציה ישנה מתעלמת ממנו), ועם מונה העריכות
+    new = crs.ops_row({**q, "rules": [{"id": "a", "from": ["אתה"], "to": "תתאה", "prefixes": True, "next": ["טועה"], "sure": False, "edits": 2},
+                                       {"id": "y1", "from": ["צוללת"], "to": "סולדת", "prefixes": True, "after": ["יד"]}]})
+    assert [(r["text"], r.get("to"), r.get("next"), r.get("sure"), r.get("edits")) for r in new["readings"]] ==         [("", "תתאה", ["טועה"], False, 2), ("סולדת", None, None, None, None)]
 
 
 def test_pull_routes_ops_and_never_reopens_or_closes_the_ops_item(tmp_path):

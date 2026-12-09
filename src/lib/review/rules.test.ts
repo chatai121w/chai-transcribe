@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { activeRules, applyText, applyToItem, applyToItems, applyWord, coversRule, isTarget, normalizePair, opNames, prevOk, sharedPrefix, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
+import { readFileSync } from "node:fs";
+import { activeRules, applyText, applyToItem, applyToItems, applyWord, applyWords, suggestWord, coversRule, isTarget, normalizePair, opNames, prevOk, sharedPrefix, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
 import type { Reading, ReviewItem } from "./types";
 
 const KEDERA: Rule = { id: "a", from: ["גדרה", "גדירה", "קדרה"], to: "קדירה", prefixes: true };
@@ -162,5 +163,54 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
     expect(coversRule({ ...yad, scope: "global" }, { id: "l", from: ["צוללת"], to: "סולדת", prefixes: true, after: ["יד"], scope: "global" })).toBe(true);
     const fromCloud = rulesFromReadings([{ key: "g1", text: "קדירה", names: ["גדרה"], is_main: true, scope: "global" } as never, { key: "l1", text: "גובר", names: ["גובה"], is_main: true } as never]);
     expect(fromCloud.map(r => r.scope)).toEqual(["global", undefined]);
+  });
+});
+
+// ------------------------------------------------------------------ 09.12.2026: תנאי "לפני", רמת "אחוזים גבוהים", עריכה
+interface Case { name: string; rules: Rule[]; words: string; expect: string; prev?: string; next?: string; level?: "sure" | "all" }
+const CASES: Case[] = JSON.parse(readFileSync("scripts/lab/rule_cases.json", "utf8")).cases;
+
+describe("הדוגמאות המשותפות למחשב, לטלפון ולדף השמיעה (scripts/lab/rule_cases.json)", () => {
+  for (const c of CASES) {
+    it(c.name, () => {
+      const got = applyWords(c.words.split(/\s+/), c.rules, c.prev, c.next, c.level ?? "sure");
+      expect(got.join(" ")).toBe(c.expect);
+      if ((c.level ?? "sure") === "sure") {
+        expect(applyText(c.words, c.rules, c.prev, c.next).text).toBe(c.expect);
+        expect(applyWords(got, c.rules, c.prev, c.next).join(" ")).toBe(c.expect);      // החלה שנייה לא משנה כלום
+      }
+    });
+  }
+});
+
+describe("רמת הכלל ועריכה", () => {
+  const unsure: Rule = { id: "u", from: ["צוללת"], to: "סולדת", prefixes: true, sure: false };
+  it("כלל של 'אחוזים גבוהים' מציע ולא מחליף; במקום בתור הוא לא מאחד נוסחים ולא סוגר", () => {
+    expect(applyWord("צוללת,", [unsure])).toBe("צוללת,");
+    expect(suggestWord("צוללת,", [unsure])).toBe("סולדת,");
+    expect(suggestWord("אחרת", [unsure])).toBeNull();
+    expect(suggestWord("צוללת", [{ ...unsure, sure: true }])).toBeNull();
+    const it0 = { context_before: ["היה"], context_after: ["בו"], place: "צוללת",
+      readings: [{ text: "צוללת", key: "a", count: 1, families: [], names: ["א"], is_ref: true, is_main: true },
+        { text: "סולדת", key: "b", count: 1, families: [], names: ["ב"], is_ref: false, is_main: false }] } as never;
+    expect(applyToItem(it0, [unsure])?.readings.length).toBe(2);
+    expect(applyToItem(it0, [{ ...unsure, sure: true }])).toBeNull();
+  });
+  it("הכללים מהענן: תנאי 'לפני', רמה ומונה עריכות; כלל כזה נוסע עם text ריק והיעד ב-to", () => {
+    const [r] = rulesFromReadings([{ key: "a", text: "", to: "תתאה", names: ["אתה"], is_main: true, next: ["טועה"], sure: false, edits: 2 } as never]);
+    expect(r).toEqual({ id: "a", from: ["אתה"], to: "תתאה", prefixes: true, next: ["טועה"], sure: false, edits: 2 });
+    expect(rulesFromReadings([{ key: "x", text: "", names: ["א"], is_main: true } as never])).toEqual([]);
+  });
+  it("כלל שנערך בטלפון גובר על העותק שבענן עד שהמחשב מתעדכן, ואחר כך יורד", () => {
+    const cloud: Rule = { id: "g", from: ["גובה"], to: "גובר", prefixes: true };
+    const mine: Rule = { id: "g", from: ["גובה", "גובר"], to: "גבר", prefixes: true, after: ["תתאה"], edits: 1 };
+    expect(activeRules([cloud], [mine], [])).toEqual([{ ...mine, pending: true }]);
+    expect(coversRule(cloud, mine)).toBe(false);
+    const updated: Rule = { ...mine };
+    expect(coversRule(updated, mine)).toBe(true);
+    expect(activeRules([updated], [mine], [])).toEqual([updated]);
+    // רמה אחרת או תנאי אחר: כלל אחר
+    expect(coversRule({ id: "a", from: ["צוללת"], to: "סולדת", prefixes: true }, { id: "b", from: ["צוללת"], to: "סולדת", prefixes: true, sure: false })).toBe(false);
+    expect(coversRule({ id: "a", from: ["אתה"], to: "תתאה", prefixes: true, next: ["טועה"] }, { id: "b", from: ["אתה"], to: "תתאה", prefixes: true })).toBe(false);
   });
 });

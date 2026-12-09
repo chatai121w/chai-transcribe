@@ -91,13 +91,18 @@ def ruler_rules(old_dir: str) -> list[dict]:
         sys.path.insert(0, lab)
     import replace_rules
     out = []
+    one = lambda words: [w[0] for w in (reference_words(a) for a in words or []) if len(w) == 1]      # noqa: E731
     for rule in replace_rules.load(old_dir):
+        if not replace_rules.is_sure(rule):
+            continue                                                # "אחוזים גבוהים": הכלל רק מציע, והטקסט הנכון לא משתנה בלי אדם
         to = reference_words(rule.get("to") or "")
-        sources = [w[0] for w in (reference_words(x) for x in rule.get("from") or []) if len(w) == 1]
+        sources = one(rule.get("from"))
         if len(to) == 1 and sources:
-            after = [w[0] for w in (reference_words(a) for a in rule.get("after") or []) if len(w) == 1]
+            after, nxt = one(rule.get("after")), one(rule.get("next"))
+            if (rule.get("after") and not after) or (rule.get("next") and not nxt):
+                continue                                            # התנאי לא שרד את הנרמול: לא מחילים כלל בלי התנאי שלו
             out.append({"id": rule.get("id"), "from": sources, "to": to[0], "prefixes": rule.get("prefixes", True),
-                        **({"after": after} if after else {})})
+                        **({"after": after} if after else {}), **({"next": nxt} if nxt else {})})
     return out
 
 
@@ -157,8 +162,9 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
             value, _fixes = split_custom(value, refs[key])
         text = value if known else " ".join(main[spot["a"]:spot["b"]])
         if rules and value is None and key not in bulk:
-            before = norm(main[spot["a"] - 1]) if spot["a"] > 0 else None      # לכללים עם תנאי "רק אחרי המילה..."
-            forms = {replace_rules.apply_text(" ".join(norm(w) for w in str(v["text"]).split() if norm(w)), rules, before)[0]
+            before = norm(main[spot["a"] - 1]) if spot["a"] > 0 else None      # לכללים עם תנאי "רק אחרי / רק לפני המילה..."
+            behind = norm(main[spot["b"]]) if spot["b"] < len(main) else None
+            forms = {replace_rules.apply_text(" ".join(norm(w) for w in str(v["text"]).split() if norm(w)), rules, before, behind)[0]
                      for v in spot["variants"]}
             known = len(forms) == 1                                # כל הנוסחים זהים אחרי הכלל: המקום נפתר
         words = [(norm(w), known) for w in str(text).split() if norm(w)]
@@ -222,10 +228,11 @@ def _with_rules(reference: list[tuple[str, bool]], verified: list[bool], rules: 
     if not rules:
         return reference
     import replace_rules
-    out, prev = [], None
-    for (word, known), seen in zip(reference, verified):
-        out.append((word if seen else replace_rules.apply_word(word, rules, prev), known))
-        prev = word                                                 # המילה שלפני, כפי שהיא כתובה בסרגל
+    out, last = [], len(reference) - 1
+    for i, ((word, known), seen) in enumerate(zip(reference, verified)):
+        # השכנות כפי שהן כתובות בסרגל (אחרי תיקוני היד, לפני הכללים); המנוע בודק אותן גם אחרי הכללים בלי תנאי
+        out.append((word if seen else replace_rules.apply_word(
+            word, rules, reference[i - 1][0] if i else None, reference[i + 1][0] if i < last else None), known))
     return out
 
 

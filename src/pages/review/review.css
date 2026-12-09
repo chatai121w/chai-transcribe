@@ -385,4 +385,7 @@
 .rv-ft .ftw.kf,.rv-ft .ftw.kh,.rv-ft .ftw.kr{background:rgba(47,122,74,.16);color:#1f5a35}
 .rv-ft .ftw.kc{text-decoration:underline;text-decoration-color:rgba(47,122,74,.5);text-underline-offset:4px}
 .rv-ft .ftw.ko,.rv-ft .ftw.ku{background:rgba(201,162,39,.22)}
+.rv-ft .ftw.ks{border-bottom:2px dashed #b8860b}
+.rv-hintrule{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 8px;padding:8px 12px;border:2px dashed #b8860b;border-radius:12px;background:var(--goldbg);color:var(--fg);font:inherit;font-size:17px;cursor:pointer}
+.rv-hintrule b{flex:1;text-align:start}
 .rv-ft .ftw.kp{background:rgba(47,122,74,.20);color:#1f5a35;outline:2px solid #e0b100;outline-offset:-1px}

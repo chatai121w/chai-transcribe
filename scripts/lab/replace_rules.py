@@ -125,33 +125,44 @@ def _prefixed(longer: str, shorter: str) -> bool:
     return len(head) <= MAX_PREFIX and all(ch in PREFIX_LETTERS for ch in head)
 
 
+def _near(cond: list[str], forms) -> bool:
+    """האם אחת הצורות של המילה השכנה היא אחת ממילות התנאי, עם או בלי אותיות שימוש ("יד", "היד", "שהיד")."""
+    return any(f and (_prefixed(f, a) or _prefixed(a, f)) for f in forms for a in cond)
+
+
 def prev_ok(rule: dict, prev: str | None) -> bool:
     """כלל עם תנאי "רק אחרי המילה..." (09.12.2026, המשתמש: "כשיש יד, ואחרי זה צודדת — זה סולדת") חל רק כשהמילה
     הקודמת היא אחת ממילות התנאי, עם או בלי אותיות שימוש ("יד", "היד", "שהיד"). כלל בלי תנאי חל תמיד."""
     after = rule.get("after") or []
-    if not after:
-        return True
-    if not prev:
-        return False
-    p = core(prev)
-    return bool(p) and any(_prefixed(p, a) or _prefixed(a, p) for a in after)
+    return True if not after else bool(prev) and _near(after, [core(prev)])
+
+
+def has_condition(rule: dict) -> bool:
+    """כלל עם תנאי על המילה הצמודה: "רק אחרי..." (after) או "רק לפני..." (next)."""
+    return bool(rule.get("after") or rule.get("next"))
+
+
+def is_sure(rule: dict) -> bool:
+    """רמת הכלל (09.12.2026, בקשת המשתמש): "ודאי" — מחליף לבד (ברירת המחדל, וכל הכללים הישנים);
+    "אחוזים גבוהים" (sure=False) — לא מחליף לבד, רק מציע, והמשתמש מאשר."""
+    return rule.get("sure", True) is not False
 
 
 def effective(rules: list[dict]) -> list[dict]:
     """הכללים כפי שהם חלים בפועל (09.12.2026): כלל חדש שאחת הצורות השגויות שלו היא הצורה ה"נכונה" של כלל ישן —
     הכלל הישן מוביל ליעד הסופי. המשתמש יצר "תטוא ← תתוא" ואחר כך "תתוא ← תתואה": עכשיו גם "תטוא" וגם "תתוא"
-    נעשות "תתואה". (קודם "תתוא" נחשבה "כבר נכונה" בגלל הכלל הישן, ולא הוחלפה.)"""
+    נעשות "תתואה". (קודם "תתוא" נחשבה "כבר נכונה" בגלל הכלל הישן, ולא הוחלפה.) כלל עם תנאי אינו חלק משרשרת."""
     active = [r for r in rules if not r.get("removed")]
     by_source: dict = {}
     for r in active:
-        if r.get("after"):
-            continue                                                # כלל עם תנאי אינו חלק משרשרת
+        if has_condition(r):
+            continue
         for f in r.get("from") or []:
             by_source[f] = r
     out = []
     for r in active:
         final, seen = r.get("to") or "", set()
-        for _ in range(0 if r.get("after") else 6):
+        for _ in range(0 if has_condition(r) else 6):
             key = _INNER.sub("", final)
             nxt = by_source.get(key)
             if nxt is None or nxt is r or key in seen:
@@ -162,22 +173,13 @@ def effective(rules: list[dict]) -> list[dict]:
     return out
 
 
-def apply_word(word: str, rules: list[dict], prev: str | None = None) -> str:
-    """מחיל את הכללים על מילה אחת (עם הפיסוק שלה). מחזיר את המילה כמו שהיא אם אף כלל לא תופס.
-    prev: המילה שלפניה בטקסט — לכללים עם תנאי "רק אחרי המילה..."."""
-    lead, body, tail = _EDGE.match(word or "").groups()
-    plain = _INNER.sub("", body)
-    rules = [r for r in effective(rules) if prev_ok(r, prev)]
-    if not plain or is_target(plain, rules):
-        return word
+def _match(plain: str, rules: list[dict]) -> str | None:
+    """המילה (בלי פיסוק) אחרי הכלל הראשון שתופס אותה, או None. צורה שכתובה במפורש קודמת לפירוק אותיות שימוש."""
     for rule in rules:
-        if rule.get("removed"):
-            continue
-        sources, to = rule.get("from") or [], rule.get("to") or ""
-        if plain in sources:
-            return lead + to + tail
+        if plain in (rule.get("from") or []):
+            return rule.get("to") or ""
     for rule in rules:
-        if rule.get("removed") or not rule.get("prefixes", True):
+        if not rule.get("prefixes", True):
             continue
         sources, to = rule.get("from") or [], rule.get("to") or ""
         for prefix, stem in split_prefix(plain):
@@ -185,35 +187,90 @@ def apply_word(word: str, rules: list[dict], prev: str | None = None) -> str:
                 # ה' הידיעה לא נכפלת: "אסיר ← הסיר" הופך "האסיר" ל"הסיר", לא ל"ההסיר"
                 if prefix.endswith("ה") and to.startswith("ה"):
                     prefix = prefix[:-1]
-                return lead + prefix + to + tail
-    return word
+                return prefix + to
+    return None
 
 
-def apply_text(text: str, rules: list[dict], prev: str | None = None) -> tuple[str, int]:
+def _plain(word: str | None) -> str:
+    return _INNER.sub("", _EDGE.match(word or "").group(2))
+
+
+def _basic(plain: str, basic: list[dict]) -> str:
+    """שלב א: הכללים בלי תנאי. מילה שכבר כתובה בצורה הנכונה של אחד מהם לא משתנה."""
+    if not plain or is_target(plain, basic):
+        return plain
+    hit = _match(plain, basic)
+    return plain if hit is None else hit
+
+
+def apply_word(word: str, rules: list[dict], prev: str | None = None, nxt: str | None = None, level: str = "sure") -> str:
+    """מחיל את הכללים על מילה אחת (עם הפיסוק שלה). מחזיר את המילה כמו שהיא אם אף כלל לא תופס.
+
+    prev, nxt: המילה שלפניה והמילה שאחריה בטקסט, כפי שהן כתובות — לכללים עם תנאי.
+    level: "sure" — רק כללים ודאיים (כך נכתב הטקסט); "all" — גם כללים של "אחוזים גבוהים" (כך מחשבים מה להציע).
+
+    שני שלבים (09.12.2026, אחרי מדידה על השיעור): קודם כלל עם תנאי, ואחריו הכללים בלי תנאי. בכלל עם תנאי, גם המילה
+    וגם השכנה נבדקות פעמיים: כפי שנכתבו, ואחרי הכללים בלי תנאי. כך "אחרי תתאה: גובה ← גבר" תופס גם כשכתוב
+    "תתאי גובה" (ויש כלל "תתאי ← תתאה"); בלי זה הוא תפס 0 מתוך 58. הצורה ה"נכונה" של כלל בלי תנאי אינה חוסמת כלל עם תנאי.
+    """
+    lead, body, tail = _EDGE.match(word or "").groups()
+    plain = _INNER.sub("", body)
+    if not plain:
+        return word
+    active = [r for r in rules if not r.get("removed") and (level == "all" or is_sure(r))]
+    basic = effective([r for r in active if not has_condition(r)])
+    fixed = _basic(plain, basic)
+    cond = [r for r in active if has_condition(r)]
+    if cond:
+        p, n = _plain(prev), _plain(nxt)
+        before = [p, _basic(p, basic)] if p else []
+        behind = [n, _basic(n, basic)] if n else []
+        ok = [r for r in cond if (not r.get("after") or _near(r["after"], before)) and (not r.get("next") or _near(r["next"], behind))]
+        ok.sort(key=lambda r: -(bool(r.get("after")) + bool(r.get("next"))))        # שני תנאים קודמים לתנאי אחד
+        for form in dict.fromkeys([plain, fixed]):
+            hit = _match(form, ok)
+            if hit is not None:
+                return lead + hit + tail
+    return word if fixed == plain else lead + fixed + tail
+
+
+def suggest_word(word: str, rules: list[dict], prev: str | None = None, nxt: str | None = None) -> str | None:
+    """מה כלל של "אחוזים גבוהים" מציע לכתוב במקום המילה (None אם אין הצעה). הכלל לא מחליף לבד."""
+    if all(is_sure(r) for r in rules if not r.get("removed")):
+        return None
+    now = apply_word(word, rules, prev, nxt)
+    then = apply_word(word, rules, prev, nxt, level="all")
+    return then if then != now else None
+
+
+def apply_words(words: list[str], rules: list[dict], prev: str | None = None, nxt: str | None = None, level: str = "sure") -> list[str]:
+    """מחיל את הכללים על רשימת מילים. כל מילה רואה את שכנותיה כפי שנכתבו (לפני ההחלפה)."""
+    last = len(words) - 1
+    return [apply_word(w, rules, words[i - 1] if i else prev, words[i + 1] if i < last else nxt, level) for i, w in enumerate(words)]
+
+
+def apply_text(text: str, rules: list[dict], prev: str | None = None, nxt: str | None = None) -> tuple[str, int]:
     """מחיל את הכללים על טקסט שלם. מחזיר (הטקסט החדש, כמה מילים הוחלפו). רווחים ושורות נשמרים."""
     active = [r for r in rules if not r.get("removed")]
     if not active or not text:
         return text, 0
+    parts = re.split(r"(\s+)", text)                                # מילים במקומות הזוגיים, רווחים באי-זוגיים
+    at = [i for i, x in enumerate(parts) if x and not x.isspace()]
+    new = apply_words([parts[i] for i in at], active, prev, nxt)
     count = 0
-    before = prev                                                   # המילה שלפני, לכללים עם תנאי "רק אחרי המילה..."
-
-    def swap(match):
-        nonlocal count, before
-        new = apply_word(match.group(0), active, before)
-        before = match.group(0)
-        if new != match.group(0):
+    for i, w in zip(at, new):
+        if w != parts[i]:
             count += 1
-        return new
-
-    return re.sub(r"\S+", swap, text), count
+            parts[i] = w
+    return "".join(parts), count
 
 
 def count_in(words, rules: list[dict]) -> int:
-    """כמה מהמילים האלה יוחלפו."""
-    return sum(1 for w in words if apply_word(w, rules) != w)
+    """כמה מהמילים האלה יוחלפו (המילים לפי הסדר שלהן בטקסט, כדי שגם כלל עם תנאי ייספר)."""
+    words = list(words)
+    return sum(1 for a, b in zip(words, apply_words(words, rules)) if a != b)
 
 
-# ---------------------------------------------------------------- שמירה בתיקיית ההקלטה
 def path_of(folder: str) -> str:
     return os.path.join(folder, FILE)
 
@@ -278,7 +335,7 @@ def renormalize(folder: str) -> list[dict]:
     for r in rules:
         if r.get("removed"):
             continue
-        key = (r.get("to"), bool(r.get("prefixes", True)), tuple(sorted(r.get("after") or [])))
+        key = merge_key(r)
         first = seen.get(key)
         if first is None:
             seen[key] = r
@@ -318,15 +375,29 @@ def _save(folder: str, rules: list[dict]) -> None:
     os.replace(tmp, path_of(folder))
 
 
+def merge_key(rule: dict) -> tuple:
+    """שני כללים הם "אותו כלל" (ומתאחדים) רק כשהכול שווה חוץ מהצורות השגויות: היעד, אותיות השימוש, התנאים והרמה."""
+    return (rule.get("to"), bool(rule.get("prefixes", True)), tuple(sorted(rule.get("after") or [])),
+            tuple(sorted(rule.get("next") or [])), is_sure(rule))
+
+
+def _cond_words(words) -> list[str]:
+    return sorted({core(a) for a in (words or []) if core(a)})
+
+
 def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via: str = "desktop",
-        rule_id: str | None = None, asis: bool = False, after: list[str] | None = None, scope: str = "lesson") -> dict:
-    """מוסיף כלל. כלל עם אותו מזהה (שליחה חוזרת מהטלפון) לא נוסף שוב. צורות שכבר בכלל אחר עם אותו יעד מתאחדות אליו."""
+        rule_id: str | None = None, asis: bool = False, after: list[str] | None = None, scope: str = "lesson",
+        nxt: list[str] | None = None, sure: bool = True) -> dict:
+    """מוסיף כלל. כלל עם אותו מזהה (שליחה חוזרת מהטלפון) לא נוסף שוב. צורות שכבר בכלל אחר עם אותו יעד מתאחדות אליו.
+    after / nxt: תנאי על המילה שלפני / שאחרי. sure=False: כלל של "אחוזים גבוהים" (מציע, לא מחליף לבד)."""
     # asis: מי ששלח כבר החליט (הטלפון או דף השמיעה, שבהם המשתמש רואה מתג) — הכלל נשמר כפי שהגיע.
     # בלי asis (גרסה ישנה של האפליקציה, או שורת הפקודה): ה' הידיעה המשותפת יורדת לבד.
     sources, target = normalize_pair(list(sources or []), target, strip=False if (asis or not prefixes) else None)
     if not sources or not target:
         raise ValueError("כלל החלפה צריך לפחות צורה שגויה אחת, וצורה נכונה ששונה ממנה")
-    after = sorted({core(a) for a in (after or []) if core(a)})     # תנאי: רק אחרי אחת מהמילים האלה
+    after = _cond_words(after)                                      # תנאי: רק אחרי אחת מהמילים האלה
+    nxt = _cond_words(nxt)                                          # תנאי: רק לפני אחת מהמילים האלה
+    probe = {"to": target, "prefixes": bool(prefixes), "after": after, "next": nxt, "sure": bool(sure)}
     if scope == "global" and not _is_global(folder):                # כלל קבוע: נשמר בתיקיית הכללים הקבועים, ולא בשיעור
         folder = global_store(folder)
         os.makedirs(folder, exist_ok=True)
@@ -338,15 +409,14 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     # צורה שגויה שכבר שייכת לכלל אחר עם צורה נכונה אחרת: הכלל החדש קובע, והצורה יוצאת מהישן
     for other in rules:
-        if other.get("removed") or other.get("to") == target or sorted(other.get("after") or []) != after:
+        if other.get("removed") or other.get("to") == target or merge_key({**other, "to": target, "prefixes": prefixes}) != merge_key(probe):
             continue
         left = [s for s in other.get("from") or [] if s not in sources]
         if len(left) != len(other.get("from") or []):
             other["from"], other["updated"] = left, now
             if not left:
                 other["removed"] = now
-    same = next((r for r in rules if not r.get("removed") and r.get("to") == target and bool(r.get("prefixes", True)) == prefixes
-                 and sorted(r.get("after") or []) == after), None)
+    same = next((r for r in rules if not r.get("removed") and merge_key(r) == merge_key(probe)), None)
     if same:
         added = [s for s in sources if s not in same["from"]]
         same["from"] = same["from"] + added
@@ -359,9 +429,90 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
             "via": via, "created": time.strftime("%Y-%m-%d %H:%M:%S")}
     if after:
         rule["after"] = after
+    if nxt:
+        rule["next"] = nxt
+    if not sure:
+        rule["sure"] = False
     rules.append(rule)
     _save(folder, rules)
     return rule
+
+
+def find(folder: str, rule_id: str) -> tuple[str, dict] | None:
+    """הכלל הפעיל עם המזהה הזה, והתיקייה שבה הוא שמור (השיעור, או הכללים הקבועים)."""
+    stores = [folder] if _is_global(folder) else [folder, global_store(folder)]
+    for store in stores:
+        hit = next((r for r in _own(store) if r.get("id") == rule_id), None)
+        if hit:
+            return store, hit
+    return None
+
+
+def update(folder: str, rule_id: str, sources: list[str], target: str, prefixes: bool = True, after: list[str] | None = None,
+           nxt: list[str] | None = None, sure: bool = True, scope: str | None = None, via: str = "desktop") -> dict:
+    """עריכה של כלל קיים (09.12.2026, בקשת המשתמש: "יהיה גם עריכה, הוספה, מחיקה"): הצורות השגויות, הצורה הנכונה,
+    התנאים, הרמה, והאם הוא קבוע. המזהה נשאר, והכלל נכתב כפי שנשלח (מה שהמשתמש רואה במסך העריכה הוא מה שנשמר).
+    scope: "lesson" / "global" מעביר את הכלל בין השיעור לכללים הקבועים; None משאיר אותו במקומו.
+    צורה שגויה שהייתה שייכת לכלל אחר עם אותם תנאים עוברת לכלל הזה. מחזיר את הכלל, עם scope."""
+    found = find(folder, rule_id)
+    if not found:
+        raise KeyError("אין כלל כזה")
+    store, _old = found
+    to = edges(target)
+    src: list[str] = []
+    for raw in sources or []:
+        w = core(raw)
+        if w and w != core(to) and w not in src:
+            src.append(w)
+    if not src or not to:
+        raise ValueError("כלל החלפה צריך לפחות צורה שגויה אחת, וצורה נכונה ששונה ממנה")
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    target_store = store
+    if scope in ("lesson", "global") and not _is_global(folder):
+        target_store = global_store(folder) if scope == "global" else folder
+    rules = _own(store, include_removed=True)
+    rule = next(r for r in rules if r.get("id") == rule_id and not r.get("removed"))
+    fresh = {"id": rule_id, "from": src, "to": to, "prefixes": bool(prefixes), "via": rule.get("via", via),
+             "created": rule.get("created", now), "updated": now, "edits": int(rule.get("edits") or 0) + 1}
+    if _cond_words(after):
+        fresh["after"] = _cond_words(after)
+    if _cond_words(nxt):
+        fresh["next"] = _cond_words(nxt)
+    if not sure:
+        fresh["sure"] = False
+    # תוספות שאוחדו לכלל (לפי מזהה, לביטול מהטלפון): נשארות רק צורות שעדיין בכלל
+    merged = [{**m, "from": [f for f in m.get("from") or [] if f in src]} for m in rule.get("merged") or []]
+    merged = [m for m in merged if m["from"]]
+    if merged:
+        fresh["merged"] = merged
+    if target_store == store:
+        rules[rules.index(rule)] = fresh
+    else:                                                           # מעבר שיעור ↔ קבוע: קודם כותבים ביעד, ואז מסמנים במקור
+        os.makedirs(target_store, exist_ok=True)
+        there = [r for r in _own(target_store, include_removed=True) if r.get("id") != rule_id]
+        _steal(there, fresh, now)
+        there.append(fresh)
+        _save(target_store, there)
+        rule["removed"], rule["moved_to"] = now, "global" if _is_global(target_store) else "lesson"
+        _save(store, rules)
+        return {**fresh, **({"scope": "global"} if _is_global(target_store) else {})}
+    _steal(rules, fresh, now)
+    _save(store, rules)
+    return {**fresh, **({"scope": "global"} if _is_global(store) else {})}
+
+
+def _steal(rules: list[dict], mine: dict, now: str) -> None:
+    """צורה שגויה שכלל אחר (עם אותם תנאים ואותה רמה) מחזיק — עוברת לכלל הזה. כלל שהתרוקן מבוטל."""
+    for other in rules:
+        if other is mine or other.get("removed") or other.get("id") == mine.get("id"):
+            continue
+        if merge_key({**other, "to": mine["to"], "prefixes": mine["prefixes"]}) != merge_key(mine):
+            continue
+        left = [f for f in other.get("from") or [] if f not in mine["from"]]
+        if len(left) != len(other.get("from") or []):
+            other["from"], other["updated"] = left, now
+            if not left:
+                other["removed"] = now
 
 
 def remove(folder: str, rule_id: str) -> dict | None:

@@ -218,3 +218,72 @@ def test_permanent_rules_apply_to_every_lesson_and_lesson_rules_stay_in_their_le
     gone = rr.remove(str(b), perm["id"])                                               # ביטול כלל קבוע, מכל שיעור
     assert gone and gone["scope"] == "global" and all(r.get("scope") != "global" for r in rr.load(str(a)))
     assert rr.revision(str(a)) == before[0] + 1 and rr.revision(str(b)) == before[1] + 1
+
+
+# ---------------------------------------------------------------- 09.12.2026: תנאי "לפני", רמת "אחוזים גבוהים", עריכה
+import pytest  # noqa: E402
+import io as _io
+import json as _json
+
+CASES = _json.load(_io.open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rule_cases.json"), encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[c["name"] for c in CASES])
+def test_shared_cases(case):
+    """אותן דוגמאות בדיוק נבדקות גם בטלפון (rules.test.ts) וגם בדף השמיעה (listen-page.spec.ts)."""
+    words = case["words"].split()
+    got = rr.apply_words(words, case["rules"], case.get("prev"), case.get("next"), case.get("level", "sure"))
+    assert " ".join(got) == case["expect"]
+    if case.get("level", "sure") == "sure":                          # גם דרך טקסט שלם, והחלה שנייה לא משנה כלום
+        assert rr.apply_text(case["words"], case["rules"], case.get("prev"), case.get("next"))[0] == case["expect"]
+        assert " ".join(rr.apply_words(got, case["rules"], case.get("prev"), case.get("next"))) == case["expect"]
+
+
+def test_suggestion_of_an_unsure_rule():
+    unsure = {"id": "u", "from": ["צוללת"], "to": "סולדת", "prefixes": True, "sure": False}
+    assert rr.suggest_word("צוללת,", [unsure]) == "סולדת," and rr.apply_word("צוללת,", [unsure]) == "צוללת,"
+    assert rr.suggest_word("אחרת", [unsure]) is None
+    assert rr.suggest_word("צוללת", [{**unsure, "sure": True}]) is None           # כלל ודאי מחליף, לא מציע
+
+
+def test_add_with_next_and_level_and_merge_only_when_everything_matches(tmp_path):
+    f = str(tmp_path)
+    a = rr.add(f, ["אתה"], "תתאה", nxt=["טועה", "גבר,"], sure=False, rule_id="a")
+    assert a["next"] == ["גבר", "טועה"] and a["sure"] is False
+    assert rr.add(f, ["אתא"], "תתאה", rule_id="b")["id"] == "b"                    # בלי תנאי וּודאי: כלל אחר
+    assert rr.add(f, ["אתי"], "תתאה", nxt=["טועה", "גבר"], sure=False, rule_id="c")["id"] == "a"     # אותו הכול: מתאחד
+    assert [(r["id"], r["from"]) for r in rr.load(f)] == [("a", ["אתה", "אתי"]), ("b", ["אתא"])]
+    assert rr.apply_words("אתה טועה".split(), rr.load(f)) == ["אתה", "טועה"]       # "אחוזים גבוהים" לא מחליף
+    assert rr.apply_words("אתה טועה".split(), rr.load(f), level="all") == ["תתאה", "טועה"]
+
+
+def test_update_edits_a_rule_in_place_and_moves_it_between_lesson_and_permanent(tmp_path):
+    """המשתמש: "יהיה גם עריכה, הוספה, מחיקה". העריכה שומרת על המזהה, כותבת את הכלל כפי שנשלח, ומעלה את מונה העריכות."""
+    a = tmp_path / "שיעור-א"
+    a.mkdir()
+    f = str(a)
+    rr.add(f, ["גובה"], "גובר", rule_id="g")
+    rr.add(f, ["תטוא"], "תתוא", rule_id="t1")
+    rr.add(f, ["תתוא", "תתואר"], "תתואה", rule_id="t2")
+    rev = rr.revision(f)
+    # שינוי הצורה הנכונה, הוספת צורות, ותנאי: "אחרי תתאה: גובה, גובר ← גבר"
+    out = rr.update(f, "g", ["גובה", "גובר", "גבר"], "גבר", after=["תתאה"])
+    assert out["id"] == "g" and out["from"] == ["גובה", "גובר"] and out["to"] == "גבר" and out["after"] == ["תתאה"] and out["edits"] == 1
+    assert rr.revision(f) == rev + 1
+    # איחוד הכתיב: כל הצורות ← תתאה. הצורה "תטוא" עוברת מהכלל הישן, והוא מתבטל
+    out = rr.update(f, "t2", ["תטוא", "תתוא", "תתואר", "תתואה"], "תתאה")
+    assert out["to"] == "תתאה" and [r["id"] for r in rr.load(f)] == ["g", "t2"]
+    assert rr.apply_words("תטוא גובה לא גובר".split(), rr.load(f)) == ["תתאה", "גבר", "לא", "גובר"]
+    # רמה, ותנאי "לפני"
+    out = rr.update(f, "g", ["גובה"], "גבר", after=[], nxt=["עילאה"], sure=False)
+    assert "after" not in out and out["next"] == ["עילאה"] and out["sure"] is False and out["edits"] == 2
+    # מעבר לכלל קבוע, ובחזרה: אותו מזהה, והכלל נמצא רק במקום אחד
+    out = rr.update(f, "t2", ["תטוא"], "תתאה", scope="global")
+    assert out["scope"] == "global" and [r["id"] for r in rr.load(f, scope="lesson")] == ["g"]
+    assert [(r["id"], r["scope"]) for r in rr.load(f, scope="global")] == [("t2", "global")]
+    out = rr.update(f, "t2", ["תטוא"], "תתאה", scope="lesson")
+    assert "scope" not in out and [r["id"] for r in rr.load(f, scope="lesson")] == ["g", "t2"] and rr.load(f, scope="global") == []
+    with pytest.raises(KeyError):
+        rr.update(f, "אין-כזה", ["א"], "ב")
+    with pytest.raises(ValueError):
+        rr.update(f, "g", ["גבר"], "גבר")                                          # בלי צורה שגויה

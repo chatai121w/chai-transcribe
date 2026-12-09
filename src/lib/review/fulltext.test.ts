@@ -18,7 +18,7 @@ describe("התמלול המלא: פריסת הקטעים ליחידות, ותי�
   });
 
   it("סופרים תיקונים, מקומות פתוחים ומילים", () => {
-    expect(counts(expand(CHUNKS, "zil/one"))).toEqual({ fixed: 3, open: 1, words: 11 });
+    expect(counts(expand(CHUNKS, "zil/one"))).toEqual({ fixed: 3, open: 1, words: 11, hints: 0 });
     expect(expand(CHUNKS, "zil/one").flatMap(c => c.units).filter(isFix).map(u => u.text)).toEqual(["הקדירה", "האש הגדולה", "סולדת"]);
   });
 

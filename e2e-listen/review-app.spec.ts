@@ -967,3 +967,126 @@ test('התמלול המלא: מקום פתוח שכבר אינו בתור — מ
   await expect(w(5)).toHaveAttribute('data-kind', 'o');
   await expect(w(3)).toHaveAttribute('data-kind', 'p');                       // האישור הראשון נשאר
 });
+
+// ------------------------------------------------------------------ 09.12.2026, 20:15: עריכת כלל, "רק לפני", ו"אחוזים גבוהים"
+const opOf = async (page: Page) => JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-lastop')) || 'null');
+
+test('עריכת כלל: נגיעה בעיפרון ממלאת את הטופס, "שמור" מעדכן את אותו כלל, ו"בטל עריכה" מנקה', async ({ page }) => {
+  // בקשת המשתמש: "שאני יכול לערוך גם את המילים שמתאימות... יהיה גם עריכה, הוספה, מחיקה"
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  expect(await count(page)).toBe(4);
+  await page.getByTestId('rv-rules-open').tap();
+  await page.getByTestId('rv-rule-from').fill('גדרה');
+  await page.getByTestId('rv-rule-to').fill('קדרה');                             // נשמר בטעות בכתיב לא נכון
+  await page.getByTestId('rv-rule-add').tap();
+  await expect(page.getByTestId('rv-rule')).toHaveCount(1);
+  const id = (await opOf(page)).id;
+  // עריכה: הטופס מתמלא בכלל; מתקנים את המילה הנכונה, מוסיפים צורה שגויה ותנאי
+  await page.getByTestId('rv-rule-edit').tap();
+  await expect(page.getByTestId('rv-rule-title')).toHaveText('עריכת כלל');
+  await expect(page.getByTestId('rv-rule-from')).toHaveValue('גדרה');
+  await expect(page.getByTestId('rv-rule-to')).toHaveValue('קדרה');
+  await page.getByTestId('rv-rule-from').fill('גדרה, גדירה');
+  await page.getByTestId('rv-rule-to').fill('קדירה');
+  await expect(page.getByTestId('rv-rule-hint')).toContainText('2 מקומות ירדו מהתור');
+  await page.getByTestId('rv-rule-add').tap();
+  expect(await opOf(page)).toEqual({ op: 'rule-edit', id, from: ['גדרה', 'גדירה'], to: 'קדירה', prefixes: true, after: [], next: [], sure: true, scope: 'lesson' });
+  await expect(page.getByTestId('rv-rule')).toHaveCount(1);                    // אותו כלל, לא כלל נוסף
+  await expect(page.getByTestId('rv-rule')).toContainText('גדרה, גדירה ← קדירה');
+  await expect(page.getByTestId('rv-rule-title')).toHaveText('כלל חדש');
+  // עריכה שנייה: הופכים לקבוע ול"אחוזים גבוהים"; ו"בטל עריכה" מנקה את הטופס בלי לשמור
+  await page.getByTestId('rv-rule-edit').tap();
+  await page.getByTestId('rv-rule-editoff').tap();
+  await expect(page.getByTestId('rv-rule-from')).toHaveValue('');
+  await page.getByTestId('rv-rule-edit').tap();
+  await page.getByTestId('rv-rule-ask').tap();
+  await page.getByTestId('rv-rule-perm-sw').tap();
+  await page.getByTestId('rv-rule-add').tap();
+  expect(await opOf(page)).toMatchObject({ op: 'rule-edit', id, sure: false, scope: 'global' });
+  await expect(page.getByTestId('rv-rule-asks')).toHaveCount(1);
+  await expect(page.getByTestId('rv-rule-perm')).toHaveCount(1);
+  await page.locator('.rv-sheet').getByRole('button', { name: 'סגור' }).click();
+  expect(await count(page)).toBe(4);                                          // "אחוזים גבוהים" לא סוגר מקומות
+});
+
+test('כלל של "אחוזים גבוהים" לא סוגר את המקום: הוא מציע, ונגיעה אחת מאשרת', async ({ page }) => {
+  // בקשת המשתמש: "אני בא ואומר: בוודאי, או אחוזים גבוהים". ודאי מחליף לבד; אחוזים גבוהים שואל
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  await page.getByTestId('rv-rules-open').tap();
+  await page.getByTestId('rv-rule-from').fill('אמר');
+  await page.getByTestId('rv-rule-to').fill('אומר');
+  await expect(page.getByTestId('rv-rule-sure')).toHaveAttribute('aria-pressed', 'true');           // ברירת המחדל: ודאי
+  await page.getByTestId('rv-rule-ask').tap();
+  await expect(page.getByTestId('rv-rule-hint')).toContainText('לא יוחלף לבד');
+  await page.getByTestId('rv-rule-add').tap();
+  expect(await opOf(page)).toMatchObject({ op: 'rule', from: ['אמר'], to: 'אומר', sure: false });
+  await expect(page.getByTestId('rv-rule-asks')).toHaveCount(1);
+  await page.locator('.rv-sheet').getByRole('button', { name: 'סגור' }).click();
+  expect(await count(page)).toBe(4);                                          // המקום "אמר / אומר" לא נסגר
+  // בשאלה עצמה: ההצעה של הכלל מוצגת, ונגיעה בה היא התשובה
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const place = page.getByTestId('rv-place');
+  for (let i = 0; i < 4 && (await place.innerText()).trim() !== 'אמר'; i++) await page.getByRole('button', { name: 'דלג' }).click();
+  await expect(place).toHaveText('אמר');
+  await expect(page.getByTestId('rv-hint')).toContainText('לפי כלל:');
+  await expect(page.getByTestId('rv-hint')).toContainText('אומר');
+  await page.getByTestId('rv-hint').tap();
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'pick', chosen: 'אומר' });
+});
+
+test('כלל עם תנאי "רק לפני": חל רק כשהמילה הבאה מתאימה; ומילה אמיתית מסומנת מראש "אחוזים גבוהים"', async ({ page }) => {
+  // בקשת המשתמש: "תתאה גבר... אם יש רק גובר או רק תתאה, ולא כתוב אחרי זה, אז לא"
+  const TEXT = { chunks: [{ key: '0', t0: 5, u: ['שמו', 'את', 'המכסה', 'על', 'גדרה', 'של', 'בשר', 'אתה', 'צודק'] }] };
+  await fakeQueue(page, KEDERA);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await openRecording(page);
+  expect(await count(page)).toBe(4);
+  await page.getByTestId('rv-tab-text').tap();                                // הטקסט נטען: ממנו יודעים אילו מילים אמיתיות
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(9);
+  await page.getByTestId('rv-tab-todo').tap();
+  await page.getByTestId('rv-rules-open').tap();
+  // "אתה" היא מילה אמיתית בשיעור: בלי תנאי מסומן "אחוזים גבוהים"; עם תנאי — "ודאי"
+  await page.getByTestId('rv-rule-from').fill('אתה');
+  await page.getByTestId('rv-rule-to').fill('תתאה');
+  await expect(page.getByTestId('rv-rule-ask')).toHaveAttribute('aria-pressed', 'true');
+  await page.getByTestId('rv-rule-next').fill('טועה, גבר');
+  await expect(page.getByTestId('rv-rule-sure')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('rv-rule-hint')).toContainText('לפני טועה, גבר: אתה ← תתאה');
+  await page.getByTestId('rv-rule-add').tap();
+  expect(await opOf(page)).toMatchObject({ op: 'rule', from: ['אתה'], to: 'תתאה', next: ['טועה', 'גבר'], sure: true });
+  await expect(page.getByTestId('rv-rule')).toContainText('לפני טועה, גבר:');
+  // "גדרה ← קדירה" רק לפני "של": סוגר את המקום שאחריו כתוב "של", ולא את "בגדירה" שאחריה "חלבית"
+  await page.getByTestId('rv-rule-from').fill('גדרה, גדירה');
+  await page.getByTestId('rv-rule-to').fill('קדירה');
+  await page.getByTestId('rv-rule-next').fill('של');
+  await expect(page.getByTestId('rv-rule-hint')).toContainText('1 מקומות ירדו מהתור');
+  await page.getByTestId('rv-rule-add').tap();
+  await page.locator('.rv-sheet').getByRole('button', { name: 'סגור' }).click();
+  expect(await count(page)).toBe(3);
+});
+
+test('התמלול המלא: מילה שכלל של "אחוזים גבוהים" מציע להחליף — מאשרים את ההצעה, או "נכון כמו שכתוב"', async ({ page }) => {
+  const TEXT = { chunks: [{ key: '0', t0: 5, u: ['אמר', ['צוללת', 'צוללת', 's', 'סולדת', 1], 'בו', ['צוללת', 'צוללת', 's', 'סולדת', 1], 'סוף'] }] };
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  await expect(page.getByTestId('rv-ft-sum')).toContainText('2 הצעות של כללים');
+  await expect(w(1)).toHaveAttribute('data-kind', 's');
+  // מאשרים את ההצעה: התיבה כבר מלאה בה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="1"]');
+  await expect(page.getByTestId('rv-thint')).toContainText('לפי כלל: סולדת');
+  await expect(page.getByTestId('rv-tinput')).toHaveValue('סולדת');
+  await page.getByTestId('rv-tsave').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 1, e: 2, old: 'צוללת', new: 'סולדת' });
+  await expect(w(1)).toHaveText(/סולדת/);
+  // "נכון כמו שכתוב": המילה מאושרת, והכלל לא יציע שם שוב
+  await longPress(page, '[data-testid="rv-ftw"][data-s="3"]');
+  await page.getByTestId('rv-tok').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 3, e: 4, old: 'צוללת', new: 'צוללת', confirm: true });
+  await expect(w(3)).toHaveAttribute('data-kind', 'p');
+  await expect(w(3)).toHaveText(/צוללת/);
+});

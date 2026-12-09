@@ -365,7 +365,8 @@ def _queue_target(folder: str):
 
 
 def change_rules(folder: str, body: dict) -> dict:
-    """הוספה או ביטול של כלל החלפה מדף השמיעה. body: {from: [...], to, prefixes, strip} או {remove: מזהה}."""
+    """הוספה, עריכה או ביטול של כלל החלפה מדף השמיעה.
+    body: {from: [...], to, prefixes, strip, after, next, sure, scope}; עם edit: מזהה — עריכה של כלל קיים; או {remove: מזהה}."""
     rr = _replace_rules()
     if not isinstance(body, dict):
         raise ValueError("בקשה לא תקינה")
@@ -386,6 +387,19 @@ def change_rules(folder: str, body: dict) -> dict:
         after = body.get("after") if isinstance(body.get("after"), list) else str(body.get("after") or "").replace(",", " ").split()
         after = [str(a).strip() for a in after if str(a).strip()][:6]            # תנאי: רק אחרי אחת מהמילים האלה
         scope = "global" if body.get("scope") == "global" else "lesson"          # כלל קבוע: לכל השיעורים
+        nxt = body.get("next") if isinstance(body.get("next"), list) else str(body.get("next") or "").replace(",", " ").split()
+        nxt = [str(a).strip() for a in nxt if str(a).strip()][:12]               # תנאי: רק לפני אחת מהמילים האלה
+        after = after[:12]
+        sure = body.get("sure", True) is not False                               # לא ודאי = "אחוזים גבוהים": מציע, לא מחליף
+        if body.get("edit"):                                                     # עריכה: הכלל נשמר כפי שנשלח, באותו מזהה
+            rule_id = str(body["edit"])[:80]
+            raw_from = [rr.core(w) for w in raw if rr.core(w)]
+            if target:
+                target[2].edit_rule({"set": target[0], "item": target[1], "id": rule_id, "from": raw_from, "to": to, "prefixes": prefixes,
+                                     "after": after, "next": nxt, "sure": sure, "scope": scope}, via="desktop")
+            else:
+                rr.update(folder, rule_id, raw_from, to, prefixes=prefixes, after=after, nxt=nxt, sure=sure, scope=scope)
+            return {"rules": rr.load(folder)}
         # strip: כן — האות המשותפת יורדת; לא — כפי שנכתב; לא נמסר — ה' הידיעה יורדת לבד (כמו בטלפון)
         strip = body.get("strip")
         sources, to = rr.normalize_pair(raw, to, strip=False if not prefixes else (None if strip is None else bool(strip)))
@@ -393,9 +407,9 @@ def change_rules(folder: str, body: dict) -> dict:
             raise ValueError("כלל החלפה צריך מילה שגויה ומילה נכונה, שונות זו מזו")
         if target:
             target[2].add_rule({"set": target[0], "item": target[1], "from": sources, "to": to, "prefixes": prefixes, "asis": True, "after": after,
-                                "scope": scope}, via="desktop")
+                                "next": nxt, "sure": sure, "scope": scope}, via="desktop")
         else:
-            rr.add(folder, sources, to, prefixes=prefixes, via="desktop", asis=True, after=after, scope=scope)
+            rr.add(folder, sources, to, prefixes=prefixes, via="desktop", asis=True, after=after, scope=scope, nxt=nxt, sure=sure)
     return {"rules": rr.load(folder)}
 
 

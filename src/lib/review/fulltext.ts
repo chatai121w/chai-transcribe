@@ -12,9 +12,10 @@ export interface RawChunk { key: string; t0: number | null; u: RawUnit[] }
  * סוג היחידה: "" רגילה · f תוקן ביד · c אושר ביד · u לא ברור · r הוחלף בכלל · h השתנה בהכרעה בשמיעה ·
  * o מקום שעוד לא הוכרע. מזהה "s:12": כל המקום יחידה אחת, והוא המקום שבתור — עונים עליו מכאן כתשובה רגילה.
  *   מזהה "w:12": מילה של מקום פתוח שכבר אינו בתור (תוקנה בו מילה) — מתקנים או מאשרים אותה כמילה ·
+ * s כלל של "אחוזים גבוהים" מציע כאן מילה אחרת (ההצעה נוסעת במזהה) ·
  * p תוקן או נענה כאן, ומחכה למחשב.
  */
-export type UnitKind = "" | "f" | "c" | "u" | "r" | "h" | "o" | "p";
+export type UnitKind = "" | "f" | "c" | "u" | "r" | "h" | "o" | "s" | "p";
 export interface TextUnit {
   s: number; e: number; text: string; kind: UnitKind; id: string;
   /** מה שהיה כתוב לפני התיקון (להצגה). */
@@ -27,6 +28,11 @@ export interface TextChunk { key: string; t0: number | null; units: TextUnit[] }
     spot: תשובה על מקום שעוד לא הוכרע (מזהה המקום בענן, ומתי נענה) — opId הוא מזהה התשובה.
     confirm: המילה אושרה כמו שהיא ("נכון"). */
 export type LocalFixes = Record<string, { text: string; opId: string; restore?: boolean; spot?: { itemId: string; at: number }; confirm?: boolean }>;
+
+/** מילה שכלל של "אחוזים גבוהים" מציע להחליף: ההצעה עצמה נוסעת במזהה היחידה. */
+export const isSuggestion = (u: Pick<TextUnit, "kind" | "id">) => u.kind === "s" && !!u.id;
+/** מילה שאפשר לאשר כמו שהיא ("נכון"): מילה פתוחה, או מילה שכלל מציע להחליף. */
+export const canConfirm = (u: Pick<TextUnit, "kind" | "id">) => isLooseWord(u) || isSuggestion(u);
 
 /** מילה פתוחה שמתקנים או מאשרים כמילה (של מקום שכבר אינו בתור). */
 export const isLooseWord = (u: Pick<TextUnit, "kind" | "id">) => u.kind === "o" && u.id.startsWith("w:");
@@ -71,10 +77,11 @@ export function expand(chunks: RawChunk[], recording: string, local: LocalFixes 
 /** האם היחידה מסומנת כתיקון (להצגה "רק תיקונים"). */
 export const isFix = (u: TextUnit) => u.kind === "f" || u.kind === "h" || u.kind === "p" || u.kind === "r";
 
-export function counts(chunks: TextChunk[]): { fixed: number; open: number; words: number } {
+export function counts(chunks: TextChunk[]): { fixed: number; open: number; words: number; hints: number } {
   let fixed = 0, open = 0, words = 0;
-  for (const c of chunks) for (const u of c.units) { words += u.e - u.s; if (isFix(u)) fixed++; if (u.kind === "o") open++; }
-  return { fixed, open, words };
+  let hints = 0;
+  for (const c of chunks) for (const u of c.units) { words += u.e - u.s; if (isFix(u)) fixed++; if (u.kind === "o") open++; if (u.kind === "s") hints++; }
+  return { fixed, open, words, hints };
 }
 
 /** תיקונים מקומיים שהמחשב כבר החיל (היחידה שבמקום מציגה אותו טקסט, או שהוחזרה למקור) — אפשר להוריד אותם. */
@@ -87,7 +94,7 @@ export function settled(chunks: RawChunk[], recording: string, local: LocalFixes
     const u = byStart.get(Number(k.slice(recording.length + 1)));
     if (!u) return true;                                              // המקום כבר לא קיים בטקסט (הסרגל זז)
     const fix = local[k];
-    if (fix.spot || fix.confirm) return u.kind !== "o";               // המחשב הכריע את המקום או אישר את המילה: כבר לא "פתוח"
+    if (fix.spot || fix.confirm) return u.kind !== "o" && u.kind !== "s";     // המחשב הכריע את המקום או אישר את המילה: כבר לא "פתוח" ולא "מוצע"
     return fix.restore ? u.kind === "" || u.kind === "h" : u.kind === "f" && u.text === fix.text;
   });
 }

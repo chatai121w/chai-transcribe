@@ -453,7 +453,58 @@ test('כלל קבוע (לכל השיעורים): נשמר בנפרד מהכלל�
   expect(JSON.parse(fs.readFileSync(store, 'utf-8')).rules.map((r: { to: string }) => r.to)).toEqual(['קבועה']);
   expect(fs.existsSync(path.join(FOLDER, 'כללי-החלפה.json'))).toBe(false);            // לא נכנס לכללים של השיעור
   expect(await ev(page, 'buildFinal().text.split(" ")[3]')).toBe('קבועה');
-  await page.locator('.rulerow button').click();                                       // ביטול
+  await page.locator('.rulerow [data-del]').click();                                       // ביטול
   await expect(page.locator('.rulerow')).toHaveCount(0);
   expect(JSON.parse(fs.readFileSync(store, 'utf-8')).rules[0].removed).toBeTruthy();
+});
+
+test('מנוע הכללים של הדף נותן בדיוק את אותן תוצאות כמו המחשב והטלפון (קובץ הדוגמאות המשותף)', async ({ page }) => {
+  const cases = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'scripts', 'lab', 'rule_cases.json'), 'utf-8')).cases;
+  expect(cases.length).toBeGreaterThan(10);
+  for (const c of cases) {
+    const got = await page.evaluate(([c]) => (window as any).eval('ruleWords')(c.words.split(/\s+/), c.rules, c.prev ?? null, c.next ?? null, c.level ?? 'sure').join(' '), [c]);
+    expect(got, c.name).toBe(c.expect);
+  }
+});
+
+test('עריכת כלל, תנאי "רק לפני", ורמת "אחוזים גבוהים" שלא מחליפה לבד', async ({ page }) => {
+  const w = await ev<string[]>(page, 'DATA.base_words.slice(0, 8)');
+  const file = () => JSON.parse(fs.readFileSync(path.join(FOLDER, 'כללי-החלפה.json'), 'utf-8')).rules.filter((r: { removed?: string }) => !r.removed);
+  await page.click('#rulesbtn');
+  // כלל עם תנאי "רק לפני": מחליף רק את המילה שבאה לפני המילה הזאת
+  await page.fill('#rulefrom', w[3]);
+  await page.fill('#ruleto', 'ראשונה');
+  await page.fill('#rulenext', 'מילהאחרת');
+  await expect(page.locator('#rulehint')).toContainText('0 מילים בטקסט יוחלפו');
+  await page.fill('#rulenext', w[4]);
+  await expect(page.locator('#rulehint')).toContainText(`לפני ${w[4]}:`);
+  await expect(page.locator('#rulehint')).toContainText('1 מילים בטקסט יוחלפו');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toContainText(`לפני ${w[4]}:`);
+  expect(await ev(page, 'buildFinal().text.split(" ")[3]')).toBe('ראשונה');
+  const id = file()[0].id;
+  // עריכה: הטופס מתמלא בכלל, משנים את המילה הנכונה, והמזהה נשאר
+  await page.click('.rulerow [data-edit]');
+  await expect(page.locator('#rulefrom')).toHaveValue(w[3]);
+  await expect(page.locator('#rulenext')).toHaveValue(w[4]);
+  await expect(page.locator('#ruleadd')).toContainText('שמור שינויים');
+  await page.fill('#ruleto', 'שנייה');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toHaveCount(1);
+  await expect(page.locator('.rulerow')).toContainText('שנייה');
+  expect(file().map((r: { id: string; to: string; edits: number }) => [r.id, r.to, r.edits])).toEqual([[id, 'שנייה', 1]]);
+  expect(await ev(page, 'buildFinal().text.split(" ")[3]')).toBe('שנייה');
+  // "אחוזים גבוהים": הכלל נשאר, אבל לא מחליף לבד
+  await page.click('.rulerow [data-edit]');
+  await page.check('#ruleask');
+  await expect(page.locator('#rulehint')).toContainText('אחוזים גבוהים: יוצע ב-1 מילים');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toContainText('אחוזים גבוהים');
+  expect(file()[0].sure).toBe(false);
+  expect(await ev(page, 'buildFinal().text.split(" ")[3]')).toBe(w[3]);
+  // "בטל עריכה" מחזיר לטופס ריק
+  await page.click('.rulerow [data-edit]');
+  await page.click('#ruleeditoff');
+  await expect(page.locator('#rulefrom')).toHaveValue('');
+  await expect(page.locator('#ruleadd')).toContainText('הוסף כלל');
 });

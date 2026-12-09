@@ -148,6 +148,8 @@ def item_row(q: dict, it: dict, priority: int) -> dict:
         readings[0]["sev"] = {"level": int(sev["level"]), "label": sev["label"], "why": sev["why"], "rank": int(sev["rank"])}
     # סימונים לאפליקציה, באותה דרך: "הטקסט שלנו לבד" (ראשונים בתור) ו"במדגם האקראי"
     flags: dict = {k: True for k in ("alone", "sample") if it.get(k)}
+    if it.get("suggest"):                                            # כלל של "אחוזים גבוהים" מציע כאן את המילה הזאת
+        flags["rule"] = str(it["suggest"])[:120]
     if it.get("fixed"):                                              # מילות הקשר שכבר תוקנו ביד (או הוחרגו מכלל)
         flags["fixed"] = [{k: f.get(k) for k in ("side", "d", "old", "new", "id", "keep")} for f in it["fixed"]][:24]
     if flags and readings:
@@ -225,9 +227,16 @@ def parse_op(ans: dict) -> dict | None:
 def ops_row(q: dict) -> dict:
     """השורה המיוחדת של הקלטה בענן. תמיד סגורה (לא נשאלת), ונושאת את כללי ההחלפה כדי שהטלפון יציג אותם.
     כל כלל נוסע כ"נוסח": text = הצורה הנכונה, names = הצורות השגויות, key = מזהה הכלל, is_main = עם אותיות שימוש."""
-    readings = [{"text": r.get("to") or "", "key": r.get("id") or "", "count": len(r.get("from") or []),
+    # כלל עם תנאי "לפני" או ברמת "אחוזים גבוהים" (09.12.2026) נוסע עם text ריק והיעד ב-to: אפליקציה ישנה, שלא מכירה
+    # את השדות האלה, מתעלמת מכלל בלי text — במקום להחיל אותו ככלל ודאי בלי תנאי.
+    gated = lambda r: bool(r.get("next")) or r.get("sure") is False                   # noqa: E731
+    readings = [{"text": "" if gated(r) else (r.get("to") or ""), "key": r.get("id") or "", "count": len(r.get("from") or []),
                  "families": [], "names": list(r.get("from") or []), "is_ref": False, "is_main": bool(r.get("prefixes", True)),
+                 **({"to": r.get("to") or ""} if gated(r) else {}),
                  **({"after": list(r["after"])} if r.get("after") else {}),          # תנאי "רק אחרי המילה..."
+                 **({"next": list(r["next"])} if r.get("next") else {}),            # תנאי "רק לפני המילה..."
+                 **({"sure": False} if r.get("sure") is False else {}),             # "אחוזים גבוהים": מציע, לא מחליף
+                 **({"edits": int(r["edits"])} if r.get("edits") else {}),          # מונה עריכות
                  **({"scope": "global"} if r.get("scope") == "global" else {})}       # כלל קבוע, לכל השיעורים
                 for r in q.get("rules") or []]
     row = {"set_id": q["set"], "item_id": q["item"], "set_title": q.get("title") or "", "item_title": q.get("item_title") or "",
@@ -276,7 +285,15 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
             res = cq.add_rule({**base, "id": op.get("id") or str(ans.get("id") or ""), "from": op.get("from"),
                                "to": op.get("to"), "prefixes": op.get("prefixes", True), "asis": bool(op.get("asis")),
                                "after": op.get("after") if isinstance(op.get("after"), list) else [],
+                               "next": op.get("next") if isinstance(op.get("next"), list) else [],
+                               **({"sure": op["sure"]} if isinstance(op.get("sure"), bool) else {}),
                                "scope": "global" if op.get("scope") == "global" else "lesson"}, via=VIA)
+        elif kind == "rule-edit":                                   # עריכה של כלל קיים: אותו מזהה, הכלל כפי שנשלח
+            res = cq.edit_rule({**base, "id": op.get("id"), "from": op.get("from"), "to": op.get("to"),
+                                "prefixes": op.get("prefixes", True), "sure": op.get("sure", True),
+                                "after": op.get("after") if isinstance(op.get("after"), list) else [],
+                                "next": op.get("next") if isinstance(op.get("next"), list) else [],
+                                "scope": op.get("scope") if op.get("scope") in ("lesson", "global") else None}, via=VIA)
         elif kind == "rule-off":
             res = cq.remove_rule({**base, "id": op.get("id")}, via=VIA)
         elif kind == "undo" and op.get("entry"):
