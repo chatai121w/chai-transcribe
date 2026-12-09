@@ -125,3 +125,14 @@ def test_batched_without_timestamps_catches_a_chunk_that_came_out_almost_empty()
     assert monitor.events[0]["words"] == 8
     assert abs(monitor.dropped_seconds() - (30.0 - 8 / 2.6)) < 0.01
     assert [chunk["words"] for chunk in monitor.chunks] == [8, 70]
+
+
+def test_batched_chunk_that_hits_the_224_token_cap_is_counted():
+    """CTranslate2 מגביל את הפלט של חלון ל-224 יחידות. בדיבור צפוף חלון מגיע לתקרה, וסופו נחתך."""
+    model = FakeModel([([{"start": 0.0, "end": 30.0}], 0, False), ([{"start": 30.0, "end": 60.0}], 0, False)])
+    with SkipMonitor(model, transcribe_module=fake_module([]), batched=True) as monitor:
+        for offset, count in ((0.0, 224), (30.0, 150)):
+            model._split_segments_by_timestamps(tokenizer=FakeTokenizer(), tokens=list(range(count)),
+                                                time_offset=offset, segment_size=WINDOW, segment_duration=30.0, seek=0)
+    assert monitor.cap_hits == [{"start": 0.0, "seconds": 30.0, "tokens": 224}]
+    assert [chunk["tokens"] for chunk in monitor.chunks] == [224, 150]

@@ -19,6 +19,11 @@ import prompt_api  # noqa: E402
 import prompt_lab as lab  # noqa: E402
 import record_judge as rj  # noqa: E402
 
+# בדיקת שילוב: מספרים מדויקים מול שיעור אמיתי, שיש רק במחשב (בגיטהאב אין benchmark_private)
+needs_gemara = pytest.mark.skipif(
+    not os.path.exists(os.path.join(HERE, "benchmark_private", "daf-yomi-unseen", "unseen_166834.txt")),
+    reason="אין את שיעורי הגמרא (3 דקות) במחשב הזה")
+
 
 @pytest.fixture
 def temp_lab(tmp_path, monkeypatch):
@@ -41,6 +46,7 @@ def test_status_rules():
     assert lab.version_status([], [W], False)["status"] == "לא נבדק"        # אישור בלי ניסוי — עוד לא עבר
 
 
+@needs_gemara
 def test_confirmation_run_with_fake_poster(temp_lab):
     calls = []
 
@@ -69,7 +75,11 @@ def test_confirmation_run_with_fake_poster(temp_lab):
     assert any(x["name"].startswith("מעבדת ההנחיות: ") and x["correct"] == 356 for x in board["rows"])
 
 
-def test_start_run_confirm_respects_spend_guard(temp_lab):
+def test_start_run_confirm_respects_spend_guard(temp_lab, monkeypatch):
+    # מה שנבדק כאן הוא שומר ההוצאות, ולא הנתונים: תמלול בסיס מדומה, כדי שהבדיקה תרוץ גם בלי נתוני המבחן
+    monkeypatch.setattr(lab, "confirm_bases", lambda set_id, item_id: {
+        "bases": [{"name": "שרת-מהיר", "text_words": 409, "correct": 356, "words": 409}], "correction_record": None})
+    monkeypatch.setattr(lab, "confirm_cost", lambda base_words: 0.10)     # 4.99 שכבר הוצאו + 0.10 > תקרה של 5
     io.open(lab.LEDGER, "w", encoding="utf-8").write(json.dumps({"entries": [
         {"date": lab._today(), "dollars": 4.99, "label": "x", "folder": "x"}]}))
     launched = []

@@ -18,9 +18,17 @@ def test_summary_and_report_over_lessons():
         {"lesson": "b", "mode": "batched", "words": 100, "speech_seconds": 300.0, "dropped_seconds": 0.0, "events": []},
     ]
     total = s.summarise(rows)
-    assert total == {"lessons": 2, "speech_seconds": 400.0, "dropped_seconds": 5.0, "events": 1, "dropped_share": 1.25}
+    assert total == {"lessons": 2, "speech_seconds": 400.0, "dropped_seconds": 5.0, "events": 1, "dropped_share": 1.25,
+                     "cap_hits": 0, "chunks": 0}
     text = s.report(rows, total, "במנות")
     assert "1.25%" in text and text.index(" a ") < text.index(" b ")     # מהשיעור שאיבד הכי הרבה
+
+
+def test_report_counts_chunks_that_hit_the_token_cap():
+    rows = [{"lesson": "a", "mode": "batched", "words": 100, "speech_seconds": 60.0, "dropped_seconds": 0.0,
+             "events": [], "cap_hits": 3, "chunks": 4}]
+    text = s.report(rows, s.summarise(rows), "במנות")
+    assert "3 מתוך 4 קטעים הגיעו לתקרת 224" in text
 
 
 def test_main_runs_every_lesson_with_the_request_fields_and_saves():

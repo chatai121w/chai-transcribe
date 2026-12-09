@@ -588,6 +588,25 @@ DYNAMIC_NORMALIZE_CHAIN = "dynaudnorm=f=150:g=15:p=0.9:m=100"
 LOUDNORM_CHAIN = "highpass=f=80,lowpass=f=8000,loudnorm=I=-16:TP=-1.5:LRA=11"
 
 
+def _transcribe_batched(model, audio_path: str, kwargs: dict, settings):
+    """תמלול במנות, ממקום אחד לתמלול הרגיל ולזיהוי הדוברים.
+
+    כברירת מחדל גלאי הדיבור של המנוע קובע מה נכנס אליו. עם vad_cut_only=1 (ניסיוני, רק במדידה)
+    כל ההקלטה נחתכת לקטעים ושום דבר לא נזרק — ראה speech_cuts.py.
+    """
+    from faster_whisper import BatchedInferencePipeline
+    pipeline = BatchedInferencePipeline(model=model)
+    if not getattr(settings, "vad_cut_only", None):
+        return pipeline.transcribe(audio_path, **kwargs)
+    from faster_whisper.audio import decode_audio
+    from speech_cuts import cut_points
+    samples = decode_audio(audio_path, sampling_rate=16000)
+    # כשנשלח אורך חלון (chunk_length), גם החיתוך הזה מכבד אותו: קטעים של עד האורך הזה
+    high = float(kwargs.get("chunk_length") or 30) - 2.0
+    clips = cut_points(samples, 16000, low=max(4.0, high - 8.0), high=high)
+    return pipeline.transcribe(samples, **{**kwargs, "clip_timestamps": clips})
+
+
 def _normalize_mode(raw) -> str | None:
     """ערך השדה normalize בבקשה: "1" ← loudnorm (כמו תמיד), "dynamic" ← נרמול דינמי, אחר ← כלום."""
     value = str(raw or "").strip().lower()
@@ -2246,8 +2265,7 @@ def transcribe_stream():
                 kind, kwargs = build_transcribe_kwargs(
                     tx_settings, language, prompt=safe_prompt, hotwords=safe_hotwords, batch_size=bs)
                 if kind == "batched":
-                    from faster_whisper import BatchedInferencePipeline
-                    return BatchedInferencePipeline(model=mdl).transcribe(transcribe_path, **kwargs)
+                    return _transcribe_batched(mdl, transcribe_path, kwargs, tx_settings)
                 return mdl.transcribe(transcribe_path, **kwargs)
 
             try:
@@ -5499,8 +5517,7 @@ def diarize_stream():
                 kind, kwargs = build_transcribe_kwargs(
                     tx_settings, language, prompt=safe_prompt, hotwords=safe_hotwords)
                 if kind == "batched":
-                    from faster_whisper import BatchedInferencePipeline
-                    return BatchedInferencePipeline(model=m).transcribe(tmp_path, **kwargs)
+                    return _transcribe_batched(m, tmp_path, kwargs, tx_settings)
                 return m.transcribe(tmp_path, **kwargs)
 
             try:

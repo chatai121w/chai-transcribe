@@ -5,6 +5,7 @@ from server.speech_holes import (
     MAX_CLIP_SEC,
     PAD_SEC,
     clean_recovered_words,
+    collapse_leftover_loops,
     collapse_loops,
     drop_stuck_words,
     find_repetition_loops,
@@ -348,6 +349,52 @@ class RepetitionLoopTests(unittest.TestCase):
         self.assertEqual(words.count("לא,"), 2)
         self.assertGreaterEqual(report["failed_clips"], 1)
 
+
+
+class CompressedLoopTests(unittest.TestCase):
+    """רצף תקוע שהזמנים שלו דחוסים: קצר מכדי לתמלל מחדש, ולכן נשאר בתמלול (נמדד 09.12.2026)."""
+
+    @staticmethod
+    def _lesson(loop_seconds, repeats=28):
+        loop = []
+        for n in range(repeats * 2):
+            t = 20.0 + loop_seconds * n / (repeats * 2)
+            loop.append(word("תנא" if n % 2 == 0 else "קמא,", t, t + loop_seconds / (repeats * 2)))
+        stuck = {"text": " ".join(w["word"] for w in loop), "start": loop[0]["start"], "end": loop[-1]["end"],
+                 "words": loop, "speaker": "A"}
+        return [talk(0, 20), stuck, talk(21, 40, prefix="סוף")]
+
+    def test_a_loop_squeezed_into_a_fraction_of_a_second_is_cut(self):
+        calls = []
+        out, report = repair_sparse_speech(self._lesson(0.2), [turn("A", 0, 40)],
+                                           lambda a, b: calls.append((a, b)) or [], duration=40.0)
+        words = [w["word"] for s in out for w in s["words"]]
+        self.assertEqual(report["loops"], 1)
+        self.assertEqual(report["loops_fixed"], 1)
+        self.assertEqual(sum(w.startswith(("תנא", "קמא")) for w in words), 4)      # נשארו שתי חזרות
+        self.assertEqual(calls, [])                                                # אין מה לתמלל מחדש בחמישית שנייה
+        self.assertIn("מילה0", words)
+        self.assertIn("סוף0", words)
+
+    def test_the_cut_keeps_segment_fields_and_rebuilds_the_text(self):
+        out, fixed = collapse_leftover_loops(self._lesson(0.2))
+        self.assertEqual(fixed, 1)
+        stuck = [s for s in out if s.get("speaker") == "A"][0]
+        self.assertEqual(stuck["text"].split(), ["תנא", "קמא,", "תנא", "קמא,"])
+        self.assertEqual(len(stuck["words"]), 4)
+
+    def test_a_transcript_without_loops_is_returned_untouched(self):
+        segments = [talk(0, 20), talk(21, 40, prefix="סוף")]
+        out, fixed = collapse_leftover_loops(segments)
+        self.assertEqual(fixed, 0)
+        self.assertIs(out, segments)
+
+    def test_natural_short_repetition_is_left_alone(self):
+        segments = [talk(0, 10)]
+        segments[0]["words"][3:6] = [word("כן", 1.5, 1.6), word("כן", 1.6, 1.7), word("כן", 1.7, 1.8)]
+        out, fixed = collapse_leftover_loops(segments)
+        self.assertEqual(fixed, 0)
+        self.assertEqual(sum(w["word"] == "כן" for s in out for w in s["words"]), 3)
 
 
 class StuckWordTests(unittest.TestCase):
