@@ -94,8 +94,12 @@ def ask(key: str, parts: list) -> str:
             "generationConfig": {"temperature": 0, "maxOutputTokens": 4096, "responseMimeType": "application/json",
                                  "thinkingConfig": {"thinkingLevel": "low"}}}
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
-    for attempt in range(4):
+    for attempt in range(8):
         r = requests.post(url, headers={"x-goog-api-key": key}, json=body, timeout=300)
+        wait = gemini_keys.rate_limit_wait(r.status_code, r.text)
+        if wait is not None:                       # רק הגבלת קצב לדקה — מחכים, לא מוותרים על המפתח
+            time.sleep(wait)
+            continue
         if gemini_keys.is_quota_error(r.status_code, r.text):
             raise gemini_keys.QuotaHit("מכסה")
         if r.status_code == 400 and "thinking" in r.text.lower() and "thinkingConfig" in body["generationConfig"]:

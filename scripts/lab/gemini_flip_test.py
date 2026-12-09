@@ -106,7 +106,11 @@ def _call(key: str, system: str, message: str) -> str:
             del body["generationConfig"]["thinkingConfig"]           # מודל שלא מכיר את הגדרת החשיבה
             continue
         if r.status_code == 429 or "RESOURCE_EXHAUSTED" in r.text:
-            from gemini_keys import QuotaHit
+            from gemini_keys import QuotaHit, rate_limit_wait
+            wait = rate_limit_wait(r.status_code, r.text)
+            if wait is not None:                   # רק הגבלת קצב לדקה — מחכים, לא מוותרים על המפתח
+                time.sleep(wait)
+                continue
             raise QuotaHit("המכסה של המפתח הזה נגמרה")
         if r.status_code in (401, 403):
             raise ValueError("גוגל דחה את המפתח")
