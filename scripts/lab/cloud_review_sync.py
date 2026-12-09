@@ -354,6 +354,16 @@ class Cloud:
     def __init__(self, creds: dict | None = None):
         import requests
         self.rq = requests.Session()
+        try:
+            # חיבור שנופל לרגע (09.12.2026, 17:05: "החיבור נסגר בידי הצד השני" באמצע ריצה) — מנסים שוב לבד, עד ארבע פעמים.
+            # כל הפניות בטוחות לחזרה: קריאה, עדכון לפי מזהה, וכתיבה שממזגת כפילויות.
+            from requests.adapters import HTTPAdapter
+            from urllib3.util.retry import Retry
+            retry = Retry(total=4, connect=4, read=4, status=3, backoff_factor=1.5, status_forcelist=(502, 503, 504),
+                          allowed_methods=None, raise_on_status=False)
+            self.rq.mount("https://", HTTPAdapter(max_retries=retry))
+        except Exception:  # noqa: BLE001 — בלי ניסיון חוזר הסנכרון עובד כמו קודם
+            pass
         self.c = creds or credentials()
         self.token = None
         self.expires = 0.0
