@@ -269,6 +269,34 @@ test('נגן ליד השאלה: זמן, קפיצה בלחיצה על הפס, מ�
   expect(await ev(page, '[rate, boost]')).toEqual([0.65, 1.5]);
 });
 
+test('מתג "מעבר אוטומטי והשמעה": פועל — עוברים ומשמיעים; כבוי — נשארים עד "למקום הבא"; הבחירה במתג נשמרת', async ({ page }) => {
+  await expect(page.locator('#fauto')).toContainText('פועל');                  // ברירת המחדל
+  await page.keyboard.press('1');
+  await expect.poll(() => ev(page, 'fSpot.id')).toBe(1);                       // עברנו לבד
+  await expect.poll(() => ev(page, 'lastPlayed && lastPlayed.id')).toBe(1);    // והמקום החדש מושמע
+  await expect.poll(() => ev(page, 'player.paused')).toBe(false);
+  await page.click('#fauto');
+  await expect(page.locator('#fauto')).toContainText('כבוי');
+  await page.keyboard.press('1');
+  await page.waitForTimeout(900);
+  expect(await ev(page, 'fSpot.id')).toBe(1);                                  // נשארנו במקום
+  const first = await ev<string>(page, 'saved[1]');
+  expect(first).toBeTruthy();                                                  // והבחירה נשמרה
+  await expect(page.locator('#fskip')).toBeFocused();
+  await expect(page.locator('#fskip')).toContainText('למקום הבא');
+  await page.keyboard.press('2');                                              // אפשר לשנות את הבחירה
+  await page.waitForTimeout(300);
+  expect(await ev(page, 'fSpot.id')).toBe(1);
+  expect(await ev(page, 'saved[1]')).not.toBe(first);
+  await page.keyboard.press('Control+z');                                      // או לבטל אותה
+  expect(await ev(page, 'saved[1]')).toBe(first);
+  await page.click('#fskip');                                                  // "למקום הבא" מעביר
+  await expect.poll(() => ev(page, 'fSpot.id')).toBe(2);
+  await page.reload();
+  await page.waitForFunction(() => !!document.querySelector('#fauto'));
+  await expect(page.locator('#fauto')).toContainText('כבוי');                  // המתג נשמר
+});
+
 test('הכול נשמר בקובץ שבמחשב: הכרעה, ודאי ותיקון מילה', async ({ page }) => {
   await page.click('#views [data-v="lines"]');
   await page.click('.lrow.a .ls[data-id="1"]');

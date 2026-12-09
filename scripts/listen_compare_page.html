@@ -1392,6 +1392,9 @@ function openSheet(spot) {
 let rate = 1; try { rate = +(localStorage.getItem(PREF + ":rate") || 1); } catch (e) {}
 let fSpot = null, fHistory = [], fBlind = false, fRate = 1, fSession = 0, fStarted = Date.now(), fRestShown = 0;
 try { fBlind = localStorage.getItem(PREF + ":blind2") === "1"; } catch (e) {}   // מ־08.12.2026 השמות מוצגים כברירת מחדל (בקשת המשתמש)
+/* 09.12.2026 — מתג: אחרי בחירת משפט עוברים לבד למקום הבא ומשמיעים אותו (ברירת המחדל, כמו תמיד).
+   כבוי: הבחירה נשמרת ונשארים במקום, עד שלוחצים "למקום הבא". */
+let fAuto = true; try { fAuto = localStorage.getItem(PREF + ":autonext") !== "0"; } catch (e) {}
 function shuffledVariants(spot) {
   const list = spot.variants.map((v, i) => ({ v, i }));
   if (!fBlind) return list;
@@ -1413,6 +1416,7 @@ function focusHtml(spot) {
   let h = `<div class="fcard entering" id="fcard"><div class="fhead">${ring(done, goal)}<div class="fmeta">
     <div class="big">${workRange ? `קטע ${rangeLabel()}: הוכרעו ${done} מתוך ${total}` : rand ? `מדגם הוגן: ${done} מתוך ${goal}` : `הוכרעו ${done} מתוך ${total}`}</div>
     <div class="small">מקום ${spot.id + 1} · דקה ${mmss(spot.start)} · נשארו בערך ${minutes} דקות עבודה</div></div>
+    <button class="chip ${fAuto ? "on" : ""}" id="fauto" aria-pressed="${fAuto}" title="${fAuto ? "פועל: אחרי שבוחרים משפט עוברים לבד למקום הבא ומשמיעים אותו. לחיצה מכבה" : "כבוי: הבחירה נשמרת ונשארים במקום, עד שלוחצים 'למקום הבא'. לחיצה מפעילה"}">${I("next")}מעבר אוטומטי והשמעה: ${fAuto ? "פועל" : "כבוי"}</button>
     <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "הסתר שמות"}</button></div>
     <div class="fplay"><button class="playbig" id="fplay" title="השמע / עצור (רווח)">${I("play")}</button>
     <div class="clipbar" data-fseek title="לחיצה או גרירה על הפס — קפיצה למקום הזה בקטע. החלק הירוק — המילים להכרעה; לחיצה עליו משמיעה רק אותן"><i id="fbar"></i><em class="zone" data-zone style="${zoneStyle(spot)}"></em><b class="cknob" id="fknob"></b></div>
@@ -1464,6 +1468,7 @@ function showFocus(spot, push = true, autoplay = true) {
     setCtx(ctxB + (k === "b+" ? step : k === "b-" ? -step : 0), ctxA + (k === "a+" ? step : k === "a-" ? -step : 0));
     showFocus(spot, false);
   });
+  document.getElementById("fauto").onclick = () => { fAuto = !fAuto; try { localStorage.setItem(PREF + ":autonext", fAuto ? "1" : "0"); } catch (e) {} showFocus(spot, false, false); };
   document.getElementById("fnames").onclick = () => { fBlind = !fBlind; try { localStorage.setItem(PREF + ":blind2", fBlind ? "1" : "0"); } catch (e) {} showFocus(spot, false); };
   document.getElementById("funclear").onclick = () => focusChoose("unclear");
   document.getElementById("fmismatch").onclick = () => focusChoose("unclear", null, null, true);
@@ -1478,6 +1483,13 @@ function showFocus(spot, push = true, autoplay = true) {
 function focusChooseVariant(v, button) { const [value, ref] = variantChoice(fSpot, v); focusChoose(value, button, null, false, ref); }
 function focusChoose(value, button, input, mismatch, ref) {
   const spot = fSpot; setDecision(spot, value, input || ref || null, false, mismatch); fSession++;
+  if (!input && !fAuto) {
+    // המתג כבוי: הבחירה נשמרה, ונשארים במקום. "למקום הבא" מקבל את המיקוד (Enter), וגם החץ שמאלה מעביר
+    showFocus(spot, false, false);
+    const nx = document.getElementById("fskip"); if (nx) nx.focus();
+    alertBox("נשמר. למקום הבא: Enter, או החץ שמאלה", 2200);
+    return;
+  }
   if (input) {
     /* 09.12.2026: תיקון בכתב נשמר, אבל *לא* מעביר למקום הבא. קודם Enter בשדה העביר מיד הלאה, עוד לפני
        שהמשתמש סיים עם המקום. עוברים הלאה רק בלחיצה על "למקום הבא" (שמקבל את המיקוד — Enter נוסף), או בחץ שמאלה. */

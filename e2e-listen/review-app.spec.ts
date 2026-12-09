@@ -14,7 +14,7 @@ test.beforeEach(async ({ page, request }) => {
   test.skip(!up, 'שרת האתר (פתחה 8080) לא פועל');
   await page.addInitScript(() => {
     const play = HTMLMediaElement.prototype.play;
-    HTMLMediaElement.prototype.play = function () { this.muted = true; (window as any).__audio = this; return play.call(this); };
+    HTMLMediaElement.prototype.play = function () { this.muted = true; (window as any).__audio = this; (window as any).__plays = ((window as any).__plays || 0) + 1; return play.call(this); };
   });
 });
 
@@ -117,4 +117,83 @@ test('Ctrl+Z מבטל את התשובה האחרונה, גם במקלדת עבר
   await expect(page.locator('.rv-prog b')).toContainText('2 מתוך');
   await page.evaluate(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ז', code: 'KeyZ', ctrlKey: true, bubbles: true, cancelable: true })));
   await expect(page.locator('.rv-prog b')).toContainText('1 מתוך');
+});
+
+const lastAnswer = async (page: Page) => JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-last')) || 'null');
+
+test('נגיעה במילה המודגשת פותחת את האפשרויות: ודאי, לא, נוסחים אחרים, כתיבה', async ({ page }) => {
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const place = page.getByTestId('rv-place'), pop = page.getByTestId('rv-wpop');
+  const word = (await place.innerText()).trim();
+  await place.tap();                                                         // נגיעה, כמו בטלפון
+  await expect(pop).toBeVisible();
+  await expect(pop.locator('.rv-yn button')).toHaveCount(4);                 // כן, ודאי, לא, השמע
+  expect(await page.getByTestId('rv-sugg').count()).toBeGreaterThan(1);      // האפשרויות של שאר המנועים
+  await page.getByTestId('rv-sure').tap();                                   // ודאי = כן + ודאי, בנגיעה אחת
+  await expect(pop).toBeHidden();
+  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: word, typed: null, certain: true });
+  await expect(page.locator('.rv-prog b')).toContainText('2 מתוך');
+  // "כן" רגיל
+  await place.tap();
+  const word2 = (await place.innerText()).trim();
+  await page.getByTestId('rv-yes').tap();
+  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: word2, typed: null, certain: false });
+  await expect(page.locator('.rv-prog b')).toContainText('3 מתוך');
+  // "לא": החלונית נשארת; בוחרים אפשרות אחרת, ו"שמור" שומר אותה
+  const word3 = (await place.innerText()).trim();
+  await place.tap();
+  await page.getByTestId('rv-no').tap();
+  await expect(pop).toBeVisible();
+  // האפשרות האחרת יכולה להיות גם "(כלום)" — המילים לא נאמרו; אז נשמר נוסח ריק
+  const texts = (await page.getByTestId('rv-sugg').evaluateAll(els => els.map(e => (e.childNodes[0].textContent || '').trim()))).map(t => (t === '(כלום)' ? '' : t));
+  const other = texts.findIndex(t => t !== word3);
+  expect(other).toBeGreaterThanOrEqual(0);
+  await page.getByTestId('rv-sugg').nth(other).tap();
+  await expect(page.getByTestId('rv-winput')).toHaveValue(texts[other]);
+  await page.getByTestId('rv-winput').press('Enter');                        // אנטר שומר
+  await expect(pop).toBeHidden();
+  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: texts[other], typed: null, certain: false });
+  await expect(page.locator('.rv-prog b')).toContainText('4 מתוך');          // מחכים שהמסך עבר לשאלה הבאה
+  // כתיבה חופשית
+  await place.tap();
+  await page.getByTestId('rv-winput').fill('מילהשכתבתי');
+  await page.getByTestId('rv-wsave').tap();
+  expect(await lastAnswer(page)).toEqual({ kind: 'typed', chosen: null, typed: 'מילהשכתבתי', certain: false });
+  await expect(page.locator('.rv-prog b')).toContainText('5 מתוך');
+  // מילה שמחוץ למקום המודגש: הסבר, לא שתיקה
+  await page.getByTestId('rv-ctx').tap();
+  await expect(page.locator('.rv-toast')).toContainText('רק את המילה המודגשת');
+});
+
+test('המתג "אחרי תשובה": פועל — לשאלה הבאה עם השמעה; כבוי — נשארים, אפשר לשנות ולבטל; נשמר', async ({ page }) => {
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const sw = page.getByTestId('rv-advance'), prog = page.locator('.rv-prog b'), held = page.getByTestId('rv-held');
+  await expect(sw).toHaveAttribute('aria-checked', 'true');                  // ברירת המחדל: פועל
+  await expect(prog).toContainText('1 מתוך');
+  const plays = await page.evaluate(() => (window as any).__plays || 0);
+  await page.locator('.rv-ans').first().tap();
+  await expect(prog).toContainText('2 מתוך');                                // עברנו לבד
+  await expect.poll(() => page.evaluate(() => (window as any).__plays || 0)).toBeGreaterThan(plays);   // והשאלה הבאה הושמעה
+  await sw.tap();
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await page.locator('.rv-ans').first().tap();
+  await expect(held).toBeVisible();                                          // נשמר, ונשארים
+  await page.waitForTimeout(500);
+  await expect(prog).toContainText('2 מתוך');
+  const first = await lastAnswer(page);
+  await page.locator('.rv-ans').nth(1).tap();                                // תשובה אחרת מחליפה
+  await expect.poll(async () => (await lastAnswer(page)).chosen).not.toBe(first.chosen);
+  await expect(prog).toContainText('2 מתוך');
+  await page.getByRole('button', { name: 'בטל' }).tap();                     // ביטול
+  await expect(held).toBeHidden();
+  await expect(prog).toContainText('2 מתוך');
+  await page.locator('.rv-ans').first().tap();
+  await page.getByTestId('rv-next').tap();                                   // "לשאלה הבאה" מעביר
+  await expect(prog).toContainText('3 מתוך');
+  await page.reload();                                                       // המתג נשמר
+  await page.locator('.rv-rec').first().click({ timeout: 40_000 });
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-advance')).toHaveAttribute('aria-checked', 'false');
 });

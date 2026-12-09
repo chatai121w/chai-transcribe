@@ -45,11 +45,13 @@ const TIER_LETTER: Record<Tier, string> = { a: "א", b: "ב", c: "ג" };
 interface Prefs {
   theme: string; size: number; rate: number; boost: number; clarity: boolean; repeat: number; auto: boolean;
   certain: boolean; textB: number; textA: number; audioB: number; audioA: number; tier: Tier | "";
+  /** אחרי תשובה: לעבור לבד לשאלה הבאה (ולהשמיע אותה). כבוי — התשובה נשמרת ונשארים בשאלה (09.12.2026). */
+  advance: boolean;
   /** קטע לפי דקות, לכל הקלטה בנפרד (09.12.2026): [מדקה, עד דקה]. נשמר בטלפון יחד עם שאר ההגדרות. */
   ranges: Record<string, [number, number]>;
 }
 const DEF: Prefs = { theme: "paper", size: 18, rate: 1, boost: 1, clarity: false, repeat: 1, auto: true, certain: false,
-  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "", ranges: {} };
+  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "", advance: true, ranges: {} };
 
 function loadPrefs(): Prefs {
   const base = { ...DEF, theme: reviewPlatform().defaultTheme ?? DEF.theme };
@@ -89,6 +91,12 @@ export default function Review() {
   /** החלונית שנפתחת מתחת לסמל המהירות או לסמל העוצמה (09.12.2026) */
   const [drop, setDrop] = useState<null | "spd" | "vol">(null);
   const [rangeDraft, setRangeDraft] = useState({ a: "", b: "" });
+  /** חלונית האפשרויות שנפתחת בנגיעה במילה המודגשת: כן, ודאי, לא, אפשרויות, כתיבה (09.12.2026) */
+  const [wordPop, setWordPop] = useState<null | { no: boolean; text: string }>(null);
+  /** המתג כבוי: התשובה כבר נשמרה, והמעבר לשאלה הבאה מחכה ללחיצה. */
+  const [held, setHeld] = useState<null | { state: QueueState; opId: string; itemId: string; shown: string }>(null);
+  /** התשובה האחרונה, לבדיקות אוטומטיות בלבד (מוצג כתכונה על הדף, לא למשתמש). */
+  const [lastOp, setLastOp] = useState("");
   const [toast, setToast] = useState<{ text: string; warn?: boolean } | null>(null);
   const [, setTick] = useState(0);
   const [clipState, setClipState] = useState<"none" | "loading" | "ready" | "missing">("none");
@@ -341,7 +349,7 @@ export default function Review() {
     resetQuestion();
     setScreen(s.current ? "question" : "done");
   };
-  const resetQuestion = () => { setTyping(false); setTyped(""); setExpanded(false); setHit(null); setExtra({ b: 0, a: 0 }); };
+  const resetQuestion = () => { setTyping(false); setTyped(""); setExpanded(false); setHit(null); setExtra({ b: 0, a: 0 }); setWordPop(null); setHeld(null); };
   /** הקטע הבא, באותו אורך — ומתחילים אותו מיד. */
   const nextRange = () => {
     if (!range || !recording) return;
@@ -360,24 +368,68 @@ export default function Review() {
   };
 
   // ------------------------------------------------------------ תשובה, דילוג, ביטול
-  const answer = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number) => {
+  /** מושך חזרה תשובה שמחכה במקום (המתג כבוי): אם עוד לא נשלחה — מוחקים אותה; אם נשלחה — שולחים "ביטול". */
+  const withdrawHeld = async () => {
+    if (!held) return;
+    if (!DRY && !(await outbox.withdraw(held.opId))) {
+      await outbox.add(makeAnswer({ item_id: held.itemId, kind: "undo", undo_of: held.opId, label: cur?.place }));
+      void flush();
+    }
+    setHeld(null);
+  };
+
+  /** `certain`: "ודאי" מהחלונית של המילה — תשובה אחת ודאית, בלי לשנות את המתג "ודאי" שבתחתית. */
+  const answer = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean) => {
     if (!cur) return;
-    if (idx != null) setHit(idx);
+    await withdrawHeld();                                            // עונים שוב על אותה שאלה: התשובה הקודמת מוחלפת
+    setWordPop(null);
+    setHit(idx ?? null);
     try { if (navigator.vibrate) navigator.vibrate(12); } catch { /* */ }
     playerRef.current?.stop();
     const op = makeAnswer({
       item_id: cur.id, kind, chosen_text: kind === "pick" ? text : null, typed_text: kind === "typed" ? text : null,
-      certain: prefs.certain, names: reading?.names ?? [], old_key: cur.old_key, label: cur.place,
+      certain: certain ?? prefs.certain, names: reading?.names ?? [], old_key: cur.old_key, label: cur.place,
     });
+    setLastOp(JSON.stringify({ kind: op.kind, chosen: op.chosen_text, typed: op.typed_text, certain: op.certain }));
     if (DRY) say("מצב ניסיון — התשובה לא נשמרה", false, 1200);
     else await outbox.add(op);
-    window.setTimeout(() => goNext(answerCurrent(q, op.id)), 140);
+    const after = answerCurrent(q, op.id);
+    if (prefs.advance) window.setTimeout(() => goNext(after), 140);
+    else {
+      // המתג כבוי: נשמר, ונשארים בשאלה. "לשאלה הבאה" מעביר; תשובה אחרת מחליפה; "בטל" מבטל
+      setTyping(false);
+      setHeld({ state: after, opId: op.id, itemId: cur.id, shown: kind === "unclear" ? "לא ברור" : (text || "(כלום — המילים לא נאמרו)") });
+    }
     if (!DRY) void flush();
   };
+  const goHeld = () => { if (held) goNext(held.state); };
 
-  const skip = () => goNext(skipCurrent(q));
+  // ---- החלונית של המילה המודגשת
+  const placeReading = () => cur?.readings.find(r => r.text === cur.place) ?? cur?.readings.find(r => r.is_ref || r.is_main);
+  const openWordPop = () => { if (cur) setWordPop({ no: false, text: cur.place || "" }); };
+  const popYes = (certain: boolean) => {
+    if (!cur) return;
+    const r = placeReading();
+    void answer("pick", r ? r.text : cur.place, r, r ? cur.readings.indexOf(r) : undefined, certain || undefined);
+  };
+  const popNo = () => {
+    if (!cur) return;
+    const others = cur.readings.filter(r => r.text !== cur.place);
+    setWordPop({ no: true, text: others.length === 1 ? others[0].text : "" });
+  };
+  const popSave = () => {
+    if (!cur || !wordPop) return;
+    const text = wordPop.text.trim();
+    const r = cur.readings.find(x => x.text === text);
+    if (r) { void answer("pick", r.text, r, cur.readings.indexOf(r)); return; }
+    if (!text) { say("כתוב מה נאמר, או בחר אחת מהאפשרויות", true); return; }
+    void answer("typed", text);
+  };
+
+  const skip = () => { if (held) goNext(held.state); else goNext(skipCurrent(q)); };
 
   const undo = async () => {
+    if (held) { await withdrawHeld(); setHit(null); say("התשובה בוטלה"); return; }      // התשובה שמחכה במקום
     const { state, undone } = undoLast(q);
     if (!undone) { say("אין מה לבטל"); return; }
     if (!DRY && !(await outbox.withdraw(undone.answerId))) {
@@ -435,6 +487,7 @@ export default function Review() {
   const onBack = useRef<() => boolean>(() => false);
   onBack.current = () => {
     if (sheet) { setSheet(null); return true; }
+    if (wordPop) { setWordPop(null); return true; }
     if (drop) { setDrop(null); return true; }
     if (typing) { setTyping(false); return true; }
     if (expanded) { setExpanded(false); return true; }
@@ -446,7 +499,9 @@ export default function Review() {
   // ------------------------------------------------------------ מקלדת (כשפותחים במחשב)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement)?.closest("input,textarea") || sheet || screen !== "question" || !cur) return;
+      if (e.key === "Escape" && wordPop) { setWordPop(null); return; }
+      if ((e.target as HTMLElement)?.closest("input,textarea") || sheet || wordPop || screen !== "question" || !cur) return;
+      if (e.key === "Enter" && held) { e.preventDefault(); goHeld(); return; }
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {                  // Ctrl+Z מבטל את התשובה האחרונה — לפי המקש הפיזי, גם במקלדת עברית
         if (e.code === "KeyZ" && !e.shiftKey) { e.preventDefault(); void undo(); }
         return;
@@ -631,9 +686,13 @@ export default function Review() {
             <span>{cur.why}</span>
           </div>
           <div className="rv-card rv-sent">
-            {b && <span className="ctx">{b} </span>}
-            <mark className={cur.place ? "" : "empty"}>{cur.place || " "}</mark>
-            {a && <span className="ctx"> {a}</span>}
+            {/* 09.12.2026: נגיעה במילה המודגשת פותחת את האפשרויות (כן, ודאי, לא, נוסחים, כתיבה) — כמו לחיצה על מילה במחשב.
+                מילות ההקשר אינן המקום הנבדק, והאפליקציה לא שומרת תיקון שלהן — נגיעה בהן מסבירה את זה. */}
+            {b && <span className="ctx" data-testid="rv-ctx" onClick={() => say("אפשר לתקן כאן רק את המילה המודגשת. מילים אחרות מתקנים בדף השמיעה במחשב", false, 3600)}>{b} </span>}
+            <mark className={`${cur.place ? "" : "empty"} tap`} role="button" tabIndex={0} data-testid="rv-place"
+              aria-label={`המקום המודגש: ${cur.place || "כלום"}. נגיעה פותחת אפשרויות`} title="נגיעה פותחת אפשרויות: כן, ודאי, לא, או תיקון"
+              onClick={openWordPop} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); openWordPop(); } }}>{cur.place || " "}</mark>
+            {a && <span className="ctx" onClick={() => say("אפשר לתקן כאן רק את המילה המודגשת. מילים אחרות מתקנים בדף השמיעה במחשב", false, 3600)}> {a}</span>}
             <div className="rv-when">
               <span><Clock className="i" style={{ width: 14, height: 14, verticalAlign: -2 }} /> {mmss(cur.t0)}{cur.t1 != null ? "–" + mmss(cur.t1) : ""}</span>
               <span>{cur.kind === "listen" ? "מודגש: הנוסח הראשי" : "מודגש: מה שבטקסט הנכון עכשיו"}</span>
@@ -642,6 +701,16 @@ export default function Review() {
           {clipState === "missing" && <div className="rv-note">{cur.t0 == null ? "אין זמן למקום הזה, ולכן אין קטע שמע." : "קטע השמע לא הורד עדיין (צריך חיבור פעם אחת)."}</div>}
         </div>
         <div className="rv-pick">
+          {/* המתג: אחרי תשובה לעבור לבד לשאלה הבאה ולהשמיע אותה. נשמר בטלפון. */}
+          <button type="button" className="rv-auto" role="switch" aria-checked={prefs.advance} data-testid="rv-advance"
+            onClick={() => { const on = !prefs.advance; setPrefs(on ? { advance: true, auto: true } : { advance: false }); if (on && held) goHeld();
+              say(on ? "אחרי תשובה: עוברים לבד לשאלה הבאה ומשמיעים אותה" : "אחרי תשובה: נשארים בשאלה, עד שלוחצים \"לשאלה הבאה\"", false, 2600); }}>
+            <span className="knob" aria-hidden="true" /><SkipForward className="i" />
+            <span>אחרי תשובה: לשאלה הבאה, עם השמעה</span><b>{prefs.advance ? "פועל" : "כבוי"}</b></button>
+          {held && <div className="rv-held" data-testid="rv-held">
+            <span><CheckCircle2 className="i" /> נשמר: <b>{held.shown}</b></span>
+            <button className="rv-btn primary" type="button" data-testid="rv-next" onClick={goHeld}><SkipForward className="i" />לשאלה הבאה</button>
+          </div>}
           <div className="rv-answers" role="group" aria-label="מה נאמר?">
             {shown.map((r, i) => (
               <button key={i} type="button" className={`rv-ans ${r.text ? "" : "empty"} ${hit === i ? "hit" : ""}`} onClick={() => void answer("pick", r.text, r, i)}>
@@ -746,8 +815,8 @@ export default function Review() {
             <CheckCircle2 className="i" /><span>ודאי</span></button>
           <button type="button" onClick={() => { setTyping(true); setTyped(cur.place || ""); }}><Pencil className="i" /><span>הקלד</span></button>
           <button type="button" onClick={() => void answer("unclear", null)}><Ban className="i" /><span>לא ברור</span></button>
-          <button type="button" onClick={skip}><SkipForward className="i" /><span>דלג</span></button>
-          <button type="button" disabled={!q.history.length} onClick={() => void undo()}><Undo2 className="i" /><span>בטל</span></button>
+          <button type="button" onClick={skip}><SkipForward className="i" /><span>{held ? "הבא" : "דלג"}</span></button>
+          <button type="button" disabled={!q.history.length && !held} onClick={() => void undo()}><Undo2 className="i" /><span>בטל</span></button>
         </div>
       </footer>
     );
@@ -800,13 +869,54 @@ export default function Review() {
     </>;
   };
 
+  // ------------------------------------------------------------ החלונית של המילה המודגשת
+  const wordPopView = () => {
+    if (!wordPop || !cur || screen !== "question") return null;
+    const place = cur.place;
+    const pl = playerRef.current;
+    return <>
+      <div className="rv-sheet-back" onClick={() => setWordPop(null)} />
+      <section className="rv-sheet rv-wpop" role="dialog" aria-modal="true" aria-label="המילה המודגשת" data-testid="rv-wpop">
+        <div className="rv-sheet-in">
+          <div className="grab" aria-hidden="true" />
+          <h2 className="rv-wpop-word">"{place || "(כלום — המילים לא נאמרו)"}"</h2>
+          <p className="rv-muted rv-small" style={{ margin: "0 0 10px" }}>{wordPop.no ? "לא זה. מה נאמר? בחר אפשרות או כתוב." : "זה מה שנאמר?"}</p>
+          <div className="rv-yn">
+            <button type="button" className="yes" data-testid="rv-yes" onClick={() => popYes(false)}><Check className="i" />כן</button>
+            <button type="button" className="sure" data-testid="rv-sure" title="כן, ואני בטוח — אין צורך ללחוץ גם על כן" onClick={() => popYes(true)}><CheckCircle2 className="i" />ודאי</button>
+            <button type="button" className={`no ${wordPop.no ? "on" : ""}`} data-testid="rv-no" onClick={popNo}><Ban className="i" />לא</button>
+            <button type="button" className="play" aria-label="השמע" onClick={() => { unlocked.current = true; if (pl?.playing) pl.toggle(); else void play(); }}>{pl?.playing ? <Pause className="i" /> : <Play className="i" />}</button>
+          </div>
+          <h3>האפשרויות</h3>
+          <div className="rv-chips rv-sugg">
+            {cur.readings.map((r, i) => (
+              <button key={i} type="button" data-testid="rv-sugg" className={wordPop.no && r.text === place ? "rej" : ""} aria-pressed={wordPop.text === r.text}
+                onClick={() => setWordPop(w => (w ? { ...w, text: r.text } : w))}>{r.text || "(כלום)"}<small>{r.count}</small></button>
+            ))}
+          </div>
+          <div className="rv-wtype">
+            <input type="text" dir="rtl" autoComplete="off" aria-label="מה נאמר באמת" placeholder="מה נאמר באמת" data-testid="rv-winput" value={wordPop.text}
+              onChange={e => setWordPop(w => (w ? { ...w, text: e.target.value } : w))}
+              onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); popSave(); } }} />
+            <button className="rv-btn primary" type="button" data-testid="rv-wsave" onClick={popSave}><Check className="i" />שמור</button>
+          </div>
+          <div className="rv-row" style={{ marginTop: 10 }}>
+            <button className="rv-btn" type="button" onClick={() => void answer("unclear", null)}><Ban className="i" />לא ברור</button>
+            <button className="rv-btn" type="button" onClick={() => setWordPop(null)}>סגור</button>
+          </div>
+        </div>
+      </section>
+    </>;
+  };
+
   return (
-    <div ref={rootRef} className="rv" dir="rtl" lang="he" data-rv-theme={prefs.theme} data-rv-screen={auth === "in" ? screen : "login"} style={{ ["--rv-size" as string]: `${prefs.size}px` }} data-testid="review-app"
+    <div ref={rootRef} className="rv" dir="rtl" lang="he" data-rv-theme={prefs.theme} data-rv-last={lastOp} data-rv-screen={auth === "in" ? screen : "login"} style={{ ["--rv-size" as string]: `${prefs.size}px` }} data-testid="review-app"
       data-review-recording={recording ? recordingKey({ set_id: recording.split("/")[0], item_id: recording.split("/")[1] }) : ""}>
       {top}
       <main className="rv-main" aria-live="polite">{body()}</main>
       {dock()}
       {sheetView()}
+      {wordPopView()}
       {toast && <div className={`rv-toast ${toast.warn ? "warn" : ""}`} role="status">{toast.text}</div>}
     </div>
   );
