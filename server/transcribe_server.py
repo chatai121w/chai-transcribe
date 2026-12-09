@@ -601,7 +601,10 @@ def _transcribe_batched(model, audio_path: str, kwargs: dict, settings):
     from faster_whisper.audio import decode_audio
     from speech_cuts import cut_points
     samples = decode_audio(audio_path, sampling_rate=16000)
-    return pipeline.transcribe(samples, **{**kwargs, "clip_timestamps": cut_points(samples, 16000)})
+    # כשנשלח אורך חלון (chunk_length), גם החיתוך הזה מכבד אותו: קטעים של עד האורך הזה
+    high = float(kwargs.get("chunk_length") or 30) - 2.0
+    clips = cut_points(samples, 16000, low=max(4.0, high - 8.0), high=high)
+    return pipeline.transcribe(samples, **{**kwargs, "clip_timestamps": clips})
 
 
 def _normalize_mode(raw) -> str | None:

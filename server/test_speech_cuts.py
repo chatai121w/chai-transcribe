@@ -88,3 +88,38 @@ def test_the_server_sends_clips_that_cover_everything_only_with_the_field():
     clips = kwargs["clip_timestamps"]
     assert sent is audio and clips[0]["start"] == 0.0 and clips[-1]["end"] == pytest.approx(71.0, abs=0.01)
     assert calls[1] == ("a.wav", {"batch_size": 8})                  # בלי השדה: הקובץ עצמו, בלי קטעים
+
+
+def test_chunk_length_is_sent_only_when_asked_and_only_in_range():
+    from transcribe_settings import optional_chunk_length
+    assert optional_chunk_length("20") == 20
+    for raw in (None, "", "5", "31", "עשרים", "20.5"):
+        assert optional_chunk_length(raw) is None
+    kind, kwargs = build_transcribe_kwargs(settings(chunk_length=20), "he", prompt=None, hotwords=None)
+    assert kind == "batched" and kwargs["chunk_length"] == 20
+    _, kwargs = build_transcribe_kwargs(settings(), "he", prompt=None, hotwords=None)
+    assert "chunk_length" not in kwargs                               # בלי השדה: בדיוק כמו קודם
+    kind, kwargs = build_transcribe_kwargs(TranscribeSettings(fast_mode=False, chunk_length=20), "he",
+                                           prompt=None, hotwords=None)
+    assert kind == "sequential" and "chunk_length" not in kwargs      # רק במצב מנות
+
+
+def test_cut_only_respects_the_chunk_length():
+    calls = []
+
+    class FakePipeline:
+        def __init__(self, model):
+            pass
+
+        def transcribe(self, audio, **kwargs):
+            calls.append(kwargs)
+            return iter(()), None
+
+    audio = tone(100.0)
+    with patch("faster_whisper.BatchedInferencePipeline", FakePipeline), \
+            patch("faster_whisper.audio.decode_audio", lambda path, sampling_rate=16000: audio):
+        server._transcribe_batched(object(), "a.wav", {"vad_filter": False, "chunk_length": 20},
+                                   SimpleNamespace(vad_cut_only=True))
+    clips = calls[0]["clip_timestamps"]
+    assert all(clip["end"] - clip["start"] <= 18.0 + 0.2 for clip in clips)
+    assert clips[0]["start"] == 0.0 and clips[-1]["end"] == pytest.approx(100.0, abs=0.01)
