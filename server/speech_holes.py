@@ -182,6 +182,32 @@ def collapse_loops(words: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [w for index, w in enumerate(words) if index not in drop]
 
 
+def collapse_leftover_loops(raw_segments: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """מקצץ כל רצף תקוע שנשאר בתמלול. מחזיר (הקטעים, כמה רצפים קוצצו).
+
+    רצף תקוע שהמנוע המציא מקבל לפעמים זמנים דחוסים: עשרות מילים בתוך פחות מחצי שנייה.
+    אזור כזה קצר מכדי לתמלל מחדש, ולכן plan_clips מדלג עליו, והרצף נשאר בתמלול כמו שהוא.
+    נמדד 09.12.2026 על שיעור אמיתי: "תנא קמא" 28 פעמים ו"אם כן" 26 פעמים, 110 מילים מיותרות.
+    כאן אין תמלול מחדש: נשארות רק החזרות הראשונות, כמו ב-collapse_loops.
+    """
+    words = sorted(_all_words(raw_segments), key=lambda w: float(w["start"]))
+    found = _find_loops(words)
+    if not found:
+        return raw_segments, 0
+    drop = {id(w) for start, size, repeats in found
+            for w in words[start + size * LOOP_KEEP_REPEATS:start + size * repeats]}
+    out: list[dict[str, Any]] = []
+    for seg in raw_segments:
+        seg_words = seg.get("words") or []
+        kept = [w for w in seg_words if id(w) not in drop]
+        if len(kept) == len(seg_words):
+            out.append(seg)
+        elif kept:
+            extra = {k: v for k, v in seg.items() if k not in ("text", "start", "end", "words")}
+            out.append(_segment_from(kept, **extra))
+    return out, len(found)
+
+
 def may_need_repair(raw_segments: list[dict[str, Any]], duration: float | None = None) -> bool:
     """בדיקה מקדימה זולה: האם בכלל ייתכן שיש מה להשלים או לתקן.
 
@@ -412,6 +438,9 @@ def repair_sparse_speech(
             segments = sorted(segments + [_segment_from(fresh, recovered=True)],
                               key=lambda seg: (float(seg["start"]), float(seg["end"])))
         report["loops_fixed"] += 1
+    # רצף שלא טופל למעלה (זמנים דחוסים, או שנגמר התקציב): לפחות מקצצים אותו
+    segments, collapsed = collapse_leftover_loops(segments)
+    report["loops_fixed"] += collapsed
 
     # ── שלב ב: אזורים דלילים ──
     regions = find_sparse_regions(segments, speaker_segments)
