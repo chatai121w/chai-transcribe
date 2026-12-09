@@ -89,7 +89,7 @@ class BeamTests(unittest.TestCase):
         self.assertEqual(resolve({"beam_size": "3"}).beam_size, 3)
 
     def test_invalid_beam_is_dropped(self):
-        for raw in ("0", "9", "abc", ""):
+        for raw in ("0", "11", "99", "abc", ""):
             self.assertIsNone(resolve({"beam_size": raw}).beam_size)
 
 
@@ -253,3 +253,14 @@ def test_the_temperature_fallback_can_be_switched_off_only_when_sent():
     assert resolve({"no_temperature_fallback": "1"}).no_temperature_fallback is True
     assert resolve({"no_temperature_fallback": "0"}).no_temperature_fallback is None
     assert resolve({}).no_temperature_fallback is None
+
+
+def test_a_wide_beam_up_to_ten_reaches_the_engine_and_beyond_falls_back():
+    # 09.12: נשלח 8 והשרת חזר בשקט ל-1, והמדידה של "רוחב 8" הייתה בפועל רוחב 1
+    _, kwargs = _build(resolve({"beam_size": "8"}), "he", prompt=None, hotwords=None)
+    assert kwargs["beam_size"] == 8
+    assert resolve({"beam_size": "10"}).beam_size == 10
+    assert resolve({"beam_size": "11"}).beam_size is None       # מחוץ לטווח
+    assert resolve({"beam_size": "0"}).beam_size is None
+    _, kwargs = _build(resolve({}), "he", prompt=None, hotwords=None)
+    assert kwargs["beam_size"] == 1                              # בלי שדה: כמו קודם

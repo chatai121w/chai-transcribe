@@ -51,7 +51,8 @@ class TranscribeSettings:
     @property
     def beam_size(self) -> int | None:
         raw = self.beam_size_raw
-        if raw and str(raw).isdigit() and 1 <= int(raw) <= 5:
+        # עד 10: רוחב גדול מ-5 נשלח רק במדידות. ערך מחוץ לטווח חוזר לברירת המחדל (1).
+        if raw and str(raw).isdigit() and 1 <= int(raw) <= 10:
             return int(raw)
         return None
 
