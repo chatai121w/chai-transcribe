@@ -638,6 +638,33 @@ def test_review_findings_in_the_queue_and_the_full_text(zil):
     assert cq.real_words("zilberman", "lesson", [sc.base_ref[lone]]) == []
 
 
+@needs_zil
+def test_missing_words_are_added_next_to_a_word_from_the_full_text(zil):
+    """09.12.2026 — המשתמש: "אם חסר מילים ואני רוצה להוסיף מילים שבכלל לא נכנסו". מהטקסט המלא: המילה שליד החסר נשמרת
+    יחד עם המילים החסרות, כתיקון אחד. הטקסט הנכון מתארך, והמילים החדשות ידועות."""
+    sc = decisions.base_scorer("zilberman", "lesson")
+    spans = cq._spot_spans("zilberman", zil, lcr.read_state(zil))
+    in_spot = {k for ab in spans.values() for k in range(*ab)}
+    i = next(k for k in range(40, len(sc.base_ref)) if sc.base_known[k] and not ({k - 1, k, k + 1} & in_spot))
+
+    def final():                                                                   # הטקסט הנכון אחרי תיקוני היד: (מילים, ידועות)
+        fresh = ec.Scorer("zilberman", "lesson")
+        own = [c for c in rcorr.corrections("zilberman", "lesson") if c.get("spot") is None]
+        got = rcorr.apply(fresh.base_ref, fresh.base_known, own, ec._to_words(fresh))
+        return got["words"], got["known"]
+    before, _ = final()
+    old = sc.base_show[i]
+    res = cq.fix_at({"set": "zilberman", "item": "lesson", "s": i, "e": i + 1, "old": old, "new": old + " חסרהאחת חסרהשתיים"}, via="phone")
+    assert res["saved"]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    after, known = final()
+    assert len(after) == len(before) + 2
+    assert after[i:i + 3] == [before[i], "חסרהאחת", "חסרהשתיים"] and all(known[i:i + 3])
+    assert after[i + 3:] == before[i + 1:]                                         # שאר הטקסט לא השתנה
+    unit = dict(_positions(cq.full_text("zilberman", "lesson")))[i]
+    assert unit[:3] == [old + " חסרהאחת חסרהשתיים", old, "f"] and unit[4] == 1
+
+
 def _positions(text):
     for c in text["chunks"]:
         pos = int(c["key"])

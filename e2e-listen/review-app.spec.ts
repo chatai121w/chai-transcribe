@@ -1231,3 +1231,36 @@ test('הקלטה שכל המקומות שלה נענו ממשיכה להופיע
   await page.getByTestId('rv-tab-text').tap();
   await expect(page.getByTestId('rv-ftw')).toHaveCount(19);                    // כל התמלול, גם כשאין מה לבדוק
 });
+
+test('התמלול המלא: מילים שחסרות בטקסט מוסיפים ב"+ לפני" או "+ אחרי" המילה שלידן', async ({ page }) => {
+  // בקשת המשתמש (09.12, 21:40): "אם חסר מילים ואני רוצה להוסיף מילים שבכלל לא נכנסו"
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TIMED_TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  // אחרי המילה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="5"]');
+  await expect(page.getByTestId('rv-textra')).toHaveCount(0);                  // התיבה מופיעה רק כשבוחרים לפני / אחרי
+  await page.getByTestId('rv-tadd-after').tap();
+  await expect(page.getByTestId('rv-textra')).toHaveAttribute('placeholder', 'מה חסר אחרי "ואז"');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(page.locator('.rv-toast')).toContainText('כתוב את המילים החסרות');      // בלי מילים: לא נשמר
+  await page.getByTestId('rv-textra').fill('  שמענו   היטב ');
+  await page.getByTestId('rv-tsave').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 5, e: 6, old: 'ואז', new: 'ואז שמענו היטב' });
+  await expect(w(5)).toHaveText(/ואז שמענו היטב/);
+  await expect(w(5)).toHaveAttribute('data-kind', 'p');
+  // לפני המילה, יחד עם תיקון של המילה עצמה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="8"]');
+  await page.getByTestId('rv-tadd-before').tap();
+  await page.getByTestId('rv-textra').fill('קם');
+  await page.getByTestId('rv-tinput').fill('ואמר,');
+  await page.getByTestId('rv-tsave').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 8, e: 9, old: 'ואמר', new: 'קם ואמר,' });
+  // לחיצה שנייה על אותו כפתור מבטלת את ההוספה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="10"]');
+  await page.getByTestId('rv-tadd-after').tap();
+  await page.getByTestId('rv-tadd-after').tap();
+  await expect(page.getByTestId('rv-textra')).toHaveCount(0);
+});

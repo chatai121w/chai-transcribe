@@ -184,7 +184,9 @@ export default function Review() {
     /** מקום שעוד לא הוכרע: המקום בתור הבדיקה שהתשובה נשמרת עליו. */
     item?: ReviewItem;
     /** "להחליף כך בכל השיעור" (כלל), והמתגים שלו: רק אחרי / רק לפני המילה הצמודה, אחוזים גבוהים, קבוע. */
-    all?: boolean; afterOn?: boolean; nextOn?: boolean; ask?: boolean; perm?: boolean }>(null);
+    all?: boolean; afterOn?: boolean; nextOn?: boolean; ask?: boolean; perm?: boolean;
+    /** הוספת מילים שחסרות בטקסט (09.12.2026, בקשת המשתמש): לפני המילה או אחריה, והמילים עצמן. */
+    add?: "before" | "after"; extra?: string }>(null);
   const [textFixes, setTextFixes] = useState<LocalFixes>(() => {
     if (DRY) return {};
     try { const v = JSON.parse(localStorage.getItem("review-text-fixes") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
@@ -686,7 +688,10 @@ export default function Review() {
   const saveTxt = async (mode: "save" | "drop" | "restore") => {
     if (!txtPop || !recording || busy.current) return;
     const u = txtPop.unit, key = fixKeyOf(recording, u.s), prev = textFixes[key];
-    const text = mode === "save" ? txtPop.text.trim() : "";
+    const typed = mode === "save" ? txtPop.text.trim() : "", extra = (txtPop.extra || "").trim().replace(/\s+/g, " ");
+    if (mode === "save" && txtPop.add && !extra) { say("כתוב את המילים החסרות", true); return; }
+    // מילים חסרות: נשמרות יחד עם המילה שלידן, כתיקון אחד ("כן." ← "כן. והמילים שחסרו")
+    const text = mode === "save" && txtPop.add && typed ? (txtPop.add === "before" ? `${extra} ${typed}` : `${typed} ${extra}`) : typed;
     if (mode === "save" && !text) { say("כתוב את המילה הנכונה, או לחץ \"לא נאמרה\"", true); return; }
     if (mode === "save" && text === u.text && canConfirm(u)) { void confirmTxt(false); return; }       // בלי שינוי במילה פתוחה או מוצעת = "נכון"
     if (mode === "save" && text === u.text) { say("לא שינית את המילה"); return; }
@@ -2027,6 +2032,20 @@ export default function Review() {
                 onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void (txtPop.item ? saveSpot("save") : saveTxt("save")); } }} />
               <button className="rv-btn primary" type="button" data-testid="rv-tsave" onClick={() => void (txtPop.item ? saveSpot("save") : saveTxt("save"))}><Check className="i" />שמור</button>
             </div>
+            {/* מילים שחסרות בטקסט: תיבה נפרדת רק להן, לפני המילה או אחריה */}
+            {!txtPop.item && txtPop.add && <div className="rv-wtype" style={{ marginTop: 8 }}>
+              <input type="text" dir="rtl" autoComplete="off" autoFocus data-testid="rv-textra" value={txtPop.extra || ""}
+                aria-label={txtPop.add === "before" ? "המילים החסרות לפני המילה" : "המילים החסרות אחרי המילה"}
+                placeholder={txtPop.add === "before" ? `מה חסר לפני "${txtPop.text.trim()}"` : `מה חסר אחרי "${txtPop.text.trim()}"`}
+                onChange={e => setTxtPop(p => (p ? { ...p, extra: e.target.value } : p))}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveTxt("save"); } }} />
+            </div>}
+            {!txtPop.item && <div className="rv-chips" style={{ marginTop: 8 }}>
+              <button type="button" aria-pressed={txtPop.add === "before"} data-testid="rv-tadd-before"
+                onClick={() => setTxtPop(p => (p ? { ...p, add: p.add === "before" ? undefined : "before" } : p))}><Plus className="i" />לפני</button>
+              <button type="button" aria-pressed={txtPop.add === "after"} data-testid="rv-tadd-after"
+                onClick={() => setTxtPop(p => (p ? { ...p, add: p.add === "after" ? undefined : "after" } : p))}><Plus className="i" />אחרי</button>
+            </div>}
             {/* 09.12.2026, 20:42 — "להחליף כך בכל השיעור" גם מכאן, עם אותם מתגים כמו בחלונית של מילה בשאלה */}
             {txtRuleOk(txtPop) && (() => { const r = txtRule(txtPop); return <>
               <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!txtPop.all} data-testid="rv-tall"
