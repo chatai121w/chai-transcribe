@@ -19,7 +19,7 @@ import { playWindow, marginsInClip } from "@/lib/review/clipWindow";
 import { makeAnswer, newId, Outbox } from "@/lib/review/outbox";
 import { ReviewPlayer } from "@/lib/review/player";
 import {
-  answerCurrent, currentItem, emptyQueue, mergeItems, next, passCurrent, progress, readingLine, recordingKey, recordings, selectItems,
+  answerCurrent, answerItem, reopenItem, currentItem, emptyQueue, mergeItems, next, passCurrent, progress, readingLine, recordingKey, recordings, selectItems,
   checkedLine, checkedRanges, flagsOf, severityOf, type Group, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
@@ -27,7 +27,7 @@ import {
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
 import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
-import { counts as textCounts, expand as expandText, fixKeyOf, isFix, settled, type LocalFixes, type RawChunk, type TextUnit } from "@/lib/review/fulltext";
+import { baseKey, counts as textCounts, expand as expandText, fixKeyOf, isFix, isLooseWord, looseRun, settled, staleSpots, type LocalFixes, type RawChunk, type TextUnit } from "@/lib/review/fulltext";
 import { answerText, buildMinutes, liveAnswers, statusText, type AnswerRow, type HistoryAnswer } from "@/lib/review/history";
 import { activeRules, applyToItems, autoPrefix, core, coversRule, normalizePair, opNames, resolvedBy, sharedPrefix, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
@@ -167,7 +167,9 @@ export default function Review() {
   const [textChunks, setTextChunks] = useState<RawChunk[] | null>(null);
   const [textState, setTextState] = useState<"idle" | "loading" | "error">("idle");
   const [onlyFixes, setOnlyFixes] = useState(false);
-  const [txtPop, setTxtPop] = useState<null | { unit: TextUnit; text: string }>(null);
+  const [txtPop, setTxtPop] = useState<null | { unit: TextUnit; text: string;
+    /** מקום שעוד לא הוכרע: המקום בתור הבדיקה שהתשובה נשמרת עליו. */
+    item?: ReviewItem }>(null);
   const [textFixes, setTextFixes] = useState<LocalFixes>(() => {
     if (DRY) return {};
     try { const v = JSON.parse(localStorage.getItem("review-text-fixes") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
@@ -179,6 +181,11 @@ export default function Review() {
   const [pendingOps, setPendingOps] = useState<AnswerOp[]>([]);
   const histRef = useRef<AnswerRow[]>([]);
   useEffect(() => { histRef.current = histRows; }, [histRows]);
+  /** המקומות והתשובות שמחכות, לקריאה מתוך פעולות ארוכות (בלי להפעיל אותן מחדש בכל שינוי). */
+  const itemsRef = useRef<ReviewItem[]>([]);
+  const pendingRef = useRef<string[]>([]);
+  useEffect(() => { itemsRef.current = items; }, [items]);
+  useEffect(() => { pendingRef.current = pendingIds; }, [pendingIds]);
   /** נעילה קצרה: נגיעה שנייה בזמן שתשובה נרשמת לא יוצרת תשובה כפולה. */
   const busy = useRef(false);
   /** הדקה הפתוחה בלשונית "נבדקו" (או "moved": תשובות שהמקום שלהן זז). */
@@ -396,13 +403,16 @@ export default function Review() {
   }, [MOCK, online, screen, q.current, q.order, q.byId, plat]);
 
   // ------------------------------------------------------------ השמעה
+  /** לאיזה מקום שייך הקטע שטעון עכשיו בנגן. */
+  const clipFor = useRef<string | null>(null);
   const windowFor = useCallback((it: ReviewItem) => playWindow(
     { t0: it.t0, t1: it.t1, clip_t0: it.clip_t0, clip_t1: it.clip_t1, hasClip: !it.audio_url },
     prefs.audioB + extra.b, prefs.audioA + extra.a), [prefs.audioB, prefs.audioA, extra]);
 
   const loadClip = useCallback(async (it: ReviewItem): Promise<boolean> => {
     const p = playerRef.current!;
-    if (it.audio_url) { p.setSource(it.audio_url); setClipState("ready"); return true; }
+    clipFor.current = null;
+    if (it.audio_url) { p.setSource(it.audio_url); setClipState("ready"); clipFor.current = it.id; return true; }
     if (!it.clip_path) { setClipState("missing"); return false; }
     setClipState("loading");
     const blob = await clipBlob(it.clip_path, navigator.onLine);
@@ -411,6 +421,7 @@ export default function Review() {
     clipUrl.current = URL.createObjectURL(blob);
     p.setSource(clipUrl.current);
     setClipState("ready");
+    clipFor.current = it.id;
     return true;
   }, []);
 
@@ -420,9 +431,20 @@ export default function Review() {
     if (!it || !p) return;
     const w = windowFor(it);
     if (!w) { say("אין זמן למקום הזה", true); return; }
-    if (clipState !== "ready" && !(await loadClip(it))) { say("קטע השמע עוד לא הורד", true); return; }
+    if ((clipState !== "ready" || clipFor.current !== it.id) && !(await loadClip(it))) { say("קטע השמע עוד לא הורד", true); return; }
     await p.playWindow(w[0], w[1]);
   }, [q, windowFor, clipState, loadClip, say]);
+  /** השמעה של מקום שאינו השאלה המוצגת (מתוך הטקסט המלא). */
+  const playItem = async (it: ReviewItem) => {
+    const p = playerRef.current;
+    if (!p) return;
+    unlocked.current = true;
+    p.unlock();
+    const w = windowFor(it);
+    if (!w) { say("אין זמן למקום הזה", true); return; }
+    if (clipFor.current !== it.id && !(await loadClip(it))) { say("קטע השמע עוד לא הורד", true); return; }
+    await p.playWindow(w[0], w[1]);
+  };
 
   // שאלה חדשה → טוענים את הקטע, ומשמיעים לבד
   useEffect(() => {
@@ -476,6 +498,9 @@ export default function Review() {
         if (!MOCK) void kvSet(cacheKey, fresh);
         // תיקון מקומי שהמחשב כבר החיל — יורד מהרשימה המקומית
         setTextFixes(f => { const gone = settled(fresh, recording, f); if (!gone.length) return f; const c = { ...f }; gone.forEach(k => delete c[k]); return c; });
+        // תשובה על מקום פתוח שלא נקלטה במחשב (המקום עדיין פתוח אחרי חצי שעה, ואין מה שמחכה לשליחה): הסימון יורד
+        setTextFixes(f => { const gone = staleSpots(f, new Set(itemsRef.current.filter(i => i.status === "open").map(i => i.id)), new Set(pendingRef.current), Date.now());
+          if (!gone.length) return f; const c = { ...f }; gone.forEach(k => delete c[k]); return c; });
       } catch { if (alive) setTextState("error"); }
     })();
     return () => { alive = false; };
@@ -492,17 +517,100 @@ export default function Review() {
     onClick: () => { if (!lp.current.touch) open(); },
     onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault(),
   });
+  /** הטקסט המלא כפי שהוא מוצג: מה שהמחשב שלח, ומעליו מה שתוקן או אושר בטלפון ועוד מחכה. */
+  const shownText = useMemo(() => (textChunks && recording ? expandText(textChunks, recording, textFixes) : []), [textChunks, recording, textFixes]);
   const openTxt = (u: TextUnit) => {
-    if (u.kind === "o") { say("המקום הזה עוד לא הוכרע. עונים עליו בלשונית \"לבדיקה\"", true, 4200); return; }
+    const mine = recording ? textFixes[fixKeyOf(recording, u.s)] : undefined;
+    if (isLooseWord(u)) { setTxtPop({ unit: u, text: u.text }); return; }        // מילה של מקום פתוח שאינו בתור: מתקנים או מאשרים אותה
+    if (u.kind === "o" || mine?.spot) {
+      // 09.12.2026 — מקום שעוד לא הוכרע: עונים עליו מכאן, והתשובה נשמרת כתשובה רגילה על המקום בבדיקה
+      const item = mine?.spot ? items.find(i => i.id === mine.spot!.itemId)
+        : u.id ? items.find(i => recordingKey(i) === recording && i.status === "open" && baseKey(i.place_key) === u.id) : undefined;
+      if (!item) { say("המקום הזה עוד לא הוכרע, ועוד לא הגיע לטלפון. נסה שוב בעוד כמה דקות, או ענה עליו בלשונית \"לבדיקה\"", true, 4600); return; }
+      setTxtPop({ unit: u, text: u.text, item });
+      return;
+    }
     setTxtPop({ unit: u, text: u.text });
   };
+  /** תשובה על מקום פתוח מתוך הטקסט המלא: save — מה שנכתב (גם בלי שינוי: "כך נכון"); drop — המילים לא נאמרו; restore — ביטול התשובה. */
+  const saveSpot = async (mode: "save" | "drop" | "restore") => {
+    if (!txtPop?.item || !recording || busy.current) return;
+    const u = txtPop.unit, it = txtPop.item, key = fixKeyOf(recording, u.s), prev = textFixes[key];
+    const text = mode === "save" ? txtPop.text.trim().replace(/\s+/g, " ") : "";
+    if (mode === "save" && !text) { say("כתוב את המילים הנכונות, או לחץ \"לא נאמרו\"", true); return; }
+    busy.current = true;
+    try {
+      // תשובה קודמת שלי על המקום הזה: נמשכת מהתיבה, ואם כבר נשלחה — נשלח ביטול לפני התשובה החדשה
+      if (prev?.spot) {
+        logUndo(prev.opId, it.id);
+        if (!DRY && !(await outbox.withdraw(prev.opId))) {
+          await outbox.add(makeAnswer({ item_id: it.id, kind: "undo", undo_of: prev.opId, label: it.place }));
+          await new Promise(r => window.setTimeout(r, 3));
+        }
+      }
+      if (mode === "restore") {
+        setTextFixes(f => { const c = { ...f }; delete c[key]; return c; });
+        setSessionDone(m => { const c = { ...m }; delete c[it.id]; return c; });
+        setQ(s => mergeItems(reopenItem(s, it.id), selected, pendingIds.filter(x => x !== it.id)));
+        setTxtPop(null);
+        say("התשובה בוטלה. המקום חזר לבדיקה" + (DRY ? " (מצב ניסיון)" : ""));
+        if (!DRY) void flush();
+        return;
+      }
+      const reading = it.readings.find(r => r.text === text);                 // אחד הנוסחים: נשמר כבחירה שלו
+      const kind = mode === "drop" || reading ? "pick" : "typed";
+      const op = makeAnswer({ item_id: it.id, kind, chosen_text: kind === "pick" ? text : null, typed_text: kind === "typed" ? text : null,
+        certain: prefs.certain, names: reading?.names ?? [], old_key: it.old_key, label: it.place });
+      rootRef.current?.setAttribute("data-rv-lastspot", JSON.stringify({ item: it.place_key, kind: op.kind, chosen: op.chosen_text, typed: op.typed_text }));
+      if (!DRY) await outbox.add(op);
+      setSessionDone(m => ({ ...m, [it.id]: { set_id: it.set_id, item_id: it.item_id, t0: it.t0 } }));
+      setSessionLog(l => [...l, { id: op.id, item_id: it.id, kind, chosen_text: op.chosen_text, typed_text: op.typed_text, certain: op.certain, undo_of: null,
+        answered_at: op.answered_at, status: "local", item: it }]);
+      setQ(s => answerItem(s, it.id));
+      setTextFixes(f => ({ ...f, [key]: { text, opId: op.id, spot: { itemId: it.id, at: Date.now() } } }));
+      setTxtPop(null);
+      say(`נשמר כתשובה: ${text || "(המילים לא נאמרו)"}` + (DRY ? " (מצב ניסיון)" : ""));
+      if (!DRY) void flush();
+    } finally { busy.current = false; }
+  };
   /** שמירת תיקון מתוך הטקסט המלא: save — הטקסט שנכתב; drop — המילה לא נאמרה; restore — חזרה למה שהיה לפני התיקון. */
+  /** "נכון": המילה (או כל הרצף הפתוח שסביבה) נכונה כמו שהיא. נשמר כאישור ביד, והמילים נעשות ידועות. */
+  const confirmTxt = async (whole: boolean) => {
+    if (!txtPop || !recording || busy.current) return;
+    const u = txtPop.unit;
+    const parts = whole ? looseRun(shownText, u) : [[u]];
+    if (!parts.length) return;
+    busy.current = true;
+    try {
+      let n = 0;
+      for (const part of parts) {
+        const s = part[0].s, e = part[part.length - 1].e, old = part.map(x => x.base).join(" ");
+        const sent = await sendOp({ op: "word-at", s, e, old, new: old, confirm: true }, `אישור: ${old}`);
+        if (!sent) break;
+        setTextFixes(f => { const c = { ...f }; part.forEach(x => { c[fixKeyOf(recording, x.s)] = { text: x.text, opId: sent, confirm: true }; }); return c; });
+        n += part.length;
+      }
+      setTxtPop(null);
+      if (n) say((n === 1 ? "אושר" : `אושרו ${n} מילים`) + (DRY ? " (מצב ניסיון)" : ""));
+    } finally { busy.current = false; }
+  };
   const saveTxt = async (mode: "save" | "drop" | "restore") => {
     if (!txtPop || !recording || busy.current) return;
     const u = txtPop.unit, key = fixKeyOf(recording, u.s), prev = textFixes[key];
     const text = mode === "save" ? txtPop.text.trim() : "";
     if (mode === "save" && !text) { say("כתוב את המילה הנכונה, או לחץ \"לא נאמרה\"", true); return; }
+    if (mode === "save" && text === u.text && isLooseWord(u)) { void confirmTxt(false); return; }      // בלי שינוי במילה פתוחה = "נכון"
     if (mode === "save" && text === u.text) { say("לא שינית את המילה"); return; }
+    if (mode === "restore" && prev?.confirm) {                         // ביטול של אישור: כל המילים שאושרו באותה פעולה
+      busy.current = true;
+      try {
+        if (!DRY && !(await outbox.withdraw(prev.opId)) && !(await sendOp({ op: "undo", of: prev.opId }, `ביטול אישור: ${u.text}`))) return;
+        setTextFixes(f => Object.fromEntries(Object.entries(f).filter(([, v]) => v.opId !== prev.opId)));
+        setTxtPop(null);
+        say("האישור בוטל");
+      } finally { busy.current = false; }
+      return;
+    }
     busy.current = true;
     try {
       const bare = textChunks ? expandText(textChunks, recording).flatMap(c => c.units).find(x => x.s === u.s) : undefined;
@@ -1088,7 +1196,7 @@ export default function Review() {
     const lightCount = selectItems(shown, recording, prefs.tier, range).length - selectItems(shown, recording, prefs.tier, range, true).length;
     const c = { a: 0, b: 0, c: 0 } as Record<Tier, number>;
     all.forEach(i => { c[i.tier] += 1; });
-    const n = selected.filter(i => !pendingIds.includes(i.id)).length;
+    const n = selected.filter(i => !pendingIds.includes(i.id) && !q.answered.includes(i.id)).length;     // גם מה שנענה עכשיו מתוך הטקסט המלא
     const lastMinute = Math.ceil(Math.max(0, ...whole.map(i => i.t0 ?? 0)) / 60);
     // אילו דקות כבר נבדקו: מה שנסגר בענן (גם מהמחשב), מה שמחכה בטלפון לשליחה, ומה שנענה מאז שהדף נפתח
     const answeredHere = new Set([...pendingIds, ...Object.keys(sessionDone)]);
@@ -1685,20 +1793,30 @@ export default function Review() {
       {rulesView()}
       {txtPop && <>
         <div className="rv-sheet-back" onClick={() => setTxtPop(null)} />
-        <section className="rv-sheet rv-wpop" role="dialog" aria-modal="true" aria-label={`תיקון: ${txtPop.unit.text}`} data-testid="rv-tpop">
+        <section className="rv-sheet rv-wpop" role="dialog" aria-modal="true" aria-label={`תיקון: ${txtPop.unit.text}`} data-testid="rv-tpop" data-spot={txtPop.item ? "1" : undefined}>
           <div className="rv-sheet-in">
             <h2 className="rv-wpop-word">"{txtPop.unit.text || "∅"}"</h2>
+            {/* מקום שעוד לא הוכרע: הנוסחים של שאר המנועים (נגיעה ממלאת את התיבה), והשמעה */}
+            {txtPop.item && <div className="rv-chips" style={{ margin: "0 0 8px" }}>
+              <button type="button" data-testid="rv-tplay" aria-label="השמע את המקום" onClick={() => void playItem(txtPop.item!)}><Play className="i" /></button>
+              {[...new Set(txtPop.item.readings.map(r => r.text).filter(t => t && t !== txtPop.text))].slice(0, 6).map(t => (
+                <button type="button" key={t} data-testid="rv-topt" onClick={() => setTxtPop(p => (p ? { ...p, text: t } : p))}>{t}</button>))}
+            </div>}
             {txtPop.unit.was && txtPop.unit.was !== txtPop.unit.text && <p className="rv-muted rv-small" style={{ margin: "0 0 8px" }} data-testid="rv-twas">היה: {txtPop.unit.was}</p>}
             <div className="rv-wtype">
               <input type="text" dir="rtl" autoComplete="off" aria-label="הטקסט הנכון" data-testid="rv-tinput" value={txtPop.text}
                 onChange={e => setTxtPop(p => (p ? { ...p, text: e.target.value } : p))} onFocus={e => e.currentTarget.select()}
-                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveTxt("save"); } }} />
-              <button className="rv-btn primary" type="button" data-testid="rv-tsave" onClick={() => void saveTxt("save")}><Check className="i" />שמור</button>
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void (txtPop.item ? saveSpot("save") : saveTxt("save")); } }} />
+              <button className="rv-btn primary" type="button" data-testid="rv-tsave" onClick={() => void (txtPop.item ? saveSpot("save") : saveTxt("save"))}><Check className="i" />שמור</button>
             </div>
             <div className="rv-row" style={{ marginTop: 10 }}>
-              <button className="rv-btn" type="button" data-testid="rv-tdrop" onClick={() => void saveTxt("drop")}><Ban className="i" />לא נאמרה</button>
-              {(txtPop.unit.kind === "f" || txtPop.unit.kind === "p" || txtPop.unit.kind === "u") && <button className="rv-btn" type="button" data-testid="rv-trestore"
-                onClick={() => void saveTxt("restore")}><Undo2 className="i" />החזר למה שהיה</button>}
+              {isLooseWord(txtPop.unit) && <button className="rv-btn" type="button" data-testid="rv-tok" onClick={() => void confirmTxt(false)}><Check className="i" />נכון</button>}
+              {isLooseWord(txtPop.unit) && looseRun(shownText, txtPop.unit).flat().length > 1 && <button className="rv-btn" type="button" data-testid="rv-tokall"
+                onClick={() => void confirmTxt(true)}><CheckCircle2 className="i" />הכול נכון ({looseRun(shownText, txtPop.unit).flat().length})</button>}
+              <button className="rv-btn" type="button" data-testid="rv-tdrop" onClick={() => void (txtPop.item ? saveSpot("drop") : saveTxt("drop"))}><Ban className="i" />{txtPop.item ? "לא נאמרו" : "לא נאמרה"}</button>
+              {txtPop.item ? (txtPop.unit.kind === "p" && <button className="rv-btn" type="button" data-testid="rv-trestore" onClick={() => void saveSpot("restore")}><Undo2 className="i" />בטל תשובה</button>)
+                : (txtPop.unit.kind === "f" || txtPop.unit.kind === "p" || txtPop.unit.kind === "u") && <button className="rv-btn" type="button" data-testid="rv-trestore"
+                  onClick={() => void saveTxt("restore")}><Undo2 className="i" />החזר למה שהיה</button>}
               <button className="rv-btn" type="button" onClick={() => setTxtPop(null)}>סגור</button>
             </div>
           </div>

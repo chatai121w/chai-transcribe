@@ -873,3 +873,97 @@ test('כלל קבוע: המתג "גם בשיעורים אחרים" שולח כל
   await expect(page.getByTestId('rv-rule')).toHaveCount(2);
   await expect(page.getByTestId('rv-rule-perm')).toHaveCount(1);
 });
+
+test('התמלול המלא: גם על מקום שעוד לא הוכרע כותבים את המילה הנכונה, וזה נשמר כתשובה על המקום בבדיקה', async ({ page }) => {
+  // בקשת המשתמש מ-09.12, 19:35: "שאוכל להכניס את המילה הנכונה גם במצב של בדיקה, וזה יעדכן את הבדיקה בתשובה שעניתי"
+  const TEXT = { chunks: [{ key: '0', t0: 38, u: ['אחת', 'שתיים', ['שלישי', 'שלישי', 'o', 's:5', 1], 'שש', ['בלי מזהה', 'בלי מזהה', 'o', '', 2]] }] };
+  await fakeQueue(page, KEDERA);                                              // בתור: 4 מקומות, אחד מהם s:5 (שלישי / שלישית)
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await openRecording(page);
+  expect(await count(page)).toBe(4);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  const spot = async () => JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-lastspot')) || 'null');
+  await expect(w(2)).toHaveAttribute('data-kind', 'o');
+  await longPress(page, '[data-testid="rv-ftw"][data-s="2"]');
+  const pop = page.getByTestId('rv-tpop');
+  await expect(pop).toBeVisible();
+  await expect(pop).toHaveAttribute('data-spot', '1');
+  await expect(page.getByTestId('rv-tinput')).toHaveValue('שלישי');
+  await expect(page.getByTestId('rv-tplay')).toBeVisible();                   // אפשר לשמוע את המקום לפני שעונים
+  await expect(page.getByTestId('rv-topt')).toHaveText(['שלישית']);           // הנוסח של המנוע האחר: נגיעה ממלאת
+  await page.getByTestId('rv-topt').tap();
+  await expect(page.getByTestId('rv-tinput')).toHaveValue('שלישית');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(page.locator('.rv-toast')).toContainText('נשמר כתשובה: שלישית');
+  expect(await spot()).toEqual({ item: 's:5', kind: 'pick', chosen: 'שלישית', typed: null });      // נוסח קיים = בחירה שלו
+  await expect(w(2)).toHaveText(/שלישית/);
+  await expect(w(2)).toHaveAttribute('data-kind', 'p');
+  // הבדיקה התעדכנה: המקום ירד מהתור, והתשובה מופיעה ב"נבדקו"
+  await page.getByTestId('rv-tab-todo').tap();
+  expect(await count(page)).toBe(3);
+  await page.getByTestId('rv-tab-done').tap();
+  await expect(page.getByTestId('rv-hsum')).toContainText('נענו 1');
+  await page.locator('[data-testid="rv-min"][data-min="0"]').tap();
+  await expect(page.getByTestId('rv-hrow')).toContainText('שלישית');
+  // תשובה אחרת, בכתיבה: מחליפה את הקודמת
+  await page.getByTestId('rv-tab-text').tap();
+  await longPress(page, '[data-testid="rv-ftw"][data-s="2"]');
+  await page.getByTestId('rv-tinput').fill('השלישי שבהם');
+  await page.getByTestId('rv-tsave').tap();
+  expect(await spot()).toEqual({ item: 's:5', kind: 'typed', chosen: null, typed: 'השלישי שבהם' });
+  await expect(w(2)).toHaveText(/השלישי שבהם/);
+  // ביטול התשובה: המקום חוזר להיות פתוח, וחוזר לתור
+  await longPress(page, '[data-testid="rv-ftw"][data-s="2"]');
+  await page.getByTestId('rv-trestore').tap();
+  await expect(w(2)).toHaveAttribute('data-kind', 'o');
+  await expect(w(2)).toHaveText(/^שלישי\s*$/);
+  await page.getByTestId('rv-tab-todo').tap();
+  expect(await count(page)).toBe(4);
+  // מקום פתוח שעוד לא הגיע לטלפון (בלי מזהה): הודעה, בלי חלונית
+  await page.getByTestId('rv-tab-text').tap();
+  await longPress(page, '[data-testid="rv-ftw"][data-s="4"]');
+  await expect(pop).toHaveCount(0);
+  await expect(page.locator('.rv-toast')).toContainText('עוד לא הגיע לטלפון');
+});
+
+test('התמלול המלא: מקום פתוח שכבר אינו בתור — מתקנים מילה, מאשרים מילה ב"נכון", ומאשרים רצף ב"הכול נכון"', async ({ page }) => {
+  // נמצא בשיעור האמיתי (09.12): 21 מקומות שתוקנה בהם מילה אחת ירדו מהתור, ושאר המילים שלהם נשארו "לא הוכרעו" בלי דרך לסיים
+  const TEXT = { chunks: [{ key: '0', t0: 38, u: ['אמר', ['מובהר', 'מובהר', 'o', 'w:22', 1], ['להלן', 'להלום', 'f', 'c9', 1],
+    ['ברמו', 'ברמו', 'o', 'w:22', 1], ['וכן', 'וכן', 'o', 'w:22', 1], ['נוהגים', 'נוהגים', 'o', 'w:22', 1], 'סוף'] }] };
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  const lastOp = async () => JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-lastop')) || 'null');
+  await expect(page.getByTestId('rv-ft-sum')).toContainText('4 פתוחים');
+  // תיקון של מילה פתוחה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="1"]');
+  await expect(page.getByTestId('rv-tpop')).toBeVisible();
+  await expect(page.getByTestId('rv-tokall')).toHaveCount(0);                 // מילה בודדת (התיקון שאחריה עוצר את הרצף)
+  await page.getByTestId('rv-tinput').fill('מבואר');
+  await page.getByTestId('rv-tsave').tap();
+  expect(await lastOp()).toEqual({ op: 'word-at', s: 1, e: 2, old: 'מובהר', new: 'מבואר' });
+  await expect(w(1)).toHaveText(/מבואר/);
+  // "נכון" למילה אחת
+  await longPress(page, '[data-testid="rv-ftw"][data-s="3"]');
+  await expect(page.getByTestId('rv-tokall')).toContainText('הכול נכון (3)');
+  await page.getByTestId('rv-tok').tap();
+  expect(await lastOp()).toEqual({ op: 'word-at', s: 3, e: 4, old: 'ברמו', new: 'ברמו', confirm: true });
+  await expect(w(3)).toHaveAttribute('data-kind', 'p');
+  await expect(page.locator('.rv-toast')).toContainText('אושר');
+  // "הכול נכון": שתי המילים שנשארו ברצף, בפעולה אחת
+  await longPress(page, '[data-testid="rv-ftw"][data-s="5"]');
+  await page.getByTestId('rv-tokall').tap();
+  expect(await lastOp()).toEqual({ op: 'word-at', s: 4, e: 6, old: 'וכן נוהגים', new: 'וכן נוהגים', confirm: true });
+  await expect(w(4)).toHaveAttribute('data-kind', 'p');
+  await expect(w(5)).toHaveAttribute('data-kind', 'p');
+  await expect(page.getByTestId('rv-ft-sum')).not.toContainText('פתוחים');      // לא נשאר מקום פתוח
+  // ביטול אישור: שתי המילים של אותה פעולה חוזרות להיות פתוחות
+  await longPress(page, '[data-testid="rv-ftw"][data-s="4"]');
+  await page.getByTestId('rv-trestore').tap();
+  await expect(w(4)).toHaveAttribute('data-kind', 'o');
+  await expect(w(5)).toHaveAttribute('data-kind', 'o');
+  await expect(w(3)).toHaveAttribute('data-kind', 'p');                       // האישור הראשון נשאר
+});

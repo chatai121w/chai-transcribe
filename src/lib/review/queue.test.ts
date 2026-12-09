@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  answerCurrent, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordings, selectItems,
+  answerCurrent, answerItem, reopenItem, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordings, selectItems,
   skipCurrent, passCurrent, undoLast, visibleReadings, checkedLine, checkedRanges } from "./queue";
 import type { ReviewItem } from "./types";
 
@@ -133,5 +133,31 @@ describe("אילו דקות כבר נבדקו (09.12.2026)", () => {
     const { state, undone } = undoLast(q);                // "בטל": רק התשובה שניתנה עכשיו, על ב
     expect(undone).toEqual({ itemId: "b", answerId: "new-b" });
     expect(undoLast(state).undone).toBeNull();            // ואין עוד מה לבטל: התשובות שרק עברו עליהן לא נגעו בהן
+  });
+});
+
+describe("תשובה על מקום מתוך הטקסט המלא (09.12.2026)", () => {
+  it("המקום יורד מהתור בלי להזיז את השאלה המוצגת, ולא נכנס לרשימת 'בטל'", () => {
+    let q = start([item("a", 0), item("b", 1), item("c", 2)]);
+    q = answerItem(q, "c");
+    expect(currentItem(q)?.id).toBe("a");
+    expect(q.order).toEqual(["b"]);
+    expect(progress(q)).toMatchObject({ done: 1 });
+    expect(q.history).toEqual([]);
+    expect(answerItem(q, "c")).toBe(q);                                   // פעמיים על אותו מקום: בלי שינוי
+    // רענון מהענן לא מחזיר את המקום לתור
+    expect(mergeItems(q, [item("a", 0), item("b", 1), item("c", 2)]).order).toEqual(["b"]);
+  });
+  it("כשזו השאלה המוצגת, התור ממשיך לבאה", () => {
+    const q = answerItem(start([item("a", 0), item("b", 1)]), "a");
+    expect(currentItem(q)?.id).toBe("b");
+  });
+  it("ביטול מחזיר את המקום לתור", () => {
+    const all = [item("a", 0), item("b", 1), item("c", 2)];
+    let q = answerItem(start(all), "c");
+    q = mergeItems(reopenItem(q, "c"), all);
+    expect(q.order).toEqual(["b", "c"]);
+    expect(progress(q)).toMatchObject({ done: 0 });
+    expect(reopenItem(q, "zzz")).toBe(q);
   });
 });

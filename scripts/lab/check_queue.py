@@ -774,7 +774,11 @@ def full_text(set_id: str, item_id: str) -> dict:
 
     מחזיר קטעים של TEXT_CHUNK מילים. בכל קטע: key (מספר המילה הראשונה בסרגל), t0 (הזמן בהקלטה), ו-u — היחידות:
     מילה רגילה היא מחרוזת; יחידה מיוחדת היא [הטקסט המוצג, המילים המקוריות, סוג, מזהה התיקון, כמה מילים מקוריות]:
-      "f" תוקן ביד · "c" אושר ביד כמו שהוא · "u" סומן "לא ברור" · "r" הוחלף בכלל של השיעור · "o" מקום שעוד לא הוכרע ·
+      "f" תוקן ביד · "c" אושר ביד כמו שהוא · "u" סומן "לא ברור" · "r" הוחלף בכלל של השיעור ·
+      "o" מקום שעוד לא הוכרע: כל המקום יחידה אחת, והמזהה שלה הוא המזהה של המקום בתור הבדיקה ("s:12") — כך אפשר לענות
+          עליו ישר מהטקסט המלא, והתשובה נרשמת כתשובה רגילה על המקום (09.12.2026, בקשת המשתמש).
+          מקום פתוח שכבר תוקנה בו מילה ביד אינו בתור (בשיעור זילברמן היו 21 כאלה): המילים שנשארו בו נשלחות אחת אחת,
+          עם המזהה "w:12", ומתקנים או מאשרים כל אחת מהן מהטקסט המלא (fix_at) ·
       "h" מילה שהשתנתה בהכרעה בשמיעה, מול מה שהמנוע כתב (רק המילים שבאמת שונות; "המקוריות" = מה שהמנוע כתב שם).
     """
     item_id = ec.resolve_item(set_id, item_id)
@@ -791,11 +795,14 @@ def full_text(set_id: str, item_id: str) -> dict:
     main_text = {sp["id"]: next((v["text"] for v in sp.get("variants") or [] if data.get("main") in (v.get("who") or [])), None)
                  for sp in data.get("spots") or []}
     to_key = lambda t: " ".join(ec._to_words(sc)(str(t or "")))        # noqa: E731
-    open_at, heard_at = set(), {}
+    open_at, heard_at, open_from, open_sid = set(), {}, {}, {}
     for sid, (a, b) in spans.items():
         value = decided.get(str(sid))
         if value is None:
             open_at.update(range(a, b))
+            open_sid.update({k: sid for k in range(a, b)})
+            if b > a:
+                open_from[a] = (sid, b)
         elif value != "unclear" and main_text.get(sid) is not None:
             engine = to_key(main_text[sid]).split()                 # מה שהמנוע כתב במקום הזה
             for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, engine, ref[a:b], autojunk=False).get_opcodes():
@@ -833,9 +840,17 @@ def full_text(set_id: str, item_id: str) -> dict:
             i = e
             continue
         word = show[i]
+        whole = open_from.get(i)
+        if whole and not any(k in live for k in range(i, whole[1])):
+            sid, e = whole                                          # מקום פתוח שלם: יחידה אחת, עם המזהה שלו בתור
+            text = " ".join(show[i:e])
+            counts["open"] += 1
+            units.append([text, text, "o", f"s:{sid}", e - i])
+            i = e
+            continue
         if i in open_at:
             counts["open"] += 1
-            units.append([word, word, "o", "", 1])
+            units.append([word, word, "o", f"w:{open_sid[i]}", 1])     # מקום פתוח שכבר תוקן בו משהו: מילה מילה
         elif i in heard_at:
             counts["heard"] += 1
             units.append([word, heard_at[i], "h", "", 1])
@@ -856,7 +871,9 @@ def full_text(set_id: str, item_id: str) -> dict:
 
 def fix_at(body: dict, via: str = "desktop") -> dict:
     """תיקון של מילה מתוך הטקסט המלא: body.s, body.e (המקום בסרגל המקורי), old (המילים המקוריות כפי שהוצגו),
-    new (הטקסט הנכון; ריק = לא נאמר). אותו מקום שכבר תוקן — התיקון החדש מחליף את הישן. new זהה למקור — התיקון מבוטל."""
+    new (הטקסט הנכון; ריק = לא נאמר). אותו מקום שכבר תוקן — התיקון החדש מחליף את הישן. new זהה למקור — התיקון מבוטל.
+    confirm: "המילים נכונות כמו שהן" — נשמר כאישור ביד, והמילים נעשות ידועות (למילים של מקום פתוח שכבר אינו בתור).
+    מקום שמיעה פתוח שעוד בתור (אין בו שום תיקון) לא מתקנים מכאן מילה מילה: עונים עליו כמקום שלם."""
     if not isinstance(body, dict):
         raise ValueError("בקשה לא תקינה")
     set_id = str(body.get("set") or "")
@@ -882,20 +899,28 @@ def fix_at(body: dict, via: str = "desktop") -> dict:
     with _ext_lock():
         state = _routes().read_state(folder) if folder else {}
         spans = _spot_spans(set_id, folder, state) if folder else {}
-        if any(a < e and s < b for sid, (a, b) in spans.items() if (state.get("decisions") or {}).get(str(sid)) is None):
-            raise Conflict("לא הוחל: המקום הזה עוד לא הוכרע בשמיעה. ענה עליו בתור הבדיקה")
-        mine = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None and c["ref_start"] < e and s < c["ref_end"]]
-        if to_words(new) == old and not any(not c.get("confirmed") or c.get("excluded") for c in mine):
+        every = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None]
+        for sid, (a, b) in spans.items():
+            if a < e and s < b and (state.get("decisions") or {}).get(str(sid)) is None \
+                    and not any(c["ref_start"] < b and a < c["ref_end"] for c in every):
+                raise Conflict("לא הוחל: המקום הזה עוד לא הוכרע בשמיעה. ענה עליו בתור הבדיקה")
+        mine = [c for c in every if c["ref_start"] < e and s < c["ref_end"]]
+        confirm = bool(body.get("confirm")) and to_words(new) == old
+        if confirm:
+            if mine:
+                raise ValueError("המילים האלה כבר תוקנו או אושרו")
+            new = " ".join(sc.base_show[s:e])                       # אותן מילים: נשמר כאישור ("הטקסט צדק")
+        elif to_words(new) == old and not any(not c.get("confirmed") or c.get("excluded") for c in mine):
             raise ValueError("התיקון זהה למה שכבר כתוב")
         if body.get("dry_run"):
             return {"dry_run": True, "kind": "word-at", "saved": False}
-        if to_words(new) == old:                                    # חזרה למקור: התיקונים שעל המקום מבוטלים
+        if to_words(new) == old and not confirm:                    # חזרה למקור: התיקונים שעל המקום מבוטלים
             for c in mine:
                 decisions.decide(set_id, item_id, {"decision": "undo", "id": c["id"], "session": session, "via": via})
             return {"kind": "word-at", "saved": True, "restored": len(mine)}
         res = decisions.decide(set_id, item_id, {
             "decision": "word", "ref_start": s, "ref_end": e, "new": new, "certain": True, "session": session, "via": via,
-            "source": (VIA_HE.get(via, VIA_HE["desktop"]) + " · תיקון מתוך הטקסט המלא")[:160]})
+            "source": (VIA_HE.get(via, VIA_HE["desktop"]) + (" · אושר מתוך הטקסט המלא" if confirm else " · תיקון מתוך הטקסט המלא"))[:160]})
     entry = res.get("entry") or {}
     return {"kind": "word-at", "saved": True, "entry": entry, "version": res.get("version"),
             "undo": {"kind": "ref", "entry_id": entry.get("id"), "seq": (res.get("log") or {}).get("seq")}, "rescoring": True}

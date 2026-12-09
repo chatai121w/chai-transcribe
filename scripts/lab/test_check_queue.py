@@ -444,6 +444,58 @@ def test_rule_also_corrects_the_ruler_and_removal_restores_it(zil):
 
 
 @needs_zil
+def test_open_place_that_left_the_queue_is_fixed_and_confirmed_word_by_word(zil):
+    """09.12.2026 — נמצא בשיעור האמיתי: מקום שמיעה פתוח שתוקנה בו מילה אחת יוצא מהתור, ושאר המילים שלו נשארות
+    "לא הוכרעו" בלי דרך לסיים. מהטקסט המלא מתקנים או מאשרים כל מילה שלו; המילים נעשות ידועות. מקום פתוח שעוד בתור
+    לא מתקנים מילה מילה (עונים עליו כמקום שלם)."""
+    state = lcr.read_state(zil)
+    spans = cq._spot_spans("zilberman", zil, state)
+    sid, (a, b) = next((sid, ab) for sid, ab in sorted(spans.items(), key=lambda x: x[1])
+                       if (state.get("decisions") or {}).get(str(sid)) is None and ab[1] - ab[0] >= 3)
+    sc = decisions.base_scorer("zilberman", "lesson")
+    base = {"set": "zilberman", "item": "lesson"}
+    word = lambda i: {**base, "s": i, "e": i + 1, "old": sc.base_show[i]}          # noqa: E731
+    with pytest.raises(cq.Conflict):                                               # עוד בתור: לא מכאן
+        cq.fix_at({**word(a), "new": "משהואחר"})
+    assert f"s:{sid}" in {q["id"] for q in cq.build("zilberman", "lesson")["items"]}
+    # תיקון של מילה בתוכו, כמו שנעשה במחשב ב-08.12 ("תיקון מילה בכרטיס"): המקום יוצא מהתור
+    decisions.decide("zilberman", "lesson", {"decision": "word", "ref_start": a + 1, "ref_end": a + 2, "new": "תוקנהבמחשב", "certain": False})
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    assert f"s:{sid}" not in {q["id"] for q in cq.build("zilberman", "lesson")["items"]}
+    units, pos, mine = [u for c in cq.full_text("zilberman", "lesson")["chunks"] for u in c["u"]], 0, {}
+    for u in units:
+        if a <= pos < b:
+            mine[pos] = u
+        pos += 1 if isinstance(u, str) else u[4]
+    assert mine[a][2:4] == ["o", f"w:{sid}"] and mine[a + 1][2] == "f" and mine[a + 2][2:4] == ["o", f"w:{sid}"]
+    def known_now():                                                               # כמה מילים נספרות בציון של המנועים
+        fresh = ec.Scorer("zilberman", "lesson")
+        own = [c for c in rcorr.corrections("zilberman", "lesson") if c.get("spot") is None]
+        return sum(rcorr.apply(fresh.base_ref, fresh.base_known, own, ec._to_words(fresh))["known"])
+    known_before = known_now()
+    # תיקון של מילה פתוחה, ואישור של מילה פתוחה
+    assert cq.fix_at({**word(a), "new": "תוקנהמהטלפון"}, via="phone")["saved"]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    with pytest.raises(ValueError):                                                # בלי "אישור": אותה מילה אינה תיקון
+        cq.fix_at({**word(a + 2), "new": sc.base_show[a + 2]})
+    res = cq.fix_at({**word(a + 2), "new": sc.base_show[a + 2], "confirm": True}, via="phone")
+    assert res["saved"]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    corrs = {c["ref_start"]: c for c in rcorr.corrections("zilberman", "lesson")}
+    assert corrs[a]["new"] == "תוקנהמהטלפון" and corrs[a + 2]["confirmed"] and "אושר מתוך הטקסט המלא" in corrs[a + 2]["source"]
+    assert known_now() == known_before + 2                                         # שתי המילים נעשו ידועות
+    after = {}
+    pos = 0
+    for u in [u for c in cq.full_text("zilberman", "lesson")["chunks"] for u in c["u"]]:
+        if a <= pos < a + 3:
+            after[pos] = u
+        pos += 1 if isinstance(u, str) else u[4]
+    assert [after[a][2], after[a + 1][2], after[a + 2][2]] == ["f", "f", "c"]
+    with pytest.raises(ValueError):                                                # אישור שני על אותה מילה
+        cq.fix_at({**word(a + 2), "new": sc.base_show[a + 2], "confirm": True})
+
+
+@needs_zil
 def test_permanent_rule_is_kept_outside_the_lesson_and_still_corrects_its_ruler(zil):
     """09.12.2026 — "יהיו מילים פר שיעור, ויהיו מילים באופן קבוע": כלל קבוע נשמר ליד תיקיות השיעורים ולא בתוך השיעור,
     מתקן את הסרגל של השיעור כמו כלל רגיל, מופיע בתור מסומן "קבוע", וביטול מחזיר הכול."""
@@ -518,6 +570,17 @@ def test_full_text_shows_every_correction_and_fix_at_changes_one_word(zil):
     assert text["words"] == len(sc.base_ref) and sum(1 if isinstance(u, str) else u[4] for u in units) == text["words"]
     assert [int(c["key"]) for c in text["chunks"]] == sorted(int(c["key"]) for c in text["chunks"]) and text["chunks"][0]["key"] == "0"
     assert text["counts"]["open"] > 0 and text["counts"]["fixed"] == 0            # בעותק אין עדיין תיקונים
+    # 09.12.2026 — מקום שעוד לא הוכרע הוא יחידה אחת, עם המזהה של המקום בתור הבדיקה: כך עונים עליו מהטקסט המלא
+    state = lcr.read_state(zil)
+    spans = {sid: ab for sid, ab in cq._spot_spans("zilberman", zil, state).items()
+             if (state.get("decisions") or {}).get(str(sid)) is None and ab[1] > ab[0]}
+    opened = {u[3]: u for u in units if not isinstance(u, str) and u[2] == "o" and u[3]}
+    assert spans and set(opened) == {f"s:{sid}" for sid in spans} and text["counts"]["open"] >= len(spans)
+    queue_ids = {q["id"] for q in cq.build("zilberman", "lesson")["items"]}
+    for sid, (a0, b0) in spans.items():
+        u = opened[f"s:{sid}"]
+        assert u[4] == b0 - a0 and u[0] == " ".join(sc.base_show[a0:b0]) == u[1]
+    assert set(opened) & queue_ids                                                # אותם מזהים שבתור
     # מילה רגילה (לא במקום פתוח): מתקנים אותה
     pos, i = None, 0
     for u in units:

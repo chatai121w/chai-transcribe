@@ -271,7 +271,7 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
             res = cq.fix_word({**base, **{k: op.get(k) for k in ("place", "side", "d", "old", "new", "old_key")},
                                "place": base_key(op.get("place"))}, via=VIA)
         elif kind == "word-at":                                     # תיקון מתוך הטקסט המלא: לפי המקום בסרגל
-            res = cq.fix_at({**base, **{k: op.get(k) for k in ("s", "e", "old", "new")}}, via=VIA)
+            res = cq.fix_at({**base, **{k: op.get(k) for k in ("s", "e", "old", "new")}, "confirm": bool(op.get("confirm"))}, via=VIA)
         elif kind == "rule":
             res = cq.add_rule({**base, "id": op.get("id") or str(ans.get("id") or ""), "from": op.get("from"),
                                "to": op.get("to"), "prefixes": op.get("prefixes", True), "asis": bool(op.get("asis")),

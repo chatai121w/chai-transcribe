@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { counts, expand, fixKeyOf, isFix, settled, type RawChunk } from "./fulltext";
+import { baseKey, counts, expand, fixKeyOf, isFix, isLooseWord, looseRun, settled, staleSpots, type LocalFixes, type RawChunk } from "./fulltext";
 
 const CHUNKS: RawChunk[] = [
   { key: "0", t0: 0.5, u: ["שמו", "את", ["הקדירה", "הגדירה", "h", "", 1], "על", ["האש הגדולה", "אש", "f", "c1", 1], "ואז"] },
@@ -44,5 +44,61 @@ describe("התמלול המלא: פריסת הקטעים ליחידות, ותי�
       [fixKeyOf("zil/one", 99)]: { text: "x", opId: "d" },                          // המקום כבר לא בטקסט
     };
     expect(settled(CHUNKS, "zil/one", local).sort()).toEqual([fixKeyOf("zil/one", 4), fixKeyOf("zil/one", 5), fixKeyOf("zil/one", 99)].sort());
+  });
+});
+
+describe("תשובה על מקום שעוד לא הוכרע, מתוך התמלול המלא (09.12.2026)", () => {
+  const OPEN: RawChunk[] = [{ key: "0", t0: 1, u: ["אמר", ["מורהר להלז", "מורהר להלז", "o", "s:12", 2], "סוף"] }];
+  it("המקום הפתוח הוא יחידה אחת עם המזהה של המקום בתור; תשובה מקומית מוצגת מיד כ'מחכה'", () => {
+    const [c] = expand(OPEN, "zil/one");
+    expect(c.units[1]).toMatchObject({ s: 1, e: 3, text: "מורהר להלז", kind: "o", id: "s:12" });
+    expect(counts([c]).open).toBe(1);
+    const local: LocalFixes = { [fixKeyOf("zil/one", 1)]: { text: 'מהר"ל', opId: "a1", spot: { itemId: "row-1", at: 1000 } } };
+    const [d] = expand(OPEN, "zil/one", local);
+    expect(d.units[1]).toMatchObject({ s: 1, e: 3, text: 'מהר"ל', kind: "p", was: "מורהר להלז" });
+    expect(d.units[2].s).toBe(3);                                                   // שאר המילים לא זזות
+  });
+  it("הסימון המקומי יורד כשהמחשב הכריע את המקום, ולא לפני כן", () => {
+    const local: LocalFixes = { [fixKeyOf("zil/one", 1)]: { text: 'מהר"ל', opId: "a1", spot: { itemId: "row-1", at: 1000 } } };
+    expect(settled(OPEN, "zil/one", local)).toEqual([]);                             // עדיין פתוח במחשב
+    const decided: RawChunk[] = [{ key: "0", t0: 1, u: ["אמר", ['מהר"ל', "מורהר להלז", "h", "", 1], "סוף"] }];
+    expect(settled(decided, "zil/one", local)).toEqual([fixKeyOf("zil/one", 1)]);
+  });
+  it("תשובה שלא נקלטה: אחרי חצי שעה, כשהמקום עדיין פתוח ואין מה שמחכה לשליחה — הסימון יורד", () => {
+    const k = fixKeyOf("zil/one", 1);
+    const local: LocalFixes = { [k]: { text: "x", opId: "a1", spot: { itemId: "row-1", at: 0 } }, other: { text: "y", opId: "b" } };
+    const min = 60 * 1000;
+    expect(staleSpots(local, new Set(["row-1"]), new Set(), 10 * min)).toEqual([]);            // עוד מוקדם
+    expect(staleSpots(local, new Set(["row-1"]), new Set(["row-1"]), 40 * min)).toEqual([]);   // עוד מחכה לשליחה
+    expect(staleSpots(local, new Set(), new Set(), 40 * min)).toEqual([]);                     // המקום כבר לא פתוח: נקלט
+    expect(staleSpots(local, new Set(["row-1"]), new Set(), 40 * min)).toEqual([k]);
+  });
+  it("מפתח המקום בלי הסיומת של שורה חדשה בענן", () => {
+    expect(baseKey("s:12~ab12")).toBe("s:12");
+    expect(baseKey("s:12")).toBe("s:12");
+  });
+});
+
+describe("מילים של מקום פתוח שכבר אינו בתור: מתקנים או מאשרים מילה מילה (09.12.2026)", () => {
+  // מקום 22: "מובהר [להלן] ברמו וגם" — המילה השנייה כבר תוקנה, והשאר פתוחות. מקום 23 מיד אחריו.
+  const LIMBO: RawChunk[] = [{ key: "10", t0: 5, u: ["אמר", ["מובהר", "מובהר", "o", "w:22", 1], ["להלן", "להלום", "f", "c9", 1],
+    ["ברמו", "ברמו", "o", "w:22", 1], ["וגם", "וגם", "o", "w:22", 1], ["חומה", "חומה", "o", "w:23", 1], "סוף"] }];
+  it("מזהים אותן, והרצף הוא רק מילים צמודות מאותו מקום", () => {
+    const chunks = expand(LIMBO, "zil/one");
+    const [, a, fixed, b, c, d] = chunks[0].units;
+    expect([a, fixed, b, d].map(isLooseWord)).toEqual([true, false, true, true]);
+    expect(looseRun(chunks, a).map(p => p.map(u => u.text))).toEqual([["מובהר"]]);            // התיקון שבאמצע עוצר את הרצף
+    expect(looseRun(chunks, c).map(p => p.map(u => u.text))).toEqual([["ברמו", "וגם"]]);       // מקום 23 לא נכלל
+    expect(looseRun(chunks, fixed)).toEqual([]);
+    expect(looseRun(chunks, b, 1).map(p => p.map(u => u.text))).toEqual([["ברמו"], ["וגם"]]);   // חלקים של עד max מילים
+  });
+  it("אישור מקומי מוצג כ'מחכה', יוצא מהרצף, ויורד כשהמחשב אישר", () => {
+    const local: LocalFixes = { [fixKeyOf("zil/one", 13)]: { text: "ברמו", opId: "k1", confirm: true } };
+    const chunks = expand(LIMBO, "zil/one", local);
+    expect(chunks[0].units[3]).toMatchObject({ text: "ברמו", kind: "p" });
+    expect(looseRun(chunks, chunks[0].units[4]).flat().map(u => u.text)).toEqual(["וגם"]);
+    expect(settled(LIMBO, "zil/one", local)).toEqual([]);
+    const done: RawChunk[] = [{ key: "10", t0: 5, u: ["אמר", "מובהר", "להלן", ["ברמו", "ברמו", "c", "c10", 1], "וגם", "חומה", "סוף"] }];
+    expect(settled(done, "zil/one", local)).toEqual([fixKeyOf("zil/one", 13)]);
   });
 });

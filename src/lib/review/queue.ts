@@ -140,6 +140,23 @@ export function next(state: QueueState): QueueState {
 }
 
 /** תשובה על השאלה הנוכחית → לשאלה הבאה. */
+/**
+ * תשובה על מקום מתוך הטקסט המלא (09.12.2026): המקום יורד מהתור. אינה נכנסת לרשימת "בטל" של השאלות —
+ * מבטלים אותה מאותו מקום בטקסט המלא. אם זו השאלה המוצגת, התור ממשיך לבאה.
+ */
+export function answerItem(state: QueueState, itemId: string): QueueState {
+  if (state.answered.includes(itemId)) return state;
+  const s = { ...state, answered: [...state.answered, itemId], skipped: state.skipped.filter(x => x !== itemId),
+    order: state.order.filter(x => x !== itemId), done: state.done + 1 };
+  return state.current === itemId ? next({ ...s, current: null }) : s;
+}
+
+/** ביטול של תשובה כזאת: המקום חוזר להיות פתוח (mergeItems יחזיר אותו לתור). */
+export function reopenItem(state: QueueState, itemId: string): QueueState {
+  if (!state.answered.includes(itemId)) return state;
+  return { ...state, answered: state.answered.filter(x => x !== itemId), done: Math.max(0, state.done - 1) };
+}
+
 export function answerCurrent(state: QueueState, answerId: string): QueueState {
   if (!state.current) return state;
   const id = state.current;
