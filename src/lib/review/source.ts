@@ -13,6 +13,7 @@ import { SendError, type SendResult } from "./outbox";
 import { OPS_KEY, rulesFromReadings, type Rule } from "./rules";
 import { clipGet, clipSet } from "./storage";
 import type { AnswerOp, ConflictNote, CtxFix, Reading, ReviewItem, Severity } from "./types";
+import type { AnswerRow } from "./history";
 
 export const BUCKET = "review-clips";
 const sb = supabase as unknown as SupabaseClient;
@@ -51,6 +52,19 @@ export async function fetchDoneMarks(): Promise<DoneMark[]> {
       .order("id", { ascending: true }).range(from, from + 999);
     if (error) throw cloudError(error, "קריאת המקומות שנבדקו");
     out.push(...((data ?? []) as unknown as DoneMark[]));
+    if (!data || data.length < 1000) return out;
+  }
+}
+
+/** כל התשובות של המשתמש, עם המקום של כל אחת (09.12.2026) — ללשונית "נבדקו": מה נענה, מתי, ומה קרה עם התשובה במחשב. */
+export async function fetchMyAnswers(): Promise<AnswerRow[]> {
+  const out: AnswerRow[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await sb.from("review_answers")
+      .select(`id,item_id,kind,chosen_text,typed_text,certain,undo_of,answered_at,status,conflict_note,item:review_items(${ITEM_FIELDS})`)
+      .order("answered_at", { ascending: true }).range(from, from + 999);
+    if (error) throw cloudError(error, "קריאת התשובות");
+    out.push(...((data ?? []) as unknown as AnswerRow[]));
     if (!data || data.length < 1000) return out;
   }
 }

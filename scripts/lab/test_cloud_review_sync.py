@@ -37,19 +37,22 @@ def _private_log(tmp_path, monkeypatch):
 
 # ====================================================================== חלון הקטע
 def test_clip_window_margins_and_bounds():
-    assert crs.clip_window(10.0, 12.0) == (8.5, 13.5)
-    assert crs.clip_window(0.4, 1.0) == (0.0, 2.5)                       # לא לפני תחילת ההקלטה
-    assert crs.clip_window(99.0, 99.8, duration=100.0) == (97.5, 100.0)  # לא אחרי הסוף
+    assert crs.MARGIN == 6.0                                             # 09.12.2026: שש שניות לכל צד, כדי ש"עוד לפני / אחרי" יוכל להוסיף
+    assert crs.clip_window(10.0, 12.0) == (4.0, 18.0)
+    assert crs.clip_window(0.4, 1.0) == (0.0, 7.0)                       # לא לפני תחילת ההקלטה
+    assert crs.clip_window(99.0, 99.8, duration=100.0) == (93.0, 100.0)  # לא אחרי הסוף
     assert crs.clip_window(None, 3.0) is None                            # מקום בלי זמן — בלי קטע
-    assert crs.clip_window(5.0, None) == (3.5, 8.5)                      # בלי סוף — שתי שניות
-    assert crs.clip_window(12.0, 10.0) == (8.5, 13.5)                    # הפוך — מסודר
+    assert crs.clip_window(5.0, None) == (0.0, 13.0)                     # בלי סוף — שתי שניות
+    assert crs.clip_window(12.0, 10.0) == (4.0, 18.0)                    # הפוך — מסודר
+    assert crs.clip_window(10.0, 12.0, margin=1.5) == (8.5, 13.5)        # אותו חישוב עם שוליים אחרים
     a, b = crs.clip_window(0.0, 100.0)
     assert (a, b) == (0.0, 40.0)                                         # מקום ארוך — נחתך
 
 
 def test_place_in_clip_matches_phone_math():
-    win = crs.clip_window(10.0, 12.0)
+    win = crs.clip_window(10.0, 12.0, margin=1.5)
     assert crs.place_in_clip(10.0, 12.0, *win) == (1.5, 3.5)
+    assert crs.place_in_clip(10.0, 12.0, *crs.clip_window(10.0, 12.0)) == (6.0, 8.0)
     assert crs.place_in_clip(0.4, 1.0, *crs.clip_window(0.4, 1.0)) == (0.4, 1.0)
     assert crs.place_in_clip(None, 1.0, 0, 2) is None
     # אותם מקרים בבדיקה של הטלפון (src/lib/review/clipWindow.test.ts)

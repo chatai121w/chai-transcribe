@@ -23,10 +23,11 @@ import {
   checkedLine, checkedRanges, flagsOf, severityOf, type Group, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
-  clipBlob, fetchConflicts, fetchDoneMarks, fetchMockItems, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
+  clipBlob, fetchConflicts, fetchDoneMarks, fetchMyAnswers, fetchMockItems, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
 import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
+import { answerText, buildStages, liveAnswers, stageLine, stageTitle, statusText, type AnswerRow, type Stage, type StageTags } from "@/lib/review/history";
 import { activeRules, applyToItems, core, coversRule, normalizePair, opNames, resolvedBy, sharedPrefix, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
@@ -40,6 +41,11 @@ const DONE_KEY = "done-marks";
 const OPS_ROWS_KEY = "ops-rows";
 const LOCAL_RULES_KEY = "review-rules-local";
 const WORD_FIXES_KEY = "review-word-fixes";
+const STAGE_TAGS_KEY = "review-stage-tags";
+const ANSWERS_KEY = "my-answers";
+function readStageTags(): StageTags {
+  try { const v = JSON.parse(localStorage.getItem(STAGE_TAGS_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+}
 /** בשאלה של דף השמיעה: רק שלוש המילים הקרובות לכל צד אפשר לתקן אחת-אחת (אחריהן אולי מתחיל מקום אחר). */
 const LISTEN_NEAR = 3;
 
@@ -151,6 +157,20 @@ export default function Review() {
   const [localRules, setLocalRules] = useState(() => (DRY ? { rules: {}, removed: [] } : readLocalRules()));
   /** תיקוני מילה שנעשו מאז שהדף נפתח: "מקום|צד|מרחק" ← הטקסט החדש ומזהה הפעולה (לביטול). */
   const [wordFixes, setWordFixes] = useState<WordFixes>(() => (DRY ? {} : readWordFixes()));
+  // ---- 09.12.2026: "נבדקו" — מה כבר נענה בהקלטה, לפי השלבים שבוצעו, עם אפשרות לשמוע שוב ולשנות
+  /** התשובות מהענן, והתשובות (והביטולים) של הסבב הנוכחי שעוד לא חזרו מהענן. */
+  const [histRows, setHistRows] = useState<AnswerRow[]>([]);
+  const [sessionLog, setSessionLog] = useState<AnswerRow[]>([]);
+  /** לכל תשובה: קטע הדקות שהיה בחור כשענו עליה. נשמר בטלפון. */
+  const [stageTags, setStageTags] = useState<StageTags>(() => (DRY ? {} : readStageTags()));
+  useEffect(() => {
+    if (DRY) return;
+    try { localStorage.setItem(STAGE_TAGS_KEY, JSON.stringify(Object.fromEntries(Object.entries(stageTags).slice(-4000)))); } catch { /* */ }
+  }, [stageTags, DRY]);
+  const [startTab, setStartTab] = useState<"todo" | "done">("todo");
+  const [openStage, setOpenStage] = useState<string | null>(null);
+  /** מצב עריכה: עוברים שוב על תשובות של שלב אחד. answers: מקום ← התשובה שבתוקף עליו. */
+  const [editMode, setEditMode] = useState<null | { title: string; range: [number, number]; answers: Record<string, { answerId: string; shown: string }> }>(null);
   /** תיקונים מהמחשב שבוטלו כאן ועוד לא ירדו מהרשימה שבענן (לפי מזהה התיקון). */
   const [undone, setUndone] = useState<string[]>([]);
   useEffect(() => { if (DRY) return; try { localStorage.setItem(LOCAL_RULES_KEY, JSON.stringify(localRules)); } catch { /* */ } }, [localRules, DRY]);
@@ -287,6 +307,7 @@ export default function Review() {
       fetchConflicts().then(n => { setNotes(n); void kvSet(NOTES_KEY, n); }).catch(() => undefined);
       fetchDoneMarks().then(d => { setDoneMarks(d); void kvSet(DONE_KEY, d); }).catch(() => undefined);
       fetchOps().then(o => { setOps(o); void kvSet(OPS_ROWS_KEY, o); }).catch(() => undefined);
+      fetchMyAnswers().then(a => { setHistRows(a); void kvSet(ANSWERS_KEY, a); }).catch(() => undefined);
       // קטעים של מקומות שכבר לא בתור — נמחקים מהטלפון
       void clipPrune(new Set(fresh.map(i => i.clip_path).filter(Boolean) as string[]))
         // הקטעים של המקומות הראשונים בתור — כבר עכשיו, כדי שהבדיקה תעבוד גם אם החיבור ייפול
@@ -312,6 +333,8 @@ export default function Review() {
         if (alive && d) setDoneMarks(d);
         const o = await kvGet<OpsRow[]>(OPS_ROWS_KEY);
         if (alive && o) setOps(o);
+        const h = await kvGet<AnswerRow[]>(ANSWERS_KEY);
+        if (alive && h) setHistRows(h);
       }
       await load(true);
       void flush();
@@ -328,9 +351,9 @@ export default function Review() {
   // רשימה חדשה → התור מתעדכן (בלי להקפיץ את השאלה הנוכחית)
   const selected = useMemo(() => selectItems(shown, recording, prefs.tier, range, prefs.onlySig, prefs.pick), [shown, recording, prefs.tier, range, prefs.onlySig, prefs.pick]);
   useEffect(() => {
-    if (!recording) return;
+    if (!recording || editMode) return;                               // במצב עריכה התור הוא התשובות של השלב, לא המקומות הפתוחים
     setQ(s => mergeItems(s, selected, pendingIds));
-  }, [selected, recording, pendingIds]);
+  }, [selected, recording, pendingIds, editMode]);
 
   const cur = currentItem(q);
   useEffect(() => {
@@ -342,6 +365,13 @@ export default function Review() {
   }, [screen, cur, q]);   // eslint-disable-line react-hooks/exhaustive-deps
   // תשובה שמחכה שייכת תמיד לשאלה שמוצגת. אם השאלה התחלפה בלי לחיצה — התשובה נשארת שמורה, ורק השורה יורדת
   useEffect(() => { if (held && cur && held.itemId !== cur.id) setHeld(null); }, [held, cur]);
+  // מצב עריכה: על כל מקום מוצגת התשובה שכבר ניתנה. תשובה אחרת מחליפה אותה, "בטל" מבטל אותה, "הבא" משאיר אותה
+  useEffect(() => {
+    if (!editMode || !cur || held || screen !== "question") return;
+    const a = editMode.answers[cur.id];
+    if (a) setHeld({ state: answerCurrent(q, a.answerId), opId: a.answerId, itemId: cur.id, shown: a.shown });
+  }, [editMode, cur, held, q, screen]);
+  useEffect(() => { if (editMode && screen === "home") setEditMode(null); }, [editMode, screen]);
 
   // ------------------------------------------------------------ הורדה מראש של הקטעים הבאים (באתר 30, באפליקציה 50)
   useEffect(() => {
@@ -412,6 +442,33 @@ export default function Review() {
     setRecording(key);
     setRangeDraft(r ? { a: String(r[0]), b: String(r[1]) } : { a: "", b: "" });
     setQ(mergeItems(emptyQueue(), selectItems(shown, key, prefs.tier, r, prefs.onlySig, prefs.pick), pendingIds));
+    setEditMode(null);
+    setStartTab("todo");
+    setOpenStage(null);
+    setScreen("start");
+  };
+  /** התשובות שבתוקף בהקלטה, מחולקות לשלבים. */
+  const history = useMemo(() => (recording ? liveAnswers([...histRows, ...sessionLog], recording) : []), [histRows, sessionLog, recording]);
+  const stages = useMemo(() => buildStages(history, stageTags), [history, stageTags]);
+  /** פותח שלב לעריכה: עוברים על התשובות שלו לפי סדר ההקלטה, מהתשובה שנבחרה. */
+  const startEdit = (stage: Stage, from = 0) => {
+    const list = stage.answers.slice(from);
+    if (!list.length) return;
+    unlocked.current = true;
+    playerRef.current?.unlock();
+    const answers: Record<string, { answerId: string; shown: string }> = {};
+    list.forEach(a => { answers[a.item.id] = { answerId: a.id, shown: answerText(a) }; });
+    const s = next(mergeItems(emptyQueue(), list.map((a, i) => ({ ...a.item, status: "open" as const, priority: i }))));
+    setEditMode({ title: stageTitle(stage), range: [stage.from, stage.to], answers });
+    resetQuestion();
+    setQ(s);
+    setScreen(s.current ? "question" : "done");
+  };
+  const leaveEdit = () => {
+    setEditMode(null);
+    resetQuestion();
+    setQ(mergeItems(emptyQueue(), selected, pendingIds));
+    setStartTab("done");
     setScreen("start");
   };
   /** קובע את הקטע של ההקלטה הנוכחית (או מבטל אותו), שומר, ובונה את התור מחדש. */
@@ -467,9 +524,16 @@ export default function Review() {
 
   // ------------------------------------------------------------ תשובה, דילוג, ביטול
   /** מושך חזרה תשובה שמחכה במקום (המתג כבוי): אם עוד לא נשלחה — מוחקים אותה; אם נשלחה — שולחים "ביטול". */
+  /** רושם ביטול ברשימת "נבדקו" של הסבב, ומוריד את התשובה ממצב העריכה. */
+  const logUndo = (answerId: string, itemId: string) => {
+    setSessionLog(l => [...l, { id: newId(), item_id: itemId, kind: "undo", chosen_text: null, typed_text: null, certain: false, undo_of: answerId,
+      answered_at: new Date().toISOString(), status: "local", item: null }]);
+    setEditMode(m => { if (!m || !m.answers[itemId]) return m; const answers = { ...m.answers }; delete answers[itemId]; return { ...m, answers }; });
+  };
   const withdrawHeld = async () => {
     if (!held) return;
     if (held.itemId !== cur?.id) { setHeld(null); return; }           // תשובה של שאלה אחרת לא מתבטלת מכאן לעולם
+    logUndo(held.opId, held.itemId);
     if (!DRY && !(await outbox.withdraw(held.opId))) {
       await outbox.add(makeAnswer({ item_id: held.itemId, kind: "undo", undo_of: held.opId, label: cur?.place }));
       void flush();
@@ -494,6 +558,12 @@ export default function Review() {
     if (DRY) say("מצב ניסיון — התשובה לא נשמרה", false, 1200);
     else await outbox.add(op);
     setSessionDone(m => ({ ...m, [cur.id]: { set_id: cur.set_id, item_id: cur.item_id, t0: cur.t0 } }));
+    // ללשונית "נבדקו": התשובה, המקום שלה, והשלב (קטע הדקות שבחור עכשיו, או השלב שעורכים)
+    const shownText = kind === "unclear" ? "לא ברור" : (text || "(כלום — המילים לא נאמרו)");
+    setSessionLog(l => [...l, { id: op.id, item_id: cur.id, kind, chosen_text: op.chosen_text, typed_text: op.typed_text, certain: op.certain, undo_of: null,
+      answered_at: op.answered_at, status: "local", item: cur }]);
+    if (range && !editMode) setStageTags(t => ({ ...t, [cur.id]: range }));
+    if (editMode) setEditMode(m => (m ? { ...m, answers: { ...m.answers, [cur.id]: { answerId: op.id, shown: shownText } } } : m));
     const after = answerCurrent(q, op.id);
     if (prefs.advance) window.setTimeout(() => goNext(after), 140);
     else {
@@ -712,6 +782,7 @@ export default function Review() {
       void flush();
     }
     setSessionDone(m => { const c = { ...m }; delete c[undone.itemId]; return c; });
+    logUndo(undone.answerId, undone.itemId);
     resetQuestion();
     setQ(state);
     setScreen("question");
@@ -811,7 +882,7 @@ export default function Review() {
       <div className="rv-top-row">
         {screen === "home"
           ? <span className="rv-ib" aria-hidden="true"><Headphones className="i" /></span>
-          : <button className="rv-ib" type="button" aria-label="לכל ההקלטות" onClick={() => { playerRef.current?.stop(); setScreen("home"); setRecording(null); }}><ChevronRight className="i" /></button>}
+          : <button className="rv-ib" type="button" aria-label={editMode ? "חזרה לרשימת הנבדקו" : "לכל ההקלטות"} onClick={() => { playerRef.current?.stop(); if (editMode) { leaveEdit(); return; } setScreen("home"); setRecording(null); }}><ChevronRight className="i" /></button>}
         <div className="rv-title">
           <b>{screen === "home" ? "בדיקת תמלולים" : (cur?.item_title || q.byId[q.order[0]]?.item_title || "בדיקת תמלולים")}</b>
           <span>{screen === "home" ? "שאלה אחת בכל פעם · מהחשודה ביותר" : (cur?.set_title || "")}</span>
@@ -908,11 +979,57 @@ export default function Review() {
     const chip = (v: Tier | "", t: string) => (
       <button type="button" aria-pressed={prefs.tier === v} onClick={() => { setPrefs({ tier: v }); setQ(mergeItems(emptyQueue(), selectItems(shown, recording, v, range, prefs.onlySig, prefs.pick), pendingIds)); }}>{t}</button>
     );
+    // 09.12.2026 — שתי לשוניות: מה שנשאר לבדוק, ומה שכבר נבדק (לפי השלבים שבוצעו, עם אפשרות לשמוע שוב ולשנות)
+    const recTitle = whole[0]?.item_title || history[0]?.item.item_title || "";
+    const tabs = (
+      <div className="rv-tabs" role="tablist">
+        <button type="button" role="tab" aria-selected={startTab === "todo"} data-testid="rv-tab-todo" onClick={() => setStartTab("todo")}>לבדיקה ({n})</button>
+        <button type="button" role="tab" aria-selected={startTab === "done"} data-testid="rv-tab-done" onClick={() => setStartTab("done")}>נבדקו ({history.length})</button>
+      </div>
+    );
+    if (startTab === "done") {
+      const stillOpen = whole.filter(i => !answeredHere.has(i.id));
+      const openIn = (s: Stage) => stillOpen.filter(i => i.t0 != null && i.t0 >= s.from * 60 && i.t0 < s.to * 60).length;
+      const when = (s: Stage) => { try { return new Date(s.first).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
+      return (
+        <div className="rv-q">
+          {DRY && <div className="rv-dry">מצב ניסיון: התשובות לא יישמרו ולא יירשמו.</div>}
+          <div className="rv-card">
+            <h1 className="rv-h1" style={{ marginTop: 0 }}>{recTitle}</h1>
+            {tabs}
+            {!stages.length ? <p className="rv-lead" data-testid="rv-nostages">עוד לא ענית על מקומות בהקלטה הזאת.</p> : <>
+              <p className="rv-small rv-muted" style={{ margin: "0 0 10px" }} data-testid="rv-hsum">נענו {history.length} מקומות, ב-{stages.length} שלבים · עוד פתוחים בהקלטה: {stillOpen.length}.
+                לחיצה על שלב מציגה את התשובות שלו. לחיצה על תשובה משמיעה אותה שוב, ואפשר לשנות או לבטל.</p>
+              {stages.map(s => { const left = openIn(s), isOpen = openStage === s.key; return (
+                <div key={s.key} className={`rv-stage ${isOpen ? "open" : ""}`} data-testid="rv-stage">
+                  <button type="button" className="rv-stage-head" aria-expanded={isOpen} onClick={() => setOpenStage(isOpen ? null : s.key)}>
+                    <b>{stageTitle(s)}</b><small>{stageLine(s, left)}</small><small className="rv-muted">{when(s)}</small>
+                  </button>
+                  {isOpen && <div className="rv-stage-body">
+                    <div className="rv-row">
+                      <button className="rv-btn primary" type="button" data-testid="rv-stage-edit" onClick={() => startEdit(s)}><Play className="i" />לעבור שוב על כל השלב</button>
+                      {left > 0 && <button className="rv-btn" type="button" data-testid="rv-stage-rest" onClick={() => { applyRange([s.from, s.to]); setStartTab("todo"); }}>לענות על {left} שנשארו</button>}
+                    </div>
+                    {s.answers.map((a, i) => { const txt = answerText(a), same = a.kind !== "unclear" && txt === a.item.place; return (
+                      <button key={a.id} type="button" className="rv-hrow" data-testid="rv-hrow" onClick={() => startEdit(s, i)}>
+                        <span className="t">{mmss(a.item.t0)}</span>
+                        <span className="x">{same ? <><Check className="i" /> <b>{txt}</b></> : <><s>{a.item.place || "(כלום)"}</s> ← <b>{txt}</b></>}
+                          <small>{statusText(a)}{a.certain ? " · ודאי" : ""}</small></span>
+                        <Pencil className="i" />
+                      </button>); })}
+                  </div>}
+                </div>); })}
+            </>}
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="rv-q">
         {DRY && <div className="rv-dry">מצב ניסיון: התשובות לא יישמרו ולא יירשמו.</div>}
         <div className="rv-card">
-          <h1 className="rv-h1" style={{ marginTop: 0 }}>{whole[0]?.item_title || ""}</h1>
+          <h1 className="rv-h1" style={{ marginTop: 0 }}>{recTitle}</h1>
+          {tabs}
           <p className="rv-lead" style={{ margin: 0 }} data-testid="rv-count">{n ? `${n} מקומות לבדיקה${range ? ` בדקות ${range[0]}–${range[1]}` : ""}, מהחשוד ביותר. בכל אחד שומעים ובוחרים מה נאמר.`
             : range ? `אין מקומות לבדיקה בדקות ${range[0]}–${range[1]}.` : "אין כרגע מקומות לבדיקה בהקלטה הזאת."}</p>
           <div className="rv-counts" style={{ marginTop: 12 }}>
@@ -955,7 +1072,14 @@ export default function Review() {
     );
   };
 
-  const done = () => (
+  const done = () => editMode ? (
+    <div className="rv-q rv-card rv-done" data-testid="rv-editdone">
+      <CheckCircle2 className="i" />
+      <h1 className="rv-h1">עברת על התשובות של {editMode.title}</h1>
+      <p className="rv-lead">מה ששינית נשמר{pending ? ` · ${pending} עוד ממתינות לשליחה` : ""}.</p>
+      <button className="rv-btn primary rv-big" type="button" onClick={leaveEdit}><List className="i" />חזרה לרשימת הנבדקו</button>
+    </div>
+  ) : (
     <div className="rv-q rv-card rv-done">
       <CheckCircle2 className="i" />
       <h1 className="rv-h1">{range ? `סיימת את דקות ${range[0]}–${range[1]}` : "סיימת את התור"}</h1>
@@ -991,6 +1115,10 @@ export default function Review() {
     return (
       <div className="rv-q rv-qs" key={cur.id}>
         <div className="rv-qa">
+          {editMode && <div className="rv-editbar" data-testid="rv-editbar">
+            <span><Pencil className="i" /> עריכת תשובות · {editMode.title}</span>
+            <button type="button" onClick={leaveEdit}>חזרה לרשימה</button>
+          </div>}
           {audioCard(room)}
           <div className="rv-why">
             {range && <span className="rv-tier" data-testid="rv-range-chip">דקות {range[0]}–{range[1]}</span>}
@@ -1017,12 +1145,16 @@ export default function Review() {
                 onClick={() => openCtx("after", d, aOrig[k] ?? w, w)}>{" "}{fx ? (fx.text || "∅") : w}</span>); })}
             <div className="rv-when">
               <span><Clock className="i" style={{ width: 14, height: 14, verticalAlign: -2 }} /> {mmss(cur.t0)}{cur.t1 != null ? "–" + mmss(cur.t1) : ""}</span>
+              {/* 09.12.2026: פלוס ומינוס קטנים לגודל הטקסט של המשפט, בלי שורה נוספת */}
+              <span className="rv-zoom">
+                <button type="button" aria-label="הקטן את הטקסט" data-testid="rv-zoom-out" disabled={prefs.size <= 14} onClick={() => setPrefs({ size: clamp(prefs.size - 2, 14, 34) })}>א−</button>
+                <button type="button" aria-label="הגדל את הטקסט" data-testid="rv-zoom-in" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
+              </span>
               <span>{placeEdit ? "נגיעה במילה מודגשת קובעת אותה" : cur.kind === "listen" ? "מודגש: הנוסח הראשי" : "מודגש: מה שבטקסט הנכון עכשיו"}</span>
             </div>
-            {hasFixes && <div className="rv-held rv-pfix" data-testid="rv-pfix">
-              <span><Pencil className="i" /> עם מה שקבעת: <b>{pFixedText || "(כלום — המילים לא נאמרו)"}</b>
-                <small className="rv-muted"> · אשר, או בחר נוסח מלמטה: המילים שקבעת יגברו</small></span>
-              <button className="rv-btn primary" type="button" data-testid="rv-pfix-ok" onClick={() => popYes(false)}><Check className="i" />אשר</button>
+            {hasFixes && <div className="rv-pfix" data-testid="rv-pfix">
+              <span className="txt">עם מה שקבעת: <b>{pFixedText || "(כלום — המילים לא נאמרו)"}</b></span>
+              <button type="button" className="ok" data-testid="rv-pfix-ok" aria-label="אשר את המקום עם מה שקבעת" title="אשר" onClick={() => popYes(false)}><Check className="i" /></button>
             </div>}
           </div>
           {clipState === "missing" && <div className="rv-note">{cur.t0 == null ? "אין זמן למקום הזה, ולכן אין קטע שמע." : "קטע השמע לא הורד עדיין (צריך חיבור פעם אחת)."}</div>}

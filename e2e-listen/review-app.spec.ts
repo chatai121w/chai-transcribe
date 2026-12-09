@@ -563,3 +563,103 @@ test('החרגה מכלל: במקום אחד המילה נשארת כמו שהי
   await word.tap();                                                          // פתיחה חוזרת: המילה רשומה כקבועה, ואפשר לבטל
   await expect(page.getByTestId('rv-cundo')).toBeVisible();
 });
+
+// ------------------------------------------------------------------ 09.12.2026, 16:20: גודל טקסט, סמלים קטנים, ולשונית "נבדקו"
+test('פלוס ומינוס קטנים לגודל הטקסט בשורה שמתחת למשפט; הסמלים שלמעלה קטנים; התיבה "עם מה שקבעת" היא שורה קטנה', async ({ page }) => {
+  const long = { id: 's:7', kind: 'listen', tier: 'b', why: '', old_key: 'x', t0: 50, t1: 60, before: ['שזה', 'נקרא'], after: ['אם', 'בישלו'],
+    place: 'שמא הוא בן יומו אז אבל פיתוח אם מביאים מהיעבץ מביאים אנשים בכיסוי', readings: two('שמא הוא בן יומו אז אבל פיתוח אם מביאים מהיעבץ מביאים אנשים בכיסוי', 'שמא הוא בן יומו'), severity: BIG };
+  await fakeQueue(page, [long, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const size = () => page.evaluate('JSON.parse(localStorage.getItem("review-prefs") || "{}").size ?? 18');
+  const sent = page.locator('.rv-sent');
+  const px = async () => parseFloat(await sent.evaluate(el => getComputedStyle(el).fontSize));
+  const before = await size(), font = await px();
+  await expect(page.locator('.rv-when [data-testid="rv-zoom-in"]')).toBeVisible();       // בתוך השורה הקיימת, לא בשורה חדשה
+  await page.getByTestId('rv-zoom-in').tap();
+  expect(await size()).toBe(before + 2);
+  expect(await px()).toBeGreaterThan(font);
+  await page.getByTestId('rv-zoom-out').tap();
+  await page.getByTestId('rv-zoom-out').tap();
+  expect(await size()).toBe(before - 2);
+  expect(await px()).toBeLessThan(font);
+  // הסמלים שלמעלה: קטנים יותר ממה שהיו (46 בפס העליון, 62 לכפתור ההשמעה)
+  const w = (sel: string) => page.locator(sel).first().evaluate(el => el.getBoundingClientRect().width);
+  expect(await w('.rv-top .rv-ib')).toBeLessThanOrEqual(40);
+  expect(await w('.rv-ctrl .rv-ib.big')).toBeLessThanOrEqual(50);
+  expect(await w('.rv-ctrl .rv-ib:not(.big)')).toBeLessThanOrEqual(42);
+  // "עם מה שקבעת": שורה קטנה עם סימן אישור קטן, גם כשהמקום ארוך
+  await page.getByTestId('rv-editwords').tap();
+  await page.getByTestId('rv-pw').nth(0).tap();
+  await page.getByTestId('rv-csave').tap();
+  const box = await page.getByTestId('rv-pfix').boundingBox();
+  expect(box!.height).toBeLessThan(90);
+  const ok = await page.getByTestId('rv-pfix-ok').boundingBox();
+  expect(ok!.width).toBeLessThanOrEqual(34);
+  expect(parseFloat(await page.getByTestId('rv-pfix').evaluate(el => getComputedStyle(el).fontSize))).toBeLessThanOrEqual(14);
+});
+
+test('הלשונית "נבדקו": רשימה לפי השלבים שבוצעו, כמה נענו וכמה נשארו, ופתיחה של תשובה לשמיעה חוזרת, שינוי וביטול', async ({ page }) => {
+  await fakeQueue(page, STANDARD);
+  await openRecording(page);
+  const tabDone = page.getByTestId('rv-tab-done'), tabTodo = page.getByTestId('rv-tab-todo');
+  await expect(tabDone).toContainText('נבדקו (0)');
+  await tabDone.tap();
+  await expect(page.getByTestId('rv-nostages')).toBeVisible();
+  await tabTodo.tap();
+  const stageOf = async (a: string, b: string, answers: number[]) => {       // שלב אחד: קטע דקות, וכמה תשובות (0 = הנוסח הראשון, 1 = השני)
+    await page.getByTestId('rv-range-a').fill(a);
+    await page.getByTestId('rv-range-b').fill(b);
+    await expect(page.getByTestId('rv-count')).toContainText(`בדקות ${a}–${b}`);
+    await page.getByRole('button', { name: 'התחל' }).click();
+    for (const k of answers) { await page.locator('.rv-ans').nth(k).tap(); await page.waitForTimeout(350); }
+    await page.getByRole('button', { name: 'לכל ההקלטות' }).click();
+    await page.locator('.rv-rec').first().click();
+  };
+  await stageOf('0', '10', [0, 0]);                                           // שלב ראשון: שתי תשובות
+  await stageOf('10', '20', [1]);                                             // שלב שני: תשובה אחת
+  await expect(tabDone).toContainText('נבדקו (3)');
+  await tabDone.tap();
+  const stages = page.getByTestId('rv-stage');
+  await expect(stages).toHaveCount(2);
+  await expect(stages.nth(0)).toContainText('דקות 0–10');
+  await expect(stages.nth(0)).toContainText('נענו 2');
+  await expect(stages.nth(0)).toContainText('עוד לא נענו בדקות האלה: 4');
+  await expect(stages.nth(1)).toContainText('דקות 10–20');
+  await expect(stages.nth(1)).toContainText('נענו 1');
+  await expect(stages.nth(1)).toContainText('עוד לא נענו בדקות האלה: 3');
+  await expect(page.getByTestId('rv-hsum')).toContainText('נענו 3 מקומות, ב-2 שלבים');
+  // פתיחת שלב: התשובות שלו, עם מה שנענה
+  await stages.nth(0).locator('.rv-stage-head').tap();
+  const rows = stages.nth(0).getByTestId('rv-hrow');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1)).toContainText('מילה1');
+  await expect(rows.nth(1)).toContainText('מחכה למחשב');
+  // לחיצה על תשובה: המקום נפתח שוב, עם ההשמעה, והתשובה שניתנה מוצגת
+  const plays = await page.evaluate(() => (window as any).__plays || 0);
+  await rows.nth(1).tap();
+  await expect(page.getByTestId('rv-editbar')).toContainText('דקות 0–10');
+  await expect(page.getByTestId('rv-place')).toHaveText('מילה1');
+  await expect(page.getByTestId('rv-held')).toContainText('מילה1');
+  await page.locator('.rv-ib.big').tap();                                     // שומעים שוב
+  await expect.poll(() => page.evaluate(() => (window as any).__plays || 0)).toBeGreaterThan(plays);
+  await page.locator('.rv-ans').nth(1).tap();                                 // משנים את התשובה
+  expect((await lastAnswer(page)).chosen).toBe('מלה1');
+  await expect(page.getByTestId('rv-editdone')).toBeVisible();
+  await page.getByTestId('rv-editdone').getByRole('button', { name: 'חזרה לרשימת הנבדקו' }).click();
+  await expect(tabDone).toContainText('נבדקו (3)');                           // אותה כמות: התשובה הוחלפה, לא נוספה
+  await expect(stages).toHaveCount(2);                                        // והיא נשארה בשלב שלה
+  await expect(stages.nth(0).getByTestId('rv-hrow').nth(1)).toContainText('מלה1');
+  // ביטול של תשובה מתוך הרשימה
+  await stages.nth(0).getByTestId('rv-hrow').nth(0).tap();
+  await expect(page.getByTestId('rv-held')).toContainText('מילה0');
+  await page.getByRole('button', { name: 'בטל', exact: true }).tap();
+  await expect(page.getByTestId('rv-held')).toBeHidden();
+  await page.getByTestId('rv-editbar').getByRole('button', { name: 'חזרה לרשימה' }).tap();
+  await expect(tabDone).toContainText('נבדקו (2)');
+  await expect(stages.nth(0)).toContainText('נענו 1');
+  // "לענות על מה שנשאר": חוזרים ללשונית הבדיקה עם אותן דקות
+  await stages.nth(1).locator('.rv-stage-head').tap();
+  await page.getByTestId('rv-stage-rest').tap();
+  await expect(page.getByTestId('rv-count')).toContainText('בדקות 10–20');
+});
