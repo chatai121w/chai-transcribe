@@ -358,6 +358,14 @@ label.opt .who{display:inline-flex;align-items:center;gap:5px}
 .sevb.r3{border-color:#b7791f;color:#8a5a12;background:rgba(183,121,31,.12)}
 .sevb.r2{border-color:var(--accent);color:var(--accent)}
 .sevb.r1,.sevb.r0{color:var(--muted)}
+.ruleb{display:inline-flex;align-items:center;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;border:1.5px solid #2e7d4f;color:#2e7d4f;background:rgba(46,125,79,.10);white-space:nowrap;vertical-align:middle;margin-inline-start:6px}
+#rulesn{margin-inline-start:5px;font-weight:700}
+.rulerow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;margin:6px 0}
+.ruleform{display:grid;gap:8px;margin-top:10px}
+.ruleform label{display:grid;gap:4px;font-size:14px}
+.ruleform label.chk{display:flex;align-items:center;gap:8px}
+.ruleform input[type=text]{font:16px var(--optfont),serif;padding:7px 10px;border:1.5px solid var(--line);border-radius:9px;background:var(--bg);color:var(--fg);direction:rtl}
+#rulehint{margin:0;font-size:14px;color:var(--muted)}
 #sigbtn.on{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
 .rangebox #rclose{font-weight:700}
 .rangebox #rclose.closed{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
@@ -463,6 +471,7 @@ label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-heig
  <span class="grow"></span>
  <span class="hgroup">
   <button id="sigbtn" class="tbtn" title="להציג רק מקומות שההבדל בהם משמעותי (בינוני ומעלה). פסיק, כתיב, אות אחת או מילה קטנה — מוסתרים"><span data-ic="target"></span><span class="wide">רק </span>משמעותיים</button>
+  <button id="rulesbtn" class="tbtn" hidden title="כללי החלפה לכל השיעור: מילה שהמנוע טועה בה שוב ושוב — קובעים פעם אחת מה היא באמת"><span data-ic="copy"></span>כללי החלפה<b id="rulesn"></b></button>
   <button id="markbtn" class="tbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)"><span data-ic="mark"></span>סימון מילים</button>
   <button id="undobtn" class="tbtn" disabled title="אין מה לבטל"><span data-ic="undo"></span>בטל<span class="wide"> פעולה אחרונה</span></button>
   <button id="redobtn" class="tbtn" disabled title="אין מה לבצע שוב"><span data-ic="redo"></span><span class="wide">בצע שוב</span></button>
@@ -586,6 +595,9 @@ function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<":
 function tail(text, n) { const w = text.split(" ").filter(Boolean); return w.slice(Math.max(0, w.length - n)).join(" "); }
 function head(text, n) { return text.split(" ").filter(Boolean).slice(0, n).join(" "); }
 function mmss(t) { return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"); }
+/* כללי ההחלפה של השיעור (מוגדרים כאן, לפני כל ציור של הדף; הפונקציות עצמן בהמשך) */
+let RULES = [];
+const R_PREFIX = "ובכלמשה", R_EDGE = /^([^א-ת0-9]*)([\s\S]*?)([^א-ת0-9]*)$/, R_INNER = /["'\u05f3\u05f4\u05b0-\u05c7]/g;
 function isDone(id) { return saved[id] != null; }
 function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} progress(); }
 function progress() {
@@ -595,7 +607,8 @@ function progress() {
   const el = document.getElementById("progress");
   // הטקסט עצמו נשאר "הוכרעו X מתוך Y" — בדיקות וכלים אחרים קוראים אותו
   el.innerHTML = `${I("check")}<b>הוכרעו ${done} מתוך ${total}</b><span class="cbar"><i style="width:${pct}%"></i></span>` +
-    (rand ? `<span class="cgoal">${done >= goal ? "הגעת ליעד המדגם" : `עוד ${goal - done} ליעד של ${goal}`}</span>` : `<span class="cgoal">${pct}%</span>`);
+    (rand ? `<span class="cgoal">${done >= goal ? "הגעת ליעד המדגם" : `עוד ${goal - done} ליעד של ${goal}`}</span>` : `<span class="cgoal">${pct}%</span>`) +
+    (RULES.length ? `<span class="cgoal" id="rulesolved">${DATA.spots.filter(s => ruleSolved(s)).length} נפתרו בכלל החלפה</span>` : "");
   // ליד "החל על הטקסט": מה בדיוק ייכנס לטקסט
   paintRange();
   const ab = document.getElementById("applybtn");
@@ -790,7 +803,9 @@ function stepRange(dir) {
 let onlySig = false; try { onlySig = localStorage.getItem(PREF + ":sig") === "1"; } catch (e) {}
 function isSignificant(spot) { return !spot.severity || spot.severity.rank >= 2; }      // בינוני ומעלה; בלי דרגה — לא מסתירים
 function sevBadge(spot) {
-  const v = spot.severity; return v ? `<span class="sevb r${v.rank}" title="${esc(v.why)}">${esc(v.label)}</span>` : "";
+  const v = spot.severity;
+  return (v ? `<span class="sevb r${v.rank}" title="${esc(v.why)}">${esc(v.label)}</span>` : "") +
+    (ruleSolved(spot) ? `<span class="ruleb" title="כל הנוסחים כאן נעשים זהים אחרי כלל ההחלפה של השיעור, ולכן המקום לא נשאל">נפתר בכלל החלפה</span>` : "");
 }
 /* ---------- סגירת קטע כבדוק (09.12.2026) ----------
    המשתמש עובר על ההקלטה בשלבים, וכשכל הקטע נבדק ונכון — סוגר אותו. הסגירה נשמרת בקובץ שבמחשב (meta.closed),
@@ -837,7 +852,7 @@ function order() {
     const done = list.filter(s => isDone(s.id)).sort((x, y) => (times[x.id] || 0) - (times[y.id] || 0) || x.id - y.id);
     list = [...done, ...list.filter(s => !isDone(s.id))];
   }
-  if (showFilter === "open") list = list.filter(s => !isDone(s.id));
+  if (showFilter === "open") list = list.filter(s => !isDone(s.id) && !ruleSolved(s));
   if (showFilter === "done") list = list.filter(s => isDone(s.id));
   return list;
 }
@@ -1161,6 +1176,106 @@ document.addEventListener("keydown", e => {
 
 /* ---------- הטקסט הסופי, סיכום הדיוק, והחזרה לעורך (05.12.2026) ---------- */
 const normW = w => keyOf(w);
+/* ---------- כללי החלפה לכל השיעור (09.12.2026) ----------
+   "כמו בוורד: כל X יוחלף ב-Y", רק בשיעור הזה. אותו קובץ ואותה התנהגות כמו בטלפון ובמרכז הבדיקות
+   (scripts/lab/replace_rules.py): מילה שלמה, עם אותיות שימוש, והפיסוק נשמר. מילה שכבר נכונה לא משתנה. */
+function rCore(w) { const m = R_EDGE.exec(w || ""); return (m ? m[2] : "").replace(R_INNER, ""); }
+function rIsTarget(plain, rules) {
+  return rules.some(r => {
+    const to = (r.to || "").replace(R_INNER, "");
+    if (!to) return false;
+    if (plain === to) return true;
+    if (r.prefixes === false || !plain.endsWith(to)) return false;
+    const head = plain.slice(0, plain.length - to.length);
+    return head.length > 0 && head.length <= 3 && [...head].every(ch => R_PREFIX.includes(ch));
+  });
+}
+function ruleWord(word, rules = RULES) {
+  const m = R_EDGE.exec(word || ""); if (!m || !rules.length) return word;
+  const plain = m[2].replace(R_INNER, "");
+  if (!plain || rIsTarget(plain, rules)) return word;
+  for (const r of rules) if (r.from.includes(plain)) return m[1] + r.to + m[3];
+  for (const r of rules) {
+    if (r.prefixes === false) continue;
+    for (let n = 1; n <= Math.min(3, plain.length - 3); n++) {
+      if (![...plain.slice(0, n)].every(ch => R_PREFIX.includes(ch))) break;
+      if (r.from.includes(plain.slice(n))) return m[1] + plain.slice(0, n) + r.to + m[3];
+    }
+  }
+  return word;
+}
+/** מקום שעוד לא הוכרע, שכל הנוסחים שלו נעשים זהים אחרי הכללים: הכלל פתר אותו, והוא לא נשאל. */
+function ruleSolved(spot, rules = RULES) {
+  if (!rules.length || isDone(spot.id) || spot.variants.length < 2) return false;
+  const keys = new Set(spot.variants.map(v => String(v.text || "").split(/\s+/).map(w => rCore(ruleWord(w, rules))).filter(Boolean).join(" ")));
+  return keys.size === 1;
+}
+function paintRules() {
+  const b = document.getElementById("rulesbtn"); if (!b) return;
+  b.hidden = !SERVER_MODE;
+  document.getElementById("rulesn").textContent = RULES.length ? ` (${RULES.length})` : "";
+}
+async function loadRules() {
+  try { const r = await fetch("rules"); const j = await r.json(); RULES = j.rules || []; } catch (e) { RULES = []; }
+  paintRules(); if (RULES.length) { draw(); progress(); }
+}
+async function sendRule(body) {
+  try {
+    const r = await fetch("rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok || j.error) { alertBox(j.error || "הכלל לא נשמר"); return false; }
+    RULES = j.rules || []; paintRules(); fSpot = null; draw(); progress();
+    return true;
+  } catch (e) { alertBox("אין חיבור לשרת — הכלל לא נשמר"); return false; }
+}
+function ruleDraft() {
+  const from = document.getElementById("rulefrom").value.split(/[,،\n]+/).map(w => w.trim()).filter(Boolean), to = document.getElementById("ruleto").value.trim();
+  const prefixes = document.getElementById("rulepre").checked;
+  const a = from.length === 1 ? rCore(from[0]) : "", t = rCore(to);
+  const cut = prefixes && a.length > 3 && t.length > 3 && a[0] === t[0] && R_PREFIX.includes(a[0]) ? a[0] : "";
+  const strip = !!cut && document.getElementById("rulestrip").checked;
+  return { from, to, prefixes, cut, strip, a, t };
+}
+function paintRuleHint() {
+  const d = ruleDraft(), box = document.getElementById("rulestripbox"), hint = document.getElementById("rulehint");
+  box.hidden = !d.cut;
+  if (d.cut) document.getElementById("rulestriptext").textContent = `האות "${d.cut}" בתחילת המילה אינה חלק ממנה (${d.a.slice(1)} ← ${d.t.slice(1)})`;
+  const src = d.from.map(rCore).filter(Boolean).map(w => d.strip ? w.slice(1) : w), to = d.strip ? d.t.slice(1) : d.t;
+  if (!src.length || !to) { hint.textContent = ""; return; }
+  const trial = [...RULES, { id: "trial", from: src, to, prefixes: d.prefixes }];
+  const words = DATA.base_words.filter(w => ruleWord(w, trial) !== ruleWord(w)).length;
+  const solved = DATA.spots.filter(s => ruleSolved(s, trial)).length - DATA.spots.filter(s => ruleSolved(s)).length;
+  hint.textContent = `${src.join(", ")} ← ${to} · ${words} מילים בטקסט יוחלפו · ${solved} מקומות ירדו מהרשימה`;
+}
+function openRules() {
+  const box = document.getElementById("sheetBody");
+  box.innerHTML = `<h3 style="margin:0 0 6px">${I("copy")} כללי החלפה לכל השיעור</h3>
+    <div class="infobox">${I("info")}<ul>
+      <li>מילה שהמנוע טועה בה שוב ושוב: קובעים פעם אחת מה היא באמת, והיא מוחלפת בכל השיעור הזה בלבד.</li>
+      <li>הכלל חל על הטקסט הסופי ועל הטקסט שמולו נמדד הדיוק, חוץ ממילים שהכרעת או תיקנת בעצמך.</li>
+      <li>מקום שכל הנוסחים שלו נעשים זהים אחרי הכלל מסומן "נפתר בכלל החלפה" ולא נשאל. ביטול הכלל מחזיר הכול.</li></ul></div>
+    <div id="rulelist">${RULES.length ? RULES.map(r => `<div class="rulerow" data-rule="${esc(r.id)}"><span><b>${esc(r.from.join(", "))}</b> ← <b>${esc(r.to)}</b>${r.prefixes === false ? " · בלי אות בתחילת המילה" : ""}</span><button data-del="${esc(r.id)}">${I("ban")}בטל</button></div>`).join("") : `<p class="hint" id="norules">עדיין אין כללים בשיעור הזה.</p>`}</div>
+    <div class="ruleform">
+      <label>מה כתוב בטעות (אפשר כמה צורות, עם פסיק ביניהן)<input type="text" id="rulefrom" autocomplete="off" placeholder="גדרה, גדירה"></label>
+      <label>מה צריך להיות<input type="text" id="ruleto" autocomplete="off" placeholder="קדירה"></label>
+      <label class="chk"><input type="checkbox" id="rulepre" checked>גם כשיש אות בתחילת המילה (הגדרה ← הקדירה)</label>
+      <label class="chk" id="rulestripbox" hidden><input type="checkbox" id="rulestrip"><span id="rulestriptext"></span></label>
+      <p id="rulehint"></p>
+    </div>
+    <div class="extra"><button class="confirm" id="ruleadd">${I("check")}הוסף כלל</button><button data-close>סגור</button></div>`;
+  box.querySelector("[data-close]").onclick = () => { document.getElementById("sheet").hidden = true; };
+  box.querySelectorAll("[data-del]").forEach(b => b.onclick = async () => { if (await sendRule({ remove: b.dataset.del })) openRules(); });
+  ["rulefrom", "ruleto", "rulepre", "rulestrip"].forEach(id => { const el = document.getElementById(id); el.oninput = paintRuleHint; el.onchange = paintRuleHint; });
+  const add = async () => {
+    const d = ruleDraft();
+    if (!d.from.length || !d.to) { alertBox("כתוב את המילה השגויה ואת המילה הנכונה"); return; }
+    if (await sendRule({ from: d.from, to: d.to, prefixes: d.prefixes, strip: d.strip })) openRules();
+  };
+  document.getElementById("ruleadd").onclick = add;
+  document.getElementById("ruleto").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
+  document.getElementById("sheet").hidden = false;
+}
+
 const isVariantText = (spot, v) => spot.variants.some(x => x.text === v);
 /* מה שהוכרע למקום עצמו (בלי ההקשר): נוסח שנבחר כמו שהוא; תיקון שנכתב עם הקשר — מורידים את
    מילות ההקשר שבהתחלה ובסוף, אם הן זהות למה שהוצג. אם המשתמש שינה גם את ההקשר — מחזירים null ואת הטווח המלא. */
@@ -1208,13 +1323,15 @@ function buildFinal() {
     repl.push([i, i + 1, m.fix || ""]);
   });
   repl.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
-  const out = []; let at = 0, overlapped = 0;
+  const out = []; let at = 0, overlapped = 0, ruled = 0;
+  // כללי ההחלפה של השיעור חלים על כל מילה שלא הכרעת בעצמך; מה שכתבת או בחרת ביד נשאר כמו שהוא
+  const viaRules = w => { if (!RULES.length) return w; const n = ruleWord(w); if (n !== w) ruled++; return n; };
   repl.forEach(([s0, e0, text]) => {
     if (s0 < at) { overlapped++; return; }
-    out.push(...words.slice(at, s0)); if (text) out.push(text); at = e0;
+    out.push(...words.slice(at, s0).map(viaRules)); if (text) out.push(text); at = e0;
   });
-  out.push(...words.slice(at));
-  return { text: out.join(" ").replace(/\s+/g, " ").trim(), changed: repl.length - overlapped, skipped: skipped + overlapped };
+  out.push(...words.slice(at).map(viaRules));
+  return { text: out.join(" ").replace(/\s+/g, " ").trim(), changed: repl.length - overlapped, skipped: skipped + overlapped, ruled };
 }
 function summary() {
   const rows = DATA.names.map(n => ({ name: n, right: 0 })); let n = 0;
@@ -1273,7 +1390,7 @@ document.getElementById("applybtn").onclick = () => {
       <li>בכל מקום שעוד לא הוכרע${mmN ? `, וגם ב-${mmN} המקומות שסומנו "המילים לא קשורות להקלטה"` : ""} — נשאר הנוסח הבסיסי (${esc(SHOW)}).</li>
       <li>ההחלטות נשמרות לבד ${where}, בכל שינוי.</li>
       <li>אפשר לסגור את הדף ולחזור אחר כך: תמשיך בדיוק מהמקום שבו עצרת, ותוכל להחיל שוב בכל שלב.</li></ul></div>
-    <p>נבנה מ<b>${esc(SHOW)}</b>, עם ${final.changed} הכרעות שלך.${final.skipped ? ` ${final.skipped} תיקונים לא הוחלו (ההקשר שנכתב לא תאם את הטקסט) — אפשר לתקן אותם ידנית בעורך.` : ""}</p>
+    <p>נבנה מ<b>${esc(SHOW)}</b>, עם ${final.changed} הכרעות שלך${final.ruled ? ` ועוד ${final.ruled} מילים שהוחלפו לפי כללי ההחלפה של השיעור` : ""}.${final.skipped ? ` ${final.skipped} תיקונים לא הוחלו (ההקשר שנכתב לא תאם את הטקסט) — אפשר לתקן אותם ידנית בעורך.` : ""}</p>
     <p>${extra.corrections.length} תיקונים יילמדו (תיקון שחוזר כמה פעמים יוחל אוטומטית בעתיד) · ${extra.gold.length} קטעים אושרו לאימון.</p>
     <textarea readonly style="width:100%;height:140px;font:15px/1.6 var(--optfont),serif">${esc(final.text.slice(0, 4000))}${final.text.length > 4000 ? "…" : ""}</textarea>
     <div class="extra">${inEditor ? `<button class="confirm" data-send>${I("check")}שלח לעורך כגרסה חדשה</button>` : `<button class="confirm" data-dl>${I("download")}הורד את הטקסט</button>`}<button data-close>סגור</button></div>`;
@@ -1330,8 +1447,10 @@ async function loadFromComputer() {
   } catch (e) { setChip("bad", "אין חיבור לשרת — ההחלטות שמורות רק בדפדפן"); }
 }
 chip.onclick = () => SERVER_MODE ? saveNow(true) : document.getElementById("gosafe").click();
+document.getElementById("rulesbtn").onclick = openRules;
 if (SERVER_MODE) {
   loadFromComputer();
+  loadRules();
   setInterval(() => saveNow(false), 2000);
   window.addEventListener("pagehide", () => { const b = JSON.stringify(snapshot()); if (b !== lastSent) navigator.sendBeacon("state", new Blob([b], { type: "application/json" })); });
 } else {
@@ -1477,7 +1596,7 @@ function shuffledVariants(spot) {
   for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
   return list;
 }
-function nextFocus() { return order().find(s => !isDone(s.id) && (!fSpot || s.id !== fSpot.id)) || null; }
+function nextFocus() { return order().find(s => !isDone(s.id) && !ruleSolved(s) && (!fSpot || s.id !== fSpot.id)) || null; }
 function ring(done, total) {
   const r = 26, c = 2 * Math.PI * r, off = c * (1 - (total ? done / total : 0));
   return `<svg class="ring" viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="${r}"/><circle class="fg" cx="32" cy="32" r="${r}" transform="rotate(-90 32 32)" stroke-dasharray="${c}" stroke-dashoffset="${off}"/><text x="32" y="37" text-anchor="middle">${done}</text></svg>`;

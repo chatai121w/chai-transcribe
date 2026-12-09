@@ -23,6 +23,7 @@ test.beforeAll(async ({ request }) => {
 test.beforeEach(async ({ page }) => {
   fs.rmSync(STATE, { force: true });
   fs.rmSync(path.join(FOLDER, 'גיבויי-החלטות'), { recursive: true, force: true });
+  fs.rmSync(path.join(FOLDER, 'כללי-החלפה.json'), { force: true });
   await page.addInitScript(() => {                     // בלי קול בזמן הבדיקות
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () { this.muted = true; return play.call(this); };
@@ -376,4 +377,49 @@ test('הכול נשמר בקובץ שבמחשב: הכרעה, ודאי ותיקו
   await p2.waitForFunction(() => document.getElementById('savechip')!.textContent!.includes('נשמר'));
   await expect.poll(() => p2.evaluate('[saved[1], meta.sure[1], meta.words[3] && meta.words[3].fix]')).toEqual(['מענצ', true, 'מתוקנת']);
   await other.close();
+});
+
+test('כללי החלפה לכל השיעור: נוצרים בדף, מחליפים בטקסט הסופי, פותרים מקום, ומבוטלים', async ({ page }) => {
+  const first = await ev<string>(page, 'DATA.base_words[0]');
+  const spot0 = await ev<string[]>(page, 'DATA.spots[0].variants.map(v => v.text)');      // "שגויא" מול המילה המקורית
+  const right = spot0.find(t => t !== 'שגויא')!;
+  expect(await ev(page, 'buildFinal().text.split(" ")[0]')).toBe(first);
+  await expect(page.locator('#rulesbtn')).toBeVisible();
+  await page.click('#rulesbtn');
+  await expect(page.locator('#norules')).toBeVisible();
+  // כלל ראשון: מילה שכל המנועים כתבו — מוחלפת בטקסט הסופי
+  await page.fill('#rulefrom', first);
+  await page.fill('#ruleto', 'מוחלפת');
+  await expect(page.locator('#rulehint')).toContainText('1 מילים בטקסט יוחלפו');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toHaveCount(1, { timeout: 60_000 });   // הכלל הראשון אחרי הפעלת השרת טוען את מרכז הבדיקות
+  await expect(page.locator('#rulesn')).toContainText('(1)');
+  expect(await ev(page, 'buildFinal().text.split(" ")[0]')).toBe('מוחלפת');
+  expect(await ev(page, 'buildFinal().ruled')).toBe(1);
+  expect(await finalWords(page)).toBe(240);                                  // מילה במילה: שום מילה לא אבדה
+  // כלל שני: הצורה השגויה של מקום חלוק — המקום נפתר ולא נשאל
+  await page.fill('#rulefrom', 'שגויא');
+  await page.fill('#ruleto', right);
+  await expect(page.locator('#rulehint')).toContainText('1 מקומות ירדו מהרשימה');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toHaveCount(2);
+  expect(await ev(page, 'ruleSolved(DATA.spots[0])')).toBe(true);
+  await page.click('#sheetBody [data-close]');
+  await expect(page.locator('#rulesolved')).toContainText('1 נפתרו בכלל החלפה');
+  expect(await ev(page, 'nextFocus() && nextFocus().id')).not.toBe(0);       // המקום שנפתר לא מוצע כמקום הבא
+  expect(JSON.parse(fs.readFileSync(path.join(FOLDER, 'כללי-החלפה.json'), 'utf-8')).rules.length).toBe(2);   // נשמר בתיקיית השיעור
+  // מה שהמשתמש הכריע ביד גובר על הכלל
+  await page.reload();
+  await page.waitForFunction('typeof RULES !== "undefined" && RULES.length === 2');
+  await expect(page.locator('#rulesn')).toContainText('(2)');                // הכללים חוזרים אחרי טעינה מחדש
+  // ביטול הכלל הראשון מחזיר את המילה לטקסט הסופי
+  await page.click('#rulesbtn');
+  await page.locator('.rulerow [data-del]').first().click();
+  await expect(page.locator('.rulerow')).toHaveCount(1);
+  expect(await ev(page, 'buildFinal().text.split(" ")[0]')).toBe(first);
+  // כלל שגוי נדחה עם הודעה
+  await page.fill('#rulefrom', 'שתי מילים');
+  await page.fill('#ruleto', 'אחת');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toHaveCount(1);
 });

@@ -186,3 +186,25 @@ def test_closed_ranges_are_read_back_with_a_validity_check(tmp_path):
     state["decisions"].pop("1")                                                   # הכרעה בוטלה אחרי הסגירה
     (folder / "החלטות-שמורות.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
     assert lc.closed_ranges(str(folder))[0]["ok"] is False
+
+
+def test_replace_rules_route_adds_lists_and_removes(lesson):
+    """09.12.2026: כללי החלפה מדף השמיעה במחשב — אותו קובץ שהטלפון ומרכז הבדיקות קוראים."""
+    c = client()
+    assert c.get("/listen/שיעור/rules").get_json() == {"rules": []}
+    got = c.post("/listen/שיעור/rules", json={"from": ["גדרה", "גדירה"], "to": "קדירה"}).get_json()
+    assert [(r["from"], r["to"], r["prefixes"]) for r in got["rules"]] == [(["גדרה", "גדירה"], "קדירה", True)]
+    assert os.path.exists(lesson / "כללי-החלפה.json")
+    # הכלל נשמר כפי שנכתב; האות המשותפת נחתכת רק כשביקשו
+    kept = c.post("/listen/שיעור/rules", json={"from": ["הזיה"], "to": "הזיעה"}).get_json()["rules"]
+    assert (["הזיה"], "הזיעה") in [(r["from"], r["to"]) for r in kept]
+    cut = c.post("/listen/שיעור/rules", json={"from": ["המקדה"], "to": "המקדא", "strip": True}).get_json()["rules"]
+    assert (["מקדה"], "מקדא") in [(r["from"], r["to"]) for r in cut]
+    assert c.post("/listen/שיעור/rules", json={"from": ["שתי מילים"], "to": "אחת"}).status_code == 400
+    assert c.post("/listen/שיעור/rules", json={"from": ["זהה"], "to": "זהה"}).status_code == 400
+    first = got["rules"][0]["id"]
+    left = c.post("/listen/שיעור/rules", json={"remove": first}).get_json()["rules"]
+    assert first not in [r["id"] for r in left] and len(left) == 2
+    assert c.post("/listen/שיעור/rules", json={"remove": first}).status_code == 400
+    assert client(allowed=False).get("/listen/שיעור/rules").status_code == 403
+    assert c.get("/listen/אין-כזה/rules").status_code == 404

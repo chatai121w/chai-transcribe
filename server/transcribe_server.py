@@ -187,7 +187,10 @@ def _auth_and_rate_limit():
 
     # Rate limit on POST endpoints (transcription, model loading, etc.)
     # מרכז הבדיקות (/lab/api/) לא נספר: כל הכרעה בדף ההקלטה היא בקשה, ושם מותר רק מהמחשב הזה ממילא.
-    if request.method == "POST" and not request.path.startswith("/lab/api/"):
+    # גם דף השמיעה (/listen/<שם>/state ו-/rules) לא נספר (09.12.2026): הוא שומר לבד כל שתי שניות — בדיוק 30 בדקה —
+    # וכך שמירה או כלל החלפה נדחו באמצע עבודה רצופה. בניית דף חדש (/listen/create) כן נספרת.
+    listen_save = request.path.startswith("/listen/") and request.path.rsplit("/", 1)[-1] in ("state", "rules")
+    if request.method == "POST" and not request.path.startswith("/lab/api/") and not listen_save:
         ip = request.remote_addr or "unknown"
         if not _check_rate_limit(ip):
             return jsonify({"error": "Rate limit exceeded", "limit": f"{_rate_limit_max} requests per {_rate_limit_window}s"}), 429

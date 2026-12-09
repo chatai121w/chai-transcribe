@@ -20,6 +20,7 @@ import io
 import re
 import json
 import os
+import sys
 import threading
 import time
 
@@ -277,6 +278,61 @@ def create_review(review_id: str, title: str, main: str, base: str, versions: li
     return {"url": f"/listen/{rid}/", "existing": False}
 
 
+def _replace_rules():
+    lab = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "lab")
+    if lab not in sys.path:
+        sys.path.insert(0, lab)
+    import replace_rules
+    return replace_rules
+
+
+def _queue_target(folder: str):
+    """אם התיקייה היא של הקלטה שמרכז הבדיקות מודד — (מבחן, פריט, check_queue); אחרת None.
+    דרך מרכז הבדיקות שינוי בכלל נרשם גם בהיסטוריה של הסרגל, והלוח נספר מחדש."""
+    try:
+        _replace_rules()
+        import check_queue as cq
+        same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))   # noqa: E731
+        if same(folder, cq.ec.ZIL_OLD):
+            return "zilberman", "lesson", cq
+        if same(os.path.dirname(folder), cq.ec.BP) and cq.listen_folder("clean-gemara", os.path.basename(folder)):
+            item = os.path.basename(folder)
+            if cq.ec.resolve_item("clean-gemara", item) == item:
+                return "clean-gemara", item, cq
+    except Exception:  # noqa: BLE001 — בלי מרכז הבדיקות הכלל עדיין נשמר בתיקייה
+        return None
+    return None
+
+
+def change_rules(folder: str, body: dict) -> dict:
+    """הוספה או ביטול של כלל החלפה מדף השמיעה. body: {from: [...], to, prefixes, strip} או {remove: מזהה}."""
+    rr = _replace_rules()
+    if not isinstance(body, dict):
+        raise ValueError("בקשה לא תקינה")
+    target = _queue_target(folder)
+    if body.get("remove"):
+        rule_id = str(body["remove"])[:80]
+        if target:
+            target[2].remove_rule({"set": target[0], "item": target[1], "id": rule_id}, via="desktop")
+        elif rr.remove(folder, rule_id) is None:
+            raise ValueError("אין כלל כזה, או שכבר בוטל")
+    else:
+        raw = body.get("from") if isinstance(body.get("from"), list) else []
+        raw = [str(w).strip() for w in raw if str(w).strip()][:12]
+        to = str(body.get("to") or "").strip()
+        if any(len(w.split()) != 1 for w in raw + [to]):
+            raise ValueError("כלל החלפה הוא של מילה אחת במילה אחת")
+        prefixes = body.get("prefixes", True) is not False
+        sources, to = rr.normalize_pair(raw, to, strip=bool(body.get("strip")) and prefixes)
+        if not sources or not to:
+            raise ValueError("כלל החלפה צריך מילה שגויה ומילה נכונה, שונות זו מזו")
+        if target:
+            target[2].add_rule({"set": target[0], "item": target[1], "from": sources, "to": to, "prefixes": prefixes}, via="desktop")
+        else:
+            rr.add(folder, sources, to, prefixes=prefixes, via="desktop")
+    return {"rules": rr.load(folder)}
+
+
 def register_listen_compare_routes(app, allowed) -> None:
     from flask import jsonify, request, send_file
 
@@ -340,6 +396,22 @@ def register_listen_compare_routes(app, allowed) -> None:
         if not isinstance(state, dict) or not isinstance(state.get("decisions"), dict):
             return jsonify({"error": "חסרות החלטות"}), 400
         return jsonify({"saved_at": save_state(folder, state), "decisions": len(state["decisions"])})
+
+    @app.route("/listen/<name>/rules", methods=["GET", "POST"])
+    def listen_rules(name):
+        """כללי ההחלפה של ההקלטה ("כל X הוא Y"): רשימה, הוספה וביטול. אותו קובץ שהטלפון ומרכז הבדיקות קוראים."""
+        blocked = guard()
+        if blocked:
+            return blocked
+        folder = lesson_dir(name)
+        if not folder:
+            return jsonify({"error": "אין דף השוואה בשם הזה"}), 404
+        if request.method == "GET":
+            return jsonify({"rules": _replace_rules().load(folder)})
+        try:
+            return jsonify(change_rules(folder, request.get_json(silent=True)))
+        except (ValueError, KeyError) as error:
+            return jsonify({"error": str(error.args[0] if error.args else error)}), 400
 
     @app.route("/listen/<name>/<path:filename>", methods=["GET"])
     def listen_audio(name, filename):
