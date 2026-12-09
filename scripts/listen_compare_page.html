@@ -355,6 +355,7 @@ label.opt .who{display:inline-flex;align-items:center;gap:5px}
 /* ---- קטע לפי דקות, בצע שוב, ותצוגת "שורה מול שורה" (09.12.2026) ---- */
 .rangebox{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:999px;border:1.5px solid var(--iring);background:var(--ibg);font-size:14px;white-space:nowrap}
 .rangebox.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--ihalo)}
+.rangebox:not(.on) .rstep,.rangebox:not(.on) #rall{display:none}
 .rangebox input{width:58px;height:26px;border-radius:8px;padding:0 6px;font-size:14px;text-align:center}
 .rangebox button{height:26px;border-radius:999px;padding:0 9px;font-size:13px}
 .rangebox .rstep{width:26px;padding:0;display:inline-grid;place-items:center}
@@ -727,10 +728,10 @@ function spotAt(spot) { return spotTimes(spot)[0]; }
 function inRange(t) { return !workRange || (t >= workRange[0] * 60 && t < workRange[1] * 60); }
 function rangeSpots() { return workRange ? DATA.spots.filter(s => inRange(spotAt(s))) : DATA.spots; }
 function rangeLabel() { return workRange ? `דקות ${workRange[0]}–${workRange[1]}` : ""; }
-function paintRange() {
+function paintRange(writeFields) {
   const a = document.getElementById("r0"), b = document.getElementById("r1"); if (!a) return;
-  if (document.activeElement !== a) a.value = workRange ? workRange[0] : "";
-  if (document.activeElement !== b) b.value = workRange ? workRange[1] : "";
+  // את השדות כותבים רק כשהקטע עצמו נקבע — לא בכל ציור, כדי לא לדרוס מספר שהמשתמש באמצע להקליד
+  if (writeFields) { a.value = workRange ? workRange[0] : ""; b.value = workRange ? workRange[1] : ""; }
   document.getElementById("rangebox").classList.toggle("on", !!workRange);
   const info = document.getElementById("rinfo");
   if (!workRange) { info.textContent = ""; return; }
@@ -740,6 +741,7 @@ function paintRange() {
 function setRange(r) {
   workRange = r && r[1] > r[0] ? [Math.max(0, r[0]), r[1]] : null;
   try { localStorage.setItem(KEY + ":range", JSON.stringify(workRange)); } catch (e) {}
+  paintRange(true);
   closePop(); fSpot = null; fHistory = []; draw(); progress();
   window.scrollTo(0, 0);
 }
@@ -2039,15 +2041,21 @@ document.getElementById("next").onclick = () => {
 /* קטע לפי דקות: שדות, חצים ו"הכול" */
 (() => {
   const a = document.getElementById("r0"), b = document.getElementById("r1");
-  const read = () => {
+  /* 09.12.2026 (נתפס בבדיקת הדפדפן): קודם, מי שהקליד דקת התחלה ועבר לשדה הסוף קיבל שם "6" שמולא לבד,
+     וההקלדה שלו הצטרפה אליו ("62"). עכשיו: הקטע נקבע רק כשיש גם סוף, או באנטר (אז: חמש דקות מההתחלה). */
+  const read = byEnter => {
     const x = a.value.trim() === "" ? null : +a.value, y = b.value.trim() === "" ? null : +b.value;
-    if (x === null && y === null) { setRange(null); return; }
+    if (x === null && y === null) { if (workRange) setRange(null); return; }
+    if (y === null && !byEnter) return;                       // עוד לא נכתב סוף — מחכים
     const from = x === null ? 0 : x, to = y === null ? from + 5 : y;
-    if (!(to > from)) { alertBox("הסוף צריך להיות אחרי ההתחלה", 2200); paintRange(); return; }
+    if (!(to > from)) { alertBox("הסוף צריך להיות אחרי ההתחלה", 2200); return; }
     setRange([from, to]);
   };
-  a.onchange = read; b.onchange = read;
-  [a, b].forEach(x => x.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); x.blur(); } }));
+  a.onchange = () => read(false); b.onchange = () => read(false);
+  [a, b].forEach(x => {
+    x.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); read(true); x.blur(); } });
+    x.addEventListener("focus", () => x.select());           // הקלדה מחליפה את מה שכתוב, לא מצטרפת אליו
+  });
   document.getElementById("rprev").onclick = () => stepRange(-1);
   document.getElementById("rnext").onclick = () => stepRange(1);
   document.getElementById("rall").onclick = () => setRange(null);
@@ -2236,5 +2244,6 @@ DATA.spots.forEach(spot => {
   if (v != null && v !== "unclear" && !spot.variants.some(x => x.text === v) && !refs[spot.id]) refs[spot.id] = mainWindow(spot);
 });
 try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (e) {}
-pairsTable(); topCtx(); draw(); progress();
+pairsTable(); topCtx(); paintRange(true); draw(); progress();
+updateUndo();        // המחסניות נטענו מהדפדפן — הכפתורים צריכים להראות את זה מיד (נתפס בבדיקת הדפדפן, 09.12.2026)
 </script></body></html>

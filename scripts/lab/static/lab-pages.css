@@ -93,6 +93,16 @@ details.lab-more>summary{cursor:pointer;color:var(--accent2);font-size:13.5px}
 .xc select.flt{font-size:14px;padding:4px 6px;border:1.5px solid var(--line);border-radius:10px;background:var(--opt);color:var(--fg)}
 .xc li.pc{position:relative}.xc li.pc.decided{border-color:var(--gold);box-shadow:inset -3px 0 0 var(--gold)}.xc li.pc.busy{opacity:.6;pointer-events:none}
 .xc li.pc .top{display:flex;gap:8px;align-items:center;margin-bottom:2px}
+/* נגן קטן ליד כל שאלה (09.12.2026): פס עם קפיצה בלחיצה, זמן, וסמלי מהירות ועוצמה */
+.xc li.pc .top{flex-wrap:wrap}
+.xc .qbar{position:relative;flex:1 1 120px;min-width:90px;max-width:260px;height:10px;border-radius:99px;background:var(--line);cursor:pointer;touch-action:none}
+.xc .qbar>i{position:absolute;inset-block:0;inset-inline-start:0;width:0;border-radius:99px;background:var(--accent)}
+.xc .qbar>b{position:absolute;top:50%;inset-inline-start:0;width:14px;height:14px;border-radius:50%;background:var(--ibg);border:2.5px solid var(--iring);transform:translate(50%,-50%);opacity:.35}
+.xc .qbar.on>b{opacity:1}
+.xc .qtime{flex:none;font:12px ui-monospace,Consolas,monospace;color:var(--muted);direction:ltr;unicode-bidi:isolate;min-width:36px}
+.xc .qic{flex:none;width:28px;height:28px;padding:0;border-radius:50%;display:inline-grid;place-items:center;background:var(--ibg);border:1.5px solid var(--iring);color:var(--iglyph)}
+.xc .qic:hover{box-shadow:0 0 0 3px var(--ihalo)}
+.xc .qic .i{width:16px;height:16px;margin:0}
 .xc .acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px}
 .xc button.dec{background:var(--ibg);color:var(--fg);border:1.5px solid var(--line);border-radius:999px;padding:2px 12px;font-size:13.5px;cursor:pointer}
 .xc button.dec:hover{border-color:var(--iring)}.xc button.dec.cur{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}

@@ -108,3 +108,4 @@ src/__typecheck_probe.ts
 
 # עותקי מדיה להדגמות מקומיות — כבדים ואינם חלק מהתוכנה
 public/demo/
+test-results-listen/

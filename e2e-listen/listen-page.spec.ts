@@ -1,0 +1,255 @@
+/**
+ * דף השמיעה — כל דרישה שהמשתמש ביקש ב-09.12.2026, כבדיקה שרצה בדפדפן אמיתי.
+ * הרשימה המלאה, עם המצב של כל דרישה: docs/דרישות-דף-השמיעה.md.
+ * כל בדיקה מתחילה מתיקיית בדיקה נקייה (scripts/lab/listen_fixture.py) — 6 מקומות חלוקים, 3 בכל דקה.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const ROOT = process.cwd();                       // מריצים מתיקיית הפרויקט
+const FOLDER = path.join(ROOT, 'benchmark_private', 'auto-test-listen');
+const STATE = path.join(FOLDER, 'החלטות-שמורות.json');
+const URL = '/listen/auto-test-listen/';
+const PY = path.join(ROOT, '.venv', 'Scripts', 'python.exe');
+
+test.beforeAll(async ({ request }) => {
+  execFileSync(PY, [path.join(ROOT, 'scripts', 'lab', 'listen_fixture.py')], { cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } });
+  const res = await request.get(URL);
+  expect(res.ok(), 'שרת התמלול (פתחה 3000) צריך לפעול').toBeTruthy();
+});
+
+test.beforeEach(async ({ page }) => {
+  fs.rmSync(STATE, { force: true });
+  fs.rmSync(path.join(FOLDER, 'גיבויי-החלטות'), { recursive: true, force: true });
+  await page.addInitScript(() => {                     // בלי קול בזמן הבדיקות
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () { this.muted = true; return play.call(this); };
+  });
+  await open(page);
+});
+
+async function open(page: Page, view = 'focus') {
+  await page.goto(URL);
+  await page.waitForFunction(() => !!document.getElementById('savechip')?.textContent?.includes('נשמר') && !!document.querySelector('#list > *'));
+  await page.selectOption('#order', 'seq');                 // הדף נפתח בסדר אקראי; הבדיקות עובדות לפי הסדר
+  await page.click(`#views [data-v="${view}"]`);
+  await page.evaluate('fSpot = null; fHistory = []; draw()');  // מתחילים מהמקום הראשון
+}
+const ev = <T,>(page: Page, code: string) => page.evaluate(code) as Promise<T>;
+/** מקש עם Ctrl כמו שמקלדת עברית שולחת אותו: האות בעברית, והמקש הפיזי של האות הלטינית. */
+const hebrewCtrl = (page: Page, key: string, code: string, shift = false) => page.evaluate(([k, c, s]) => {
+  (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: k as string, code: c as string, ctrlKey: true, shiftKey: !!s, bubbles: true, cancelable: true }));
+}, [key, code, shift]);
+const finalWords = (page: Page) => ev<number>(page, 'buildFinal().text.split(" ").length');
+
+test('תיקון בכתב נשמר ונשארים במקום; הטקסט הסופי לא מאבד מילים', async ({ page }) => {
+  expect(await finalWords(page)).toBe(240);
+  expect(await ev(page, 'fSpot.id')).toBe(0);
+  await page.fill('#fcustom', 'תיקוןשלי');
+  await page.press('#fcustom', 'Enter');
+  await expect(page.locator('#fskip')).toContainText('למקום הבא');
+  await expect(page.locator('#fskip')).toBeFocused();
+  expect(await ev(page, 'fSpot.id')).toBe(0);                                  // לא עברנו הלאה
+  expect(await ev(page, 'saved[0]')).toBe('תיקוןשלי');
+  expect(await finalWords(page)).toBe(240);                                    // קודם: מילות ההקשר נמחקו
+  expect(await ev(page, 'buildFinal().text.split(" ")[10]')).toBe('תיקוןשלי');
+  await page.keyboard.press('Enter');                                          // אנטר נוסף — למקום הבא
+  await expect.poll(() => ev(page, 'fSpot.id')).toBe(1);
+});
+
+test('בחירת משפט מעבירה למקום הבא', async ({ page }) => {
+  await page.keyboard.press('1');
+  await expect.poll(() => ev(page, 'fSpot.id')).toBe(1);
+  expect(await ev(page, 'saved[0]')).toBe('שגויא');
+});
+
+test('ביטול ובצע שוב: מקלדת אנגלית, מקלדת עברית, וגם כשהסמן בשדה הכתיבה', async ({ page }) => {
+  await page.fill('#fcustom', 'אאא');
+  await page.press('#fcustom', 'Enter');
+  await expect(page.locator('#fskip')).toBeFocused();
+  await page.keyboard.press('Control+z');                                      // אנגלית
+  expect(await ev(page, 'saved[0] === undefined')).toBe(true);
+  await page.keyboard.press('Control+y');
+  expect(await ev(page, 'saved[0]')).toBe('אאא');
+  await hebrewCtrl(page, 'ז', 'KeyZ');                                         // עברית
+  expect(await ev(page, 'saved[0] === undefined')).toBe(true);
+  await hebrewCtrl(page, 'ט', 'KeyY');
+  expect(await ev(page, 'saved[0]')).toBe('אאא');
+  await page.focus('#fcustom');                                                // בתוך השדה, בלי הקלדה חדשה
+  await hebrewCtrl(page, 'ז', 'KeyZ');
+  expect(await ev(page, 'saved[0] === undefined')).toBe(true);
+  await hebrewCtrl(page, 'Z', 'KeyZ', true);                                   // Ctrl+Shift+Z = בצע שוב
+  expect(await ev(page, 'saved[0]')).toBe('אאא');
+  await expect(page.locator('#undobtn')).toBeEnabled();
+  await page.click('#undobtn');
+  await expect(page.locator('#redobtn')).toBeEnabled();
+  await page.click('#redobtn');
+  expect(await ev(page, 'saved[0]')).toBe('אאא');
+  // הקלדה שעוד לא נשמרה: Ctrl+Z שייך לדפדפן, ולא מבטל הכרעה
+  await page.fill('#fcustom', 'באמצע הקלדה');
+  await hebrewCtrl(page, 'ז', 'KeyZ');
+  expect(await ev(page, 'saved[0]')).toBe('אאא');
+});
+
+test('הביטול נשאר גם אחרי טעינה מחדש של הדף', async ({ page }) => {
+  await page.keyboard.press('1');
+  await expect.poll(() => ev(page, 'fSpot.id')).toBe(1);
+  await page.waitForFunction(() => document.getElementById('savechip')!.textContent!.includes('נשמר'));
+  await page.reload();
+  await page.waitForFunction(() => !!document.querySelector('#list > *'));
+  await expect(page.locator('#undobtn')).toBeEnabled();
+  await page.keyboard.press('Control+z');
+  expect(await ev(page, 'saved[0] === undefined')).toBe(true);
+});
+
+test('קטע לפי דקות: רק המקומות שבקטע, ומעבר לקטע הבא', async ({ page }) => {
+  await page.click('#r0');                                   // מקלידים כמו משתמש: התחלה, מעבר לשדה הסוף, סוף
+  await page.keyboard.type('1');
+  await page.click('#r1');
+  await expect(page.locator('#r1')).toHaveValue('');         // קודם התמלא כאן "6" לבד, וההקלדה נהייתה "62"
+  expect(await ev(page, 'workRange')).toBeNull();
+  await page.keyboard.type('2');
+  await page.keyboard.press('Enter');
+  expect(await ev(page, 'workRange')).toEqual([1, 2]);
+  expect(await ev(page, 'order().map(s => s.id)')).toEqual([3, 4, 5]);
+  expect(await ev(page, 'fSpot.id')).toBe(3);
+  await expect(page.locator('#rinfo')).toHaveText('0 מתוך 3');
+  await expect(page.locator('.fmeta .big')).toContainText('דקות 1–2');
+  await page.click('#rprev');
+  expect(await ev(page, 'order().map(s => s.id)')).toEqual([0, 1, 2]);
+  for (const _ of [0, 1, 2]) { const at = await ev<number>(page, 'fSpot.id'); await page.keyboard.press('1'); await expect.poll(() => ev(page, `!fSpot || fSpot.id !== ${at}`)).toBe(true); }
+  await expect(page.locator('.donecard')).toContainText('סיימת את הקטע');
+  await page.click('#fnextrange');
+  expect(await ev(page, 'workRange')).toEqual([1, 2]);
+  expect(await ev(page, 'fSpot.id')).toBe(3);
+  await page.click('#rall');
+  expect(await ev(page, 'workRange')).toBeNull();
+  await page.click('#r0');                                   // רק התחלה ואנטר: חמש דקות מההתחלה
+  await page.keyboard.type('1');
+  await page.keyboard.press('Enter');
+  expect(await ev(page, 'workRange')).toEqual([1, 6]);
+  await expect(page.locator('#r1')).toHaveValue('6');
+  await page.reload();                                       // הקטע נזכר
+  await page.waitForFunction(() => !!document.querySelector('#list > *'));
+  expect(await ev(page, 'workRange')).toEqual([1, 6]);
+  await expect(page.locator('#r0')).toHaveValue('1');
+});
+
+test('שורה מול שורה: ודאי בלחיצה אחת, "לא" משאיר את החלונית, אנטר שומר', async ({ page }) => {
+  await page.click('#views [data-v="lines"]');
+  expect(await ev(page, '[lineA, lineB]')).toEqual(['מתוקן', 'מנוע-א']);
+  await expect(page.locator('.lrow.a .ls.diff')).toHaveCount(4);               // המקומות שבהם שני הנוסחים המוצגים חלוקים
+  // כל הטקסט מוצג, מילה במילה
+  expect(await ev(page, 'LINES.flatMap(L => L.items).length')).toBe(240);
+  await page.click('.lrow.a .ls[data-id="0"]');
+  const pop = page.locator('#wpop');
+  await expect(pop).toBeVisible();
+  await expect(pop.locator('.yn button')).toHaveCount(4);                      // כן, ודאי, לא, השמע
+  await pop.locator('[data-a="sure"]').click();                                // ודאי = כן + ודאי
+  await expect(pop).toBeHidden();
+  expect(await ev(page, '[saved[0], meta.sure[0]]')).toEqual(['מעמצ', true]);
+  await expect(page.locator('.lrow.a .ls[data-id="0"]')).toHaveClass(/picked/);
+  await expect(page.locator('.lrow.a .ls[data-id="0"]')).toHaveClass(/sure/);
+  await expect(page.locator('.lrow.b .ls[data-id="0"]')).toHaveClass(/rejected/);
+  // "לא" על השורה העליונה: ההכרעה יורדת, החלונית נשארת עם האפשרות האחרת, ואנטר שומר אותה
+  await page.click('.lrow.a .ls[data-id="0"]');
+  await pop.locator('[data-a="no"]').click();
+  await expect(pop).toBeVisible();
+  expect(await ev(page, 'saved[0] === undefined && !meta.sure[0]')).toBe(true);
+  await expect(pop.locator('input')).toHaveValue('שגויא');
+  await pop.locator('input').press('Enter');
+  await expect(pop).toBeHidden();
+  expect(await ev(page, 'saved[0]')).toBe('שגויא');
+  // תיקון בכתב, עם האפשרויות של שאר המנועים
+  await page.click('.lrow.b .ls[data-id="2"]');
+  await expect(pop.locator('.sugg button')).toHaveCount(3);
+  await pop.locator('input').fill('נכוןבאמת');
+  await pop.locator('input').press('Enter');
+  expect(await ev(page, 'decidedMid(byId[2]).mid')).toBe('נכוןבאמת');
+  await expect(page.locator('.lrow.a .ls[data-id="2"] + .lfix')).toHaveText('נכוןבאמת');
+});
+
+test('מילה שכל המנועים כתבו זהה: אישור, תיקון ומחיקה נכנסים לטקסט הסופי', async ({ page }) => {
+  await page.click('#views [data-v="lines"]');
+  const pop = page.locator('#wpop');
+  const word = await ev<string>(page, 'DATA.base_words[3]');
+  await page.click('.lrow.a .lw[data-bi="3"]');
+  await expect(pop.locator('.wh')).toContainText(word);
+  await pop.locator('input').fill('מתוקנת');
+  await pop.locator('input').press('Enter');
+  await page.click('.lrow.a .lw[data-bi="5"]');
+  await pop.locator('[data-a="del"]').click();
+  await page.click('.lrow.a .lw[data-bi="7"]');
+  await pop.locator('[data-a="yes"]').click();
+  await expect(page.locator('.lrow.a .lw[data-bi="7"]')).toHaveClass(/yes/);
+  const words = await ev<string[]>(page, 'buildFinal().text.split(" ")');
+  expect(words.length).toBe(239);
+  expect(words[3]).toBe('מתוקנת');
+  expect(await ev(page, 'learningAndGold().corrections.some(c => c.corrected === "מתוקנת")')).toBe(true);
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+z');           // ביטול של שלוש הפעולות
+  expect(await finalWords(page)).toBe(240);
+  expect(await ev(page, 'Object.keys(meta.words).length')).toBe(0);
+});
+
+test('תיקון מילה בתוך נוסח ואז בחירה בנוסח: נשמר הנוסח המתוקן', async ({ page }) => {
+  await page.click('#markbtn');
+  await page.click('#fcard .fopt[data-i="0"] b .w');
+  const pop = page.locator('#wpop');
+  await pop.locator('input').fill('תוקןבפנים');
+  await pop.locator('input').press('Enter');
+  expect(await ev(page, 'fSpot.id')).toBe(0);                                  // תיקון מילה לא מעביר הלאה
+  await page.click('#markbtn');
+  await page.click('#fcard .fopt[data-i="0"]');
+  await expect.poll(() => ev(page, 'saved[0]')).toBe('תוקןבפנים');
+  expect(await ev(page, 'buildFinal().text.split(" ")[10]')).toBe('תוקןבפנים');
+});
+
+test('נגן ליד השאלה: זמן, קפיצה בלחיצה על הפס, מהירות ועוצמה בחלונית', async ({ page }) => {
+  await expect(page.locator('#ftime')).toContainText('/');
+  const box = (await page.locator('[data-fseek]').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height / 2);
+  const [w0, w1, t] = await ev<number[]>(page, '[...windowOf(fSpot), player.currentTime]');
+  expect(Math.abs(t - (w0 + w1) / 2)).toBeLessThan(1.2);                       // קפצנו לאמצע הקטע
+  await page.evaluate('player.pause()');
+  await page.click('#fcard [data-popbtn="spdpop"]');
+  await expect(page.locator('#spdpop')).toBeVisible();
+  await page.locator('#sprange').fill('0.65');
+  expect(await ev(page, '[rate, player.playbackRate]')).toEqual([0.65, 0.65]);
+  await expect(page.locator('#fcard [data-ratelabel]')).toHaveText('×0.65');
+  await page.click('#fcard [data-popbtn="volpop"]');
+  await expect(page.locator('#volpop')).toBeVisible();
+  await expect(page.locator('#spdpop')).toBeHidden();
+  await page.locator('#borange').fill('0.5');                                  // הנמכה
+  expect(await ev(page, 'boost')).toBe(0.5);
+  await expect(page.locator('#fcard [data-vollabel]')).toContainText('×0.5');
+  await page.click('#volpop [data-bo="+"]'); await page.click('#volpop [data-bo="+"]'); await page.click('#volpop [data-bo="+"]');
+  expect(await ev(page, 'boost')).toBe(1.5);                                   // הגברה
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#volpop')).toBeHidden();
+  await page.click('#views [data-v="cards"]');                                 // גם בנגן הקטן שבכרטיסים
+  await page.locator('.mini .mvol').first().click();
+  await expect(page.locator('#volpop')).toBeVisible();
+});
+
+test('הכול נשמר בקובץ שבמחשב: הכרעה, ודאי ותיקון מילה', async ({ page }) => {
+  await page.click('#views [data-v="lines"]');
+  await page.click('.lrow.a .ls[data-id="1"]');
+  await page.locator('#wpop [data-a="sure"]').click();
+  await page.click('.lrow.a .lw[data-bi="3"]');
+  await page.locator('#wpop input').fill('מתוקנת');
+  await page.locator('#wpop input').press('Enter');
+  await expect.poll(() => {
+    if (!fs.existsSync(STATE)) return null;
+    const st = JSON.parse(fs.readFileSync(STATE, 'utf-8'));
+    return [st.decisions?.['1'], st.meta?.sure?.['1'], st.meta?.words?.['3']?.fix];
+  }, { timeout: 10_000 }).toEqual(['מענצ', true, 'מתוקנת']);
+  // דפדפן חדש (בלי זיכרון מקומי) מקבל הכול מהקובץ
+  const other = await page.context().browser()!.newContext();
+  const p2 = await other.newPage();
+  await p2.goto(URL);
+  await p2.waitForFunction(() => document.getElementById('savechip')!.textContent!.includes('נשמר'));
+  await expect.poll(() => p2.evaluate('[saved[1], meta.sure[1], meta.words[3] && meta.words[3].fix]')).toEqual(['מענצ', true, 'מתוקנת']);
+  await other.close();
+});

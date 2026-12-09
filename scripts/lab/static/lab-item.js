@@ -74,6 +74,7 @@
       renderListen();
       if (META.audio) {
         PLAYER = LabPlayer.create({ src: AUDIO, mount: document.getElementById("pbarhost") });
+        ["play", "pause", "ended", "timeupdate", "seeked"].forEach(evn => PLAYER.audio.addEventListener(evn, () => { if (!miniDrag) paintMini(); }));
         PLAYER.onChange(() => { if (ITEM) rerenderAll(); });
       }
     }
@@ -416,7 +417,13 @@
     const looping = PLAYER && PLAYER.isLooping(placeKey(p));
     const play = p.t0 != null ? `<button class="play" data-act="play" title="השמע את המקום (רווח)">${I("play")}<span>השמע</span></button>
       <button class="play loopb ${looping ? "on" : ""}" data-act="loop" aria-pressed="${looping ? "true" : "false"}" title="לולאה: המקום חוזר שוב ושוב עד שעוצרים (R)">${I("undo")}<span>לולאה</span></button>` : "";
-    return `<div class="top">${play}${p.spot ? `<span class="muted small">מקום ${p.spot}</span>` : ""}${p.t0 != null ? `<span class="muted small">${fmtTime(p.t0)}</span>` : ""}
+    /* 09.12.2026 — ליד כל שאלה: פס שמראה איפה ההשמעה (לחיצה או גרירה — קפיצה לשם), הזמן, וסמלים שפותחים
+       את חלונית המהירות ואת חלונית העוצמה */
+    const mini = p.t0 != null && PLAYER ? `<span class="qbar" data-qbar="${esc(placeKey(p))}" title="לחיצה או גרירה — קפיצה למקום הזה בקטע"><i></i><b></b></span>
+      <span class="qtime" data-qtime="${esc(placeKey(p))}">${fmtTime(p.t0)}</span>
+      <button class="qic" type="button" data-act="pop" data-pop="spd" title="מהירות ההשמעה: להאט או להאיץ" aria-label="מהירות ההשמעה">${I("gauge")}</button>
+      <button class="qic" type="button" data-act="pop" data-pop="vol" title="עוצמת הקול: להגביר או להנמיך" aria-label="עוצמת הקול">${I("volume")}</button>` : "";
+    return `<div class="top">${play}${mini}${p.spot ? `<span class="muted small">מקום ${p.spot}</span>` : ""}${p.t0 != null && !mini ? `<span class="muted small">${fmtTime(p.t0)}</span>` : ""}
       ${p.known === false ? `<span class="badge" title="המקום עדיין לא הוכרע בשמיעה, ולכן אינו נספר. החלטה כאן תכניס אותו לספירה.">לא נספר כרגע</span>` : ""}</div>
       <div class="words">${wordsHtml(p)}</div>`;
   }
@@ -1001,6 +1008,43 @@
     const n = p && p.ref_end != null && p.ref_start != null ? Math.max(1, p.ref_end - p.ref_start) : 1;
     PLAYER.playWindow(t0, t1, { key: p ? placeKey(p) : null, perWord: t1 != null ? (t1 - t0) / n : null });
   }
+  /* ---------- הנגן הקטן שליד כל שאלה (09.12.2026) ---------- */
+  function paintMini(t) {
+    if (!PLAYER) return;
+    const key = PLAYER.key(), w = PLAYER.win(), now = typeof t === "number" ? t : PLAYER.audio.currentTime;
+    document.querySelectorAll("[data-qbar]").forEach(bar => {
+      const on = key != null && bar.dataset.qbar === String(key) && w;
+      const f = on ? Math.max(0, Math.min(1, (now - w[0]) / Math.max(0.01, w[1] - w[0]))) : 0;
+      bar.classList.toggle("on", !!on);
+      bar.firstElementChild.style.width = (f * 100) + "%"; bar.lastElementChild.style.insetInlineStart = (f * 100) + "%";
+    });
+    document.querySelectorAll("[data-qtime]").forEach(el => {
+      const on = key != null && el.dataset.qtime === String(key) && w;
+      if (on) el.textContent = fmtTime(now) + " / " + fmtTime(w[1]);
+      else if (el.textContent.includes("/")) el.textContent = el.textContent.split(" / ")[0];
+    });
+  }
+  let miniDrag = null;
+  function miniSeek(ev, commit) {
+    const bar = miniDrag; if (!bar || !PLAYER) return;
+    const li = bar.closest("li.pc"); if (!li) return;
+    const p = findPlace(li);
+    if (PLAYER.key() !== placeKey(p) || !PLAYER.win()) { setCurrent(li); playWindow(p.t0, p.t1, p); }      // קודם הופכים את המקום לנוכחי
+    const w = PLAYER.win(); if (!w) return;
+    const box = bar.getBoundingClientRect(), f = Math.max(0, Math.min(1, (box.right - ev.clientX) / box.width));   // מימין לשמאל
+    const t = w[0] + f * (w[1] - w[0]);
+    if (!commit) { paintMini(t); return; }
+    PLAYER.seekInWindow(t); if (!PLAYER.playing()) PLAYER.toggle();
+    paintMini();
+  }
+  document.addEventListener("pointerdown", ev => {
+    const bar = ev.target.closest && ev.target.closest("[data-qbar]"); if (!bar) return;
+    miniDrag = bar; try { bar.setPointerCapture(ev.pointerId); } catch (e) { /* */ }
+    miniSeek(ev, false);
+  });
+  document.addEventListener("pointermove", ev => { if (miniDrag) miniSeek(ev, false); });
+  document.addEventListener("pointerup", ev => { if (!miniDrag) return; miniSeek(ev, true); miniDrag = null; });
+  document.addEventListener("pointercancel", () => { miniDrag = null; });
   /* ---------- שמירת החלטה ---------- */
   function findPlace(li) { return LISTS[li.dataset.list][+li.dataset.i]; }
   async function onCardClick(ev) {
@@ -1025,6 +1069,7 @@
     setCurrent(li);
     if (act === "play") { playWindow(p.t0, p.t1, p); return; }
     if (act === "loop") { toggleLoop(li); return; }
+    if (act === "pop") { if (PLAYER) PLAYER.openPop(b.dataset.pop, b); return; }
     const typed = li.querySelector(".typed");
     if (act === "open-typed") {
       typed.classList.remove("hidden");
