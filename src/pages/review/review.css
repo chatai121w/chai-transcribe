@@ -369,3 +369,20 @@
 .rv-min[aria-pressed="true"]{box-shadow:0 0 0 3px var(--iring)}
 /* מצב עריכה: התשובה שכבר ניתנה מוצגת במקום המודגש — ירוק, עם מסגרת צהובה חזקה */
 .rv-sent mark.answered{background:rgba(47,122,74,.20);color:#1f5a35;border:3px solid #e0b100;border-radius:8px;padding:0 5px;font-weight:700}
+
+/* 09.12.2026 — "התמלול המלא": כל הטקסט, עם סימון של מה שתוקן. ירוק = תוקן; צהוב = עוד לא הוכרע; מסגרת = מחכה למחשב */
+.rv-tabs button[data-testid="rv-tab-text"]{flex:0 0 46px;display:grid;place-items:center}
+.rv-tabs button .i{width:19px;height:19px}
+.rv-ftbar{display:flex;align-items:center;gap:6px;margin:0 0 8px}
+.rv-ftbar>span{flex:1 1 auto}
+.rv-zoombtn,.rv-ftonly{min-height:28px;padding:0 9px;border-radius:99px;border:1px solid var(--line);background:var(--opt);color:var(--fg);font-size:13px;font-weight:700}
+.rv-zoombtn:disabled{opacity:.35}
+.rv-ftonly[aria-checked="true"]{background:var(--iring);color:var(--onaccent);border-color:var(--iring)}
+.rv-ft{font-family:var(--rv-serif,"Frank Ruhl Libre","David Libre",serif);font-size:var(--rv-size,18px);line-height:1.9;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.rv-ftp{margin:0 0 12px}
+.rv-ftp .t{display:block;font-family:"Assistant",sans-serif;font-size:11px;color:var(--muted);line-height:1.2;font-variant-numeric:tabular-nums}
+.rv-ft .ftw{cursor:pointer;border-radius:5px}
+.rv-ft .ftw.kf,.rv-ft .ftw.kh,.rv-ft .ftw.kr{background:rgba(47,122,74,.16);color:#1f5a35}
+.rv-ft .ftw.kc{text-decoration:underline;text-decoration-color:rgba(47,122,74,.5);text-underline-offset:4px}
+.rv-ft .ftw.ko,.rv-ft .ftw.ku{background:rgba(201,162,39,.22)}
+.rv-ft .ftw.kp{background:rgba(47,122,74,.20);color:#1f5a35;outline:2px solid #e0b100;outline-offset:-1px}

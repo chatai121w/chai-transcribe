@@ -762,6 +762,143 @@ def _after_ruler_change(set_id: str, item_id: str, ticket, session: str, row: di
         pass
 
 
+TEXT_KEY = "@text"        # השורה המיוחדת בענן שנושאת את כל הטקסט של ההקלטה (לתצוגת "התמלול המלא" בטלפון)
+TEXT_CHUNK = 60           # מילים בכל קטע של הטקסט המלא
+
+
+def full_text(set_id: str, item_id: str) -> dict:
+    """כל הטקסט הנכון של ההקלטה, מההתחלה עד הסוף, עם סימון של כל מה שתוקן (09.12.2026, בקשת המשתמש:
+    "לראות את כל התמלול מתחילתו עד סופו... להציג את כל התיקונים, וכשלוחץ על מילה אוכל לתקן").
+
+    מחזיר קטעים של TEXT_CHUNK מילים. בכל קטע: key (מספר המילה הראשונה בסרגל), t0 (הזמן בהקלטה), ו-u — היחידות:
+    מילה רגילה היא מחרוזת; יחידה מיוחדת היא [הטקסט המוצג, המילים המקוריות, סוג, מזהה התיקון, כמה מילים מקוריות]:
+      "f" תוקן ביד · "c" אושר ביד כמו שהוא · "u" סומן "לא ברור" · "r" הוחלף בכלל של השיעור · "o" מקום שעוד לא הוכרע ·
+      "h" מילה שהשתנתה בהכרעה בשמיעה, מול מה שהמנוע כתב (רק המילים שבאמת שונות; "המקוריות" = מה שהמנוע כתב שם).
+    """
+    item_id = ec.resolve_item(set_id, item_id)
+    sc = ec.Scorer(set_id, item_id)                                 # תמיד מהקבצים: התצוגה חייבת להיות עדכנית
+    ref = getattr(sc, "base_ref", None)
+    if not ref or sc.mode == "spots":
+        raise ValueError("להקלטה הזאת אין עדיין תצוגה של הטקסט המלא")
+    show, times, n = sc.base_show, sc.times, len(ref)
+    folder = listen_folder(set_id, item_id)
+    state = _routes().read_state(folder) if folder else {}
+    spans = _spot_spans(set_id, folder, state) if folder else {}
+    decided = state.get("decisions") or {}
+    data = (_json(os.path.join(folder, "השוואה.json"), {}) or {}) if folder else {}
+    main_text = {sp["id"]: next((v["text"] for v in sp.get("variants") or [] if data.get("main") in (v.get("who") or [])), None)
+                 for sp in data.get("spots") or []}
+    to_key = lambda t: " ".join(ec._to_words(sc)(str(t or "")))        # noqa: E731
+    open_at, heard_at = set(), {}
+    for sid, (a, b) in spans.items():
+        value = decided.get(str(sid))
+        if value is None:
+            open_at.update(range(a, b))
+        elif value != "unclear" and main_text.get(sid) is not None:
+            engine = to_key(main_text[sid]).split()                 # מה שהמנוע כתב במקום הזה
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, engine, ref[a:b], autojunk=False).get_opcodes():
+                if tag in ("replace", "insert"):                    # רק המילים שההכרעה באמת שינתה
+                    for k in range(j1, j2):
+                        heard_at[a + k] = " ".join(engine[i1:i2]) if k == j1 else ""
+    to_words = ec._to_words(sc)
+    corrs = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None]
+    live = {int(c["ref_start"]): c for c in rcorr.apply(ref, None, corrs, to_words)["applied"]}
+    rules = replace_rules.load(folder) if folder else []
+    counts = {"fixed": 0, "confirmed": 0, "unclear": 0, "rule": 0, "open": 0, "heard": 0}
+    chunks, units, start, i = [], [], 0, 0
+
+    def close(upto: int) -> None:
+        nonlocal units, start
+        if units:
+            chunks.append({"key": str(start), "t0": round(times[start][0], 1) if times and start < len(times) else None, "u": units})
+        units, start = [], upto
+
+    while i < n:
+        if i - start >= TEXT_CHUNK and units:
+            close(i)
+        c = live.get(i)
+        if c is not None:
+            e = int(c["ref_end"])
+            old = " ".join(show[i:e])
+            if c.get("excluded"):
+                kind, text = "u", old
+            elif c.get("confirmed"):
+                kind, text = "c", c.get("surface") or old
+            else:
+                kind, text = "f", c.get("new") or ""
+            counts[{"u": "unclear", "c": "confirmed", "f": "fixed"}[kind]] += 1
+            units.append([text, old, kind, c.get("id") or "", e - i])
+            i = e
+            continue
+        word = show[i]
+        if i in open_at:
+            counts["open"] += 1
+            units.append([word, word, "o", "", 1])
+        elif i in heard_at:
+            counts["heard"] += 1
+            units.append([word, heard_at[i], "h", "", 1])
+        else:
+            ruled = replace_rules.apply_word(word, rules) if rules else word
+            if ruled != word:
+                counts["rule"] += 1
+                units.append([ruled, word, "r", "", 1])
+            else:
+                units.append(word)
+        i += 1
+    close(n)
+    meta = ec.SETS[set_id]
+    title = next((x["title"] for x in ec.list_items(set_id) if x["id"] == item_id), item_id)
+    return {"set": set_id, "item": item_id, "title": meta["title"], "item_title": title,
+            "version": ec.ref_version(set_id, item_id), "words": n, "counts": counts, "chunks": chunks}
+
+
+def fix_at(body: dict, via: str = "desktop") -> dict:
+    """תיקון של מילה מתוך הטקסט המלא: body.s, body.e (המקום בסרגל המקורי), old (המילים המקוריות כפי שהוצגו),
+    new (הטקסט הנכון; ריק = לא נאמר). אותו מקום שכבר תוקן — התיקון החדש מחליף את הישן. new זהה למקור — התיקון מבוטל."""
+    if not isinstance(body, dict):
+        raise ValueError("בקשה לא תקינה")
+    set_id = str(body.get("set") or "")
+    if set_id not in SUPPORTED:
+        raise KeyError("אין מבחן כזה")
+    item_id = ec.resolve_item(set_id, str(body.get("item") or ""))
+    try:
+        s, e = int(body.get("s")), int(body.get("e"))
+    except (TypeError, ValueError):
+        raise ValueError("חסר המקום של המילה בטקסט") from None
+    sc = decisions.base_scorer(set_id, item_id)
+    ref = getattr(sc, "base_ref", None)
+    if not ref or sc.mode == "spots":
+        raise ValueError("בהקלטה הזאת אי אפשר עדיין לתקן מתוך הטקסט המלא")
+    if not (0 <= s < e <= len(ref)) or e - s > MAX_SPAN:
+        raise ValueError("המקום של המילה בטקסט אינו תקין")
+    to_words = ec._to_words(sc)
+    old, new = to_words(_clean(body.get("old"))), _clean(body.get("new"))
+    if ref[s:e] != old:
+        raise Conflict("לא הוחל: הטקסט השתנה מאז שהוצג")
+    session = str(body.get("session") or "")[:40]
+    folder = listen_folder(set_id, item_id)
+    with _ext_lock():
+        state = _routes().read_state(folder) if folder else {}
+        spans = _spot_spans(set_id, folder, state) if folder else {}
+        if any(a < e and s < b for sid, (a, b) in spans.items() if (state.get("decisions") or {}).get(str(sid)) is None):
+            raise Conflict("לא הוחל: המקום הזה עוד לא הוכרע בשמיעה. ענה עליו בתור הבדיקה")
+        mine = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None and c["ref_start"] < e and s < c["ref_end"]]
+        if to_words(new) == old and not any(not c.get("confirmed") or c.get("excluded") for c in mine):
+            raise ValueError("התיקון זהה למה שכבר כתוב")
+        if body.get("dry_run"):
+            return {"dry_run": True, "kind": "word-at", "saved": False}
+        if to_words(new) == old:                                    # חזרה למקור: התיקונים שעל המקום מבוטלים
+            for c in mine:
+                decisions.decide(set_id, item_id, {"decision": "undo", "id": c["id"], "session": session, "via": via})
+            return {"kind": "word-at", "saved": True, "restored": len(mine)}
+        res = decisions.decide(set_id, item_id, {
+            "decision": "word", "ref_start": s, "ref_end": e, "new": new, "certain": True, "session": session, "via": via,
+            "source": (VIA_HE.get(via, VIA_HE["desktop"]) + " · תיקון מתוך הטקסט המלא")[:160]})
+    entry = res.get("entry") or {}
+    return {"kind": "word-at", "saved": True, "entry": entry, "version": res.get("version"),
+            "undo": {"kind": "ref", "entry_id": entry.get("id"), "seq": (res.get("log") or {}).get("seq")}, "rescoring": True}
+
+
 def renormalize_rules(set_id: str, item_id: str, via: str = "desktop") -> list[dict]:
     """מעביר את כללי ההחלפה הקיימים דרך הניקוי הנוכחי (replace_rules.renormalize), עם רישום השינוי בסרגל."""
     item_id = ec.resolve_item(set_id, item_id)

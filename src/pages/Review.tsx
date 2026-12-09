@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Ban, Check, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
-  Plus, Repeat, RotateCcw, ListChecks, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2, Gauge,
+  Plus, Repeat, RotateCcw, ListChecks, FileText, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2, Gauge,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { playWindow, marginsInClip } from "@/lib/review/clipWindow";
@@ -23,10 +23,11 @@ import {
   checkedLine, checkedRanges, flagsOf, severityOf, type Group, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
-  clipBlob, fetchConflicts, fetchDoneMarks, fetchMyAnswers, fetchMockItems, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
+  clipBlob, fetchConflicts, fetchDoneMarks, fetchFullText, fetchMockText, fetchMyAnswers, fetchMockItems, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
 import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
+import { counts as textCounts, expand as expandText, fixKeyOf, isFix, settled, type LocalFixes, type RawChunk, type TextUnit } from "@/lib/review/fulltext";
 import { answerText, buildMinutes, liveAnswers, statusText, type AnswerRow, type HistoryAnswer } from "@/lib/review/history";
 import { activeRules, applyToItems, autoPrefix, core, coversRule, normalizePair, opNames, resolvedBy, sharedPrefix, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
@@ -157,7 +158,19 @@ export default function Review() {
   /** התשובות מהענן, והתשובות (והביטולים) של הסבב הנוכחי שעוד לא חזרו מהענן. */
   const [histRows, setHistRows] = useState<AnswerRow[]>([]);
   const [sessionLog, setSessionLog] = useState<AnswerRow[]>([]);
-  const [startTab, setStartTab] = useState<"todo" | "done">("todo");
+  const [startTab, setStartTab] = useState<"todo" | "done" | "text">("todo");
+  // ---- 09.12.2026: "התמלול המלא" — כל הטקסט מההתחלה עד הסוף, עם סימון של מה שתוקן, ותיקון של כל מילה מתוכו
+  const [textChunks, setTextChunks] = useState<RawChunk[] | null>(null);
+  const [textState, setTextState] = useState<"idle" | "loading" | "error">("idle");
+  const [onlyFixes, setOnlyFixes] = useState(false);
+  const [txtPop, setTxtPop] = useState<null | { unit: TextUnit; text: string }>(null);
+  const [textFixes, setTextFixes] = useState<LocalFixes>(() => {
+    if (DRY) return {};
+    try { const v = JSON.parse(localStorage.getItem("review-text-fixes") || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
+  });
+  useEffect(() => { if (DRY) return; try { localStorage.setItem("review-text-fixes", JSON.stringify(textFixes)); } catch { /* */ } }, [textFixes, DRY]);
+  /** לחיצה ארוכה במגע, לחיצה רגילה בעכבר. */
+  const lp = useRef<{ timer: number | null; touch: boolean }>({ timer: null, touch: false });
   /** פעולות שמחכות בתיבת היציאה (גם אחרי סגירה ופתיחה) — נכנסות ל"נבדקו" כדי ששינוי שעוד לא נשלח לא ייעלם. */
   const [pendingOps, setPendingOps] = useState<AnswerOp[]>([]);
   const histRef = useRef<AnswerRow[]>([]);
@@ -441,6 +454,71 @@ export default function Review() {
     setStartTab("todo");
     setOpenMin(null);
     setScreen("start");
+  };
+  // הטקסט המלא נטען כשפותחים את הלשונית: קודם מה ששמור בטלפון, ואחר כך מהענן (או מהמחשב, במצב ניסיון)
+  useEffect(() => {
+    if (startTab !== "text" || !recording) return;
+    let alive = true;
+    const [setId, itemId] = recording.split("/");
+    setTextState("loading");
+    (async () => {
+      const cacheKey = `text:${recording}`;
+      if (!MOCK) { const hit = await kvGet<RawChunk[]>(cacheKey); if (alive && hit?.length) setTextChunks(hit); }
+      try {
+        const fresh = MOCK ? await fetchMockText(recording) : await fetchFullText(setId, itemId);
+        if (!alive) return;
+        setTextChunks(fresh);
+        setTextState("idle");
+        if (!MOCK) void kvSet(cacheKey, fresh);
+        // תיקון מקומי שהמחשב כבר החיל — יורד מהרשימה המקומית
+        setTextFixes(f => { const gone = settled(fresh, recording, f); if (!gone.length) return f; const c = { ...f }; gone.forEach(k => delete c[k]); return c; });
+      } catch { if (alive) setTextState("error"); }
+    })();
+    return () => { alive = false; };
+  }, [startTab, recording, MOCK]);
+  const pressProps = (open: () => void) => ({
+    onPointerDown: (e: { pointerType: string }) => {
+      lp.current.touch = e.pointerType !== "mouse";
+      if (lp.current.timer) window.clearTimeout(lp.current.timer);
+      if (lp.current.touch) lp.current.timer = window.setTimeout(() => { lp.current.timer = null; try { if (navigator.vibrate) navigator.vibrate(15); } catch { /* */ } open(); }, 450);
+    },
+    onPointerUp: () => { if (lp.current.timer) { window.clearTimeout(lp.current.timer); lp.current.timer = null; } },
+    onPointerLeave: () => { if (lp.current.timer) { window.clearTimeout(lp.current.timer); lp.current.timer = null; } },
+    onPointerCancel: () => { if (lp.current.timer) { window.clearTimeout(lp.current.timer); lp.current.timer = null; } },
+    onClick: () => { if (!lp.current.touch) open(); },
+    onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault(),
+  });
+  const openTxt = (u: TextUnit) => {
+    if (u.kind === "o") { say("המקום הזה עוד לא הוכרע. עונים עליו בלשונית \"לבדיקה\"", true, 4200); return; }
+    setTxtPop({ unit: u, text: u.text });
+  };
+  /** שמירת תיקון מתוך הטקסט המלא: save — הטקסט שנכתב; drop — המילה לא נאמרה; restore — חזרה למה שהיה לפני התיקון. */
+  const saveTxt = async (mode: "save" | "drop" | "restore") => {
+    if (!txtPop || !recording || busy.current) return;
+    const u = txtPop.unit, key = fixKeyOf(recording, u.s), prev = textFixes[key];
+    const text = mode === "save" ? txtPop.text.trim() : "";
+    if (mode === "save" && !text) { say("כתוב את המילה הנכונה, או לחץ \"לא נאמרה\"", true); return; }
+    if (mode === "save" && text === u.text) { say("לא שינית את המילה"); return; }
+    busy.current = true;
+    try {
+      const bare = textChunks ? expandText(textChunks, recording).flatMap(c => c.units).find(x => x.s === u.s) : undefined;
+      const fixedOnComputer = bare?.kind === "f" || bare?.kind === "u";
+      const back = mode === "restore" || (mode === "save" && text === u.base && !fixedOnComputer);
+      // תיקון קודם שעוד לא נשלח — נמשך מהתיבה. אם זה כל מה שהיה, אין מה לשלוח
+      const notSent = !!prev && (DRY || (await outbox.withdraw(prev.opId)));
+      if (back && !fixedOnComputer && (!prev || notSent)) {
+        setTextFixes(f => { const c = { ...f }; delete c[key]; return c; });
+        setTxtPop(null);
+        say("הוחזר למה שהיה");
+        return;
+      }
+      const sent = await sendOp({ op: "word-at", s: u.s, e: u.e, old: u.base, new: back ? u.base : text },
+        back ? `החזרה למקור: ${u.base}` : `תיקון בטקסט: ${u.base} ← ${text || "(לא נאמרה)"}`);
+      if (!sent) return;
+      setTextFixes(f => ({ ...f, [key]: back ? { text: "", opId: sent, restore: true } : { text, opId: sent } }));
+      setTxtPop(null);
+      say((back ? "הוחזר למה שהיה" : `נשמר: ${u.text} ← ${text || "(לא נאמרה)"}`) + (DRY ? " (מצב ניסיון)" : ""));
+    } finally { busy.current = false; }
   };
   /** התשובות שבתוקף בהקלטה, מחולקות לשלבים. */
   const pendingRows = useMemo<AnswerRow[]>(() => {
@@ -1017,8 +1095,39 @@ export default function Review() {
       <div className="rv-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={startTab === "todo"} data-testid="rv-tab-todo" onClick={() => setStartTab("todo")}>לבדיקה ({n})</button>
         <button type="button" role="tab" aria-selected={startTab === "done"} data-testid="rv-tab-done" onClick={() => setStartTab("done")}>נבדקו ({history.length})</button>
+        <button type="button" role="tab" aria-selected={startTab === "text"} data-testid="rv-tab-text" aria-label="התמלול המלא" title="התמלול המלא" onClick={() => setStartTab("text")}><FileText className="i" /></button>
       </div>
     );
+    if (startTab === "text") {
+      // 09.12.2026 (בקשת המשתמש): כל התמלול מתחילתו עד סופו, עם כל התיקונים; לחיצה על מילה (בטלפון: לחיצה ארוכה) מתקנת אותה
+      const chunks = textChunks && recording ? expandText(textChunks, recording, textFixes) : [];
+      const tc = textCounts(chunks);
+      return (
+        <div className="rv-q">
+          {DRY && <div className="rv-dry">מצב ניסיון: התשובות לא יישמרו ולא יירשמו.</div>}
+          <div className="rv-card">
+            <h1 className="rv-h1" style={{ marginTop: 0 }}>{recTitle}</h1>
+            {tabs}
+            {!chunks.length ? <p className="rv-lead" data-testid="rv-ft-empty">{textState === "loading" ? "טוען את הטקסט..." : textState === "error" ? "הטקסט לא נטען. צריך חיבור." : "המחשב עוד לא העלה את הטקסט של ההקלטה הזאת."}</p> : <>
+              <div className="rv-ftbar">
+                <span className="rv-small rv-muted" data-testid="rv-ft-sum">{tc.fixed} תיקונים{tc.open ? ` · ${tc.open} פתוחים` : ""}</span>
+                <button type="button" className="rv-zoombtn" aria-label="הקטן את הטקסט" disabled={prefs.size <= 14} onClick={() => setPrefs({ size: clamp(prefs.size - 2, 14, 34) })}>א−</button>
+                <button type="button" className="rv-zoombtn" aria-label="הגדל את הטקסט" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
+                <button type="button" className="rv-ftonly" role="switch" aria-checked={onlyFixes} data-testid="rv-ft-only" onClick={() => setOnlyFixes(v => !v)}>רק תיקונים</button>
+              </div>
+              <div className="rv-ft" data-testid="rv-ft">
+                {chunks.filter(c => !onlyFixes || c.units.some(isFix)).map(c => (
+                  <p key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>
+                    {c.units.map(u => (
+                      <span key={u.s} className={`ftw ${u.kind ? "k" + u.kind : ""}`} data-testid="rv-ftw" data-s={u.s} data-kind={u.kind || undefined}
+                        title={u.was && u.was !== u.text ? `היה: ${u.was}` : undefined} {...pressProps(() => openTxt(u))}>{u.text || "∅"}{" "}</span>))}
+                  </p>))}
+              </div>
+            </>}
+          </div>
+        </div>
+      );
+    }
     if (startTab === "done") {
       // 09.12.2026 (בקשת המשתמש): לפי הדקות של ההקלטה — אילו דקות נסגרו ואילו נשארו. לחיצה על דקה מציגה את התשובות שלה
       const stillOpen = whole.filter(i => !answeredHere.has(i.id));
@@ -1543,6 +1652,27 @@ export default function Review() {
       {wordPopView()}
       {ctxPopView()}
       {rulesView()}
+      {txtPop && <>
+        <div className="rv-sheet-back" onClick={() => setTxtPop(null)} />
+        <section className="rv-sheet rv-wpop" role="dialog" aria-modal="true" aria-label={`תיקון: ${txtPop.unit.text}`} data-testid="rv-tpop">
+          <div className="rv-sheet-in">
+            <h2 className="rv-wpop-word">"{txtPop.unit.text || "∅"}"</h2>
+            {txtPop.unit.was && txtPop.unit.was !== txtPop.unit.text && <p className="rv-muted rv-small" style={{ margin: "0 0 8px" }} data-testid="rv-twas">היה: {txtPop.unit.was}</p>}
+            <div className="rv-wtype">
+              <input type="text" dir="rtl" autoComplete="off" aria-label="הטקסט הנכון" data-testid="rv-tinput" value={txtPop.text}
+                onChange={e => setTxtPop(p => (p ? { ...p, text: e.target.value } : p))} onFocus={e => e.currentTarget.select()}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveTxt("save"); } }} />
+              <button className="rv-btn primary" type="button" data-testid="rv-tsave" onClick={() => void saveTxt("save")}><Check className="i" />שמור</button>
+            </div>
+            <div className="rv-row" style={{ marginTop: 10 }}>
+              <button className="rv-btn" type="button" data-testid="rv-tdrop" onClick={() => void saveTxt("drop")}><Ban className="i" />לא נאמרה</button>
+              {(txtPop.unit.kind === "f" || txtPop.unit.kind === "p" || txtPop.unit.kind === "u") && <button className="rv-btn" type="button" data-testid="rv-trestore"
+                onClick={() => void saveTxt("restore")}><Undo2 className="i" />החזר למה שהיה</button>}
+              <button className="rv-btn" type="button" onClick={() => setTxtPop(null)}>סגור</button>
+            </div>
+          </div>
+        </section>
+      </>}
       {toast && <div className={`rv-toast ${toast.warn ? "warn" : ""}`} role="status">{toast.text}</div>}
     </div>
   );

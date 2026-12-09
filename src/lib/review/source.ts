@@ -14,6 +14,7 @@ import { OPS_KEY, rulesFromReadings, type Rule } from "./rules";
 import { clipGet, clipSet } from "./storage";
 import type { AnswerOp, ConflictNote, CtxFix, Reading, ReviewItem, Severity } from "./types";
 import type { AnswerRow } from "./history";
+import type { RawChunk } from "./fulltext";
 
 export const BUCKET = "review-clips";
 const sb = supabase as unknown as SupabaseClient;
@@ -67,6 +68,23 @@ export async function fetchMyAnswers(): Promise<AnswerRow[]> {
     out.push(...((data ?? []) as unknown as AnswerRow[]));
     if (!data || data.length < 1000) return out;
   }
+}
+
+/** הטקסט המלא של הקלטה (09.12.2026): השורה המיוחדת "@text" שהמחשב מעלה. ריק אם המחשב עוד לא העלה. */
+export async function fetchFullText(setId: string, itemId: string): Promise<RawChunk[]> {
+  const { data, error } = await sb.from("review_items").select("readings").eq("place_key", "@text").eq("set_id", setId).eq("item_id", itemId).limit(1);
+  if (error) throw cloudError(error, "קריאת הטקסט המלא");
+  const row = ((data ?? []) as unknown as { readings: { key: string; t0?: number | null; u?: RawChunk["u"] }[] | null }[])[0];
+  return (row?.readings ?? []).map(r => ({ key: r.key, t0: r.t0 ?? null, u: r.u ?? [] }));
+}
+
+/** במצב ניסיון: הטקסט המלא ישר מהשרת שבמחשב. */
+export async function fetchMockText(target = "zilberman/lesson"): Promise<RawChunk[]> {
+  const base = getServerUrl().replace(/\/$/, "");
+  const [setId, itemId] = target.split("/");
+  const r = await fetch(`${base}/lab/api/text/${encodeURIComponent(setId)}/${encodeURIComponent(itemId)}`, { cache: "no-store" });
+  if (!r.ok) throw new Error("השרת שבמחשב לא ענה");
+  return ((await r.json()) as { chunks: RawChunk[] }).chunks || [];
 }
 
 /** השורה המיוחדת של כל הקלטה (09.12.2026): אליה נשלחים תיקוני מילה וכללי החלפה, והיא נושאת את הכללים שבתוקף. */

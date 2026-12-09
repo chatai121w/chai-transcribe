@@ -237,6 +237,23 @@ def ops_row(q: dict) -> dict:
     return row
 
 
+TEXT_KEY = "@text"        # כמו check_queue.TEXT_KEY: שורה שנושאת את כל הטקסט של ההקלטה, לתצוגת "התמלול המלא" בטלפון
+
+
+def text_row(text: dict) -> dict:
+    """הטקסט המלא של ההקלטה (check_queue.full_text) ← שורה מיוחדת בענן. תמיד סגורה. כל קטע נוסע כ"נוסח":
+    key = מספר המילה הראשונה, t0 = הזמן, u = היחידות (מילה רגילה, או יחידה מסומנת)."""
+    readings = [{"text": "", "key": c["key"], "count": len(c["u"]), "families": [], "names": [], "is_ref": False, "is_main": False,
+                 "t0": c.get("t0"), "u": c["u"]} for c in text.get("chunks") or []]
+    row = {"set_id": text["set"], "item_id": text["item"], "set_title": text.get("title") or "", "item_title": text.get("item_title") or "",
+           "place_key": TEXT_KEY, "kind": "ref", "spot_id": None, "ref_start": None, "ref_end": None, "old_key": "", "tier": "c",
+           "priority": 1000001, "score": None, "why": "הטקסט המלא של ההקלטה", "context_before": [], "place": "", "context_after": [],
+           "readings": readings, "t0": None, "t1": None, "clip_path": None, "clip_t0": None, "clip_t1": None,
+           "source_version": str(text.get("version") or "")}
+    row["content_hash"] = _hash(row)
+    return row
+
+
 def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> dict:
     """מחיל פעולה מיוחדת שנשלחה אל השורה המיוחדת. אותה צורת תשובה כמו apply_answer."""
     if cq is None:
@@ -251,6 +268,8 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
         if kind == "word":
             res = cq.fix_word({**base, **{k: op.get(k) for k in ("place", "side", "d", "old", "new", "old_key")},
                                "place": base_key(op.get("place"))}, via=VIA)
+        elif kind == "word-at":                                     # תיקון מתוך הטקסט המלא: לפי המקום בסרגל
+            res = cq.fix_at({**base, **{k: op.get(k) for k in ("s", "e", "old", "new")}}, via=VIA)
         elif kind == "rule":
             res = cq.add_rule({**base, "id": op.get("id") or str(ans.get("id") or ""), "from": op.get("from"),
                                "to": op.get("to"), "prefixes": op.get("prefixes", True), "asis": bool(op.get("asis"))}, via=VIA)
@@ -272,7 +291,7 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
                 "result": {"current": getattr(e, "current", None) or {}}}
     except (KeyError, ValueError) as e:
         return {"status": "error", "note": str(e.args[0] if e.args else e), "result": None}
-    small = {k: res.get(k) for k in ("kind", "saved", "undo", "dry_run", "index", "resolved", "keep") if k in res}
+    small = {k: res.get(k) for k in ("kind", "saved", "undo", "dry_run", "index", "resolved", "keep", "restored") if k in res}
     if res.get("rule"):
         small["rule"] = {k: res["rule"].get(k) for k in ("id", "from", "to", "prefixes")}
     return {"status": "applied", "note": None, "result": small}
@@ -700,6 +719,13 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
         old_ops = existing.get(OPS_KEY)
         if old_ops is None or old_ops.get("content_hash") != ops["content_hash"] or old_ops.get("status") != "closed":
             write.append({**ops, "owner_id": cloud.uid, "status": "closed", "conflict_note": None})
+        try:                                                        # הטקסט המלא: נכתב כשהוא משתנה (תיקון, הכרעה או כלל)
+            txt = text_row(cq.full_text(q["set"], q["item"]))
+            old_txt = existing.get(TEXT_KEY)
+            if old_txt is None or old_txt.get("content_hash") != txt["content_hash"] or old_txt.get("status") != "closed":
+                write.append({**txt, "owner_id": cloud.uid, "status": "closed", "conflict_note": None})
+        except (KeyError, ValueError):
+            pass                                                    # להקלטה הזאת אין תצוגה של הטקסט המלא
         if not dry:
             if write:
                 cloud.upsert("review_items", [{k: r.get(k) for k in ITEM_COLUMNS + ("conflict_note", "clip_path")} for r in write],

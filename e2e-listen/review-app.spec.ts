@@ -734,3 +734,80 @@ test('כשהסינון מסתיר את כל מה שנשאר: "התחל" כבוי
   expect(await count(page)).toBe(3);
   await expect(page.getByTestId('rv-show-all')).toHaveCount(0);
 });
+
+// ------------------------------------------------------------------ 09.12.2026, 17:50: התמלול המלא
+const FULL_TEXT = { chunks: [
+  { key: '0', t0: 0.5, u: ['שמו', 'את', ['הקדירה', 'הגדירה', 'h', '', 1], 'על', ['האש הגדולה', 'אש', 'f', 'c1', 1], 'ואז'] },
+  { key: '6', t0: 69, u: ['רגיל', ['עוד לא', 'עוד לא', 'o', '', 2], 'סוף'] },
+  { key: '9', t0: 130, u: ['קטע', 'בלי', 'תיקונים'] },
+] };
+/** לחיצה ארוכה במגע (כמו בטלפון): אצבע יורדת, נשארת, ועולה. */
+const longPress = async (page: Page, sel: string) => {
+  const el = page.locator(sel).first();
+  await el.dispatchEvent('pointerdown', { pointerType: 'touch', bubbles: true });
+  await page.waitForTimeout(600);
+  await el.dispatchEvent('pointerup', { pointerType: 'touch', bubbles: true });
+};
+
+test('התמלול המלא: כל הטקסט עם כל התיקונים; לחיצה ארוכה על מילה מתקנת אותה, גם מילה שכבר תוקנה וגם מילה חדשה', async ({ page }) => {
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: FULL_TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(12);                  // כל הטקסט, מההתחלה עד הסוף
+  await expect(page.getByTestId('rv-ft')).toContainText('שמו את הקדירה על האש הגדולה ואז');
+  await expect(page.getByTestId('rv-ft-sum')).toContainText('2 תיקונים · 1 פתוחים');
+  await expect(w(2)).toHaveAttribute('data-kind', 'h');                       // השתנה בהכרעה בשמיעה
+  await expect(w(4)).toHaveAttribute('data-kind', 'f');                       // תוקן ביד
+  await expect(w(7)).toHaveAttribute('data-kind', 'o');                       // עוד לא הוכרע
+  // נגיעה קצרה לא פותחת (כדי שאפשר יהיה לגלול); לחיצה ארוכה פותחת
+  await w(0).tap();
+  await expect(page.getByTestId('rv-tpop')).toHaveCount(0);
+  // מילה חדשה, שלא תוקנה אף פעם
+  await longPress(page, '[data-testid="rv-ftw"][data-s="3"]');
+  await expect(page.getByTestId('rv-tpop')).toBeVisible();
+  await expect(page.getByTestId('rv-tinput')).toHaveValue('על');
+  await page.getByTestId('rv-tinput').fill('מעל');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(w(3)).toHaveText(/מעל/);
+  await expect(w(3)).toHaveAttribute('data-kind', 'p');                       // מוצג מיד, מסומן כמחכה למחשב
+  await expect(page.getByTestId('rv-ft-sum')).toContainText('3 תיקונים');
+  // מילה שכבר תוקנה: רואים מה היה, ואפשר לתקן שוב
+  await longPress(page, '[data-testid="rv-ftw"][data-s="4"]');
+  await expect(page.getByTestId('rv-twas')).toContainText('היה: אש');
+  await page.getByTestId('rv-tinput').fill('האש');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(w(4)).toHaveText(/^האש\s*$/);
+  // החזרה למה שהיה
+  await longPress(page, '[data-testid="rv-ftw"][data-s="3"]');
+  await page.getByTestId('rv-trestore').tap();
+  await expect(w(3)).toHaveText(/^על\s*$/);
+  await expect(w(3)).not.toHaveAttribute('data-kind', 'p');
+  // "לא נאמרה"
+  await longPress(page, '[data-testid="rv-ftw"][data-s="5"]');
+  await page.getByTestId('rv-tdrop').tap();
+  await expect(w(5)).toHaveText(/∅/);
+  // מקום שעוד לא הוכרע: לא מתקנים מכאן
+  await longPress(page, '[data-testid="rv-ftw"][data-s="7"]');
+  await expect(page.getByTestId('rv-tpop')).toHaveCount(0);
+  await expect(page.locator('.rv-toast')).toContainText('עוד לא הוכרע');
+  // "רק תיקונים": קטע בלי תיקונים יורד
+  await page.getByTestId('rv-ft-only').tap();
+  await expect(page.getByTestId('rv-ft')).not.toContainText('בלי תיקונים');
+  await expect(page.getByTestId('rv-ft')).toContainText('הקדירה');
+});
+
+test('התמלול המלא במחשב: לחיצה רגילה בעכבר על מילה פותחת את התיקון', async ({ browser }) => {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 }, hasTouch: false });
+  const page = await ctx.newPage();
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: FULL_TEXT }));
+  await page.goto(SITE + '/review?mock=1');
+  await page.locator('.rv-rec').first().click({ timeout: 40_000 });
+  await page.getByTestId('rv-tab-text').click();
+  await page.locator('[data-testid="rv-ftw"][data-s="1"]').click();
+  await expect(page.getByTestId('rv-tpop')).toBeVisible();
+  await expect(page.getByTestId('rv-tinput')).toHaveValue('את');
+  await ctx.close();
+});

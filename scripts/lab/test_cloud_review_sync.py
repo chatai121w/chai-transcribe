@@ -182,7 +182,10 @@ def test_end_to_end_with_mock_cloud(zil, tmp_path):
     # 09.12.2026: יש גם שורה מיוחדת אחת לכל הקלטה (לתיקוני מילה ולכללי החלפה) — תמיד סגורה, ולכן לא נשאלת
     ops = [i for i in rows if i["place_key"] == crs.OPS_KEY]
     assert len(ops) == 1 and ops[0]["status"] == "closed" and ops[0]["owner_id"] == "u-1"
-    items = [i for i in rows if i["place_key"] != crs.OPS_KEY]
+    # ועוד שורה מיוחדת אחת עם הטקסט המלא של ההקלטה (לתצוגת "התמלול המלא" בטלפון) — גם היא תמיד סגורה
+    text = [i for i in rows if i["place_key"] == crs.TEXT_KEY]
+    assert len(text) == 1 and text[0]["status"] == "closed" and sum(len(r["u"]) for r in text[0]["readings"]) > 1000
+    items = [i for i in rows if i["place_key"] not in (crs.OPS_KEY, crs.TEXT_KEY)]
     assert all(i["owner_id"] == "u-1" and i["status"] == "open" for i in items)
     # בלי שינוי — לא נכתב שוב
     assert crs.push(cloud, [("zilberman", "lesson")])["zilberman/lesson"]["written"] == 0
@@ -402,3 +405,29 @@ def test_answer_on_a_suffixed_row_goes_to_the_plain_place():
     item = {"set_id": "zilberman", "item_id": "lesson", "place_key": "r:10-11~ab12cd", "old_key": "יומו"}
     op, body = crs.answer_to_request({"id": "x" * 8, "kind": "pick", "chosen_text": "יומו"}, item)
     assert op == "decide" and body["id"] == "r:10-11" and body["old_key"] == "יומו"
+
+
+def test_text_row_carries_the_whole_text_and_word_at_is_routed():
+    text = {"set": "zilberman", "item": "lesson", "title": "ש", "item_title": "ה", "version": 9, "words": 4,
+            "chunks": [{"key": "0", "t0": 1.5, "u": ["אחת", ["קדירה", "גדרה", "f", "c1", 1], "שלוש"]}, {"key": "3", "t0": 9.0, "u": ["ארבע"]}]}
+    row = crs.text_row(text)
+    assert row["place_key"] == crs.TEXT_KEY == "@text" and row["source_version"] == "9"
+    assert [r["key"] for r in row["readings"]] == ["0", "3"] and row["readings"][0]["u"][1] == ["קדירה", "גדרה", "f", "c1", 1]
+    assert row["readings"][0]["t0"] == 1.5 and crs.text_row(text)["content_hash"] == row["content_hash"]
+    changed = {**text, "chunks": [{"key": "0", "t0": 1.5, "u": ["אחת", "גדרה", "שלוש"]}, text["chunks"][1]]}
+    assert crs.text_row(changed)["content_hash"] != row["content_hash"]
+
+    class Cq:
+        class Conflict(Exception):
+            pass
+        VIA_HE: dict = {}
+        seen = []
+
+        def fix_at(self, body, via="desktop"):
+            Cq.seen.append((body, via))
+            return {"kind": "word-at", "saved": True, "undo": {"kind": "ref", "entry_id": "e1"}}
+    ans = {"id": "a" * 8, "kind": "typed", "names": [crs.OPS_MARK, json.dumps({"op": "word-at", "s": 5, "e": 6, "old": "גדרה", "new": "קדירה"}, ensure_ascii=False)]}
+    out = crs.apply_op(ans, {"set_id": "zilberman", "item_id": "lesson", "place_key": crs.OPS_KEY}, cq=Cq())
+    assert out["status"] == "applied" and out["result"]["undo"]["entry_id"] == "e1"
+    body, via = Cq.seen[0]
+    assert (body["s"], body["e"], body["old"], body["new"], body["set"]) == (5, 6, "גדרה", "קדירה", "zilberman")

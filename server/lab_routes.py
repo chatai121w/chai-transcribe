@@ -480,6 +480,11 @@ def create_blueprint(allowed, private_allowed=None):
             return err(404, "אין הקלטה כזאת במבחן")
         return quiz_page(3)
 
+    @bp.route("/lab/api/text/<set_id>/<item_id>")
+    def api_full_text(set_id, item_id):
+        """כל הטקסט הנכון של ההקלטה, עם סימון של מה שתוקן (לתצוגת "התמלול המלא")."""
+        return safe(check_queue.full_text, set_id, item_id)
+
     @bp.route("/lab/api/queue/<set_id>/<item_id>")
     def api_queue(set_id, item_id):
         try:

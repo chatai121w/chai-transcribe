@@ -481,3 +481,48 @@ def test_failed_remap_is_healed_and_corrections_return_to_their_words(zil, monke
     assert not still, "מקום שיש עליו הכרעה חזר לתור"
     assert any(h.get("action") == "reanchor" for h in rcorr.read_history("zilberman", "lesson"))
     del back
+
+
+@needs_zil
+def test_full_text_shows_every_correction_and_fix_at_changes_one_word(zil):
+    """09.12.2026 — "התמלול המלא": כל הטקסט מההתחלה עד הסוף, עם סימון של מה שתוקן; תיקון של מילה מתוכו נשמר
+    כתיקון של הטקסט הנכון, תיקון שני מחליף את הראשון, וחזרה למקור מבטלת."""
+    text = cq.full_text("zilberman", "lesson")
+    sc = decisions.base_scorer("zilberman", "lesson")
+    units = [u for c in text["chunks"] for u in c["u"]]
+    assert text["words"] == len(sc.base_ref) and sum(1 if isinstance(u, str) else u[4] for u in units) == text["words"]
+    assert [int(c["key"]) for c in text["chunks"]] == sorted(int(c["key"]) for c in text["chunks"]) and text["chunks"][0]["key"] == "0"
+    assert text["counts"]["open"] > 0 and text["counts"]["fixed"] == 0            # בעותק אין עדיין תיקונים
+    # מילה רגילה (לא במקום פתוח): מתקנים אותה
+    pos, i = None, 0
+    for u in units:
+        if isinstance(u, str) and pos is None and i > 50:
+            pos = i
+        i += 1 if isinstance(u, str) else u[4]
+    old = sc.base_show[pos]
+    body = {"set": "zilberman", "item": "lesson", "s": pos, "e": pos + 1, "old": old}
+    assert cq.fix_at({**body, "new": "תיקוןמהטקסט", "dry_run": True})["dry_run"] and rcorr.corrections("zilberman", "lesson") == []
+    res = cq.fix_at({**body, "new": "תיקוןמהטקסט"}, via="phone")
+    assert res["saved"] and res["kind"] == "word-at"
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    after = [u for c in cq.full_text("zilberman", "lesson")["chunks"] for u in c["u"]]
+    fixed = [u for u in after if not isinstance(u, str) and u[2] == "f"]
+    assert [(u[0], u[1]) for u in fixed] == [("תיקוןמהטקסט", old)]
+    cq.fix_at({**body, "new": "תיקוןשני"}, via="phone")                             # תיקון שני על אותו מקום מחליף
+    corrs = rcorr.corrections("zilberman", "lesson")
+    assert len(corrs) == 1 and corrs[0]["new"] == "תיקוןשני" and "הטקסט המלא" in corrs[0]["source"]
+    cq.fix_at({**body, "new": old}, via="phone")                                   # חזרה למקור: התיקון מבוטל
+    assert rcorr.corrections("zilberman", "lesson") == []
+    with pytest.raises(ValueError):
+        cq.fix_at({**body, "new": old})                                            # אין מה לשנות
+    with pytest.raises(cq.Conflict):
+        cq.fix_at({**body, "old": "מילהאחרת", "new": "משהו"})                       # הטקסט השתנה מאז שהוצג
+    # מקום שעוד לא הוכרע בשמיעה: עונים עליו בתור, לא מתקנים מכאן
+    i = 0
+    for u in units:
+        if not isinstance(u, str) and u[2] == "o":
+            with pytest.raises(cq.Conflict):
+                cq.fix_at({"set": "zilberman", "item": "lesson", "s": i, "e": i + 1, "old": sc.base_show[i], "new": "משהו"})
+            break
+        i += 1 if isinstance(u, str) else u[4]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
