@@ -67,6 +67,11 @@ describe("התור", () => {
       item("d", 3, { set_id: "clean-gemara", item_id: "x" })];
     expect(selectItems(items, "zilberman/lesson").map(i => i.id)).toEqual(["a", "b"]);
     expect(selectItems(items, "zilberman/lesson", "b").map(i => i.id)).toEqual(["b"]);
+    // 09.12.2026 — קטע לפי דקות: רק מקומות שמתחילים בתוך הקטע (הסוף לא כלול); מקום בלי זמן רק ב"כל ההקלטה"
+    const timed = [item("x", 0, { t0: 30 }), item("y", 1, { t0: 60 }), item("z", 2, { t0: 119.9 }), item("w", 3, { t0: 120 }), item("n", 4, { t0: null })];
+    expect(selectItems(timed, null, "", [1, 2]).map(i => i.id)).toEqual(["y", "z"]);
+    expect(selectItems(timed, null, "", [0, 1]).map(i => i.id)).toEqual(["x"]);
+    expect(selectItems(timed, null, "", null).map(i => i.id)).toEqual(["x", "y", "z", "w", "n"]);
     const recs = recordings(items);
     expect(recs.find(r => r.key === "zilberman/lesson")).toMatchObject({ total: 2, counts: { a: 1, b: 1, c: 0 } });
   });

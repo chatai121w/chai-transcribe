@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Ban, Check, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
-  Plus, Repeat, RotateCcw, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2,
+  Plus, Repeat, RotateCcw, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2, Gauge,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { playWindow, marginsInClip } from "@/lib/review/clipWindow";
@@ -20,7 +20,7 @@ import { makeAnswer, Outbox } from "@/lib/review/outbox";
 import { ReviewPlayer } from "@/lib/review/player";
 import {
   answerCurrent, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordingKey, recordings, selectItems,
-  skipCurrent, undoLast, visibleReadings, type QueueState,
+  skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
   clipBlob, fetchConflicts, fetchMockItems, fetchOpenItems, mockAllowed, NotReady, prefetchClips, sendAnswer,
@@ -33,8 +33,8 @@ import "./review/review.css";
 const PREF_KEY = "review-prefs";
 const SNAP_KEY = "items-snapshot";
 const NOTES_KEY = "conflict-notes";
-const SPEEDS = [0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
-const BOOSTS = [1, 2, 3, 4, 6];
+const SPEEDS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
+const BOOSTS = [0.5, 1, 2, 3, 4, 6];
 const REPEATS: [number, string][] = [[1, "פעם אחת"], [2, "פעמיים"], [3, "שלוש"], [0, "בלי סוף"]];
 const THEMES: [string, string, string][] = [["paper", "שמנת", "#f7f3ea"], ["white", "לבן", "#ffffff"], ["navy", "כחול כהה", "#0d1526"], ["night", "לילה", "#17150f"]];
 /** צבע הפס העליון בכל ערכה (כדי שפסי המערכת של הטלפון יהיו באותו צבע), והאם היא כהה. */
@@ -45,9 +45,11 @@ const TIER_LETTER: Record<Tier, string> = { a: "א", b: "ב", c: "ג" };
 interface Prefs {
   theme: string; size: number; rate: number; boost: number; clarity: boolean; repeat: number; auto: boolean;
   certain: boolean; textB: number; textA: number; audioB: number; audioA: number; tier: Tier | "";
+  /** קטע לפי דקות, לכל הקלטה בנפרד (09.12.2026): [מדקה, עד דקה]. נשמר בטלפון יחד עם שאר ההגדרות. */
+  ranges: Record<string, [number, number]>;
 }
 const DEF: Prefs = { theme: "paper", size: 18, rate: 1, boost: 1, clarity: false, repeat: 1, auto: true, certain: false,
-  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "" };
+  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "", ranges: {} };
 
 function loadPrefs(): Prefs {
   const base = { ...DEF, theme: reviewPlatform().defaultTheme ?? DEF.theme };
@@ -84,6 +86,9 @@ export default function Review() {
   const [hit, setHit] = useState<number | null>(null);
   const [extra, setExtra] = useState({ b: 0, a: 0 });
   const [sheet, setSheet] = useState<null | "audio" | "look">(null);
+  /** החלונית שנפתחת מתחת לסמל המהירות או לסמל העוצמה (09.12.2026) */
+  const [drop, setDrop] = useState<null | "spd" | "vol">(null);
+  const [rangeDraft, setRangeDraft] = useState({ a: "", b: "" });
   const [toast, setToast] = useState<{ text: string; warn?: boolean } | null>(null);
   const [, setTick] = useState(0);
   const [clipState, setClipState] = useState<"none" | "loading" | "ready" | "missing">("none");
@@ -220,8 +225,11 @@ export default function Review() {
     return () => { alive = false; window.clearInterval(iv); document.removeEventListener("visibilitychange", vis); };
   }, [auth, MOCK, load, flush]);
 
+  // קטע לפי דקות של ההקלטה שנבחרה (null = כל ההקלטה)
+  const rangeOf = useCallback((key: string | null): MinuteRange => (key && prefs.ranges?.[key]) || null, [prefs.ranges]);
+  const range = rangeOf(recording);
   // רשימה חדשה → התור מתעדכן (בלי להקפיץ את השאלה הנוכחית)
-  const selected = useMemo(() => selectItems(items, recording, prefs.tier), [items, recording, prefs.tier]);
+  const selected = useMemo(() => selectItems(items, recording, prefs.tier, range), [items, recording, prefs.tier, range]);
   useEffect(() => {
     if (!recording) return;
     setQ(s => mergeItems(s, selected, pendingIds));
@@ -294,9 +302,36 @@ export default function Review() {
 
   // ------------------------------------------------------------ מעבר בין מסכים
   const openRecording = (key: string) => {
+    const r = rangeOf(key);
     setRecording(key);
-    setQ(mergeItems(emptyQueue(), selectItems(items, key, prefs.tier), pendingIds));
+    setRangeDraft(r ? { a: String(r[0]), b: String(r[1]) } : { a: "", b: "" });
+    setQ(mergeItems(emptyQueue(), selectItems(items, key, prefs.tier, r), pendingIds));
     setScreen("start");
+  };
+  /** קובע את הקטע של ההקלטה הנוכחית (או מבטל אותו), שומר, ובונה את התור מחדש. */
+  const applyRange = (r: MinuteRange, keepDraft?: { a: string; b: string }) => {
+    if (!recording) return;
+    const ranges = { ...(prefs.ranges || {}) };
+    if (r) ranges[recording] = r; else delete ranges[recording];
+    setPrefs({ ranges });
+    setRangeDraft(keepDraft ?? (r ? { a: String(r[0]), b: String(r[1]) } : { a: "", b: "" }));   // תוך כדי הקלדה לא נוגעים במה שכתוב
+    setQ(mergeItems(emptyQueue(), selectItems(items, recording, prefs.tier, r), pendingIds));
+  };
+  /** קורא את שני השדות. הקטע נקבע מיד כשיש התחלה וסוף תקינים (גם תוך כדי הקלדה — בלי לחכות ליציאה מהשדה),
+      או באנטר על ההתחלה לבדה (אז: חמש דקות). תוך כדי הקלדה לא מציגים הודעת שגיאה. */
+  const readRange = (draft: { a: string; b: string }, byEnter = false, typingNow = false) => {
+    const a = draft.a.trim() === "" ? null : Number(draft.a), b = draft.b.trim() === "" ? null : Number(draft.b);
+    if (a === null && b === null) { if (range) applyRange(null, draft); return; }
+    if (b === null && !byEnter) return;                              // עוד לא נכתב סוף — מחכים
+    const from = a === null || !Number.isFinite(a) ? 0 : Math.max(0, a), to = b === null || !Number.isFinite(b) ? from + 5 : b;
+    if (!(to > from)) { if (!typingNow) say("הסוף צריך להיות אחרי ההתחלה", true); return; }
+    if (range && range[0] === from && range[1] === to) return;
+    applyRange([from, to], typingNow ? draft : undefined);
+  };
+  const typeRange = (patch: Partial<{ a: string; b: string }>) => {
+    const draft = { ...rangeDraft, ...patch };
+    setRangeDraft(draft);
+    readRange(draft, false, true);
   };
   const begin = () => {
     unlocked.current = true;
@@ -307,6 +342,17 @@ export default function Review() {
     setScreen(s.current ? "question" : "done");
   };
   const resetQuestion = () => { setTyping(false); setTyped(""); setExpanded(false); setHit(null); setExtra({ b: 0, a: 0 }); };
+  /** הקטע הבא, באותו אורך — ומתחילים אותו מיד. */
+  const nextRange = () => {
+    if (!range || !recording) return;
+    const len = range[1] - range[0], r: [number, number] = [range[1], range[1] + len];
+    const ranges = { ...(prefs.ranges || {}), [recording]: r };
+    setPrefs({ ranges });
+    setRangeDraft({ a: String(r[0]), b: String(r[1]) });
+    const s = next(mergeItems(emptyQueue(), selectItems(items, recording, prefs.tier, r), pendingIds));
+    goNext(s);
+    setScreen(s.current ? "question" : "done");
+  };
   const goNext = (s: QueueState) => {
     resetQuestion();
     setQ(s);
@@ -389,6 +435,7 @@ export default function Review() {
   const onBack = useRef<() => boolean>(() => false);
   onBack.current = () => {
     if (sheet) { setSheet(null); return true; }
+    if (drop) { setDrop(null); return true; }
     if (typing) { setTyping(false); return true; }
     if (expanded) { setExpanded(false); return true; }
     if (auth === "in" && screen !== "home") { playerRef.current?.stop(); setScreen("home"); setRecording(null); return true; }
@@ -400,6 +447,11 @@ export default function Review() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement)?.closest("input,textarea") || sheet || screen !== "question" || !cur) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {                  // Ctrl+Z מבטל את התשובה האחרונה — לפי המקש הפיזי, גם במקלדת עברית
+        if (e.code === "KeyZ" && !e.shiftKey) { e.preventDefault(); void undo(); }
+        return;
+      }
+      if (e.key === "Escape" && drop) { setDrop(null); return; }
       if (e.key === " ") { e.preventDefault(); playerRef.current?.toggle(); }
       else if (/^[1-9]$/.test(e.key)) { const r = cur.readings[+e.key - 1]; if (r) void answer("pick", r.text, r, +e.key - 1); }
       else if (e.key === "u" || e.key === "ו") void undo();
@@ -503,25 +555,39 @@ export default function Review() {
   };
 
   const start = () => {
-    const all = selectItems(items, recording, "");
+    const whole = selectItems(items, recording, "");
+    const all = selectItems(items, recording, "", range);
     const c = { a: 0, b: 0, c: 0 } as Record<Tier, number>;
     all.forEach(i => { c[i.tier] += 1; });
     const n = selected.filter(i => !pendingIds.includes(i.id)).length;
+    const lastMinute = Math.ceil(Math.max(0, ...whole.map(i => i.t0 ?? 0)) / 60);
     const chip = (v: Tier | "", t: string) => (
-      <button type="button" aria-pressed={prefs.tier === v} onClick={() => { setPrefs({ tier: v }); setQ(mergeItems(emptyQueue(), selectItems(items, recording, v), pendingIds)); }}>{t}</button>
+      <button type="button" aria-pressed={prefs.tier === v} onClick={() => { setPrefs({ tier: v }); setQ(mergeItems(emptyQueue(), selectItems(items, recording, v, range), pendingIds)); }}>{t}</button>
     );
     return (
       <div className="rv-q">
         {DRY && <div className="rv-dry">מצב ניסיון: התשובות לא יישמרו ולא יירשמו.</div>}
         <div className="rv-card">
-          <h1 className="rv-h1" style={{ marginTop: 0 }}>{all[0]?.item_title || ""}</h1>
-          <p className="rv-lead" style={{ margin: 0 }}>{n ? `${n} מקומות לבדיקה, מהחשוד ביותר. בכל אחד שומעים ובוחרים מה נאמר.` : "אין כרגע מקומות לבדיקה בהקלטה הזאת."}</p>
+          <h1 className="rv-h1" style={{ marginTop: 0 }}>{whole[0]?.item_title || ""}</h1>
+          <p className="rv-lead" style={{ margin: 0 }} data-testid="rv-count">{n ? `${n} מקומות לבדיקה${range ? ` בדקות ${range[0]}–${range[1]}` : ""}, מהחשוד ביותר. בכל אחד שומעים ובוחרים מה נאמר.`
+            : range ? `אין מקומות לבדיקה בדקות ${range[0]}–${range[1]}.` : "אין כרגע מקומות לבדיקה בהקלטה הזאת."}</p>
           <div className="rv-counts" style={{ marginTop: 12 }}>
             <span>חשד חזק (שירותים חיצוניים מסכימים נגד הטקסט הנכון) <b>{c.a}</b></span>
             <span>עוד לא הוכרע בשמיעה <b>{c.b}</b></span><span>חשד חלש <b>{c.c}</b></span>
           </div>
           <h3 className="rv-small rv-muted" style={{ margin: "16px 0 8px" }}>אילו מקומות</h3>
           <div className="rv-chips">{chip("", "הכול")}{chip("a", "חשד חזק")}{chip("b", "לא הוכרע")}{chip("c", "חשד חלש")}</div>
+          {/* עבודה בשלבים (09.12.2026): רק קטע אחד של ההקלטה בכל פעם. נשמר לכל הקלטה, גם אחרי סגירת האפליקציה */}
+          <h3 className="rv-small rv-muted" style={{ margin: "16px 0 8px" }}>אילו דקות{lastMinute ? ` (ההקלטה: עד דקה ${lastMinute})` : ""}</h3>
+          <div className={`rv-range ${range ? "on" : ""}`}>
+            <label>מדקה<input type="number" inputMode="numeric" min={0} step={1} aria-label="מדקה" data-testid="rv-range-a" value={rangeDraft.a}
+              onFocus={e => e.currentTarget.select()} onChange={e => typeRange({ a: e.target.value })}
+              onBlur={() => readRange(rangeDraft)} onKeyDown={e => { if (e.key === "Enter") { readRange(rangeDraft, true); e.currentTarget.blur(); } }} /></label>
+            <label>עד דקה<input type="number" inputMode="numeric" min={0} step={1} aria-label="עד דקה" data-testid="rv-range-b" value={rangeDraft.b}
+              onFocus={e => e.currentTarget.select()} onChange={e => typeRange({ b: e.target.value })}
+              onBlur={() => readRange(rangeDraft)} onKeyDown={e => { if (e.key === "Enter") { readRange(rangeDraft, true); e.currentTarget.blur(); } }} /></label>
+            <button type="button" aria-pressed={!range} data-testid="rv-range-all" onClick={() => applyRange(null)}>כל ההקלטה</button>
+          </div>
           <button className="rv-btn primary rv-big" type="button" disabled={!n} onClick={begin}><Play className="i" />התחל</button>
         </div>
       </div>
@@ -531,8 +597,9 @@ export default function Review() {
   const done = () => (
     <div className="rv-q rv-card rv-done">
       <CheckCircle2 className="i" />
-      <h1 className="rv-h1">סיימת את התור</h1>
+      <h1 className="rv-h1">{range ? `סיימת את דקות ${range[0]}–${range[1]}` : "סיימת את התור"}</h1>
       <p className="rv-lead">ענית על {q.done} מקומות{pending ? ` · ${pending} עוד ממתינות לשליחה` : ""}.</p>
+      {range && <button className="rv-btn primary rv-big" type="button" data-testid="rv-next-range" onClick={nextRange}><SkipForward className="i" />לקטע הבא: דקות {range[1]}–{range[1] + (range[1] - range[0])}</button>}
       <div className="rv-row">
         <button className="rv-btn" type="button" onClick={() => { void load(); const s = next(mergeItems({ ...q, skipped: [] }, selected, pendingIds)); goNext(s); if (s.current) setScreen("question"); }}>
           <RotateCcw className="i" />לבדוק שוב את התור</button>
@@ -559,6 +626,7 @@ export default function Review() {
         <div className="rv-qa">
           {audioCard(room)}
           <div className="rv-why">
+            {range && <span className="rv-tier" data-testid="rv-range-chip">דקות {range[0]}–{range[1]}</span>}
             <span className={`rv-tier ${cur.tier}`}>{TIER_LETTER[cur.tier]} · {TIER_NAME[cur.tier]}</span>
             <span>{cur.why}</span>
           </div>
@@ -611,30 +679,58 @@ export default function Review() {
       const fr = clamp((r.right - e.clientX) / r.width, 0, 1);            // מימין לשמאל
       if (w) p.seekInWindow(w[0] + fr * (w[1] - w[0]));
     };
+    const st = p.settings;
+    const setRate = (v: number) => { p.setRate(v); setPrefs({ rate: p.settings.rate }); };
+    const setBoost = (v: number) => { p.setBoost(v); setPrefs({ boost: p.settings.boost }); };
+    const boostStep = (up: boolean) => setBoost(st.boost + (up ? (st.boost < 1 ? 0.25 : 0.5) : -(st.boost <= 1 ? 0.25 : 0.5)));
     return (
       <section className="rv-card rv-audio" aria-label="השמעה">
         <div className="rv-ctrl">
-          <button className={`rv-chip ${p.settings.rate !== 1 ? "on" : ""}`} type="button" aria-label="מהירות: 0.8 או רגיל"
-            onClick={() => { const r = p.settings.rate === 1 ? 0.8 : 1; p.setRate(r); setPrefs({ rate: r }); }}>×{Math.round(p.settings.rate * 100) / 100}</button>
+          <button className={`rv-chip ${st.rate !== 1 ? "on" : ""} ${drop === "spd" ? "open" : ""}`} type="button" data-testid="rv-spd"
+            aria-label="מהירות ההשמעה: להאט או להאיץ" aria-expanded={drop === "spd"}
+            onClick={() => setDrop(d => (d === "spd" ? null : "spd"))}><Gauge className="i" />×{Math.round(st.rate * 100) / 100}</button>
           <button className="rv-ib" type="button" aria-label="השמע שוב מההתחלה" onClick={() => void play()}><RotateCcw className="i" /></button>
           <button className="rv-ib big" type="button" aria-label="השמע או עצור" onClick={() => { unlocked.current = true; if (!p.window) void play(); else p.toggle(); }}>
             {clipState === "loading" ? <Loader2 className="i" /> : p.playing ? <Pause className="i" /> : <Play className="i" />}</button>
           <button className="rv-ib" type="button" aria-label="חזרה בלי סוף על המקום" aria-pressed={p.isLooping}
             onClick={() => { const on = !p.isLooping; p.setLoop(on); if (on && !p.playing) void play(); }}><Repeat className="i" /></button>
-          <button className="rv-ib" type="button" aria-label="הגדרות השמעה" onClick={() => setSheet("audio")}><Volume2 className="i" /></button>
+          <button className={`rv-ib ${st.boost !== 1 || st.clarity ? "on" : ""} ${drop === "vol" ? "open" : ""}`} type="button" data-testid="rv-vol"
+            aria-label="עוצמת הקול: להגביר או להנמיך" aria-expanded={drop === "vol"}
+            onClick={() => setDrop(d => (d === "vol" ? null : "vol"))}><Volume2 className="i" /></button>
         </div>
+        {/* 09.12.2026: כל סמל פותח חלונית מתחתיו — מחוון, פחות ויותר, וערכים מוכנים. קודם כפתור המהירות רק החליף
+            בין 0.8 לרגיל, והעוצמה הייתה רק בתוך חלון ההגדרות הגדול. */}
+        {drop && <div className="rv-drop" role="group" aria-label={drop === "spd" ? "מהירות ההשמעה" : "עוצמת הקול"} data-testid="rv-drop">
+          <div className="rv-slide">
+            <button type="button" aria-label={drop === "spd" ? "לאט יותר" : "להנמיך"} onClick={() => (drop === "spd" ? setRate(st.rate - 0.05) : boostStep(false))}>−</button>
+            {drop === "spd"
+              ? <input type="range" aria-label="מהירות" min={0.4} max={1.6} step={0.05} value={st.rate} onChange={e => setRate(Number(e.target.value))} />
+              : <input type="range" aria-label="עוצמה" min={0.25} max={8} step={0.25} value={st.boost} onChange={e => setBoost(Number(e.target.value))} />}
+            <button type="button" aria-label={drop === "spd" ? "מהר יותר" : "להגביר"} onClick={() => (drop === "spd" ? setRate(st.rate + 0.05) : boostStep(true))}>+</button>
+            <b data-testid="rv-drop-value">{drop === "spd" ? `×${st.rate.toFixed(2)}` : st.boost === 1 ? "רגיל" : `×${st.boost}`}</b>
+          </div>
+          <div className="rv-chips">
+            {(drop === "spd" ? SPEEDS : BOOSTS).map(v => (
+              <button key={v} type="button" aria-pressed={v === (drop === "spd" ? st.rate : st.boost)} onClick={() => (drop === "spd" ? setRate(v) : setBoost(v))}>{v === 1 ? "רגיל" : "×" + v}</button>
+            ))}
+            {drop === "vol" && <button type="button" aria-pressed={st.clarity} onClick={() => { p.setClarity(!st.clarity); setPrefs({ clarity: !st.clarity }); }}>הבהרת דיבור</button>}
+          </div>
+        </div>}
         <div className="rv-seekrow">
           <button type="button" className="rv-more" disabled={prefs.audioB + extra.b >= room.before}
             onClick={() => setExtra(x => ({ ...x, b: x.b + 1 }))}><Plus className="i" />עוד לפני</button>
           <div className="rv-seek" role="slider" aria-label="המקום בהשמעה" aria-valuenow={Math.round(f * 100)}
             aria-valuetext={`${mmss(base + now)} מתוך ${w ? mmss(base + w[1]) : "0:00"}`} tabIndex={0}
-            onPointerDown={e => { if (!p.window) return; e.currentTarget.setPointerCapture(e.pointerId); seekAt(e); }}>
+            onPointerDown={e => { if (!p.window) return; e.currentTarget.setPointerCapture(e.pointerId); seekAt(e); }}
+            onPointerMove={e => { if (p.window && e.currentTarget.hasPointerCapture(e.pointerId)) seekAt(e); }}>
             <div className="bar"><i style={{ width: `${f * 100}%` }} /></div>
             <span className="knob" style={{ insetInlineStart: `${f * 100}%` }} />
           </div>
           <button type="button" className="rv-more" disabled={prefs.audioA + extra.a >= room.after}
             onClick={() => setExtra(x => ({ ...x, a: x.a + 1 }))}><Plus className="i" />עוד אחרי</button>
         </div>
+        {/* מצב הנגן: איפה ההשמעה עכשיו, ועד איפה הקטע */}
+        <div className="rv-times" data-testid="rv-times"><span>{mmss(base + now)}</span><span>{w ? mmss(base + w[1]) : "—"}</span></div>
       </section>
     );
   };

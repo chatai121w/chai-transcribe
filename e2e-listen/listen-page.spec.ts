@@ -117,6 +117,13 @@ test('קטע לפי דקות: רק המקומות שבקטע, ומעבר לקט�
   expect(await ev(page, 'fSpot.id')).toBe(3);
   await expect(page.locator('#rinfo')).toHaveText('0 מתוך 3');
   await expect(page.locator('.fmeta .big')).toContainText('דקות 1–2');
+  for (const [v, sel] of [['cards', '.spot'], ['cols', '.spot'], ['table', 'tr[data-id]']]) {   // הקטע חל על כל התצוגות
+    await page.click(`#views [data-v="${v}"]`);
+    await expect(page.locator(sel)).toHaveCount(3);
+  }
+  await page.click('#views [data-v="lines"]');
+  expect(await ev(page, '[...document.querySelectorAll(".ln .lplay span")].every(s => s.textContent.startsWith("1:"))')).toBe(true);
+  await page.click('#views [data-v="focus"]');
   await page.click('#rprev');
   expect(await ev(page, 'order().map(s => s.id)')).toEqual([0, 1, 2]);
   for (const _ of [0, 1, 2]) { const at = await ev<number>(page, 'fSpot.id'); await page.keyboard.press('1'); await expect.poll(() => ev(page, `!fSpot || fSpot.id !== ${at}`)).toBe(true); }
@@ -169,6 +176,19 @@ test('שורה מול שורה: ודאי בלחיצה אחת, "לא" משאיר 
   await pop.locator('input').press('Enter');
   expect(await ev(page, 'decidedMid(byId[2]).mid')).toBe('נכוןבאמת');
   await expect(page.locator('.lrow.a .ls[data-id="2"] + .lfix')).toHaveText('נכוןבאמת');
+  // "להבדל הבא שלא הוכרע": קופץ למקום הפתוח הבא ופותח אותו
+  await page.click('#lnext');
+  await expect(pop).toBeVisible();
+  await expect(pop.locator('.where').first()).toContainText('מקום 4');           // 1 ו-3 הוכרעו, 2 לפני המקום האחרון שנגענו בו
+  await page.keyboard.press('Escape');
+  await expect(pop).toBeHidden();
+  // השמעת שורה: ההשמעה קופצת לתחילת השורה, והמילה שנשמעת מסומנת
+  await page.locator('.ln').nth(3).locator('[data-lplay]').click();
+  const t0 = await ev<number>(page, 'LINES[3].t0');
+  await expect.poll(() => ev<number>(page, 'player.currentTime')).toBeGreaterThan(t0 - 0.5);
+  expect(await ev<number>(page, 'player.currentTime')).toBeLessThan(t0 + 8);
+  await expect(page.locator('.lrow.a .now')).toHaveCount(1);
+  await page.evaluate('player.pause()');
 });
 
 test('מילה שכל המנועים כתבו זהה: אישור, תיקון ומחיקה נכנסים לטקסט הסופי', async ({ page }) => {
@@ -231,6 +251,22 @@ test('נגן ליד השאלה: זמן, קפיצה בלחיצה על הפס, מ�
   await page.click('#views [data-v="cards"]');                                 // גם בנגן הקטן שבכרטיסים
   await page.locator('.mini .mvol').first().click();
   await expect(page.locator('#volpop')).toBeVisible();
+  await page.keyboard.press('Escape');
+  // גרירה על הפס שליד השאלה (מימין לשמאל: 70% מהשמאל = 30% מתחילת הקטע)
+  await page.click('#views [data-v="focus"]');
+  const bar = (await page.locator('[data-fseek]').boundingBox())!;
+  await page.mouse.move(bar.x + bar.width * 0.2, bar.y + bar.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bar.x + bar.width * 0.5, bar.y + bar.height / 2, { steps: 4 });
+  await page.mouse.move(bar.x + bar.width * 0.7, bar.y + bar.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const [a0, a1, at] = await ev<number[]>(page, '[...windowOf(fSpot), player.currentTime]');
+  expect(Math.abs(at - (a0 + 0.3 * (a1 - a0)))).toBeLessThan(1.2);
+  await page.evaluate('player.pause()');
+  // המהירות והעוצמה נשמרות אחרי טעינה מחדש
+  await page.reload();
+  await page.waitForFunction(() => !!document.querySelector('#list > *'));
+  expect(await ev(page, '[rate, boost]')).toEqual([0.65, 1.5]);
 });
 
 test('הכול נשמר בקובץ שבמחשב: הכרעה, ודאי ותיקון מילה', async ({ page }) => {

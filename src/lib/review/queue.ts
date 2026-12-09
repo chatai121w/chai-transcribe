@@ -24,11 +24,22 @@ export const emptyQueue = (): QueueState => ({
 const byPriority = (a: ReviewItem, b: ReviewItem) => a.priority - b.priority || a.place_key.localeCompare(b.place_key);
 
 /** רק מקומות פתוחים, של ההקלטה שנבחרה, ברמת החשד שנבחרה. */
-export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = ""): ReviewItem[] {
+/** קטע של ההקלטה, בדקות: [מדקה, עד דקה). null = כל ההקלטה. */
+export type MinuteRange = [number, number] | null;
+
+/** האם המקום מתחיל בתוך הקטע. מקום בלי זמן שייך רק ל"כל ההקלטה". */
+export function inMinuteRange(it: Pick<ReviewItem, "t0">, range: MinuteRange): boolean {
+  if (!range) return true;
+  return it.t0 != null && it.t0 >= range[0] * 60 && it.t0 < range[1] * 60;
+}
+
+/** `range` (09.12.2026): עבודה בשלבים — רק המקומות שמתחילים בין הדקות האלה. */
+export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = "", range: MinuteRange = null): ReviewItem[] {
   return items
     .filter(it => it.status === "open")
     .filter(it => !recording || recordingKey(it) === recording)
     .filter(it => !tier || it.tier === tier)
+    .filter(it => inMinuteRange(it, range))
     .sort(byPriority);
 }
 

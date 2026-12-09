@@ -60,7 +60,7 @@ export class ReviewPlayer {
     this.win = [a, Math.max(a + 0.2, b)];
     this.left = this.settings.repeat === 0 ? Infinity : Math.max(1, this.settings.repeat);
     this.applyRate();
-    if (this.settings.boost > 1 || this.settings.clarity) this.graph();
+    if (this.settings.boost !== 1 || this.settings.clarity) this.graph();
     if (this.ctx?.state === "suspended") await this.ctx.resume().catch(() => undefined);
     await this.seek(a);
     try { await this.audio.play(); } catch { /* הטלפון חסם — הכפתור "השמע" יעבוד */ }
@@ -123,7 +123,7 @@ export class ReviewPlayer {
 
   setLoop(on: boolean) { this.looping = on; this.emit(); }
 
-  setRate(rate: number) { this.settings.rate = Math.max(0.5, Math.min(2, rate)); this.applyRate(); this.emit(); }
+  setRate(rate: number) { this.settings.rate = Math.round(Math.max(0.4, Math.min(2, rate)) * 100) / 100; this.applyRate(); this.emit(); }
   private applyRate() {
     this.audio.playbackRate = this.settings.rate;
     this.audio.defaultPlaybackRate = this.settings.rate;
@@ -131,8 +131,10 @@ export class ReviewPlayer {
   }
 
   setBoost(boost: number) {
-    this.settings.boost = Math.max(1, Math.min(8, boost));
-    if (this.settings.boost > 1 || this.ctx) this.graph();
+    // 09.12.2026: אפשר גם להנמיך (עד רבע), לא רק להגביר. מתחת לרגיל בקפיצות של רבע, מעליו של חצי
+    const v = Math.max(0.25, Math.min(8, boost));
+    this.settings.boost = v < 1 ? Math.round(v * 4) / 4 : Math.round(v * 2) / 2;
+    if (this.settings.boost !== 1 || this.ctx) this.graph();
     this.emit();
   }
 
