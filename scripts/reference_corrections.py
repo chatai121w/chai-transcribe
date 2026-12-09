@@ -213,6 +213,94 @@ def remap(set_id: str, item_id: str, before_words: list[str], after_words: list[
     return moved
 
 
+REANCHOR_WINDOW = 40
+
+
+def reanchor_plan(base_words: list[str], corrs: list[dict], to_words, window: int = REANCHOR_WINDOW) -> dict:
+    """תיקונים "לא תואמים" שהמילים הישנות שלהם נמצאות במרחק קבוע מהמקום הרשום — לאן להחזיר כל אחד (09.12.2026).
+
+    הרקע: הסרגל התקצר במילה אחת בלי שהתיקונים זזו איתו (שמירה שנכתבה ו-remap שלא רץ), ו-19 הכרעות של המשתמש
+    הפסיקו לחול; המקומות שלהן חזרו לתור כ"פתוחים". תיקון כזה מזוהה כך: כל התיקונים שאחרי נקודת השינוי רחוקים
+    באותו מספר מילים מהמקום שבו המילים הישנות שלהם כתובות.
+
+    כללי הזהירות — תיקון זז רק אם:
+      1. המילים הישנות שלו כתובות במקום החדש בדיוק;
+      2. אותה הזזה מתאימה לפחות לשני תיקונים סמוכים (ברצף התיקונים הלא-תואמים), או שלתיקון הבודד יש בחלון
+         מקום אחד ויחיד שבו המילים שלו כתובות;
+      3. המקום החדש לא חופף לתיקון אחר (תקין, או אחד שכבר הוזז) — אחרת הוא נשאר "לא תואם" ומדווח כ"נדרס".
+    מחזיר {"moves": [{id, old, from, to, delta}], "left": [{id, old, at, why}]} — בלי לכתוב דבר.
+    """
+    got = apply(base_words, None, corrs, to_words)
+    stale = sorted((c for c in got["stale"] if c.get("spot") is None), key=lambda c: (int(c["ref_start"]), int(c["ref_end"])))
+    n = len(base_words)
+    options = []                                                    # לכל תיקון: ההזזות האפשריות
+    for c in stale:
+        s, old = int(c["ref_start"]), to_words(c.get("old") or "")
+        options.append([d for d in range(-window, window + 1)
+                        if d and old and 0 <= s + d and s + d + len(old) <= n and base_words[s + d:s + d + len(old)] == old])
+    # בוחרים לכל תיקון הזזה כך שכמה שפחות פעמים ההזזה מתחלפת בין תיקונים סמוכים, ומעדיפים הזזה קטנה
+    idx = [k for k, o in enumerate(options) if o]
+    best: list[dict] = []
+    for pos, k in enumerate(idx):
+        row = {}
+        for d in options[k]:
+            if pos == 0:
+                row[d] = (abs(d) * 0.001, None)
+            else:
+                prev = best[-1]
+                p = min(prev, key=lambda q: prev[q][0] + (0 if q == d else 1))
+                row[d] = (prev[p][0] + (0 if p == d else 1) + abs(d) * 0.001, p)
+        best.append(row)
+    chosen: dict[int, int] = {}
+    if best:
+        d = min(best[-1], key=lambda q: best[-1][q][0])
+        for pos in range(len(idx) - 1, -1, -1):
+            chosen[idx[pos]] = d
+            d = best[pos][d][1]
+    taken = [(int(c["ref_start"]), int(c["ref_end"])) for c in got["applied"]]
+    moves, left = [], []
+    for k, c in enumerate(stale):
+        s, e = int(c["ref_start"]), int(c["ref_end"])
+        info = {"id": c.get("id"), "old": c.get("old"), "at": [s, e]}
+        if k not in chosen:
+            left.append({**info, "why": "המילים הישנות לא נמצאות בסביבה"})
+            continue
+        d = chosen[k]
+        run = sum(1 for j in chosen if chosen[j] == d and all(chosen.get(m) == d for m in range(min(j, k), max(j, k) + 1) if m in chosen))
+        if run < 2 and len(options[k]) != 1:
+            left.append({**info, "why": "תיקון בודד, והמילים שלו כתובות בכמה מקומות בסביבה"})
+            continue
+        ns, ne = s + d, e + d
+        if any(a < ne and ns < b for a, b in taken):
+            left.append({**info, "why": "במקום שאליו הוא שייך יש כבר הכרעה אחרת (חדשה יותר)"})
+            continue
+        taken.append((ns, ne))
+        moves.append({"id": c.get("id"), "old": c.get("old"), "from": [s, e], "to": [ns, ne], "delta": d})
+    return {"moves": moves, "left": left}
+
+
+def reanchor(set_id: str, item_id: str, base_words: list[str], to_words, dry: bool = False) -> dict:
+    """מחזיר למקומם תיקונים שהסרגל זז מתחתם (reanchor_plan). כותב רק אם יש מה להזיז, עם עותק קודם בגיבויים,
+    מעלה את גרסת הסרגל באחד, ורושם את השינוי בהיסטוריה של הסרגל. ההכרעות עצמן (מה נבחר) לא משתנות."""
+    state = load(set_id, item_id)
+    plan = reanchor_plan(base_words, state["corrections"], to_words)
+    if dry or not plan["moves"]:
+        return {**plan, "written": False}
+    to = {m["id"]: m["to"] for m in plan["moves"]}
+    out = []
+    for c in state["corrections"]:
+        c = dict(c)
+        if c.get("id") in to and c.get("spot") is None:
+            c["ref_start"], c["ref_end"] = to[c["id"]]
+        out.append(c)
+    out.sort(key=lambda c: (c.get("spot") if c.get("spot") is not None else c["ref_start"], c["ref_end"]))
+    after = {**state, "version": int(state.get("version", 0)) + 1, "corrections": out}
+    _write(set_id, item_id, after)
+    append_history(set_id, item_id, {"version": after["version"], "version_before": int(state.get("version", 0)), "action": "reanchor",
+                                     "moved": plan["moves"], "left": plan["left"], "counts": counts(out)})
+    return {**plan, "written": True, "version": after["version"]}
+
+
 def set_certain(set_id: str, item_id: str, cid: str, certain: bool) -> dict:
     """ודאות אינה משנה את הספירה — לכן גרסת הסרגל לא עולה."""
     state = load(set_id, item_id)

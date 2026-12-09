@@ -161,6 +161,9 @@ def zil(tmp_path, monkeypatch):
     for path in glob.glob(os.path.join(REAL_ZIL, "*")):
         if os.path.isfile(path) and not path.endswith(".mp3") and not path.endswith(".bak"):
             shutil.copy(path, copy / os.path.basename(path))
+    # הבדיקות מתחילות בלי כללי החלפה: כלל אמיתי שהמשתמש יצר בשיעור לא משפיע עליהן (09.12.2026)
+    if os.path.exists(copy / cq.replace_rules.FILE):
+        os.remove(copy / cq.replace_rules.FILE)
     monkeypatch.setattr(ec, "ZIL_OLD", str(copy))
     monkeypatch.setattr(rcorr, "ROOT", str(tmp_path / "references"))
     monkeypatch.setattr(ec.rc, "add_lesson", lambda *a, **k: None)
@@ -438,3 +441,43 @@ def test_rule_also_corrects_the_ruler_and_removal_restores_it(zil):
     cq.remove_rule({"set": "zilberman", "item": "lesson", "id": "op-88"})
     assert known_reference(zil, ec.ZIL_UNTIL) == before_ref
     assert ec.ref_version("zilberman", "lesson") > before_version + 1
+
+
+@needs_zil
+def test_failed_remap_is_healed_and_corrections_return_to_their_words(zil, monkeypatch):
+    """09.12.2026 — התקלה האמיתית: ההכרעה בשמיעה נכתבה, הזזת התיקונים נכשלה, ו-19 הכרעות נשארו מילה ליד המקום.
+    עכשיו כל שמירה (וכל העלאה לענן) מחזירה תיקונים כאלה למקומם לפי המילים שלהם."""
+    q = cq.build("zilberman", "lesson")
+    b = next(x for x in q["items"] if x["tier"] == "b" and len({len(r["key"].split()) for r in x["readings"]}) > 1)
+    sc = decisions.base_scorer("zilberman", "lesson")
+    known = [i for i in range(b["ref_end"] + 5, len(sc.base_ref)) if sc.base_known[i]]
+    spots = [known[10], known[60], known[150]]                                # שלושה תיקונים אחרי המקום
+    for i in spots:
+        rcorr.decide("zilberman", "lesson", rcorr.make_entry(i, i + 1, sc.base_show[i], sc.base_show[i], "ref", "בדיקה", True))
+    olds = [c["old"] for c in rcorr.corrections("zilberman", "lesson")]
+    main_len = len(next(r for r in b["readings"] if r["is_main"])["key"].split())
+    pick = next(r for r in b["readings"] if len(r["key"].split()) != main_len)
+    step = len(pick["key"].split()) - main_len
+
+    def broken(*a, **k):
+        raise OSError("ההזזה נכשלה (כמו כשהמחשב נתקע)")
+    real_remap, real_heal = rcorr.remap, lcr.heal_ruler
+    monkeypatch.setattr(rcorr, "remap", broken)
+    monkeypatch.setattr(lcr, "heal_ruler", lambda *a, **k: None)             # קודם משחזרים את התקלה, בלי הרשת
+    cq.decide({"set": "zilberman", "item": "lesson", "id": b["id"], "answer": {"text": pick["text"]}}, via="phone")
+    assert len(ec.Scorer("zilberman", "lesson").stale) == 3                   # כך זה נראה אצל המשתמש: ההכרעות לא חלות
+    cq._CACHE.clear()
+    back = [x for x in cq.build("zilberman", "lesson")["items"] if x["kind"] == "ref" and x["ref_start"] in [i + step for i in spots]]
+    monkeypatch.setattr(lcr, "heal_ruler", real_heal)                         # ועכשיו הרשת: שמירה כלשהי מתקנת
+    monkeypatch.setattr(rcorr, "remap", real_remap)
+    healed = lcr.heal_ruler(zil)
+    assert healed and len(healed["moves"]) == 3 and all(m["delta"] == step for m in healed["moves"])
+    after = rcorr.corrections("zilberman", "lesson")
+    assert [c["ref_start"] for c in after] == [i + step for i in spots] and [c["old"] for c in after] == olds
+    assert not ec.Scorer("zilberman", "lesson").stale
+    assert lcr.heal_ruler(zil) is None                                        # אין מה לתקן פעם שנייה
+    cq._CACHE.clear()
+    still = [x for x in cq.build("zilberman", "lesson")["items"] if x["kind"] == "ref" and x["ref_start"] in [i + step for i in spots]]
+    assert not still, "מקום שיש עליו הכרעה חזר לתור"
+    assert any(h.get("action") == "reanchor" for h in rcorr.read_history("zilberman", "lesson"))
+    del back

@@ -142,6 +142,7 @@ def save_state(folder: str, state: dict, old: dict | None = None, protect: bool 
             except Exception:  # noqa: BLE001 — בלי סרגל לפני אין מה להזיז; השמירה עצמה ממשיכה
                 before = None
         saved_at = write_state(folder, state)
+        after = None
         if key and before is not None:
             try:
                 after = _ruler_words(folder, state)
@@ -156,7 +157,35 @@ def save_state(folder: str, state: dict, old: dict | None = None, protect: bool 
                             pass
             except Exception as err:  # noqa: BLE001
                 print(f"  ⚠️ listen state saved, ruler remap failed: {err}")
+        if key:
+            heal_ruler(folder, key, after)
         return saved_at
+
+
+def heal_ruler(folder: str, key=None, words: list[str] | None = None) -> dict | None:
+    """רשת ביטחון (09.12.2026): אם הזזת התיקונים לא רצה או נכשלה פעם (ההכרעות נכתבו, והתיקונים נשארו מילה אחת
+    ליד המקום), מחזירים אותם למקומם לפי המילים הישנות שלהם. רצה אחרי כל שמירה ולפני כל העלאה לענן, ולא עושה דבר
+    כשהכול תואם. מחזירה את מה שהוזז, או None."""
+    try:
+        key = key or _ruler_key(folder)
+        if not key:
+            return None
+        import reference_corrections as rcorr
+        from relisten_rerun import reference_words
+        if words is None:
+            words = _ruler_words(folder, read_state(folder))
+        got = rcorr.reanchor(key[0], key[1], words, reference_words)
+        if got.get("written"):
+            print(f"  🔧 ruler healed: {len(got['moves'])} corrections moved back, {len(got['left'])} left")
+            try:
+                import decisions
+                decisions.forget_board(*key)
+            except Exception:  # noqa: BLE001
+                pass
+            return got
+    except Exception as err:  # noqa: BLE001 — רשת ביטחון לא מפילה שמירה
+        print(f"  ⚠️ ruler heal failed: {err}")
+    return None
 
 
 def _ruler_words(folder: str, state: dict) -> list[str]:
