@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeRules, applyText, applyToItem, applyToItems, applyWord, normalizePair, opNames, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
+import { activeRules, applyText, applyToItem, applyToItems, applyWord, coversRule, isTarget, normalizePair, opNames, sharedPrefix, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
 import type { Reading, ReviewItem } from "./types";
 
 const KEDERA: Rule = { id: "a", from: ["גדרה", "גדירה", "קדרה"], to: "קדירה", prefixes: true };
@@ -47,9 +47,21 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
   });
 
   it("תיקון שהוקלד עם אות שימוש משותפת נשמר בצורה הכללית", () => {
-    expect(normalizePair(["הגדרה"], "הקדירה")).toEqual({ from: ["גדרה"], to: "קדירה" });
+    // הכלל נשמר כפי שנכתב; האות הראשונה נחתכת רק כשהמשתמש ביקש, כי לפעמים היא חלק מהמילה ("מקדש")
+    expect(normalizePair(["הגדרה"], "הקדירה")).toEqual({ from: ["הגדרה"], to: "הקדירה" });
+    expect(normalizePair(["הגדרה"], "הקדירה", true)).toEqual({ from: ["גדרה"], to: "קדירה" });
+    expect(sharedPrefix("הגדרה", "הקדירה")).toBe("ה");
+    expect(sharedPrefix("אמר", "אומר")).toBe("");
+    expect(sharedPrefix("בין", "בן")).toBe("");
+    const mikdash: Rule = { id: "m", ...normalizePair(["מקדש"], "מקדיש"), prefixes: true };
+    expect(mikdash.from).toEqual(["מקדש"]);
+    expect(applyWord("המקדש", [mikdash])).toBe("המקדיש");
+    expect(applyWord("הקדש", [mikdash])).toBe("הקדש");
+    expect(applyWord("קדש", [mikdash])).toBe("קדש");
     expect(normalizePair(["גדרה,"], "קדירה.")).toEqual({ from: ["גדרה"], to: "קדירה" });
-    expect(normalizePair(["הזיה"], "הזיעה")).toEqual({ from: ["זיה"], to: "זיעה" });
+    expect(normalizePair(["ראשי"], 'רש"י,')).toEqual({ from: ["ראשי"], to: 'רש"י' });          // הגרשיים של הצורה הנכונה נשמרים
+    expect(applyWord("בראשי.", [{ id: "q", from: ["ראשי"], to: 'רש"י', prefixes: true }])).toBe('ברש"י.');
+    expect(normalizePair(["רשי"], 'רש"י').from).toEqual([]);                                    // הבדל של גרשיים בלבד אינו כלל
     expect(normalizePair(["אמר"], "אומר")).toEqual({ from: ["אמר"], to: "אומר" });
     expect(normalizePair(["בין"], "בן")).toEqual({ from: ["בין"], to: "בן" });
     expect(normalizePair(["גדרה", "גדירה", "קדירה", "גדרה"], "קדירה")).toEqual({ from: ["גדרה", "גדירה"], to: "קדירה" });
@@ -95,5 +107,25 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
     expect(names[0]).toBe("@op");
     expect(JSON.parse(names[1])).toEqual({ op: "rule", id: "r1", from: ["גדרה"], to: "קדירה" });
     expect(names.every(n => typeof n === "string")).toBe(true);
+  });
+
+  it("מילה שכבר נכונה לא משתנה, והחלה שנייה לא משנה כלום", () => {
+    const rule: Rule = { id: "s", from: ["שנה"], to: "משנה", prefixes: true };
+    expect(applyWord("שנה", [rule])).toBe("משנה");
+    expect(applyWord("משנה", [rule])).toBe("משנה");
+    expect(applyWord("המשנה", [rule])).toBe("המשנה");
+    expect(applyWord("בשנה", [rule])).toBe("במשנה");
+    expect(isTarget("משנה", [rule])).toBe(true);
+    const once = applyText("שנה אחת, המשנה אומרת ובשנה השנייה", [rule, KEDERA]).text;
+    expect(applyText(once, [rule, KEDERA])).toEqual({ text: once, count: 0 });
+    const chain: Rule[] = [{ id: "1", from: ["אבג"], to: "בבב", prefixes: false }, { id: "2", from: ["בבב"], to: "גגג", prefixes: false }];
+    expect(applyWord("אבג", chain)).toBe("בבב");                                                // שרשרת לא מתגלגלת הלאה
+  });
+
+  it("מקום עם נוסח אחד מלכתחילה לא נעלם בגלל כלל, וכלל מאוחד מכסה את התוספת שלו", () => {
+    const single = item("one", [rd("גדרה", ["המנוע"])]);
+    expect(applyToItem(single, [KEDERA])).not.toBeNull();
+    expect(coversRule(KEDERA, { id: "x", from: ["גדירה"], to: "קדירה", prefixes: true })).toBe(true);
+    expect(coversRule(KEDERA, { id: "x", from: ["אחרת"], to: "קדירה", prefixes: true })).toBe(false);
   });
 });

@@ -399,7 +399,11 @@ test('"להחליף כך בכל השיעור": הכלל נוצר מהמילה, �
   await page.getByTestId('rv-ctx').nth(1).tap();                             // "הגדרה" בהקשר
   await page.getByTestId('rv-cinput').fill('הקדירה');
   await page.getByTestId('rv-call').tap();
-  await expect(page.getByTestId('rv-chint')).toContainText('גדרה');          // הכלל הכללי: גדרה ← קדירה (בלי ה' המשותפת)
+  // הכלל נשמר כפי שנכתב. האות המשותפת נחתכת רק כשהמשתמש מסמן שהיא אינה חלק מהמילה
+  await expect(page.getByTestId('rv-chint')).toContainText('הגדרה');
+  await expect(page.getByTestId('rv-cstrip')).toContainText('גדרה ← קדירה');
+  await page.getByTestId('rv-cstrip').tap();
+  await expect(page.getByTestId('rv-chint')).toContainText('בכל השיעור: גדרה ← קדירה');
   await expect(page.getByTestId('rv-chint')).toContainText('קדירה');
   await page.getByTestId('rv-csave').tap();
   await expect(page.locator('.rv-toast')).toContainText('נשמר לכל השיעור: גדרה ← קדירה');
@@ -411,20 +415,56 @@ test('"להחליף כך בכל השיעור": הכלל נוצר מהמילה, �
   await expect(page.getByTestId('rv-rule')).toHaveCount(1);
   await expect(page.getByTestId('rv-rule')).toContainText('גדרה');
   // מוסיפים צורה שנייה לאותה מילה ממסך הכללים
-  await page.getByTestId('rv-rule-from').fill('גדירה, גדרה');
+  await page.getByTestId('rv-rule-from').fill('גדירה, גדירא');
   await page.getByTestId('rv-rule-to').fill('קדירה');
   await expect(page.getByTestId('rv-rule-hint')).toContainText('1 מקומות ירדו מהתור');
   await page.getByTestId('rv-rule-add').tap();
   await expect(page.getByTestId('rv-rule')).toHaveCount(2);
   await page.getByTestId('rv-rules').getByRole('button', { name: 'סגור' }).click();
   expect(await count(page)).toBe(2);                                         // גם "בגדירה / בקדירה" נפתר, עם אות השימוש
-  expect(await page.evaluate('Object.values(JSON.parse(localStorage.getItem("review-rules-local")).rules)[0].length')).toBe(2);
+  // מצב ניסיון לא כותב את הכללים לזיכרון של הטלפון — כלל של ניסיון לא יגיע לתור האמיתי
+  expect(await page.evaluate('localStorage.getItem("review-rules-local")')).toBeNull();
   // ביטול הכלל השני (זה שכולל את "גדירה") מחזיר את המקום שלו לתור; הכלל הראשון נשאר
   await page.getByTestId('rv-rules-open').tap();
   await page.getByTestId('rv-rule-del').nth(1).tap();
   await expect(page.getByTestId('rv-rule')).toHaveCount(1);
   await page.getByTestId('rv-rules').getByRole('button', { name: 'סגור' }).click();
   expect(await count(page)).toBe(3);
+});
+
+test('כלל שפותר את השאלה הנוכחית: עוברים לשאלה הבאה בלי ש"נשמר" של הקודמת נשאר עליה, והתשובה הבאה לא מבטלת אותה', async ({ page }) => {
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await page.getByTestId('rv-advance').tap();                                // המתג כבוי: תשובה נשמרת ונשארים בשאלה
+  await expect(page.getByTestId('rv-place')).toHaveText('גדרה');
+  await page.getByTestId('rv-place').tap();
+  await page.getByTestId('rv-winput').fill('קדירה');
+  await page.getByTestId('rv-wall').tap();                                   // "להחליף כך בכל השיעור" מהמקום המודגש
+  await page.getByTestId('rv-wsave').tap();
+  // הכלל פתר את המקום: הוא ירד מהתור, והמסך עבר לבד לשאלה הבאה
+  await expect(page.getByTestId('rv-place')).toHaveText('בגדירה');
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('rv-held')).toHaveCount(0);                  // אין "נשמר" של השאלה הקודמת
+  const before = await lastAnswer(page);
+  expect(before.typed ?? before.chosen).toBe('קדירה');                       // התשובה הראשונה נשמרה
+  await page.locator('.rv-ans').first().tap();                               // עונים על השאלה החדשה
+  await expect(page.getByTestId('rv-held')).toBeVisible();
+  await expect(page.getByTestId('rv-place')).toHaveText('בגדירה');           // נשארים בשאלה שנענתה, כמו שהמתג קובע
+});
+
+test('המתג "תיקון מילה במילה בתוך נוסח" נשמר אחרי סגירה ופתיחה', async ({ page }) => {
+  await fakeQueue(page, STANDARD);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await page.getByTestId('rv-editwords').tap();
+  await expect(page.getByTestId('rv-editwords')).toHaveAttribute('aria-checked', 'true');
+  await page.reload();
+  await page.locator('.rv-rec').first().click({ timeout: 40_000 });
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-editwords')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('rv-ow').first().tap();                        // נגיעה במילה פותחת תיקון, לא שומרת תשובה
+  await expect(page.getByTestId('rv-cpop')).toBeVisible();
 });
 
 test('תיקון מילה במילה בתוך נוסח: המילים שתוקנו ביד גוברות, ושאר הנוסח מאושר כמו שהוא', async ({ page }) => {

@@ -364,3 +364,77 @@ def test_fix_a_context_word_becomes_a_reference_correction(zil):
         cq.fix_word({**body, "side": "middle"})
     undone = cq.undo({"set": "zilberman", "item": "lesson", "undo": res["undo"]}, via="phone")
     assert undone.get("saved") is not False and rcorr.corrections("zilberman", "lesson") == []
+
+
+@needs_zil
+def test_fix_word_never_guesses_between_identical_neighbours_or_breaks_another_question(zil):
+    """ביקורת 09.12.2026: כשהמילה לא במקום המחושב ויש כמה מילים זהות בסביבה — דחייה, לא ניחוש.
+    מילה שהיא חלק משאלה אחרת (של כמה מילים) בתור — דחייה, כדי שהשאלה ההיא לא תרד מהתור בלי תשובה."""
+    q = cq.build("zilberman", "lesson")
+    ref = cq.decisions.base_scorer("zilberman", "lesson").base_ref
+    refs = [x for x in q["items"] if x["kind"] == "ref"]
+    base = {"set": "zilberman", "item": "lesson", "side": "before", "new": "תיקוןלבדיקה"}
+    twice = None
+    for a in refs:
+        for d in range(1, min(cq.CTX, a["ref_start"]) + 1):
+            guess = a["ref_start"] - d
+            window = [ref[j] for j in range(guess - 3, guess + 4) if 0 <= j < a["ref_start"] and j != guess]
+            word = next((w for w in window if window.count(w) >= 2 and w != ref[guess]), None)
+            if word:
+                twice = (a, d, word)
+                break
+        if twice:
+            break
+    if twice:
+        a, d, word = twice
+        with pytest.raises(cq.Conflict):
+            cq.fix_word({**base, "place": a["id"], "d": d, "old": word, "old_key": a["old_key"]}, via="phone")
+    wide = [(x["ref_start"], x["ref_end"]) for x in refs if x["ref_end"] - x["ref_start"] > 1]
+    near = next(((a, a["ref_start"] - j, j) for a in refs for (x, y) in wide for j in range(x, y)
+                 if (x, y) != (a["ref_start"], a["ref_end"]) and 1 <= a["ref_start"] - j <= cq.CTX), None)
+    if near:
+        a, d, j = near
+        with pytest.raises(cq.Conflict) as err:
+            cq.fix_word({**base, "place": a["id"], "d": d, "old": ref[j], "old_key": a["old_key"]}, via="phone")
+        assert "שאלה אחרת" in str(err.value) or "מקום אחר" in str(err.value)
+    assert rcorr.corrections("zilberman", "lesson") == []                   # שום דבר לא נשמר
+    if not twice and not near:
+        pytest.skip("אין בעותק מקרה מתאים")
+
+
+def test_rules_merge_ignores_a_lone_punctuation_mark_and_keeps_single_reading_places():
+    """כמו בטלפון: סימן שעומד לבד לא מונע איחוד; ומקום עם נוסח אחד מלכתחילה לא נעלם בגלל כלל."""
+    rule = {"id": "k", "from": ["גדרה"], "to": "קדירה", "prefixes": True}
+    r = lambda text, name: {"text": text, "names": [name], "families": [], "count": 1}   # noqa: E731
+    two = {"id": "s:1", "readings": [r("גדרה — רותחת", "המנוע"), r("קדירה רותחת", "מילאי")]}
+    one = {"id": "s:2", "readings": [r("גדרה", "המנוע")]}
+    stats: dict = {}
+    out = cq.with_rules([two, one], [rule], stats)
+    assert [x["id"] for x in out] == ["s:2"] and stats["rule"] == 1
+
+
+@needs_zil
+def test_rule_also_corrects_the_ruler_and_removal_restores_it(zil):
+    """09.12.2026 (אושר): כלל החלפה מתקן גם את הסרגל — מקום פתוח שהכלל פותר נעשה ידוע, ומילה ידועה בצורה השגויה
+    מוחלפת. מחיקת הכלל מחזירה את הסרגל בדיוק למה שהיה, וגרסת הסרגל עולה בכל שינוי."""
+    from relisten_rerun import known_reference
+    before_ref = known_reference(zil, ec.ZIL_UNTIL)
+    before_version = ec.ref_version("zilberman", "lesson")
+    q = cq.build("zilberman", "lesson")
+    target = next(x for x in q["items"] if x["kind"] == "listen" and len(x["readings"]) == 2
+                  and all(len((r["text"] or "").split()) == 1 for r in x["readings"]))
+    wrong, right = target["readings"][1]["text"], target["readings"][0]["text"]
+    cq.add_rule({"set": "zilberman", "item": "lesson", "from": [wrong], "to": right, "id": "op-88"})
+    after_ref = known_reference(zil, ec.ZIL_UNTIL)
+    assert len(after_ref) == len(before_ref)                                        # מספר המילים לא משתנה
+    assert sum(k for _, k in after_ref) > sum(k for _, k in before_ref)             # המקום שנפתר נעשה ידוע
+    s, e = target["ref_start"], target["ref_end"]
+    from relisten_rerun import reference_words
+    assert [w for w, _ in after_ref[s:e]] == reference_words(right) and all(k for _, k in after_ref[s:e])
+    wrong_n = reference_words(wrong)[0]
+    assert all(w != wrong_n for w, k in after_ref if k)                             # אין יותר מילה ידועה בצורה השגויה
+    assert ec.ref_version("zilberman", "lesson") > before_version
+    assert known_reference(zil, ec.ZIL_UNTIL, rules=[]) == before_ref               # בלי כללים: הסרגל המקורי
+    cq.remove_rule({"set": "zilberman", "item": "lesson", "id": "op-88"})
+    assert known_reference(zil, ec.ZIL_UNTIL) == before_ref
+    assert ec.ref_version("zilberman", "lesson") > before_version + 1

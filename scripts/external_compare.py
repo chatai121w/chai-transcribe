@@ -1059,7 +1059,18 @@ def ref_version(set_id: str, item_id: str) -> int:
     item_id = resolve_item(set_id, item_id)
     if set_id == "plain-30" and item_id == "all":
         return sum(rcorr.load(set_id, c["name"])["version"] for c in _plain_clips())
-    return rcorr.load(set_id, item_id)["version"]
+    return rcorr.load(set_id, item_id)["version"] + rules_revision(set_id)
+
+
+def rules_revision(set_id: str) -> int:
+    """09.12.2026: גם כלל החלפה של ההקלטה משנה את הסרגל (בזילברמן), ולכן הוא חלק ממספר הגרסה של הסרגל."""
+    if set_id != "zilberman":
+        return 0
+    lab = os.path.join(HERE, "scripts", "lab")
+    if lab not in sys.path:
+        sys.path.insert(0, lab)
+    import replace_rules
+    return replace_rules.revision(ZIL_OLD)
 
 
 def board(set_id: str, item_id: str, corrections: dict | None = None) -> dict:

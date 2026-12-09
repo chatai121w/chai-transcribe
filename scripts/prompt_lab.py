@@ -91,7 +91,7 @@ def reference() -> list[tuple[str, bool]]:
     """
     global _REF, _REF_STAMP
     import reference_corrections
-    stamp = reference_corrections.stamp_for_folder(OLD_DIR)
+    stamp = (reference_corrections.stamp_for_folder(OLD_DIR), rr.rules_stamp(OLD_DIR))
     with _REF_LOCK:
         if _REF is None or stamp != _REF_STAMP:
             _REF = rr.known_reference(OLD_DIR, UNTIL)
@@ -282,7 +282,7 @@ _RESCORE: dict = {}
 def ruler_stamp():
     """חותמת הסרגל הנוכחי: משתנה בכל פעם שקובץ תיקוני הסרגל משתנה."""
     import reference_corrections
-    return reference_corrections.stamp_for_folder(OLD_DIR)
+    return (reference_corrections.stamp_for_folder(OLD_DIR), rr.rules_stamp(OLD_DIR))      # גם כלל החלפה משנה את הסרגל
 
 
 def _current_score(folder: str) -> dict:

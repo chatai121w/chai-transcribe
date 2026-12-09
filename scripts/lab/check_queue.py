@@ -248,7 +248,7 @@ def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) 
         merged: dict = {}
         for r in q.get("readings") or []:
             text = replace_rules.apply_text(r.get("text") or "", rules)[0]
-            key = " ".join(replace_rules.core(w) for w in text.split())
+            key = " ".join(c for c in (replace_rules.core(w) for w in text.split()) if c)     # כמו בטלפון: סימן שעומד לבד לא נספר
             g = merged.get(key)
             if g is None:
                 merged[key] = {**r, "text": text, "names": list(r.get("names") or []), "families": list(r.get("families") or [])}
@@ -259,7 +259,7 @@ def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) 
             g["external"] = len(g["families"])
             g["is_ref"] = bool(g.get("is_ref") or r.get("is_ref"))
             g["is_main"] = bool(g.get("is_main") or r.get("is_main"))
-        if len(merged) <= 1:
+        if len(merged) <= 1 and len(q.get("readings") or []) > 1:      # רק מקום שהכלל באמת איחד בו נוסחים
             if stats is not None:
                 stats["rule"] = stats.get("rule", 0) + 1
             continue
@@ -659,6 +659,9 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
     session = str(body.get("session") or "")[:40]
     source = (VIA_HE.get(via, VIA_HE["desktop"]) + " · תיקון מילה בהקשר")[:160]
     folder = listen_folder(set_id, item_id)
+    # שאלות אחרות בתור, מסוג "מקום בטקסט", של יותר ממילה אחת: מילה מתוכן מתקנים בתשובה על השאלה שלהן
+    other_refs = [(q["ref_start"], q["ref_end"]) for q in build(set_id, item_id)["items"]
+                  if q.get("kind") == "ref" and q.get("ref_end", 0) - q.get("ref_start", 0) > 1]
     with _ext_lock():
         spans = _spot_spans(set_id, folder, _routes().read_state(folder)) if folder else {}
         if kind == "ref":
@@ -670,10 +673,19 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
                 raise ValueError("במקום כזה אפשר לתקן רק את שלוש המילים הקרובות למקום המודגש, מכל צד")
             s, e = spans[a]
         guess = s - d if side == "before" else e + d - 1
-        near = sorted((j for j in range(guess - 3, guess + 4) if 0 <= j < len(ref) and not s <= j < e), key=lambda j: abs(j - guess))
-        idx = next((j for j in near if ref[j] == old[0]), None)
-        if idx is None:
-            raise Conflict("המילה לא נמצאה במקום שבו הוצגה. התור יתרענן.")
+        exact = 0 <= guess < len(ref) and not s <= guess < e and ref[guess] == old[0]
+        if exact:
+            idx = guess
+        else:
+            # המילה לא במקום המחושב. אם המקום המחושב שייך למקום שמיעה אחר — שם המילה כבר הוכרעה אחרת, ולא מחפשים מילה זהה בסביבה
+            if any(x <= guess < y for sid, (x, y) in spans.items() if not (kind == "listen" and sid == a)):
+                raise Conflict("המילה הזאת שייכת למקום אחר, שכבר הוכרע. התור יתרענן.")
+            hits = [j for j in range(guess - 3, guess + 4) if 0 <= j < len(ref) and not s <= j < e and ref[j] == old[0]]
+            if len(hits) != 1:                                       # אין, או שיש כמה מילים זהות בסביבה: לא מנחשים איזו
+                raise Conflict("המילה לא נמצאה במקום שבו הוצגה. התור יתרענן.")
+            idx = hits[0]
+        if any(x <= idx < y for x, y in other_refs if not (kind == "ref" and (x, y) == (s, e))):
+            raise Conflict("המילה הזאת היא חלק משאלה אחרת בתור. תקן אותה בתשובה על השאלה ההיא")
         if any(x <= idx < y for sid, (x, y) in spans.items() if not (kind == "listen" and sid == a)):
             raise Conflict("המילה הזאת שייכת למקום אחר, שנשאל בנפרד")
         taken = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None and c["ref_start"] <= idx < c["ref_end"]]
@@ -689,6 +701,29 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
     entry = res.get("entry") or {}
     return {"kind": "word", "saved": True, "entry": entry, "index": idx, "version": res.get("version"),
             "undo": {"kind": "ref", "entry_id": entry.get("id"), "seq": (res.get("log") or {}).get("seq")}, "rescoring": True}
+
+
+def _before_ruler_change(set_id: str, item_id: str):
+    """לפני שכלל משנה את הסרגל: שומרים לוח "לפני", כדי שהשינוי יירשם בהיסטוריה עם לפני ואחרי."""
+    try:
+        decisions.prime_board(set_id, item_id)
+        return ec.ref_version(set_id, item_id), decisions._state_of(set_id, item_id)
+    except Exception:  # noqa: BLE001 — רישום ההיסטוריה לא מפיל את שמירת הכלל
+        return None
+
+
+def _after_ruler_change(set_id: str, item_id: str, ticket, session: str, row: dict) -> None:
+    """אחרי שכלל שינה את הסרגל: שורה ביומן ההכרעות, וספירה מחדש של כל הנוסחים ברקע (כמו אחרי תיקון של הטקסט הנכון)."""
+    try:
+        decisions.append_log(set_id, item_id, {**row, "session": session[:40]})
+    except Exception:  # noqa: BLE001
+        pass
+    if ticket is None:
+        return
+    try:
+        decisions._schedule(set_id, item_id, item_id, ticket[1], ticket[0], session[:40])
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _rules_folder(body: dict) -> tuple[str, str, str]:
@@ -719,10 +754,13 @@ def add_rule(body: dict, via: str = "desktop") -> dict:
         stats: dict = {}
         with_rules(build(set_id, item_id)["items"], [trial], stats)
         return {"dry_run": True, "kind": "rule", "saved": False, "rule": trial, "resolved": stats.get("rule", 0)}
+    ticket = _before_ruler_change(set_id, item_id)
     rule = replace_rules.add(folder, sources, target, prefixes=body.get("prefixes", True) is not False, via=via,
                              rule_id=str(body.get("id") or "")[:60] or None)
     with _CACHE_LOCK:
         _CACHE.pop((set_id, item_id), None)
+    _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),
+                        {"action": "rule", "via": via, "from": rule["from"], "to": rule["to"], "rule": rule["id"]})
     return {"kind": "rule", "saved": True, "rule": rule, "resolved": max(0, before - build(set_id, item_id)["total"])}
 
 
@@ -731,11 +769,14 @@ def remove_rule(body: dict, via: str = "desktop") -> dict:
     set_id, item_id, folder = _rules_folder(body)
     if body.get("dry_run"):
         return {"dry_run": True, "kind": "rule-off", "saved": False}
+    ticket = _before_ruler_change(set_id, item_id)
     rule = replace_rules.remove(folder, str(body.get("id") or ""))
     if rule is None:
         raise ValueError("אין כלל כזה, או שכבר בוטל")
     with _CACHE_LOCK:
         _CACHE.pop((set_id, item_id), None)
+    _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),
+                        {"action": "rule-off", "via": via, "from": rule["from"], "to": rule["to"], "rule": rule["id"]})
     return {"kind": "rule-off", "saved": True, "rule": rule}
 
 

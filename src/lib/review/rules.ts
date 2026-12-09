@@ -42,20 +42,51 @@ function* splitPrefix(word: string): Generator<[string, string]> {
   }
 }
 
-/** מנקה כלל שהוקלד. צורה אחת שחולקת אות שימוש עם היעד ("הגדרה" ← "הקדירה") נשמרת בלי האות ("גדרה" ← "קדירה"). */
-export function normalizePair(sources: string[], target: string): { from: string[]; to: string } {
-  let to = core(target);
+/** המילה בלי פיסוק בקצוות, אבל עם הגרשיים שבתוכה — כך נשמרת הצורה הנכונה (למשל רש"י). */
+export function edges(word: string): string {
+  const m = EDGE.exec(word || "");
+  return m ? m[2] : "";
+}
+
+/**
+ * האם המילה כבר כתובה בצורה הנכונה של אחד הכללים (לבדה, או עם עד שלוש אותיות שימוש לפניה).
+ * מילה כזאת לא נוגעים בה: כך "שנה ← משנה" לא הופך "משנה" ל"ממשנה", והחלה שנייה לא משנה כלום.
+ */
+export function isTarget(plain: string, rules: Rule[]): boolean {
+  for (const rule of rules) {
+    const to = (rule.to || "").replace(INNER, "");
+    if (!to) continue;
+    if (plain === to) return true;
+    if (rule.prefixes && plain.endsWith(to)) {
+      const head = plain.slice(0, plain.length - to.length);
+      if (head.length > 0 && head.length <= MAX_PREFIX && [...head].every(ch => PREFIX_LETTERS.includes(ch))) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * אות שימוש אחת שגם הצורה השגויה וגם הנכונה מתחילות בה ("הגדרה" / "הקדירה" ← "ה"), או "" אם אין.
+ * רק הצעה למשתמש: האות היא לפעמים חלק מהמילה עצמה ("מקדש" / "מקדיש"), ולכן לא חותכים אותה לבד.
+ */
+export function sharedPrefix(source: string, target: string): string {
+  const s = core(source), t = core(target);
+  return s.length > MIN_STEM && t.length > MIN_STEM && s[0] === t[0] && PREFIX_LETTERS.includes(s[0]) ? s[0] : "";
+}
+
+/**
+ * מנקה כלל שהוקלד: בלי פיסוק בקצוות, בלי כפילויות, ובלי צורה שזהה ליעד. הכלל נשמר בדיוק כפי שנכתב.
+ * strip — רק כשהמשתמש ביקש: צורה אחת שחולקת אות שימוש עם היעד ("הגדרה" ← "הקדירה") נשמרת בלי האות ("גדרה" ← "קדירה").
+ */
+export function normalizePair(sources: string[], target: string, strip = false): { from: string[]; to: string } {
+  let to = edges(target);
+  const cut = strip && sources.length === 1 ? sharedPrefix(sources[0], target) : "";
+  if (cut) to = to.slice(1);
   const out: string[] = [];
   for (const raw of sources) {
     let s = core(raw);
-    if (!s) continue;
-    let t = to;
-    while (sources.length === 1 && s.length > MIN_STEM && t.length > MIN_STEM && s[0] === t[0] && PREFIX_LETTERS.includes(s[0])) {
-      s = s.slice(1);
-      t = t.slice(1);
-    }
-    if (sources.length === 1) to = t;
-    if (s && s !== to && !out.includes(s)) out.push(s);
+    if (cut) s = s.slice(1);
+    if (s && s !== core(to) && !out.includes(s)) out.push(s);
   }
   return { from: out, to };
 }
@@ -66,7 +97,7 @@ export function applyWord(word: string, rules: Rule[]): string {
   if (!m) return word;
   const [, lead, body, tail] = m;
   const plain = body.replace(INNER, "");
-  if (!plain) return word;
+  if (!plain || isTarget(plain, rules)) return word;
   for (const rule of rules) if (rule.from.includes(plain)) return lead + rule.to + tail;
   for (const rule of rules) {
     if (!rule.prefixes) continue;
@@ -108,7 +139,7 @@ export function applyToItem(item: ReviewItem, rules: Rule[]): ReviewItem | null 
     g.is_ref = g.is_ref || r.is_ref;
     g.is_main = g.is_main || r.is_main;
   }
-  if (merged.size <= 1) return null;
+  if (merged.size <= 1 && item.readings.length > 1) return null;      // רק מקום שהכלל באמת איחד בו נוסחים
   return {
     ...item, readings: [...merged.values()], place: applyText(item.place || "", rules).text,
     context_before: item.context_before.map(w => applyWord(w, rules)), context_after: item.context_after.map(w => applyWord(w, rules)),
@@ -153,9 +184,13 @@ export function rulesFromReadings(readings: Reading[]): Rule[] {
  */
 export function activeRules(cloud: Rule[], local: Rule[], removed: string[]): Rule[] {
   const kept = cloud.filter(r => !removed.includes(r.id));
-  const waiting = local.filter(l => !removed.includes(l.id) && !cloud.some(c => c.id === l.id || (c.to === l.to && l.from.every(f => c.from.includes(f)))));
+  const waiting = local.filter(l => !removed.includes(l.id) && !cloud.some(c => coversRule(c, l)));
   return [...kept, ...waiting.map(r => ({ ...r, pending: true }))];
 }
+
+/** האם הכלל covers מכיל את הכלל rule: אותו מזהה, או אותה צורה נכונה וכל הצורות השגויות שלו (המחשב מאחד כללים כאלה). */
+export const coversRule = (covers: Rule, rule: Rule): boolean =>
+  covers.id === rule.id || (covers.to === rule.to && rule.from.every(f => covers.from.includes(f)));
 
 /** המטען של פעולה מיוחדת, כפי שהוא נשלח בשדה names. */
 export const opNames = (payload: Record<string, unknown>): string[] => [OPS_MARK, JSON.stringify(payload)];

@@ -26,7 +26,7 @@ import {
   clipBlob, fetchConflicts, fetchDoneMarks, fetchMockItems, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
-import { activeRules, applyToItems, normalizePair, opNames, resolvedBy, type Rule } from "@/lib/review/rules";
+import { activeRules, applyToItems, core, coversRule, normalizePair, opNames, resolvedBy, sharedPrefix, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
 import type { ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
@@ -38,6 +38,7 @@ const NOTES_KEY = "conflict-notes";
 const DONE_KEY = "done-marks";
 const OPS_ROWS_KEY = "ops-rows";
 const LOCAL_RULES_KEY = "review-rules-local";
+const WORD_FIXES_KEY = "review-word-fixes";
 /** בשאלה של דף השמיעה: רק שלוש המילים הקרובות לכל צד אפשר לתקן אחת-אחת (אחריהן אולי מתחיל מקום אחר). */
 const LISTEN_NEAR = 3;
 
@@ -46,6 +47,10 @@ function readLocalRules(): { rules: Record<string, Rule[]>; removed: string[] } 
     const v = JSON.parse(localStorage.getItem(LOCAL_RULES_KEY) || "{}");
     return { rules: v && typeof v.rules === "object" && v.rules ? v.rules : {}, removed: Array.isArray(v?.removed) ? v.removed : [] };
   } catch { return { rules: {}, removed: [] }; }
+}
+type WordFixes = Record<string, { text: string; opId: string }>;
+function readWordFixes(): WordFixes {
+  try { const v = JSON.parse(localStorage.getItem(WORD_FIXES_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
 const SPEEDS = [0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5];
 const BOOSTS = [0.5, 1, 2, 3, 4, 6];
@@ -65,11 +70,13 @@ interface Prefs {
   pick: Group;
   /** אחרי תשובה: לעבור לבד לשאלה הבאה (ולהשמיע אותה). כבוי — התשובה נשמרת ונשארים בשאלה (09.12.2026). */
   advance: boolean;
+  /** תיקון מילה במילה בתוך נוסח: נגיעה במילה מתקנת רק אותה. נשמר בין פתיחות (09.12.2026). */
+  editWords: boolean;
   /** קטע לפי דקות, לכל הקלטה בנפרד (09.12.2026): [מדקה, עד דקה]. נשמר בטלפון יחד עם שאר ההגדרות. */
   ranges: Record<string, [number, number]>;
 }
 const DEF: Prefs = { theme: "paper", size: 18, rate: 1, boost: 1, clarity: false, repeat: 1, auto: true, certain: false,
-  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "", onlySig: false, pick: "", advance: true, ranges: {} };
+  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "", onlySig: false, pick: "", advance: true, editWords: false, ranges: {} };
 
 function loadPrefs(): Prefs {
   const base = { ...DEF, theme: reviewPlatform().defaultTheme ?? DEF.theme };
@@ -130,17 +137,38 @@ export default function Review() {
   /** 09.12.2026 — תיקון של מילה מההקשר (לא המקום המודגש), וכללי החלפה לכל ההקלטה ("כל X הוא Y"). */
   const [ctxPop, setCtxPop] = useState<null | { side: "before" | "after"; d: number; word: string; shown: string; text: string; all: boolean;
     /** כשהמילה היא מתוך אחד הנוסחים שבבחירות: מספר הנוסח ומספר המילה בו. */
-    opt?: { ri: number; wi: number } }>(null);
+    opt?: { ri: number; wi: number };
+    /** בכלל לכל השיעור: האות הראשונה, המשותפת לשגויה ולנכונה, אינה חלק מהמילה (רק כשהמשתמש סימן). */
+    strip?: boolean }>(null);
   /** 09.12.2026 — תיקון מילה במילה בתוך נוסח: המילים שתוקנו ביד גוברות כשמאשרים את הנוסח, ושאר המילים מאושרות כמו שהן. */
-  const [editWords, setEditWords] = useState(false);
+  const editWords = prefs.editWords;
   const [optFixes, setOptFixes] = useState<Record<string, string>>({});
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [ruleDraft, setRuleDraft] = useState({ from: "", to: "", prefixes: true });
+  const [ruleDraft, setRuleDraft] = useState({ from: "", to: "", prefixes: true, strip: false });
   const [ops, setOps] = useState<OpsRow[]>([]);
-  const [localRules, setLocalRules] = useState(readLocalRules);
+  // מצב ניסיון לא קורא ולא כותב את הכללים השמורים בטלפון — כלל של ניסיון לא יגיע לתור האמיתי
+  const [localRules, setLocalRules] = useState(() => (DRY ? { rules: {}, removed: [] } : readLocalRules()));
   /** תיקוני מילה שנעשו מאז שהדף נפתח: "מקום|צד|מרחק" ← הטקסט החדש ומזהה הפעולה (לביטול). */
-  const [wordFixes, setWordFixes] = useState<Record<string, { text: string; opId: string }>>({});
-  useEffect(() => { try { localStorage.setItem(LOCAL_RULES_KEY, JSON.stringify(localRules)); } catch { /* */ } }, [localRules]);
+  const [wordFixes, setWordFixes] = useState<WordFixes>(() => (DRY ? {} : readWordFixes()));
+  useEffect(() => { if (DRY) return; try { localStorage.setItem(LOCAL_RULES_KEY, JSON.stringify(localRules)); } catch { /* */ } }, [localRules, DRY]);
+  useEffect(() => {
+    if (DRY) return;
+    try { localStorage.setItem(WORD_FIXES_KEY, JSON.stringify(Object.fromEntries(Object.entries(wordFixes).slice(-300)))); } catch { /* */ }
+  }, [wordFixes, DRY]);
+  // כלל שנוצר כאן וכבר הגיע מהמחשב: העותק המקומי יורד, כדי שלא יחזור אחרי שהכלל יבוטל
+  useEffect(() => {
+    setLocalRules(v => {
+      let changed = false;
+      const rules: Record<string, Rule[]> = {};
+      for (const [rec, list] of Object.entries(v.rules)) {
+        const cloud = ops.find(o => o.recording === rec)?.rules ?? [];
+        const left = list.filter(l => !cloud.some(c => coversRule(c, l)));
+        if (left.length !== list.length) changed = true;
+        if (left.length) rules[rec] = left;
+      }
+      return changed ? { ...v, rules } : v;
+    });
+  }, [ops]);
   const rulesOf = useCallback((rec: string) => activeRules(ops.find(o => o.recording === rec)?.rules ?? [], localRules.rules[rec] ?? [], localRules.removed),
     [ops, localRules]);
   /** התור אחרי כללי ההחלפה: מקום שכלל פתר לא נשאל, והנוסחים מוצגים אחרי הכלל. */
@@ -304,9 +332,13 @@ export default function Review() {
   const cur = currentItem(q);
   useEffect(() => {
     if (screen !== "question" || cur) return;
+    // השאלה ירדה מהתור (כלל פתר אותה, או שהמחשב סגר אותה): מנקים את המצב שלה, כדי ש"נשמר" שלה לא יישאר על השאלה הבאה
+    resetQuestion();
     const s = next(q);
     if (s.current) setQ(s); else { playerRef.current?.stop(); setScreen("done"); }
-  }, [screen, cur, q]);
+  }, [screen, cur, q]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // תשובה שמחכה שייכת תמיד לשאלה שמוצגת. אם השאלה התחלפה בלי לחיצה — התשובה נשארת שמורה, ורק השורה יורדת
+  useEffect(() => { if (held && cur && held.itemId !== cur.id) setHeld(null); }, [held, cur]);
 
   // ------------------------------------------------------------ הורדה מראש של הקטעים הבאים (באתר 30, באפליקציה 50)
   useEffect(() => {
@@ -434,6 +466,7 @@ export default function Review() {
   /** מושך חזרה תשובה שמחכה במקום (המתג כבוי): אם עוד לא נשלחה — מוחקים אותה; אם נשלחה — שולחים "ביטול". */
   const withdrawHeld = async () => {
     if (!held) return;
+    if (held.itemId !== cur?.id) { setHeld(null); return; }           // תשובה של שאלה אחרת לא מתבטלת מכאן לעולם
     if (!DRY && !(await outbox.withdraw(held.opId))) {
       await outbox.add(makeAnswer({ item_id: held.itemId, kind: "undo", undo_of: held.opId, label: cur?.place }));
       void flush();
@@ -497,9 +530,9 @@ export default function Review() {
   const recRules = recording ? rulesOf(recording) : [];
   const recItems = useMemo(() => items.filter(i => recording && recordingKey(i) === recording && i.status === "open"), [items, recording]);
   /** כלל חדש: כל אחת מהצורות השגויות היא תמיד המילה הנכונה, בהקלטה הזאת בלבד. */
-  const createRule = async (sources: string[], target: string, prefixes = true): Promise<boolean> => {
+  const createRule = async (sources: string[], target: string, prefixes = true, strip = false): Promise<boolean> => {
     if (!recording) return false;
-    const { from, to } = normalizePair(sources, target);
+    const { from, to } = normalizePair(sources, target, strip && prefixes);
     if (!from.length || !to) { say("כלל החלפה צריך מילה שגויה ומילה נכונה, שונות זו מזו", true, 4000); return false; }
     if ([...sources, target].some(w => /\s/.test(w.trim()))) { say("כלל החלפה הוא של מילה אחת במילה אחת", true, 4000); return false; }
     const rule: Rule = { id: newId(), from, to, prefixes };
@@ -513,15 +546,21 @@ export default function Review() {
   };
   const removeRule = async (rule: Rule) => {
     if (!recording) return;
-    if (!rule.pending || !(await outbox.withdraw(rule.id))) {
+    if (!rule.pending || DRY || !(await outbox.withdraw(rule.id))) {
       if (!(await sendOp({ op: "rule-off", id: rule.id }, `ביטול כלל: ${rule.to}`))) return;
     }
-    setLocalRules(v => ({ rules: { ...v.rules, [recording]: (v.rules[recording] ?? []).filter(r => r.id !== rule.id) }, removed: [...v.removed.filter(i => i !== rule.id), rule.id].slice(-200) }));
+    // יורדים גם עותקים מקומיים שהכלל הזה מכסה (המחשב מאחד כללים עם אותה צורה נכונה), כדי שלא יחזרו אחרי הביטול
+    setLocalRules(v => {
+      const mine = v.rules[recording] ?? [];
+      const gone = mine.filter(r => coversRule(rule, r)).map(r => r.id);
+      const ids = [...new Set([rule.id, ...gone])];
+      return { rules: { ...v.rules, [recording]: mine.filter(r => !ids.includes(r.id)) }, removed: [...v.removed.filter(i => !ids.includes(i)), ...ids].slice(-200) };
+    });
     say(`הכלל בוטל: ${rule.from.join(", ")} ← ${rule.to}`);
   };
   const addDraftRule = async () => {
     const sources = ruleDraft.from.split(/[,،\n]+/).map(w => w.trim()).filter(Boolean);
-    if (await createRule(sources, ruleDraft.to.trim(), ruleDraft.prefixes)) setRuleDraft({ from: "", to: "", prefixes: true });
+    if (await createRule(sources, ruleDraft.to.trim(), ruleDraft.prefixes, ruleDraft.strip)) setRuleDraft({ from: "", to: "", prefixes: true, strip: false });
   };
   const fixKey = (side: string, d: number) => `${cur?.id}|${side}|${d}`;
   const optKey = (ri: number, wi: number) => `${cur?.id}|o${ri}|${wi}`;
@@ -558,23 +597,37 @@ export default function Review() {
       const k = optKey(ctxPop.opt.ri, ctxPop.opt.wi);
       if (text === ctxPop.word) setOptFixes(m => { const c = { ...m }; delete c[k]; return c; });
       else setOptFixes(m => ({ ...m, [k]: text }));
-      if (ctxPop.all && text && text !== ctxPop.word) await createRule([ctxPop.word], text);
+      if (ctxPop.all && text && text !== ctxPop.word) await createRule([ctxPop.word], text, true, !!ctxPop.strip);
       else if (text !== ctxPop.word) say(`תוקן בנוסח: ${ctxPop.word} ← ${text || "(לא נאמרה)"}. עכשיו אשר את הנוסח`, false, 3600);
       setCtxPop(null);
       return;
     }
     const key = fixKey(ctxPop.side, ctxPop.d);
     if (!remove && !text) { say("כתוב את המילה הנכונה, או לחץ \"המילה לא נאמרה\"", true); return; }
-    if (!remove && text === ctxPop.shown && !wordFixes[key]) { say("לא שינית את המילה"); return; }
+    const prev = wordFixes[key];
+    if (!remove && !prev && text === ctxPop.shown && !ctxPop.all) { say("לא שינית את המילה"); return; }
+    if (prev && text === prev.text) { say("לא שינית את המילה"); return; }
+    // כלל של השיעור מציג את המילה אחרת, והמשתמש כתב את מה שכתוב באמת: אין מה לשלוח
+    if (!remove && !prev && text === ctxPop.word && ctxPop.word !== ctxPop.shown) {
+      say("בטקסט כבר כתוב כך. כלל ההחלפה של השיעור מציג את המילה אחרת; כדי להשאיר אותה, בטל את הכלל", true, 6500);
+      return;
+    }
+    if (prev && !remove && text === ctxPop.word) { await undoCtx(); return; }      // חזרה למילה המקורית = ביטול התיקון
     let did = false;
-    if (canFixAlone(ctxPop.d) && text !== ctxPop.shown) {
+    if (canFixAlone(ctxPop.d) && (prev || text !== ctxPop.shown)) {
+      if (prev) {                                                     // תיקון שני לאותה מילה: קודם מבטלים את הראשון, ורק אז שולחים חדש
+        if (DRY || !(await outbox.withdraw(prev.opId))) {
+          if (!(await sendOp({ op: "undo", of: prev.opId }, `ביטול תיקון: ${ctxPop.word}`))) return;
+        }
+        await new Promise(r => window.setTimeout(r, 8));              // כדי שהביטול ייווצר לפני התיקון החדש
+      }
       const sent = await sendOp({ op: "word", place: cur.place_key, side: ctxPop.side, d: ctxPop.d, old: ctxPop.word, new: text, old_key: cur.old_key },
         `תיקון מילה: ${ctxPop.word} ← ${text || "(לא נאמרה)"}`);
       if (!sent) return;
       setWordFixes(m => ({ ...m, [key]: { text, opId: sent } }));
       did = true;
     }
-    if (ctxPop.all && text) did = (await createRule([ctxPop.word], text)) || did;
+    if (ctxPop.all && text && text !== ctxPop.word) did = (await createRule([ctxPop.word], text, true, !!ctxPop.strip)) || did;
     else if (did) say(`נשמר: ${ctxPop.word} ← ${text || "(לא נאמרה)"}` + (DRY ? " (מצב ניסיון)" : ""));
     else if (!canFixAlone(ctxPop.d)) say("את המילה הזאת אפשר לתקן רק ככלל לכל השיעור. סמן \"להחליף כך בכל השיעור\"", true, 5000);
     if (did) setCtxPop(null);
@@ -939,7 +992,7 @@ export default function Review() {
           {/* 09.12.2026 — תיקון מילה במילה: כשהמתג פועל, נגיעה במילה בתוך נוסח מתקנת רק אותה. אחר כך מאשרים את הנוסח:
               המילים שתוקנו ביד גוברות, ושאר המילים מאושרות כמו שהן. */}
           <button type="button" className="rv-auto" role="switch" aria-checked={editWords} data-testid="rv-editwords"
-            onClick={() => { const on = !editWords; setEditWords(on); say(on ? "נגיעה במילה בתוך נוסח מתקנת רק אותה. אחר כך מאשרים את הנוסח" : "נגיעה בנוסח מאשרת אותו", false, 3200); }}>
+            onClick={() => { const on = !editWords; setPrefs({ editWords: on }); say(on ? "נגיעה במילה בתוך נוסח מתקנת רק אותה. אחר כך מאשרים את הנוסח" : "נגיעה בנוסח מאשרת אותו", false, 3200); }}>
             <span className="knob" aria-hidden="true" /><Pencil className="i" /><span>תיקון מילה במילה בתוך נוסח</span><b>{editWords ? "פועל" : "כבוי"}</b></button>
           <div className="rv-answers" role="group" aria-label="מה נאמר?">
             {shown.map((r, i) => (
@@ -1152,7 +1205,8 @@ export default function Review() {
     const fixed = ctxPop.opt ? (optFixed !== undefined && optFixed !== ctxPop.word ? { text: optFixed, opId: "" } : undefined) : wordFixes[fixKey(ctxPop.side, ctxPop.d)];
     const alone = ctxPop.opt ? true : canFixAlone(ctxPop.d);
     const text = ctxPop.text.trim();
-    const trial = text && text !== ctxPop.word ? normalizePair([ctxPop.word], text) : null;
+    const cut = text && text !== ctxPop.word ? sharedPrefix(ctxPop.word, text) : "";
+    const trial = text && text !== ctxPop.word ? normalizePair([ctxPop.word], text, !!ctxPop.strip) : null;
     const solved = trial && trial.from.length && trial.to
       ? resolvedBy(applyToItems(recItems, () => recRules), { id: "trial", from: trial.from, to: trial.to, prefixes: true }) : 0;
     return <>
@@ -1172,6 +1226,9 @@ export default function Review() {
           <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={ctxPop.all} data-testid="rv-call"
             onClick={() => setCtxPop(c => (c ? { ...c, all: !c.all } : c))}>
             <span className="knob" aria-hidden="true" /><Repeat className="i" /><span>להחליף כך בכל השיעור</span><b>{ctxPop.all ? "כן" : "לא"}</b></button>
+          {ctxPop.all && cut && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!ctxPop.strip} data-testid="rv-cstrip"
+            onClick={() => setCtxPop(c => (c ? { ...c, strip: !c.strip } : c))}>
+            <span className="knob" aria-hidden="true" /><span>האות "{cut}" בתחילת המילה אינה חלק ממנה ({core(ctxPop.word).slice(1)} ← {core(text).slice(1)})</span><b>{ctxPop.strip ? "כן" : "לא"}</b></button>}
           {ctxPop.all && trial && !!trial.from.length && <p className="rv-small rv-rulehint" data-testid="rv-chint">
             בכל השיעור: <b>{trial.from.join(", ")}</b> ← <b>{trial.to}</b>, גם עם אות בתחילת המילה (למשל ה{trial.from[0]} ← ה{trial.to}).
             {solved ? ` ${solved} מקומות ירדו מהתור.` : ""}</p>}
@@ -1189,7 +1246,8 @@ export default function Review() {
   const rulesView = () => {
     if (!rulesOpen || !recording) return null;
     const sources = ruleDraft.from.split(/[,،\n]+/).map(w => w.trim()).filter(Boolean);
-    const draft = sources.length && ruleDraft.to.trim() ? normalizePair(sources, ruleDraft.to.trim()) : null;
+    const dcut = sources.length === 1 && ruleDraft.to.trim() && ruleDraft.prefixes ? sharedPrefix(sources[0], ruleDraft.to.trim()) : "";
+    const draft = sources.length && ruleDraft.to.trim() ? normalizePair(sources, ruleDraft.to.trim(), ruleDraft.strip && ruleDraft.prefixes) : null;
     const solved = draft && draft.from.length && draft.to
       ? resolvedBy(applyToItems(recItems, () => recRules), { id: "trial", from: draft.from, to: draft.to, prefixes: ruleDraft.prefixes }) : 0;
     return <>
@@ -1215,6 +1273,9 @@ export default function Review() {
             <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={ruleDraft.prefixes} data-testid="rv-rule-prefix"
               onClick={() => setRuleDraft(d => ({ ...d, prefixes: !d.prefixes }))}>
               <span className="knob" aria-hidden="true" /><span>גם כשיש אות בתחילת המילה (הגדרה ← הקדירה)</span><b>{ruleDraft.prefixes ? "כן" : "לא"}</b></button>
+            {dcut && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={ruleDraft.strip} data-testid="rv-rule-strip"
+              onClick={() => setRuleDraft(d => ({ ...d, strip: !d.strip }))}>
+              <span className="knob" aria-hidden="true" /><span>האות "{dcut}" בתחילת המילה אינה חלק ממנה ({core(sources[0]).slice(1)} ← {core(ruleDraft.to).slice(1)})</span><b>{ruleDraft.strip ? "כן" : "לא"}</b></button>}
             {draft && !!draft.from.length && <p className="rv-small rv-rulehint" data-testid="rv-rule-hint"><b>{draft.from.join(", ")}</b> ← <b>{draft.to}</b>
               {solved ? ` · ${solved} מקומות ירדו מהתור` : " · אין כרגע מקומות בתור שהכלל פותר"}</p>}
             <button className="rv-btn primary" type="button" data-testid="rv-rule-add" onClick={() => void addDraftRule()}><Plus className="i" />הוסף כלל</button>

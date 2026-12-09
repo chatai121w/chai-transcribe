@@ -35,6 +35,29 @@ def core(word: str) -> str:
     return _INNER.sub("", _EDGE.match(word or "").group(2))
 
 
+def edges(word: str) -> str:
+    """המילה בלי פיסוק בקצוות, אבל עם הגרשיים שבתוכה — כך נשמרת הצורה הנכונה (למשל רש"י)."""
+    return _EDGE.match(word or "").group(2)
+
+
+def is_target(plain: str, rules: list[dict]) -> bool:
+    """האם המילה כבר כתובה בצורה הנכונה של אחד הכללים (לבדה, או עם עד שלוש אותיות שימוש לפניה).
+    מילה כזאת לא נוגעים בה: כך "שנה ← משנה" לא הופך "משנה" ל"ממשנה", והחלה שנייה לא משנה כלום."""
+    for rule in rules:
+        if rule.get("removed"):
+            continue
+        to = _INNER.sub("", rule.get("to") or "")
+        if not to:
+            continue
+        if plain == to:
+            return True
+        if rule.get("prefixes", True) and plain.endswith(to):
+            head = plain[:len(plain) - len(to)]
+            if 0 < len(head) <= MAX_PREFIX and all(ch in PREFIX_LETTERS for ch in head):
+                return True
+    return False
+
+
 def split_prefix(word: str):
     """כל הדרכים לפרק מילה לתחילית של אותיות שימוש ולגוף: מהתחילית הקצרה לארוכה."""
     for n in range(1, min(MAX_PREFIX, len(word) - MIN_STEM) + 1):
@@ -44,25 +67,32 @@ def split_prefix(word: str):
             break
 
 
-def normalize_pair(sources: list[str], target: str) -> tuple[list[str], str]:
-    """מנקה כלל שהוקלד: בלי פיסוק, בלי כפילויות, ובלי צורה שזהה ליעד.
+def shared_prefix(source: str, target: str) -> str:
+    """אות שימוש אחת שגם הצורה השגויה וגם הנכונה מתחילות בה ("הגדרה" / "הקדירה" ← "ה"), או "" אם אין.
+    רק הצעה למשתמש: האות היא לפעמים חלק מהמילה עצמה ("מקדש" / "מקדיש"), ולכן לא חותכים אותה לבד."""
+    s, t = core(source), core(target)
+    if len(s) > MIN_STEM and len(t) > MIN_STEM and s[0] == t[0] and s[0] in PREFIX_LETTERS:
+        return s[0]
+    return ""
 
-    אם הצורה השגויה והיעד מתחילים באותה אות שימוש ("הגדרה" ← "הקדירה"), האות מוסרת משניהם ("גדרה" ← "קדירה"),
-    כדי שהכלל יתפוס גם "בגדרה" ו"שהגדרה".
+
+def normalize_pair(sources: list[str], target: str, strip: bool = False) -> tuple[list[str], str]:
+    """מנקה כלל שהוקלד: בלי פיסוק בקצוות, בלי כפילויות, ובלי צורה שזהה ליעד. הכלל נשמר בדיוק כפי שנכתב.
+
+    strip=True — רק כשהמשתמש ביקש במפורש: אם יש צורה שגויה אחת, והיא והיעד מתחילים באותה אות שימוש
+    ("הגדרה" ← "הקדירה"), האות מוסרת משניהם ("גדרה" ← "קדירה"), כדי שהכלל יתפוס גם "גדרה" ו"בגדרה".
     """
-    to = core(target)
+    to = edges(target)
+    cut = shared_prefix(sources[0], target) if strip and len(sources) == 1 else ""
+    if cut:
+        to = to[1:]
     out: list[str] = []
     for raw in sources:
         src = core(raw)
-        if not src:
-            continue
-        s, t = src, to
-        while (len(s) > MIN_STEM and len(t) > MIN_STEM and s[0] == t[0] and s[0] in PREFIX_LETTERS and len(sources) == 1):
-            s, t = s[1:], t[1:]
-        if len(sources) == 1:
-            to = t
-        if s and s != to and s not in out:
-            out.append(s)
+        if cut:
+            src = src[1:]
+        if src and src != core(to) and src not in out:
+            out.append(src)
     return out, to
 
 
@@ -70,7 +100,7 @@ def apply_word(word: str, rules: list[dict]) -> str:
     """מחיל את הכללים על מילה אחת (עם הפיסוק שלה). מחזיר את המילה כמו שהיא אם אף כלל לא תופס."""
     lead, body, tail = _EDGE.match(word or "").groups()
     plain = _INNER.sub("", body)
-    if not plain:
+    if not plain or is_target(plain, rules):
         return word
     for rule in rules:
         if rule.get("removed"):
@@ -126,10 +156,22 @@ def load(folder: str | None, include_removed: bool = False) -> list[dict]:
     return rules if include_removed else [r for r in rules if not r.get("removed")]
 
 
+def revision(folder: str | None) -> int:
+    """מספר שעולה בכל שינוי בכללים (הוספה, איחוד, ביטול) — כדי שהסרגל והלוחות יידעו שצריך לספור מחדש."""
+    if not folder:
+        return 0
+    try:
+        with io.open(path_of(folder), encoding="utf-8") as handle:
+            return int((json.load(handle) or {}).get("rev") or 0)
+    except (OSError, ValueError):
+        return 0
+
+
 def _save(folder: str, rules: list[dict]) -> None:
     tmp = path_of(folder) + ".tmp"
     with io.open(tmp, "w", encoding="utf-8") as handle:
-        json.dump({"rules": rules, "saved": time.strftime("%Y-%m-%d %H:%M:%S")}, handle, ensure_ascii=False, indent=1)
+        json.dump({"rules": rules, "rev": revision(folder) + 1, "saved": time.strftime("%Y-%m-%d %H:%M:%S")},
+                  handle, ensure_ascii=False, indent=1)
     os.replace(tmp, path_of(folder))
 
 
@@ -141,13 +183,26 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
         raise ValueError("כלל החלפה צריך לפחות צורה שגויה אחת, וצורה נכונה ששונה ממנה")
     rules = load(folder, include_removed=True)
     if rule_id:
-        hit = next((r for r in rules if r.get("id") == rule_id), None)
+        hit = next((r for r in rules if r.get("id") == rule_id or any(m.get("id") == rule_id for m in r.get("merged") or [])), None)
         if hit:
             return hit
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
+    # צורה שגויה שכבר שייכת לכלל אחר עם צורה נכונה אחרת: הכלל החדש קובע, והצורה יוצאת מהישן
+    for other in rules:
+        if other.get("removed") or other.get("to") == target:
+            continue
+        left = [s for s in other.get("from") or [] if s not in sources]
+        if len(left) != len(other.get("from") or []):
+            other["from"], other["updated"] = left, now
+            if not left:
+                other["removed"] = now
     same = next((r for r in rules if not r.get("removed") and r.get("to") == target and bool(r.get("prefixes", True)) == prefixes), None)
     if same:
-        same["from"] = same["from"] + [s for s in sources if s not in same["from"]]
-        same["updated"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        added = [s for s in sources if s not in same["from"]]
+        same["from"] = same["from"] + added
+        same["updated"] = now
+        if rule_id:                                                # כדי שביטול מהטלפון, לפי המזהה שלו, ימצא את מה שהוסיף
+            same.setdefault("merged", []).append({"id": rule_id, "from": added})
         _save(folder, rules)
         return same
     rule = {"id": rule_id or uuid.uuid4().hex[:12], "from": sources, "to": target, "prefixes": bool(prefixes),
@@ -160,12 +215,25 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
 def remove(folder: str, rule_id: str) -> dict | None:
     """מסמן כלל כמבוטל (לא מוחק אותו מהקובץ). מחזיר את הכלל, או None אם אין כזה."""
     rules = load(folder, include_removed=True)
+    now = time.strftime("%Y-%m-%d %H:%M:%S")
     hit = next((r for r in rules if r.get("id") == rule_id and not r.get("removed")), None)
-    if not hit:
-        return None
-    hit["removed"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    _save(folder, rules)
-    return hit
+    if hit:
+        hit["removed"] = now
+        _save(folder, rules)
+        return hit
+    # מזהה של תוספת שאוחדה לכלל קיים: מורידים רק את הצורות שהיא הוסיפה
+    for rule in rules:
+        part = next((m for m in rule.get("merged") or [] if m.get("id") == rule_id), None)
+        if part is None or rule.get("removed"):
+            continue
+        rule["from"] = [s for s in rule["from"] if s not in (part.get("from") or [])]
+        rule["merged"] = [m for m in rule["merged"] if m.get("id") != rule_id]
+        rule["updated"] = now
+        if not rule["from"]:
+            rule["removed"] = now
+        _save(folder, rules)
+        return {**rule, "from": list(part.get("from") or [])}
+    return None
 
 
 # ---------------------------------------------------------------- שימוש מהמחשב

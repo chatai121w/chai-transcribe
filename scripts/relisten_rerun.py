@@ -83,15 +83,44 @@ def words(text: str) -> list[str]:
     return [w for w in (norm(x) for x in text.split()) if w]
 
 
+def ruler_rules(old_dir: str) -> list[dict]:
+    """כללי ההחלפה של ההקלטה ("כל X הוא Y", scripts/lab/replace_rules.py), בצורה שבה הסרגל כותב מילים.
+    כלל שאחת מהמילים שלו אינה מילה אחת אחרי הנרמול — מדולג."""
+    lab = os.path.join(HERE, "scripts", "lab")
+    if lab not in sys.path:
+        sys.path.insert(0, lab)
+    import replace_rules
+    out = []
+    for rule in replace_rules.load(old_dir):
+        to = reference_words(rule.get("to") or "")
+        sources = [w[0] for w in (reference_words(x) for x in rule.get("from") or []) if len(w) == 1]
+        if len(to) == 1 and sources:
+            out.append({"id": rule.get("id"), "from": sources, "to": to[0], "prefixes": rule.get("prefixes", True)})
+    return out
+
+
+def rules_stamp(old_dir: str):
+    """סימן שמשתנה כשכללי ההחלפה של ההקלטה משתנים — לזיכרון מטמון של סרגל."""
+    p = os.path.join(old_dir, "כללי-החלפה.json")
+    return (os.path.getmtime(p), os.path.getsize(p)) if os.path.exists(p) else None
+
+
 def known_reference_base(old_dir: str, until: float, with_times: bool = False, saved: dict | None = None,
-                         spans: dict | None = None):
+                         spans: dict | None = None, rules: list | None = None):
     """טקסט הייחוס כפי שנבנה מההשוואה הקיימת, בלי תיקוני ייחוס: (מילה, האם ידועה).
 
     with_times=True: מחזיר גם (התחלה, סוף) בשניות לכל מילה, מהזמנים של הנוסח הראשי (למקום שהוכרע —
     הזמנים של המקום כולו).
     saved: מצב הכרעות במקום הקובץ שבתיקייה (תור הבדיקה בודק איך הסרגל ישתנה לפני שהוא כותב).
     spans: מילון שמתמלא {מספר מקום: (התחלה, סוף)} — איפה כל מקום שמיעה יושב ברשימת המילים שהוחזרה.
+    rules (09.12.2026): כללי ההחלפה של ההקלטה (ruler_rules). מקום שעוד לא הוכרע, שכל הנוסחים שלו נעשים זהים
+        אחרי הכללים, נחשב ידוע — הכלל פתר אותו. המילים עצמן לא משתנות כאן, ולכן מספר המילים והמקומות נשארים.
     """
+    if rules:
+        lab = os.path.join(HERE, "scripts", "lab")
+        if lab not in sys.path:
+            sys.path.insert(0, lab)
+        import replace_rules
     sys.path.insert(0, os.path.join(HERE, "scripts"))
     from listen_compare import load_versions, norm, split_custom
     data = json.load(io.open(os.path.join(old_dir, "השוואה.json"), encoding="utf-8"))
@@ -119,6 +148,10 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
         if known and key in refs and not any(v["text"] == value for v in spot["variants"]):
             value, _fixes = split_custom(value, refs[key])
         text = value if known else " ".join(main[spot["a"]:spot["b"]])
+        if rules and value is None and key not in bulk:
+            forms = {" ".join(replace_rules.apply_word(norm(w), rules) for w in str(v["text"]).split() if norm(w))
+                     for v in spot["variants"]}
+            known = len(forms) == 1                                # כל הנוסחים זהים אחרי הכלל: המקום נפתר
         words = [(norm(w), known) for w in str(text).split() if norm(w)]
         if spans is not None:
             spans[spot["id"]] = (len(out), len(out) + len(words))
@@ -148,7 +181,7 @@ def reference_words(text: str) -> list[str]:
     return [norm(w) for w in str(text).split() if norm(w)]
 
 
-def known_reference(old_dir: str, until: float, corrections: list | None = None) -> list[tuple[str, bool]]:
+def known_reference(old_dir: str, until: float, corrections: list | None = None, rules: list | None = None) -> list[tuple[str, bool]]:
     """טקסט ייחוס מההשוואה הקיימת: (מילה, האם ידועה).
 
     מילה מחוץ לכל מקום בדיקה — כל הנוסחים כתבו אותה זהה, ולכן היא נחשבת ידועה.
@@ -158,16 +191,30 @@ def known_reference(old_dir: str, until: float, corrections: list | None = None)
     תיקוני ייחוס (08.12.2026): מילים "מוסכמות" לא נשמעו מעולם, ולכן כשכל המנועים טעו יחד הסרגל ירש את
     הטעות. ההחלטות שהמשתמש קיבל בכלי ההשוואה החיצונית מולבשות כאן, בזמן הקריאה (reference_corrections).
     corrections=None — לפי הקובץ של התיקייה; [] — בלי תיקונים (הסרגל המקורי).
+
+    כללי החלפה (09.12.2026, אושר בידי המשתמש): כלל "X הוא תמיד Y" של ההקלטה מתקן גם את הסרגל — בכל מקום שאדם
+    לא בדק בעצמו. rules=None — לפי הקובץ של התיקייה; [] — בלי כללים.
     """
-    base = known_reference_base(old_dir, until)
+    rules = ruler_rules(old_dir) if rules is None else rules
+    base = known_reference_base(old_dir, until, rules=rules)
     if corrections is None:
         import reference_corrections
         corrections = reference_corrections.corrections_for_folder(old_dir)
     if not corrections:
-        return base
+        return _with_rules(base, [False] * len(base), rules)
     import reference_corrections
     got = reference_corrections.apply([w for w, _ in base], [k for _, k in base], corrections, reference_words)
-    return list(zip(got["words"], got["known"]))
+    return _with_rules(list(zip(got["words"], got["known"])), got["verified"], rules)
+
+
+def _with_rules(reference: list[tuple[str, bool]], verified: list[bool], rules: list[dict]) -> list[tuple[str, bool]]:
+    """שכבת הכללים, מתחת להכרעות הידניות: כל מילה בסרגל שאדם לא בדק בעצמו, והיא אחת הצורות השגויות של כלל,
+    מוחלפת בצורה הנכונה. מילה אחת במילה אחת — מספר המילים לא משתנה. מחיקת הכלל מחזירה הכול, כי שום קובץ לא נכתב."""
+    if not rules:
+        return reference
+    import replace_rules
+    return [(word if seen else replace_rules.apply_word(word, rules), known)
+            for (word, known), seen in zip(reference, verified)]
 
 
 def score_known(reference: list[tuple[str, bool]], text_words: list[str]) -> tuple[int, int]:
