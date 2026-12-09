@@ -590,6 +590,17 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
     summary = {}
     for set_id, item_id in targets:
         try:
+            # רשת ביטחון לפני כל העלאה (09.12.2026): תיקון שהסרגל זז מתחתו חוזר למקומו, כדי שמקום שכבר נענה לא יעלה שוב כפתוח
+            folder = cq.listen_folder(set_id, item_id)
+            if folder and not dry:
+                healed = cq._routes().heal_ruler(folder)
+                if healed:
+                    log(f"{set_id}/{item_id}: הוחזרו למקומם {len(healed['moves'])} תיקונים שהסרגל זז מתחתם")
+                    with cq._CACHE_LOCK:
+                        cq._CACHE.pop((set_id, item_id), None)
+        except Exception as e:  # noqa: BLE001 — רשת הביטחון לא עוצרת העלאה
+            log(f"{set_id}/{item_id}: בדיקת התאמת התיקונים נכשלה — {e}")
+        try:
             q = cq.queue(set_id, item_id, limit=limit)
         except Exception as e:  # noqa: BLE001 — הקלטה אחת לא עוצרת את השאר
             log(f"{set_id}/{item_id}: אי אפשר לבנות את התור — {e}")

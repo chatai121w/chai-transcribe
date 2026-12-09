@@ -25,6 +25,7 @@ import glob
 import io
 import json
 import os
+import shutil
 import re
 import time
 import uuid
@@ -58,12 +59,36 @@ def empty() -> dict:
     return {"version": 0, "corrections": []}
 
 
+def replace_file(source: str, target: str, tries: int = 12, wait: float = 0.15) -> None:
+    """החלפת קובץ בבת אחת, עם ניסיון חוזר (09.12.2026). בחלונות ההחלפה נכשלת כשתהליך אחר קורא את הקובץ באותו
+    רגע (השרת והסנכרון רצים במקביל) — כך אבדה ב-16:04 הזזה של התיקונים, ו-19 הכרעות נשארו מילה ליד המקום."""
+    for attempt in range(tries):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(wait)
+
+
+def read_json(path: str, tries: int = 8, wait: float = 0.1):
+    """קריאה עם ניסיון חוזר: קובץ שנכתב ממש עכשיו בידי תהליך אחר (תפוס לרגע, או חצי כתוב) נקרא שוב."""
+    for attempt in range(tries):
+        try:
+            with io.open(path, encoding="utf-8") as fh:
+                return json.load(fh)
+        except (PermissionError, ValueError):
+            if attempt == tries - 1:
+                raise
+            time.sleep(wait)
+
+
 def load(set_id: str, item_id: str) -> dict:
     path = os.path.join(folder(set_id, item_id), FILE)
     if not os.path.exists(path):
         return empty()
-    with io.open(path, encoding="utf-8") as fh:
-        state = json.load(fh)
+    state = read_json(path)
     state.setdefault("version", 0)
     state.setdefault("corrections", [])
     return state
@@ -104,13 +129,16 @@ def _write(set_id: str, item_id: str, state: dict) -> None:
         backups = os.path.join(base, BACKUPS)
         os.makedirs(backups, exist_ok=True)
         target = os.path.join(backups, time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6] + ".json")
-        os.replace(path, target)
+        shutil.copy2(path, target)                                  # עותק, לא העברה: אין רגע שבו הקובץ לא קיים
         for extra in sorted(glob.glob(os.path.join(backups, "*.json")), key=os.path.getmtime)[:-KEEP_BACKUPS]:
-            os.remove(extra)
-    temp = path + ".tmp"
+            try:
+                os.remove(extra)
+            except OSError:
+                pass
+    temp = path + "." + uuid.uuid4().hex[:6] + ".tmp"
     with io.open(temp, "w", encoding="utf-8") as fh:
         fh.write(data)
-    os.replace(temp, path)
+    replace_file(temp, path)
 
 
 def _overlaps(a: dict, b: dict) -> bool:

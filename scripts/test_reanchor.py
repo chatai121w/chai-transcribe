@@ -89,3 +89,35 @@ def test_reanchor_writes_once_with_backup_history_and_version(tmp_path, monkeypa
     assert os.listdir(os.path.join(rcorr.folder("zilberman", "lesson"), rcorr.BACKUPS))                              # נשמר עותק קודם
     again = rcorr.reanchor("zilberman", "lesson", shorter, W)                                                        # הרצה שנייה: אין מה לעשות
     assert again["written"] is False and rcorr.load("zilberman", "lesson")["version"] == after["version"]
+
+
+def test_write_survives_a_reader_holding_the_file_and_the_file_never_disappears(tmp_path, monkeypatch):
+    """הגורם לתקלה של 09.12: בחלונות החלפת הקובץ נכשלת כשתהליך אחר קורא אותו. עכשיו יש ניסיון חוזר,
+    והגיבוי נעשה בהעתקה, כך שאין רגע שבו הקובץ חסר."""
+    monkeypatch.setattr(rcorr, "ROOT", str(tmp_path))
+    rcorr.decide("zilberman", "lesson", corr("x", 3, "א4"))
+    path = os.path.join(rcorr.folder("zilberman", "lesson"), rcorr.FILE)
+    real, calls, seen = os.replace, {"n": 0}, []
+
+    def flaky(src, dst):
+        seen.append(os.path.exists(path))                             # בכל ניסיון החלפה הקובץ הקיים עדיין במקומו
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise PermissionError("הקובץ תפוס")
+        return real(src, dst)
+    monkeypatch.setattr(os, "replace", flaky)
+    monkeypatch.setattr(rcorr.time, "sleep", lambda s: None)
+    rcorr.decide("zilberman", "lesson", corr("y", 8, "א9"))
+    assert calls["n"] == 4 and all(seen)
+    assert [c["id"] for c in rcorr.corrections("zilberman", "lesson")] == ["x", "y"]
+    monkeypatch.setattr(os, "replace", lambda s, d: (_ for _ in ()).throw(PermissionError("תפוס לתמיד")))
+    with pytest.raises(PermissionError):                              # כישלון אמיתי לא נבלע
+        rcorr.decide("zilberman", "lesson", corr("z", 12, "א13"))
+    assert [c["id"] for c in rcorr.corrections("zilberman", "lesson")] == ["x", "y"]      # והקובץ הקודם שלם
+
+
+def test_read_retries_when_the_file_is_half_written(tmp_path, monkeypatch):
+    path = tmp_path / "f.json"
+    path.write_text('{"a": 1', encoding="utf-8")
+    monkeypatch.setattr(rcorr.time, "sleep", lambda s: path.write_text('{"a": 1}', encoding="utf-8"))
+    assert rcorr.read_json(str(path)) == {"a": 1}

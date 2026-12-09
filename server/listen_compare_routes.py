@@ -20,6 +20,7 @@ import io
 import re
 import json
 import os
+import shutil
 import sys
 import threading
 import time
@@ -29,7 +30,7 @@ ROOT = os.path.join(os.path.dirname(HERE), "benchmark_private")
 PAGE = "השוואה-בשמיעה.html"
 STATE = "החלטות-שמורות.json"
 BACKUPS = "גיבויי-החלטות"
-KEEP_BACKUPS = 40
+KEEP_BACKUPS = 300        # היה 40: ביום עבודה אחד בטלפון נכתבות מאות שמירות, והראיות לתקלה של 09.12 כמעט נמחקו
 MAX_STATE_BYTES = 5_000_000
 AUDIO_TYPES = {".mp3": "audio/mpeg", ".wav": "audio/wav", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".opus": "audio/ogg"}
 
@@ -46,12 +47,30 @@ def lesson_dir(name: str) -> str | None:
     return path if os.path.isfile(os.path.join(path, PAGE)) else None
 
 
+def _rcorr():
+    scripts = os.path.join(os.path.dirname(HERE), "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import reference_corrections as rcorr
+    return rcorr
+
+
 def read_state(folder: str) -> dict:
     path = os.path.join(folder, STATE)
     if os.path.isfile(path):
-        with io.open(path, encoding="utf-8") as handle:
-            return json.load(handle)
+        return _rcorr().read_json(path)                             # עם ניסיון חוזר: תהליך אחר אולי כותב ממש עכשיו
     return {}
+
+
+def ruler_log(folder: str, text: str) -> None:
+    """יומן קצר של מה שקרה לסרגל (הזזה שנכשלה, תיקון אוטומטי), כדי שתקלה לא תיבלע בשקט."""
+    try:
+        logs = os.path.join(os.path.dirname(HERE), "logs")
+        os.makedirs(logs, exist_ok=True)
+        with io.open(os.path.join(logs, "ruler.log"), "a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')}  {os.path.basename(folder)}  {text}\n")
+    except OSError:
+        pass
 
 
 def write_state(folder: str, state: dict) -> str:
@@ -62,14 +81,18 @@ def write_state(folder: str, state: dict) -> str:
     if os.path.isfile(path):
         backups = os.path.join(folder, BACKUPS)
         os.makedirs(backups, exist_ok=True)
-        os.replace(path, os.path.join(backups, time.strftime("%Y%m%d-%H%M%S") + ".json"))
+        # עותק (לא העברה): אין רגע שבו הקובץ לא קיים. השם כולל חלקי שנייה, כדי ששתי שמירות באותה שנייה לא ידרסו זו את זו
+        shutil.copy2(path, os.path.join(backups, time.strftime("%Y%m%d-%H%M%S") + f"-{int(time.time() * 1000) % 1000:03d}.json"))
         old = sorted(glob.glob(os.path.join(backups, "*.json")))
         for extra in old[:-KEEP_BACKUPS]:
-            os.remove(extra)
-    temp = path + ".tmp"
+            try:
+                os.remove(extra)
+            except OSError:
+                pass
+    temp = path + f".{os.getpid()}.tmp"
     with io.open(temp, "w", encoding="utf-8") as handle:
         handle.write(data)
-    os.replace(temp, path)
+    _rcorr().replace_file(temp, path)
     return state["saved_at"]
 
 
@@ -157,6 +180,7 @@ def save_state(folder: str, state: dict, old: dict | None = None, protect: bool 
                             pass
             except Exception as err:  # noqa: BLE001
                 print(f"  ⚠️ listen state saved, ruler remap failed: {err}")
+                ruler_log(folder, f"הזזת התיקונים נכשלה אחרי שמירת ההכרעות: {type(err).__name__}: {err}")
         if key:
             heal_ruler(folder, key, after)
         return saved_at
@@ -175,8 +199,11 @@ def heal_ruler(folder: str, key=None, words: list[str] | None = None) -> dict | 
         if words is None:
             words = _ruler_words(folder, read_state(folder))
         got = rcorr.reanchor(key[0], key[1], words, reference_words)
+        if got.get("left"):
+            ruler_log(folder, "תיקונים לא תואמים שלא הוחזרו: " + "; ".join(f"{x['id']} {x['at']} ({x['why']})" for x in got["left"][:12]))
         if got.get("written"):
             print(f"  🔧 ruler healed: {len(got['moves'])} corrections moved back, {len(got['left'])} left")
+            ruler_log(folder, f"הוחזרו למקומם {len(got['moves'])} תיקונים: " + ", ".join(f"{m['id']} {m['from'][0]}→{m['to'][0]}" for m in got["moves"][:30]))
             try:
                 import decisions
                 decisions.forget_board(*key)
@@ -185,6 +212,7 @@ def heal_ruler(folder: str, key=None, words: list[str] | None = None) -> dict | 
             return got
     except Exception as err:  # noqa: BLE001 — רשת ביטחון לא מפילה שמירה
         print(f"  ⚠️ ruler heal failed: {err}")
+        ruler_log(folder, f"רשת הביטחון נכשלה: {type(err).__name__}: {err}")
     return None
 
 
