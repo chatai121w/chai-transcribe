@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { activeRules, applyText, applyToItem, applyToItems, applyWord, normalizePair, opNames, resolvedBy, rulesFromReadings, seenCount, type Rule } from "./rules";
+import type { Reading, ReviewItem } from "./types";
+
+const KEDERA: Rule = { id: "a", from: ["גדרה", "גדירה", "קדרה"], to: "קדירה", prefixes: true };
+const ZEA: Rule = { id: "b", from: ["זיה", "זייה"], to: "זיעה", prefixes: true };
+
+const rd = (text: string, names: string[], extra: Partial<Reading> = {}): Reading =>
+  ({ text, key: text, count: names.length, families: [], names, is_ref: false, is_main: false, ...extra });
+const item = (id: string, readings: Reading[], over: Partial<ReviewItem> = {}): ReviewItem => ({
+  id, set_id: "zil", item_id: "one", set_title: null, item_title: null, place_key: id, kind: "listen", tier: "b", priority: 0, why: "",
+  context_before: [], place: readings[0]?.text ?? "", context_after: [], readings, old_key: null, t0: 1, t1: 2, clip_path: null,
+  clip_t0: null, clip_t1: null, status: "open", conflict_note: null, ...over,
+});
+
+describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה התנהגות כמו במחשב", () => {
+  it("מילה שלמה בלבד, וכל הצורות שברשימה", () => {
+    for (const w of ["גדרה", "גדירה", "קדרה"]) expect(applyWord(w, [KEDERA])).toBe("קדירה");
+    expect(applyWord("קדירה", [KEDERA])).toBe("קדירה");
+    expect(applyWord("הגדרות", [KEDERA])).toBe("הגדרות");
+    expect(applyWord("גדר", [KEDERA])).toBe("גדר");
+  });
+
+  it("אותיות שימוש נשמרות; בלי האפשרות הזאת מוחלפת רק המילה עצמה", () => {
+    expect(applyWord("הגדרה", [KEDERA])).toBe("הקדירה");
+    expect(applyWord("ובגדירה", [KEDERA])).toBe("ובקדירה");
+    expect(applyWord("הזיה", [ZEA])).toBe("הזיעה");
+    expect(applyWord("ההזייה", [ZEA])).toBe("ההזיעה");
+    const off = { ...KEDERA, prefixes: false };
+    expect(applyWord("הגדרה", [off])).toBe("הגדרה");
+    expect(applyWord("גדרה", [off])).toBe("קדירה");
+  });
+
+  it("צורה שנכתבה במפורש קודמת לפירוק אות השימוש", () => {
+    const rule: Rule = { id: "x", from: ["גדרה", "הגדרה"], to: "קדירה", prefixes: true };
+    expect(applyWord("הגדרה", [rule])).toBe("קדירה");
+    expect(applyWord("בגדרה", [rule])).toBe("בקדירה");
+  });
+
+  it("פיסוק נשמר, והטקסט שומר על הרווחים ועל השורות", () => {
+    expect(applyWord("גדרה,", [KEDERA])).toBe("קדירה,");
+    expect(applyWord("(הגדרה).", [KEDERA])).toBe("(הקדירה).");
+    expect(applyWord("...", [KEDERA])).toBe("...");
+    expect(applyText("שמו את הגדרה על האש.\nוהגדירה רתחה, והזיה עלתה  מהקדרה", [KEDERA, ZEA]))
+      .toEqual({ text: "שמו את הקדירה על האש.\nוהקדירה רתחה, והזיעה עלתה  מהקדירה", count: 4 });
+    expect(applyText("גדרה", [])).toEqual({ text: "גדרה", count: 0 });
+  });
+
+  it("תיקון שהוקלד עם אות שימוש משותפת נשמר בצורה הכללית", () => {
+    expect(normalizePair(["הגדרה"], "הקדירה")).toEqual({ from: ["גדרה"], to: "קדירה" });
+    expect(normalizePair(["גדרה,"], "קדירה.")).toEqual({ from: ["גדרה"], to: "קדירה" });
+    expect(normalizePair(["הזיה"], "הזיעה")).toEqual({ from: ["זיה"], to: "זיעה" });
+    expect(normalizePair(["אמר"], "אומר")).toEqual({ from: ["אמר"], to: "אומר" });
+    expect(normalizePair(["בין"], "בן")).toEqual({ from: ["בין"], to: "בן" });
+    expect(normalizePair(["גדרה", "גדירה", "קדירה", "גדרה"], "קדירה")).toEqual({ from: ["גדרה", "גדירה"], to: "קדירה" });
+  });
+
+  it("מקום שהכלל פותר נעלם מהתור; במקום אחר הנוסחים מתאחדים, והמילים המקוריות נשמרות", () => {
+    const solved = item("s1", [rd("על הגדרה", ["א", "ב"]), rd("על הקדירה,", ["ג"]), rd("על הגדירה", ["ד"])]);
+    const partly = item("s2", [rd("גדרה רותחת", ["א"], { is_ref: true, sev: { level: 2, label: "מהותי", why: "", rank: 3 } }),
+      rd("קדירה רותחת", ["ב"]), rd("קדירה רוטטת", ["ג"])], { context_before: ["שמו", "הגדרה"], context_after: ["בגדירה"] });
+    const other = item("s3", [rd("אמר", ["א"]), rd("אומר", ["ב"])]);
+    expect(applyToItem(solved, [KEDERA])).toBeNull();
+    const two = applyToItem(partly, [KEDERA])!;
+    expect(two.readings.map(r => r.text)).toEqual(["קדירה רותחת", "קדירה רוטטת"]);
+    expect(two.readings[0].names).toEqual(["א", "ב"]);
+    expect(two.readings[0].count).toBe(2);
+    expect(two.readings[0].is_ref).toBe(true);
+    expect(two.readings[0].sev?.label).toBe("מהותי");                      // הדרגה והסימונים נשארים על הנוסח הראשון
+    expect(two.place).toBe("קדירה רותחת");
+    expect(two.context_before).toEqual(["שמו", "הקדירה"]);
+    expect(two.orig).toEqual({ before: ["שמו", "הגדרה"], after: ["בגדירה"], place: "גדרה רותחת" });
+    expect(applyToItem(other, [KEDERA])).toEqual(expect.objectContaining({ id: "s3" }));
+    expect(applyToItem(other, [])).toBe(other);
+    // כלל של הקלטה אחת לא נוגע בהקלטה אחרת
+    const elsewhere = item("s4", [rd("גדרה", ["א"]), rd("קדירה", ["ב"])], { item_id: "two" });
+    const out = applyToItems([solved, partly, other, elsewhere], rec => (rec === "zil/one" ? [KEDERA] : []));
+    expect(out.map(i => i.id)).toEqual(["s2", "s3", "s4"]);
+    expect(resolvedBy([solved, partly, other], KEDERA)).toBe(1);
+    expect(seenCount([partly], KEDERA)).toBe(3);                           // "הגדרה", "גדרה" (במקום), "בגדירה"
+  });
+
+  it("הכללים שבתוקף: מהענן, ועוד מה שמחכה בטלפון, בלי מה שנמחק כאן", () => {
+    const cloud = rulesFromReadings([rd("קדירה", ["גדרה", "גדירה"], { key: "r1", is_main: true }), rd("", [], { key: "" })]);
+    expect(cloud).toEqual([{ id: "r1", from: ["גדרה", "גדירה"], to: "קדירה", prefixes: true }]);
+    const mine: Rule = { id: "l1", from: ["זיה"], to: "זיעה", prefixes: true };
+    const merged: Rule = { id: "l2", from: ["גדרה"], to: "קדירה", prefixes: true };          // המחשב איחד אותו לתוך r1
+    expect(activeRules(cloud, [mine, merged], [])).toEqual([cloud[0], { ...mine, pending: true }]);
+    expect(activeRules(cloud, [mine], ["r1"])).toEqual([{ ...mine, pending: true }]);
+    expect(activeRules(cloud, [mine], ["l1"])).toEqual([cloud[0]]);
+  });
+
+  it("המטען נשלח כשתי מחרוזות, כדי לעבור גם בשולח הרקע של האפליקציה", () => {
+    const names = opNames({ op: "rule", id: "r1", from: ["גדרה"], to: "קדירה" });
+    expect(names[0]).toBe("@op");
+    expect(JSON.parse(names[1])).toEqual({ op: "rule", id: "r1", from: ["גדרה"], to: "קדירה" });
+    expect(names.every(n => typeof n === "string")).toBe(true);
+  });
+});

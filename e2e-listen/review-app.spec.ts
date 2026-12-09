@@ -18,6 +18,31 @@ test.beforeEach(async ({ page, request }) => {
   });
 });
 
+// ------------------------------------------------------------------ 09.12.2026: תיקון כל מילה, כללי החלפה, ומילה במילה בתוך נוסח
+async function fakeQueue(page: Page, items: object[]) {
+  await page.route('**/lab/api/queue/**', r => r.fulfill({ json: { set: 'fake', item: 'one', title: 'מבחן מלאכותי', item_title: 'הקלטה מלאכותית', items } }));
+  const wav = Buffer.alloc(44 + 8000); wav.write('RIFF', 0); wav.writeUInt32LE(36 + 8000, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(8000, 40); wav.fill(128, 44);
+  await page.route('**/lab/audio/**', r => r.fulfill({ body: wav, contentType: 'audio/wav' }));
+}
+const BIG = { level: 2, label: 'מהותי', why: 'מילה אחרת', rank: 3 };
+const two = (a: string, b: string) => [
+  { text: a, key: a, count: 3, families: ['שלנו'], names: ['א'], is_ref: true, is_main: true },
+  { text: b, key: b, count: 2, families: ['אחר'], names: ['ב'], is_ref: false, is_main: false }];
+const place = (id: string, t0: number, a: string, b: string, before: string, after: string, kind = 'ref') => ({
+  id, kind, tier: 'b', why: '', old_key: a, t0, t1: t0 + 1, before: before.split(' '), place: a, after: after.split(' '), readings: two(a, b), severity: BIG });
+const KEDERA = [
+  place('r:10-11', 10, 'גדרה', 'קדירה', 'שמו את המכסה על', 'של בשר והזיה עלתה'),
+  place('r:20-21', 20, 'בגדירה', 'בקדירה', 'ואחר כך בישלו', 'חלבית שאינה בת יומה'),
+  place('r:30-31', 30, 'אמר', 'אומר', 'על הגדרה הזאת הוא', 'שזה מותר לכתחילה'),
+  place('s:5', 40, 'שלישי', 'שלישית', 'אחת שתיים שלוש ארבע חמש', 'שש שבע שמונה תשע עשר', 'listen'),
+];
+
+/** תור מלאכותי רגיל: 14 מקומות, שישה בעשר הדקות הראשונות, ארבעה בעשר הבאות, וארבעה אחריהן. שני נוסחים לכל מקום. */
+const STANDARD = [30, 95, 150, 260, 410, 580, 640, 700, 900, 1100, 1250, 1300, 1400, 1500].map((t, i) =>
+  place(`r:${100 + i * 10}-${101 + i * 10}`, t, `מילה${i}`, `מלה${i}`, 'אחת שתיים שלוש ארבע', 'חמש שש שבע שמונה'));
+
 async function openRecording(page: Page) {
   await page.goto(SITE + '/review?mock=1');
   await page.locator('.rv-rec').first().click({ timeout: 40_000 });
@@ -26,6 +51,7 @@ async function openRecording(page: Page) {
 const count = async (page: Page) => Number((await page.getByTestId('rv-count').innerText()).match(/^(\d+)/)?.[1] ?? 0);
 
 test('קטע לפי דקות: נקבע בהקלדה, מצמצם את התור, ונשמר אחרי סגירה ופתיחה', async ({ page }) => {
+  await fakeQueue(page, STANDARD);
   await openRecording(page);
   const all = await count(page);
   expect(all).toBeGreaterThan(5);
@@ -37,7 +63,7 @@ test('קטע לפי דקות: נקבע בהקלדה, מצמצם את התור, �
   const part = await count(page);
   expect(part).toBeGreaterThan(0);
   expect(part).toBeLessThan(all);
-  expect(await page.evaluate('JSON.parse(localStorage.getItem("review-prefs")).ranges')).toEqual({ 'zilberman/lesson': [0, 10] });
+  expect(await page.evaluate('JSON.parse(localStorage.getItem("review-prefs")).ranges')).toEqual({ 'fake/one': [0, 10] });
   await page.reload();                                                     // כמו סגירה ופתיחה של האפליקציה
   await page.locator('.rv-rec').first().click({ timeout: 40_000 });
   await expect(page.getByTestId('rv-range-a')).toHaveValue('0');
@@ -53,6 +79,7 @@ test('קטע לפי דקות: נקבע בהקלדה, מצמצם את התור, �
 });
 
 test('בתוך הקטע: כל השאלות מהדקות שנבחרו, ובסוף "לקטע הבא"', async ({ page }) => {
+  await fakeQueue(page, STANDARD);
   await openRecording(page);
   await page.getByTestId('rv-range-a').fill('0');
   await page.getByTestId('rv-range-b').fill('10');
@@ -161,12 +188,13 @@ test('נגיעה במילה המודגשת פותחת את האפשרויות: �
   await page.getByTestId('rv-wsave').tap();
   expect(await lastAnswer(page)).toEqual({ kind: 'typed', chosen: null, typed: 'מילהשכתבתי', certain: false });
   await expect(page.locator('.rv-prog b')).toContainText('5 מתוך');
-  // מילה שמחוץ למקום המודגש: הסבר, לא שתיקה
-  await page.getByTestId('rv-ctx').tap();
-  await expect(page.locator('.rv-toast')).toContainText('רק את המילה המודגשת');
+  // 09.12.2026: מילה שמחוץ למקום המודגש נפתחת עכשיו לתיקון (לא רק הסבר)
+  await page.getByTestId('rv-ctx').first().tap();
+  await expect(page.getByTestId('rv-cpop')).toBeVisible();
 });
 
 test('המתג "אחרי תשובה": פועל — לשאלה הבאה עם השמעה; כבוי — נשארים, אפשר לשנות ולבטל; נשמר', async ({ page }) => {
+  await fakeQueue(page, STANDARD);
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
   const sw = page.getByTestId('rv-advance'), prog = page.locator('.rv-prog b'), held = page.getByTestId('rv-held');
@@ -293,4 +321,134 @@ test('קבוצות מיוחדות: "אנחנו לבד" ו"מדגם אקראי" �
   await page.locator('.rv-rec').first().click();
   await page.getByTestId('rv-pick-alone').tap();                             // לחיצה נוספת מחזירה לכל התור
   expect(await count(page)).toBe(5);
+});
+
+test('כשגוללים אל הבחירות, השאלה והנגן נשארים למעלה ונראים', async ({ page }) => {
+  // נתונים מלאכותיים: מקום אחד עם שישה נוסחים ארוכים, כדי שיהיה לאן לגלול
+  const names = ['א', 'ב', 'ג', 'ד', 'ה', 'ו'];
+  const readings = names.map((n, i) => ({ text: `נוסח מספר ${i + 1} שהוא ארוך מספיק כדי לתפוס שתי שורות במסך של טלפון קטן`, key: 'k' + i, count: 6 - i,
+    families: ['שלנו'], names: [n], is_ref: i === 0, is_main: i === 0 }));
+  const queue = { set: 'fake', item: 'one', title: 'מבחן מלאכותי', item_title: 'הקלטה מלאכותית', items: [{
+    id: 'p0', kind: 'listen', tier: 'b', why: 'בדיקה', old_key: null, t0: 12, t1: 14,
+    before: 'אחת שתיים שלוש ארבע חמש שש שבע שמונה'.split(' '), place: 'המילה', after: 'תשע עשר אחת עשרה שתים עשרה'.split(' '),
+    readings, severity: { level: 2, label: 'מהותי', why: 'מילה אחרת', rank: 3 } }] };
+  await page.route('**/lab/api/queue/**', r => r.fulfill({ json: queue }));
+  const wav = Buffer.alloc(44 + 8000); wav.write('RIFF', 0); wav.writeUInt32LE(36 + 8000, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(8000, 40); wav.fill(128, 44);
+  await page.route('**/lab/audio/**', r => r.fulfill({ body: wav, contentType: 'audio/wav' }));
+  await page.setViewportSize({ width: 360, height: 640 });                    // טלפון קטן
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-place')).toBeVisible();
+  const canScroll = await page.evaluate(() => { const r = document.querySelector('.rv')!; return r.scrollHeight - r.clientHeight; });
+  expect(canScroll).toBeGreaterThan(80);                                      // באמת יש לאן לגלול
+  await page.evaluate(() => { const r = document.querySelector('.rv')!; r.scrollTop = r.scrollHeight; });
+  await page.waitForTimeout(200);
+  const seen = await page.evaluate(() => {
+    const inView = (el: Element | null) => { if (!el) return false; const b = el.getBoundingClientRect(); return b.top >= 0 && b.bottom <= window.innerHeight && b.height > 0; };
+    const top = document.querySelector('.rv-top')!.getBoundingClientRect().bottom;
+    const qa = document.querySelector('.rv-qs > .rv-qa')!.getBoundingClientRect();
+    return { place: inView(document.querySelector('[data-testid="rv-place"]')), player: inView(document.querySelector('.rv-audio')),
+      underTop: Math.abs(qa.top - top) <= 2, scrolled: document.querySelector('.rv')!.scrollTop > 50,
+      lastAnswer: inView(document.querySelectorAll('.rv-ans')[5]) };
+  });
+  expect(seen).toEqual({ place: true, player: true, underTop: true, scrolled: true, lastAnswer: true });
+});
+
+
+test('נגיעה בכל מילה בשאלה פותחת תיקון: נשמר, מסומן, ואפשר לבטל; מילה רחוקה במקום שמיעה רק ככלל', async ({ page }) => {
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-place')).toHaveText('גדרה');
+  const before = page.getByTestId('rv-ctx');
+  await expect(before).toHaveCount(4);                                       // כל מילה לבדה
+  await before.nth(2).tap();                                                 // "המכסה": שתי מילים לפני המקום
+  await expect(page.getByTestId('rv-cpop')).toBeVisible();
+  await expect(page.getByTestId('rv-cinput')).toHaveValue('המכסה');
+  await page.getByTestId('rv-cinput').fill('הכיסוי');
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
+  await expect(before.nth(2)).toHaveText(/הכיסוי/);
+  await expect(before.nth(2)).toHaveClass(/fixed/);
+  await expect(page.getByTestId('rv-place')).toHaveText('גדרה');             // נשארים באותה שאלה: המקום עצמו עוד לא נענה
+  await before.nth(2).tap();                                                 // נגיעה שנייה: אפשר לבטל
+  await page.getByTestId('rv-cundo').tap();
+  await expect(before.nth(2)).toHaveText(/המכסה/);
+  await expect(before.nth(2)).not.toHaveClass(/fixed/);
+  await page.getByTestId('rv-ctx-after').nth(0).tap();                       // "המילה לא נאמרה"
+  await page.getByTestId('rv-cdel').tap();
+  await expect(page.getByTestId('rv-ctx-after').nth(0)).toHaveText(/∅/);
+  // מקום של דף השמיעה: מילה רחוקה (יותר משלוש מהמקום) אי אפשר לתקן לבדה
+  for (let i = 0; i < 3; i++) { await page.locator('.rv-ans').first().click(); await page.waitForTimeout(350); }
+  await expect(page.getByTestId('rv-place')).toHaveText('שלישי');
+  await page.getByTestId('rv-ctx').first().tap();                            // "אחת": חמש מילים לפני
+  await expect(page.getByTestId('rv-cpop')).toContainText('רק ככלל לכל השיעור');
+  await expect(page.getByTestId('rv-cdel')).toHaveCount(0);
+});
+
+test('"להחליף כך בכל השיעור": הכלל נוצר מהמילה, פותר מקומות, שומר על אות השימוש, ומבוטל ממסך הכללים', async ({ page }) => {
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  expect(await count(page)).toBe(4);
+  await expect(page.getByTestId('rv-rules-open')).toContainText('(0)');
+  await page.getByRole('button', { name: 'התחל' }).click();
+  for (let i = 0; i < 2; i++) { await page.locator('.rv-ans').first().click(); await page.waitForTimeout(350); }   // עד השאלה השלישית
+  await expect(page.getByTestId('rv-place')).toHaveText('אמר');
+  await page.getByTestId('rv-ctx').nth(1).tap();                             // "הגדרה" בהקשר
+  await page.getByTestId('rv-cinput').fill('הקדירה');
+  await page.getByTestId('rv-call').tap();
+  await expect(page.getByTestId('rv-chint')).toContainText('גדרה');          // הכלל הכללי: גדרה ← קדירה (בלי ה' המשותפת)
+  await expect(page.getByTestId('rv-chint')).toContainText('קדירה');
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.locator('.rv-toast')).toContainText('נשמר לכל השיעור: גדרה ← קדירה');
+  await expect(page.getByTestId('rv-ctx').nth(1)).toHaveText(/הקדירה/);      // ההקשר מוצג אחרי הכלל
+  await page.getByRole('button', { name: 'לכל ההקלטות' }).click();
+  await page.locator('.rv-rec').first().click();
+  expect(await count(page)).toBe(3);                                         // "גדרה / קדירה" נפתר ולא נשאל (גם "בגדירה" עוד לא: צורה אחרת)
+  await page.getByTestId('rv-rules-open').tap();
+  await expect(page.getByTestId('rv-rule')).toHaveCount(1);
+  await expect(page.getByTestId('rv-rule')).toContainText('גדרה');
+  // מוסיפים צורה שנייה לאותה מילה ממסך הכללים
+  await page.getByTestId('rv-rule-from').fill('גדירה, גדרה');
+  await page.getByTestId('rv-rule-to').fill('קדירה');
+  await expect(page.getByTestId('rv-rule-hint')).toContainText('1 מקומות ירדו מהתור');
+  await page.getByTestId('rv-rule-add').tap();
+  await expect(page.getByTestId('rv-rule')).toHaveCount(2);
+  await page.getByTestId('rv-rules').getByRole('button', { name: 'סגור' }).click();
+  expect(await count(page)).toBe(2);                                         // גם "בגדירה / בקדירה" נפתר, עם אות השימוש
+  expect(await page.evaluate('Object.values(JSON.parse(localStorage.getItem("review-rules-local")).rules)[0].length')).toBe(2);
+  // ביטול הכלל השני (זה שכולל את "גדירה") מחזיר את המקום שלו לתור; הכלל הראשון נשאר
+  await page.getByTestId('rv-rules-open').tap();
+  await page.getByTestId('rv-rule-del').nth(1).tap();
+  await expect(page.getByTestId('rv-rule')).toHaveCount(1);
+  await page.getByTestId('rv-rules').getByRole('button', { name: 'סגור' }).click();
+  expect(await count(page)).toBe(3);
+});
+
+test('תיקון מילה במילה בתוך נוסח: המילים שתוקנו ביד גוברות, ושאר הנוסח מאושר כמו שהוא', async ({ page }) => {
+  const long = { id: 'r:50-55', kind: 'ref', tier: 'b', why: '', old_key: 'x', t0: 50, t1: 55, before: ['לפני'], place: 'ויש מחמירים בכיסוי דאפילו בשביל', after: ['אחרי'],
+    readings: two('ויש מחמירים בכיסוי דאפילו בשביל', 'ויש מחמירים בכיסוי דאף על פי'), severity: BIG };
+  await fakeQueue(page, [long, place('r:60-61', 60, 'אמר', 'אומר', 'הוא', 'כך')]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const second = page.locator('.rv-ans').nth(1);
+  await second.getByTestId('rv-ow').nth(1).tap();                            // המתג כבוי: נגיעה במילה מאשרת את כל הנוסח, כמו תמיד
+  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: 'ויש מחמירים בכיסוי דאף על פי', typed: null, certain: false });
+  await page.getByRole('button', { name: 'בטל' }).click();
+  await expect(page.getByTestId('rv-place')).toHaveText('ויש מחמירים בכיסוי דאפילו בשביל');
+  await page.getByTestId('rv-editwords').tap();                              // מפעילים "תיקון מילה במילה"
+  await expect(page.getByTestId('rv-editwords')).toHaveAttribute('aria-checked', 'true');
+  await second.getByTestId('rv-ow').nth(1).tap();                            // "מחמירים" בנוסח השני
+  await expect(page.getByTestId('rv-cpop')).toContainText('התיקון שלך יגבר');
+  await page.getByTestId('rv-cinput').fill('מקילים');
+  await page.getByTestId('rv-csave').tap();
+  await expect(second.getByTestId('rv-ow').nth(1)).toHaveText(/מקילים/);
+  await expect(second.getByTestId('rv-ow').nth(1)).toHaveClass(/fixed/);
+  await expect(page.getByTestId('rv-place')).toHaveText('ויש מחמירים בכיסוי דאפילו בשביל');   // עוד לא נענה
+  await second.getByTestId('rv-ow').nth(5).tap();                            // "פי": מוחקים אותה
+  await page.getByTestId('rv-cdel').tap();
+  await second.locator('.n').tap();                                          // מאשרים את הנוסח (נגיעה במספר)
+  expect(await lastAnswer(page)).toEqual({ kind: 'typed', chosen: null, typed: 'ויש מקילים בכיסוי דאף על', certain: false });
 });

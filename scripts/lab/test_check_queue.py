@@ -279,7 +279,10 @@ def test_random_sample_is_drawn_once_and_stays_fixed(zil, monkeypatch):
     """המדגם האקראי מוגרל פעם אחת מהמקומות שלא הוכרעו, נשמר בתיקייה, ולא משתנה בקריאה חוזרת."""
     folder = cq.listen_folder("zilberman", "lesson")
     path = os.path.join(folder, cq.SAMPLE_FILE)
-    assert not os.path.exists(path) and cq.sample_ids(folder) == set()
+    if os.path.exists(path):                                                # בעותק הזמני בלבד: מתחילים בלי מדגם
+        os.remove(path)
+        cq._CACHE.clear()
+    assert cq.sample_ids(folder) == set()
     first = cq.make_sample("zilberman", "lesson", size=2)
     assert len(first["ids"]) == min(2, first["population"]) and all(i.startswith("s:") for i in first["ids"])
     assert cq.sample_ids(folder) == set(first["ids"])
@@ -287,3 +290,77 @@ def test_random_sample_is_drawn_once_and_stays_fixed(zil, monkeypatch):
     items = cq.build("zilberman", "lesson")["items"]
     assert {q["id"] for q in items if q["sample"]} == set(first["ids"]) & {q["id"] for q in items}
     assert all("alone" in q for q in items)
+
+
+# ====================================================================== 09.12.2026: כללי החלפה ותיקון מילה בהקשר
+def _rd(text, names, is_ref=False, fams=()):
+    return {"text": text, "key": text, "count": len(names), "names": list(names), "families": list(fams), "external": len(fams),
+            "is_ref": is_ref, "is_main": False}
+
+
+def test_rules_resolve_places_and_merge_readings():
+    """כלל "גדרה / גדירה הן קדירה": מקום שכל ההבדל בו הוא הצורה הזאת לא נשאל; במקום אחר הנוסחים מתאחדים."""
+    rules = [{"id": "a", "from": ["גדרה", "גדירה"], "to": "קדירה", "prefixes": True}]
+    items = [
+        {"id": "s:1", "readings": [_rd("על הגדרה", ["א", "ב"]), _rd("על הקדירה,", ["ג"], fams=["מילאי"]), _rd("על הגדירה", ["ד"])],
+         "place": "על הגדרה", "before": ["שמו", "גדרה"], "after": ["בגדירה", "חמה"]},
+        {"id": "s:2", "readings": [_rd("גדרה רותחת", ["א"], is_ref=True), _rd("קדירה רותחת", ["ב"]), _rd("קדירה רוטטת", ["ג"])],
+         "place": "גדרה רותחת", "before": [], "after": []},
+        {"id": "s:3", "readings": [_rd("אמר", ["א"]), _rd("אומר", ["ב"])], "place": "אמר", "before": ["הגדרה"], "after": []},
+    ]
+    stats = {}
+    out = cq.with_rules(items, rules, stats)
+    assert [q["id"] for q in out] == ["s:2", "s:3"] and stats["rule"] == 1          # s:1 נפתר בכלל
+    two = out[0]
+    assert [r["text"] for r in two["readings"]] == ["קדירה רותחת", "קדירה רוטטת"]
+    assert two["readings"][0]["names"] == ["א", "ב"] and two["readings"][0]["count"] == 2 and two["readings"][0]["is_ref"]
+    assert two["place"] == "גדרה רותחת"                                   # המקום וההקשר נשארים כפי שכתובים בטקסט
+    assert out[1]["before"] == ["הגדרה"] and [r["text"] for r in out[1]["readings"]] == ["אמר", "אומר"]
+    assert cq.with_rules(items, [], {}) is items                                    # בלי כללים — אותו תור בדיוק
+
+
+@needs_zil
+def test_rule_on_real_copy_hides_places_and_removal_brings_them_back(zil):
+    """על עותק זמני של זילברמן: כלל מוריד מקומות מהתור, ומחיקת הכלל מחזירה אותם. ההכרעות האמיתיות לא נוגעות."""
+    before = cq.build("zilberman", "lesson")
+    target = next(q for q in before["items"] if q["kind"] == "listen" and len(q["readings"]) == 2
+                  and all(len((r["text"] or "").split()) == 1 for r in q["readings"]))
+    wrong, right = target["readings"][1]["text"], target["readings"][0]["text"]
+    trial = cq.add_rule({"set": "zilberman", "item": "lesson", "from": [wrong], "to": right, "dry_run": True})
+    assert trial["dry_run"] and trial["resolved"] >= 1 and not os.path.exists(os.path.join(zil, cq.replace_rules.FILE))
+    res = cq.add_rule({"set": "zilberman", "item": "lesson", "from": [wrong], "to": right, "id": "op-77"}, via="phone")
+    assert res["saved"] and res["resolved"] >= 1 and res["rule"]["id"] == "op-77"
+    after = cq.build("zilberman", "lesson")
+    assert target["id"] not in {q["id"] for q in after["items"]} and after["total"] == before["total"] - res["resolved"]
+    assert after["stats"]["rule"] == res["resolved"] and [r["id"] for r in after["rules"]] == ["op-77"]
+    with pytest.raises(ValueError):
+        cq.add_rule({"set": "zilberman", "item": "lesson", "from": ["שתי מילים"], "to": "אחת"})
+    gone = cq.remove_rule({"set": "zilberman", "item": "lesson", "id": "op-77"})
+    assert gone["saved"] and cq.build("zilberman", "lesson")["total"] == before["total"]
+    with pytest.raises(ValueError):
+        cq.remove_rule({"set": "zilberman", "item": "lesson", "id": "op-77"})
+
+
+@needs_zil
+def test_fix_a_context_word_becomes_a_reference_correction(zil):
+    """תיקון של מילה מההקשר של שאלה נשמר כתיקון של הטקסט הנכון, אפשר לבטל אותו, ומילה שלא נמצאת נדחית."""
+    q = cq.build("zilberman", "lesson")
+    a = next(x for x in q["items"] if x["kind"] == "ref" and len(x["before"]) >= 3)
+    old = a["before"][-2]                                                   # המילה השנייה לפני המקום המודגש
+    body = {"set": "zilberman", "item": "lesson", "place": a["id"], "side": "before", "d": 2, "old": old,
+            "new": "תיקוןלבדיקה", "old_key": a["old_key"]}
+    assert cq.fix_word({**body, "dry_run": True})["index"] == a["ref_start"] - 2
+    assert rcorr.corrections("zilberman", "lesson") == []                   # ניסיון יבש לא שומר
+    res = cq.fix_word(body, via="phone")
+    assert res["saved"] and res["kind"] == "word" and res["index"] == a["ref_start"] - 2
+    corrs = rcorr.corrections("zilberman", "lesson")
+    assert len(corrs) == 1 and corrs[0]["ref_start"] == a["ref_start"] - 2 and corrs[0]["decision"] == "word"
+    assert "תיקון מילה בהקשר" in corrs[0]["source"]
+    with pytest.raises(cq.Conflict):                                        # אותה מילה שוב — כבר תוקנה
+        cq.fix_word(body, via="phone")
+    with pytest.raises(cq.Conflict):                                        # מילה שלא כתובה שם
+        cq.fix_word({**body, "d": 3, "old": "מילהשאיננה"}, via="phone")
+    with pytest.raises(ValueError):
+        cq.fix_word({**body, "side": "middle"})
+    undone = cq.undo({"set": "zilberman", "item": "lesson", "undo": res["undo"]}, via="phone")
+    assert undone.get("saved") is not False and rcorr.corrections("zilberman", "lesson") == []

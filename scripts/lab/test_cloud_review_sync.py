@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import sys
@@ -173,8 +174,12 @@ def test_end_to_end_with_mock_cloud(zil, tmp_path):
     import reference_corrections as rcorr
     cloud = crs.MockCloud(str(tmp_path / "cloud"), uid="u-1")
     res = crs.push(cloud, [("zilberman", "lesson")], limit=0)
-    items = cloud.select("review_items", {})
-    assert res["zilberman/lesson"]["written"] == len(items) > 0
+    rows = cloud.select("review_items", {})
+    assert res["zilberman/lesson"]["written"] == len(rows) > 0
+    # 09.12.2026: יש גם שורה מיוחדת אחת לכל הקלטה (לתיקוני מילה ולכללי החלפה) — תמיד סגורה, ולכן לא נשאלת
+    ops = [i for i in rows if i["place_key"] == crs.OPS_KEY]
+    assert len(ops) == 1 and ops[0]["status"] == "closed" and ops[0]["owner_id"] == "u-1"
+    items = [i for i in rows if i["place_key"] != crs.OPS_KEY]
     assert all(i["owner_id"] == "u-1" and i["status"] == "open" for i in items)
     # בלי שינוי — לא נכתב שוב
     assert crs.push(cloud, [("zilberman", "lesson")])["zilberman/lesson"]["written"] == 0
@@ -272,3 +277,86 @@ def test_migration_rls_assumptions():
     # עמודות שהסנכרון כותב — קיימות בטבלה
     for col in crs.ITEM_COLUMNS + ("conflict_note",):
         assert re.search(rf"^\s+{col}\s", code, re.M), col
+
+
+# ====================================================================== 09.12.2026: פעולות מיוחדות דרך השורה המיוחדת
+class OpsCq(FakeCq):
+    def __init__(self):
+        super().__init__()
+        self.words, self.rules, self.removed = [], [], []
+
+    def fix_word(self, body, via="desktop"):
+        if body.get("old") == "תפוס":
+            raise self.Conflict("המילה הזאת כבר תוקנה", {"new": "אחר"})
+        self.words.append(body)
+        return {"kind": "word", "saved": True, "index": 7, "undo": {"kind": "ref", "entry_id": "e1", "seq": 3}}
+
+    def add_rule(self, body, via="desktop"):
+        if not body.get("to"):
+            raise ValueError("כלל החלפה צריך צורה נכונה")
+        self.rules.append(body)
+        return {"kind": "rule", "saved": True, "resolved": 4, "rule": {"id": body["id"], "from": body["from"], "to": body["to"], "prefixes": True}}
+
+    def remove_rule(self, body, via="desktop"):
+        self.removed.append(body["id"])
+        return {"kind": "rule-off", "saved": True, "rule": {"id": body["id"], "from": [], "to": "", "prefixes": True}}
+
+
+def _op(payload, ans_id="11111111-aaaa"):
+    return {"id": ans_id, "kind": "typed", "typed_text": None, "names": [crs.OPS_MARK, json.dumps(payload, ensure_ascii=False)]}
+
+
+OPS_ITEM = {"set_id": "zilberman", "item_id": "lesson", "place_key": crs.OPS_KEY, "id": "ops-1"}
+
+
+def test_special_ops_are_parsed_and_routed():
+    """תיקון מילה, כלל החלפה, ביטול כלל וביטול תיקון — כל אחד מגיע לפונקציה שלו, ושגיאה חוזרת כהערה ולא כקריסה."""
+    assert crs.parse_op({"names": ["מאומן-שני"]}) is None and crs.parse_op({"names": []}) is None
+    assert crs.parse_op(_op({"op": "rule"})) == {"op": "rule"}
+    cq = OpsCq()
+    word = crs.apply_op(_op({"op": "word", "place": "r:10-11", "side": "before", "d": 2, "old": "גדרה", "new": "קדירה"}), OPS_ITEM, cq=cq)
+    assert word["status"] == "applied" and word["result"]["undo"]["seq"] == 3 and cq.words[0]["place"] == "r:10-11"
+    assert cq.words[0]["set"] == "zilberman" and cq.words[0]["session"].startswith("cloud-")
+    taken = crs.apply_op(_op({"op": "word", "place": "r:10-11", "side": "after", "d": 1, "old": "תפוס", "new": "x"}), OPS_ITEM, cq=cq)
+    assert taken["status"] == "conflict" and "תפוס" in taken["note"]
+    rule = crs.apply_op(_op({"op": "rule", "id": "r1", "from": ["גדרה", "גדירה"], "to": "קדירה"}), OPS_ITEM, cq=cq)
+    assert rule["status"] == "applied" and rule["result"]["resolved"] == 4 and rule["result"]["rule"]["to"] == "קדירה"
+    assert crs.apply_op(_op({"op": "rule", "from": ["x"], "to": ""}), OPS_ITEM, cq=cq)["status"] == "error"
+    assert crs.apply_op(_op({"op": "rule-off", "id": "r1"}), OPS_ITEM, cq=cq)["status"] == "applied" and cq.removed == ["r1"]
+    assert crs.apply_op(_op({"op": "לא-קיים"}), OPS_ITEM, cq=cq)["status"] == "error"
+    # ביטול של תיקון מילה: לפי אסימון הביטול של הפעולה המקורית
+    done = {"status": "applied", "apply_result": word["result"]}
+    undo = crs.apply_op(_op({"op": "undo", "of": "w1"}), OPS_ITEM, cq=cq, lookup=lambda i: done if i == "w1" else {})
+    assert undo["status"] == "applied" and cq.calls[-1][0] == "undo"
+    skipped = crs.apply_op(_op({"op": "undo", "of": "nope"}), OPS_ITEM, cq=cq, lookup=lambda i: {})
+    assert skipped["status"] == "applied" and skipped["result"] == {"skipped": True}
+    dry = crs.apply_op(_op({"op": "rule", "id": "r2", "from": ["a"], "to": "b"}), OPS_ITEM, dry=True, cq=cq)
+    assert dry["status"] == "applied" and cq.rules[-1]["dry_run"] is True
+
+
+def test_ops_row_is_closed_shape_and_carries_the_rules():
+    q = {"set": "zilberman", "item": "lesson", "title": "שיעור זילברמן", "item_title": "34 דקות", "version": 5,
+         "rules": [{"id": "r1", "from": ["גדרה", "גדירה"], "to": "קדירה", "prefixes": True}]}
+    row = crs.ops_row(q)
+    assert row["place_key"] == crs.OPS_KEY and row["kind"] == "ref" and row["tier"] == "c" and row["t0"] is None
+    assert row["readings"] == [{"text": "קדירה", "key": "r1", "count": 2, "families": [], "names": ["גדרה", "גדירה"],
+                                "is_ref": False, "is_main": True}]
+    assert set(crs.ITEM_COLUMNS) - {"status", "owner_id"} <= set(row)
+    assert crs.ops_row({**q, "rules": []})["content_hash"] != row["content_hash"]           # שינוי בכללים = שורה שמתעדכנת
+
+
+def test_pull_routes_ops_and_never_reopens_or_closes_the_ops_item(tmp_path):
+    """משיכה: פעולה שנשלחה אל השורה המיוחדת מוחלת, שורת התשובה מסומנת, והשורה המיוחדת נשארת סגורה."""
+    cloud = crs.MockCloud(str(tmp_path))
+    cloud.upsert("review_items", [{"set_id": "zilberman", "item_id": "lesson", "place_key": crs.OPS_KEY, "status": "closed", "owner_id": cloud.uid}],
+                 "owner_id,set_id,item_id,place_key")
+    ops_id = cloud.select("review_items", {"select": "*"})[0]["id"]
+    cloud.upsert("review_answers", [{"id": "a1", "item_id": ops_id, "status": "pending", "applied_at": None, "created_at": "2026-12-09T15:00:00",
+                                     **{k: v for k, v in _op({"op": "rule", "id": "r9", "from": ["גדרה"], "to": "קדירה"}).items() if k != "id"}}], "id")
+    cq = OpsCq()
+    cq.wait = None
+    summary = crs.pull(cloud, cq=cq)
+    assert summary["applied"] == 1 and cq.rules[0]["id"] == "r9"
+    ans = cloud.select("review_answers", {"select": "*"})[0]
+    assert ans["status"] == "applied" and ans["apply_result"]["rule"]["to"] == "קדירה"
+    assert cloud.select("review_items", {"select": "*"})[0]["status"] == "closed"

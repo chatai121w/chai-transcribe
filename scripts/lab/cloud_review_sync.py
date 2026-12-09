@@ -204,6 +204,74 @@ def conflict_note(err, wanted: str | None) -> str:
     return msg
 
 
+OPS_KEY = "@ops"          # כמו check_queue.OPS_KEY: שורה מיוחדת לכל הקלטה, שאליה נשלחים תיקוני מילה וכללי החלפה
+OPS_MARK = "@op"          # names = ["@op", "<מטען כטקסט>"] — כך המטען עובר גם בשולח הרקע של האפליקציה
+
+
+def parse_op(ans: dict) -> dict | None:
+    """המטען של פעולה מיוחדת (תיקון מילה בהקשר / כלל החלפה / ביטול), או None אם זו תשובה רגילה."""
+    names = ans.get("names")
+    if not (isinstance(names, list) and len(names) >= 2 and names[0] == OPS_MARK):
+        return None
+    try:
+        payload = json.loads(names[1]) if isinstance(names[1], str) else names[1]
+    except ValueError:
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def ops_row(q: dict) -> dict:
+    """השורה המיוחדת של הקלטה בענן. תמיד סגורה (לא נשאלת), ונושאת את כללי ההחלפה כדי שהטלפון יציג אותם.
+    כל כלל נוסע כ"נוסח": text = הצורה הנכונה, names = הצורות השגויות, key = מזהה הכלל, is_main = עם אותיות שימוש."""
+    readings = [{"text": r.get("to") or "", "key": r.get("id") or "", "count": len(r.get("from") or []),
+                 "families": [], "names": list(r.get("from") or []), "is_ref": False, "is_main": bool(r.get("prefixes", True))}
+                for r in q.get("rules") or []]
+    row = {"set_id": q["set"], "item_id": q["item"], "set_title": q.get("title") or "", "item_title": q.get("item_title") or "",
+           "place_key": OPS_KEY, "kind": "ref", "spot_id": None, "ref_start": None, "ref_end": None, "old_key": "", "tier": "c",
+           "priority": 1000000, "score": None, "why": "פעולות מיוחדות: תיקון מילה בהקשר וכללי החלפה", "context_before": [],
+           "place": "", "context_after": [], "readings": readings, "t0": None, "t1": None, "clip_path": None, "clip_t0": None,
+           "clip_t1": None, "source_version": str(q.get("version") or "")}
+    row["content_hash"] = _hash(row)
+    return row
+
+
+def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> dict:
+    """מחיל פעולה מיוחדת שנשלחה אל השורה המיוחדת. אותה צורת תשובה כמו apply_answer."""
+    if cq is None:
+        import check_queue as cq                                   # noqa: F811
+    _register_via(cq)
+    op = parse_op(ans) or {}
+    base = {"set": item["set_id"], "item": item["item_id"], "session": "cloud-" + str(ans.get("id") or "")[:8]}
+    if dry:
+        base["dry_run"] = True
+    kind = op.get("op")
+    try:
+        if kind == "word":
+            res = cq.fix_word({**base, **{k: op.get(k) for k in ("place", "side", "d", "old", "new", "old_key")}}, via=VIA)
+        elif kind == "rule":
+            res = cq.add_rule({**base, "id": op.get("id") or str(ans.get("id") or ""), "from": op.get("from"),
+                               "to": op.get("to"), "prefixes": op.get("prefixes", True)}, via=VIA)
+        elif kind == "rule-off":
+            res = cq.remove_rule({**base, "id": op.get("id")}, via=VIA)
+        elif kind == "undo":
+            target = (lookup(str(op.get("of") or "")) if lookup else None) or {}
+            token = (target.get("apply_result") or {}).get("undo")
+            if target.get("status") != "applied" or not token:
+                return {"status": "applied", "note": "התיקון שבוטל לא הוחל במחשב, ולכן אין מה לבטל", "result": {"skipped": True}}
+            res = cq.undo({**base, "undo": token}, via=VIA)
+        else:
+            return {"status": "error", "note": "פעולה מיוחדת לא מוכרת", "result": None}
+    except cq.Conflict as e:
+        return {"status": "conflict", "note": f"\"{op.get('old') or op.get('to') or ''}\": {e.args[0] if e.args else e}",
+                "result": {"current": getattr(e, "current", None) or {}}}
+    except (KeyError, ValueError) as e:
+        return {"status": "error", "note": str(e.args[0] if e.args else e), "result": None}
+    small = {k: res.get(k) for k in ("kind", "saved", "undo", "dry_run", "index", "resolved") if k in res}
+    if res.get("rule"):
+        small["rule"] = {k: res["rule"].get(k) for k in ("id", "from", "to", "prefixes")}
+    return {"status": "applied", "note": None, "result": small}
+
+
 def apply_answer(ans: dict, item: dict, dry: bool = False, cq=None) -> dict:
     """מחיל תשובה אחת. מחזיר {status, note, result}: applied / conflict / error. בלי חיבור לענן — רק המחשב."""
     if cq is None:
@@ -435,7 +503,16 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
                 got = cloud.select("review_answers", {"select": "*", "id": "eq." + ans["undo_of"]})
                 target = got[0] if got else {}
             ans = {**ans, "_target": target}
-        out = apply_answer(ans, item, dry=dry, cq=cq)
+        special = item.get("place_key") == OPS_KEY
+        if special:
+            def lookup(answer_id: str, _by=by_id) -> dict:
+                if answer_id in _by:
+                    return _by[answer_id]
+                got = cloud.select("review_answers", {"select": "*", "id": "eq." + answer_id}) if answer_id else []
+                return got[0] if got else {}
+            out = apply_op(ans, item, dry=dry, cq=cq, lookup=lookup)
+        else:
+            out = apply_answer(ans, item, dry=dry, cq=cq)
         counts[out["status"]] = counts.get(out["status"], 0) + 1
         log(f"תשובה {str(ans['id'])[:8]} · {item['set_id']}/{item['item_id']} {item['place_key']} · {ans.get('kind')} → "
             f"{ {'applied': 'הוחלה', 'conflict': 'התנגשות', 'error': 'שגיאה'}.get(out['status'], out['status']) }"
@@ -446,7 +523,7 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
         stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         cloud.patch("review_answers", [ans["id"]], {"status": out["status"], "applied_at": stamp,
                                                      "apply_result": out["result"], "conflict_note": out.get("note")})
-        if ans.get("kind") != "undo":
+        if ans.get("kind") != "undo" and not special:                 # השורה המיוחדת נשארת סגורה תמיד
             item_status = {"applied": "applied", "conflict": "conflict"}.get(out["status"])
             if item_status:
                 cloud.patch("review_items", [item["id"]], {"status": item_status,
@@ -542,6 +619,10 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
                 log(f"{q['set']}/{q['item']} {row['place_key']}: הקטע לא הועלה — {e}")
                 row["clip_path"] = None
         write, close = plan_push(rows, existing, cloud.uid)
+        ops = ops_row(q)                                            # השורה המיוחדת: נוצרת פעם אחת, ומתעדכנת כשהכללים משתנים
+        old_ops = existing.get(OPS_KEY)
+        if old_ops is None or old_ops.get("content_hash") != ops["content_hash"] or old_ops.get("status") != "closed":
+            write.append({**ops, "owner_id": cloud.uid, "status": "closed", "conflict_note": None})
         if not dry:
             if write:
                 cloud.upsert("review_items", [{k: r.get(k) for k in ITEM_COLUMNS + ("conflict_note", "clip_path")} for r in write],

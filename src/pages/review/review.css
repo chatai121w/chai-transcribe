@@ -101,6 +101,11 @@
 
 /* ---------- מסך השאלה: השמעה ומשפט למעלה, הנוסחים למטה ליד האגודל ---------- */
 .rv-main>.rv-qs{flex:1 0 auto;display:flex;flex-direction:column}
+/* 09.12.2026 — כשגוללים אל הבחירות, השאלה והנגן נשארים למעלה (מתחת לפס העליון) ולא נעלמים.
+   אם הם גבוהים מדי למסך קטן, הם נגללים בתוך עצמם ומשאירים מקום לבחירות. */
+.rv-qs>.rv-qa{position:sticky;top:var(--rv-top-h,58px);z-index:4;background:var(--bg);padding:6px 0 4px;
+ max-height:58vh;overflow-y:auto;overscroll-behavior:contain;border-bottom:1px solid var(--line)}
+.rv-qs>.rv-qa .rv-audio{margin-bottom:6px}
 .rv-pick{margin-top:auto;padding-top:14px}
 .rv-audio{padding:8px 10px 6px;margin-bottom:10px;border-radius:20px}
 
@@ -121,6 +126,22 @@
 .rv-times{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;font-family:"Assistant",sans-serif;padding:0 2px;margin-top:-2px}
 /* "אנחנו לבד": אף מקור חזק לא כתב כמו הטקסט שלנו (09.12.2026) */
 .rv-alone{border-color:#6b3fa0;color:#6b3fa0;background:rgba(107,63,160,.10)}
+/* 09.12.2026 — כל מילה בהקשר נוגעים בה לתיקון; מילה שתוקנה מסומנת */
+.rv-sent .ctx.w{cursor:pointer;border-radius:6px;-webkit-tap-highlight-color:transparent}
+.rv-sent .ctx.w:active{background:var(--goldbg)}
+.rv-sent .ctx.w.fixed{color:var(--ok);background:var(--okbg);padding:0 3px;font-weight:600}
+.rv-allsw{width:100%;margin-top:12px}
+/* מילים בתוך נוסח: במצב "תיקון מילה במילה" כל מילה היא כפתור; מילה שתוקנה ביד מסומנת תמיד */
+.rv-ans.editing .ow{border-bottom:2px dotted var(--iglyph);padding:2px 1px;cursor:pointer}
+.rv-ans .ow.fixed{color:var(--ok);background:var(--okbg);border-radius:6px;padding:0 3px}
+.rv-ans.editing .n{box-shadow:0 0 0 3px var(--iglyph)}
+.rv-rulehint{margin:8px 0 0;padding:8px 10px;border-radius:10px;background:var(--goldbg);color:var(--fg);line-height:1.5}
+.rv-rule{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);font-size:17px}
+.rv-rule small{color:var(--muted);font-weight:400}
+.rv-rule .rv-btn{min-height:44px;padding:0 12px;flex:none}
+.rv-ruleform{display:grid;gap:10px}
+.rv-ruleform label{display:grid;gap:4px;font-size:14px;color:var(--muted)}
+.rv-ruleform input{width:100%;min-height:50px;border-radius:14px;border:2px solid var(--iring);background:var(--opt);padding:8px 12px;font-size:18px;color:var(--fg);cursor:text}
 /* דרגת המשמעות של ההבדל, ליד רמת החשד (09.12.2026) */
 .rv-sev.r4{border-color:#b23b2e;color:#b23b2e;background:rgba(178,59,46,.10)}
 .rv-sev.r3{border-color:#b7791f;color:#8a5a12;background:rgba(183,121,31,.12)}

@@ -10,6 +10,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
 import { getServerUrl } from "@/lib/serverConfig";
 import { SendError, type SendResult } from "./outbox";
+import { OPS_KEY, rulesFromReadings, type Rule } from "./rules";
 import { clipGet, clipSet } from "./storage";
 import type { AnswerOp, ConflictNote, Reading, ReviewItem, Severity } from "./types";
 
@@ -52,6 +53,15 @@ export async function fetchDoneMarks(): Promise<DoneMark[]> {
     out.push(...((data ?? []) as unknown as DoneMark[]));
     if (!data || data.length < 1000) return out;
   }
+}
+
+/** השורה המיוחדת של כל הקלטה (09.12.2026): אליה נשלחים תיקוני מילה וכללי החלפה, והיא נושאת את הכללים שבתוקף. */
+export interface OpsRow { id: string; recording: string; rules: Rule[] }
+export async function fetchOps(): Promise<OpsRow[]> {
+  const { data, error } = await sb.from("review_items").select("id,set_id,item_id,readings").eq("place_key", OPS_KEY);
+  if (error) throw cloudError(error, "קריאת כללי ההחלפה");
+  type Row = { id: string; set_id: string; item_id: string; readings: Reading[] | null };
+  return ((data ?? []) as unknown as Row[]).map(r => ({ id: r.id, recording: `${r.set_id}/${r.item_id}`, rules: rulesFromReadings(r.readings ?? []) }));
 }
 
 /** הערות מהמחשב: תשובות שלא הוחלו כי המקום כבר הוכרע אחרת. */

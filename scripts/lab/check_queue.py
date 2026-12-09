@@ -38,6 +38,7 @@ for _p in (LAB, os.path.join(HERE, "scripts"), os.path.join(HERE, "server")):
 import decisions  # noqa: E402
 import external_compare as ec  # noqa: E402
 import reference_corrections as rcorr  # noqa: E402
+import replace_rules  # noqa: E402
 
 SUPPORTED = ("zilberman", "clean-gemara", "daf-yomi")
 MAX_SPAN = 6              # מקום ארוך מזה הוא בדרך כלל קטע שנוסח אחד דילג עליו — לא שאלה
@@ -167,7 +168,12 @@ _CACHE_LOCK = threading.Lock()
 def _stamp(set_id: str, item_id: str) -> tuple:
     p = os.path.join(rcorr.folder(set_id, item_id), rcorr.FILE)
     corr = (os.path.getmtime(p), os.path.getsize(p)) if os.path.exists(p) else None
-    return (ec._data_stamp(set_id, item_id), corr)
+    folder = listen_folder(set_id, item_id)
+    extra = []
+    for name in (replace_rules.FILE, SAMPLE_FILE):                 # כלל החלפה חדש או מדגם חדש — התור נבנה מחדש
+        f = os.path.join(folder, name) if folder else ""
+        extra.append((os.path.getmtime(f), os.path.getsize(f)) if f and os.path.exists(f) else None)
+    return (ec._data_stamp(set_id, item_id), corr, tuple(extra))
 
 
 def build(set_id: str, item_id: str) -> dict:
@@ -191,12 +197,15 @@ def build(set_id: str, item_id: str) -> dict:
     corrs = rcorr.corrections(set_id, item_id)
     folder = listen_folder(set_id, item_id)
     state = _routes().read_state(folder) if folder else {}
-    stats = {"excluded": 0, "spelling": 0, "long": 0}
+    stats = {"excluded": 0, "spelling": 0, "long": 0, "rule": 0}
     items: list[dict] = []
     if sc.mode in ("known", "gold"):
         items += _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
     if folder and sc.mode in ("known", "spots"):
         items += _listen_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
+    # 09.12.2026 — כללי ההחלפה של ההקלטה ("כל X הוא Y"): מקום שהכלל פותר לא נשאל, והנוסחים מוצגים אחרי הכלל
+    rules = replace_rules.load(folder)
+    items = with_rules(items, rules, stats)
     # 09.12.2026 — דרגת המשמעות של ההבדל (scripts/lab/severity.py), והסדר לפי חשד ומשמעות יחד:
     # קודם כל המקומות המשמעותיים (בינוני ומעלה), לפי רמת החשד ואז לפי המשמעות; הקלים והלא-מהותיים — בסוף.
     import severity
@@ -216,7 +225,7 @@ def build(set_id: str, item_id: str) -> dict:
     item_title = next((x["title"] for x in ec.list_items(set_id) if x["id"] == item_id), item_id)
     out = {"set": set_id, "item": item_id, "title": ec.SETS[set_id]["title"], "item_title": item_title,
            "items": items, "counts": counts,
-           "total": len(items), "stats": stats, "tier_he": TIER_HE, "built_in": round(time.time() - t0, 2),
+           "total": len(items), "stats": stats, "rules": rules, "tier_he": TIER_HE, "built_in": round(time.time() - t0, 2),
            "families": sorted({family_he(f) for f in fams.values() if f}), "timed": any(q["t0"] is not None for q in items)}
     with _CACHE_LOCK:
         _CACHE[(set_id, item_id)] = (stamp, out)
@@ -227,6 +236,37 @@ def build(set_id: str, item_id: str) -> dict:
 # כי הם טועים באותם מקומות כמו המנוע שלנו.
 STRONG_WITNESS = re.compile(r"מילאי|מתקן-שומע|ניאון")
 SAMPLE_FILE = "מדגם-אקראי.json"
+
+
+def with_rules(items: list[dict], rules: list[dict], stats: dict | None = None) -> list[dict]:
+    """מחיל את כללי ההחלפה של ההקלטה על התור: כל נוסח עובר דרך הכללים, ונוסחים שנעשו זהים מתאחדים.
+    מקום שנשאר בו נוסח אחד בלבד — הכלל פתר אותו, והוא לא נשאל. ההקשר והמקום המודגש לא משתנים כאן."""
+    if not rules:
+        return items
+    out = []
+    for q in items:
+        merged: dict = {}
+        for r in q.get("readings") or []:
+            text = replace_rules.apply_text(r.get("text") or "", rules)[0]
+            key = " ".join(replace_rules.core(w) for w in text.split())
+            g = merged.get(key)
+            if g is None:
+                merged[key] = {**r, "text": text, "names": list(r.get("names") or []), "families": list(r.get("families") or [])}
+                continue
+            g["names"] += [n for n in (r.get("names") or []) if n not in g["names"]]
+            g["families"] = sorted(set(g["families"]) | set(r.get("families") or []))
+            g["count"] = len(g["names"]) or int(g.get("count") or 0) + int(r.get("count") or 0)
+            g["external"] = len(g["families"])
+            g["is_ref"] = bool(g.get("is_ref") or r.get("is_ref"))
+            g["is_main"] = bool(g.get("is_main") or r.get("is_main"))
+        if len(merged) <= 1:
+            if stats is not None:
+                stats["rule"] = stats.get("rule", 0) + 1
+            continue
+        # ההקשר והמקום נשארים כפי שהם כתובים בטקסט: הטלפון מציג אותם אחרי הכלל בעצמו, ותיקון של מילה
+        # נשלח חזרה לפי המילה המקורית — אחרת המחשב לא ימצא אותה.
+        out.append({**q, "readings": list(merged.values())})
+    return out
 
 
 def is_alone(readings: list[dict], ours: str | None) -> bool:
@@ -575,6 +615,128 @@ def decide(body: dict, via: str = "desktop") -> dict:
         return _decide_ref(set_id, item_id, a, b, decision, text, certain, source, session, via, dry,
                            str(body.get("old_key") or ""))
     return _decide_listen(set_id, item_id, a, decision, text, certain, source, session, via, dry)
+
+
+# ====================================================================== 09.12.2026: תיקון מילה בהקשר, וכללי החלפה
+OPS_KEY = "@ops"          # שורה מיוחדת בענן לכל הקלטה: אליה הטלפון שולח תיקוני מילה וכללי החלפה
+LISTEN_NEAR = 3           # בשאלה של דף השמיעה: רק שלוש המילים הקרובות לכל צד בטוחות (אחריהן אולי מקום אחר)
+
+
+def fix_word(body: dict, via: str = "desktop") -> dict:
+    """תיקון של מילה אחת מתוך ההקשר של שאלה (לא המקום המודגש). נשמר כתיקון של הטקסט הנכון, כמו "תיקון מילה" בדף ההקלטה.
+
+    body: set, item, place (מזהה המקום שהוצג: r:התחלה-סוף או s:מקום), side ("before" / "after"),
+    d (המרחק מהמקום המודגש: 1 = המילה הצמודה), old (המילה כפי שהוצגה), new (המילה הנכונה; ריק = לא נאמרה),
+    old_key (מילות המקום כשהוצג), session, dry_run.
+    """
+    if not isinstance(body, dict):
+        raise ValueError("בקשה לא תקינה")
+    set_id = str(body.get("set") or "")
+    if set_id not in SUPPORTED:
+        raise KeyError("אין מבחן כזה")
+    item_id = ec.resolve_item(set_id, str(body.get("item") or ""))
+    kind, a, b = _parse_id(str(body.get("place") or ""))
+    side = str(body.get("side") or "")
+    if side not in ("before", "after"):
+        raise ValueError("חסר הצד של המילה")
+    try:
+        d = int(body.get("d"))
+    except (TypeError, ValueError):
+        raise ValueError("חסר המרחק של המילה מהמקום המודגש") from None
+    if d < 1 or d > CTX:
+        raise ValueError("המילה רחוקה מדי מהמקום המודגש")
+    sc = decisions.base_scorer(set_id, item_id)
+    ref = getattr(sc, "base_ref", None)
+    if not ref or sc.mode == "spots":
+        raise ValueError("בהקלטה הזאת אי אפשר עדיין לתקן מילה שאינה המקום המודגש")
+    to_words = ec._to_words(sc)
+    old = to_words(_clean(body.get("old")))
+    if len(old) != 1:
+        raise ValueError("אפשר לתקן מילה אחת בכל פעם")
+    new = _clean(body.get("new"))
+    if to_words(new) == old:
+        raise ValueError("התיקון זהה למילה שכבר כתובה")
+    session = str(body.get("session") or "")[:40]
+    source = (VIA_HE.get(via, VIA_HE["desktop"]) + " · תיקון מילה בהקשר")[:160]
+    folder = listen_folder(set_id, item_id)
+    with _ext_lock():
+        spans = _spot_spans(set_id, folder, _routes().read_state(folder)) if folder else {}
+        if kind == "ref":
+            s, e = _relocate(ref, a, b, str(body.get("old_key") or ""))
+        else:
+            if a not in spans:
+                raise Conflict("המקום כבר הוכרע או שאינו בדף השמיעה. התור יתרענן.")
+            if d > LISTEN_NEAR:
+                raise ValueError("במקום כזה אפשר לתקן רק את שלוש המילים הקרובות למקום המודגש, מכל צד")
+            s, e = spans[a]
+        guess = s - d if side == "before" else e + d - 1
+        near = sorted((j for j in range(guess - 3, guess + 4) if 0 <= j < len(ref) and not s <= j < e), key=lambda j: abs(j - guess))
+        idx = next((j for j in near if ref[j] == old[0]), None)
+        if idx is None:
+            raise Conflict("המילה לא נמצאה במקום שבו הוצגה. התור יתרענן.")
+        if any(x <= idx < y for sid, (x, y) in spans.items() if not (kind == "listen" and sid == a)):
+            raise Conflict("המילה הזאת שייכת למקום אחר, שנשאל בנפרד")
+        taken = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None and c["ref_start"] <= idx < c["ref_end"]]
+        if taken:
+            c = taken[0]
+            raise Conflict("המילה הזאת כבר תוקנה", {"old": c.get("old"), "new": c.get("new"), "source": c.get("source"),
+                                                    "at": c.get("decided_at")})
+        req = {"decision": "word", "ref_start": idx, "ref_end": idx + 1, "new": new, "certain": True, "source": source,
+               "session": session, "via": via}
+        if body.get("dry_run"):
+            return {"dry_run": True, "kind": "word", "saved": False, "index": idx}
+        res = decisions.decide(set_id, item_id, req)
+    entry = res.get("entry") or {}
+    return {"kind": "word", "saved": True, "entry": entry, "index": idx, "version": res.get("version"),
+            "undo": {"kind": "ref", "entry_id": entry.get("id"), "seq": (res.get("log") or {}).get("seq")}, "rescoring": True}
+
+
+def _rules_folder(body: dict) -> tuple[str, str, str]:
+    if not isinstance(body, dict):
+        raise ValueError("בקשה לא תקינה")
+    set_id = str(body.get("set") or "")
+    if set_id not in SUPPORTED:
+        raise KeyError("אין מבחן כזה")
+    item_id = ec.resolve_item(set_id, str(body.get("item") or ""))
+    folder = listen_folder(set_id, item_id)
+    if not folder:
+        raise ValueError("להקלטה הזאת אין דף שמיעה, ולכן אין לה כללי החלפה")
+    return set_id, item_id, folder
+
+
+def add_rule(body: dict, via: str = "desktop") -> dict:
+    """כלל החלפה להקלטה: body.from (רשימת צורות שגויות), body.to (הצורה הנכונה), prefixes (ברירת מחדל כן), id."""
+    set_id, item_id, folder = _rules_folder(body)
+    sources = body.get("from") if isinstance(body.get("from"), list) else []
+    sources = [_clean(x) for x in sources[:20] if _clean(x)]
+    target = _clean(body.get("to"))
+    if any(len(x.split()) != 1 for x in sources + [target]):
+        raise ValueError("כלל החלפה הוא של מילה אחת במילה אחת")
+    before = build(set_id, item_id)["total"]
+    if body.get("dry_run"):
+        clean_from, clean_to = replace_rules.normalize_pair(sources, target)
+        trial = {"id": "trial", "from": clean_from, "to": clean_to, "prefixes": body.get("prefixes", True) is not False}
+        stats: dict = {}
+        with_rules(build(set_id, item_id)["items"], [trial], stats)
+        return {"dry_run": True, "kind": "rule", "saved": False, "rule": trial, "resolved": stats.get("rule", 0)}
+    rule = replace_rules.add(folder, sources, target, prefixes=body.get("prefixes", True) is not False, via=via,
+                             rule_id=str(body.get("id") or "")[:60] or None)
+    with _CACHE_LOCK:
+        _CACHE.pop((set_id, item_id), None)
+    return {"kind": "rule", "saved": True, "rule": rule, "resolved": max(0, before - build(set_id, item_id)["total"])}
+
+
+def remove_rule(body: dict, via: str = "desktop") -> dict:
+    """מבטל כלל החלפה. המקומות שהוא פתר חוזרים לתור; הכרעות ידניות לא משתנות."""
+    set_id, item_id, folder = _rules_folder(body)
+    if body.get("dry_run"):
+        return {"dry_run": True, "kind": "rule-off", "saved": False}
+    rule = replace_rules.remove(folder, str(body.get("id") or ""))
+    if rule is None:
+        raise ValueError("אין כלל כזה, או שכבר בוטל")
+    with _CACHE_LOCK:
+        _CACHE.pop((set_id, item_id), None)
+    return {"kind": "rule-off", "saved": True, "rule": rule}
 
 
 def _relocate(ref: list[str], s: int, e: int, old_key: str) -> tuple[int, int]:

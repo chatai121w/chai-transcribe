@@ -56,6 +56,8 @@ export interface ReviewItem {
   updated_at?: string;
   /** מצב ניסיון בלבד: השמע המלא מהמחשב (בלי קטע), והזמנים מוחלטים. */
   audio_url?: string | null;
+  /** רק בטלפון (09.12.2026): המילים כפי שהן כתובות במחשב, לפני כללי ההחלפה — תיקון מילה נשלח לפיהן. */
+  orig?: { before: string[]; after: string[]; place: string };
 }
 
 export type AnswerKind = "pick" | "typed" | "unclear" | "undo";
