@@ -23,7 +23,7 @@ import {
   checkedLine, checkedRanges, flagsOf, severityOf, type Group, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
-  clipBlob, fetchConflicts, fetchDoneMarks, fetchFullText, fetchMockText, fetchMyAnswers, fetchMockItems, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
+  clipBlob, fetchConflicts, fetchDoneMarks, fetchFullText, fetchMockText, fetchMyAnswers, fetchMockItems, fetchMockRecording, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
 import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
@@ -174,6 +174,8 @@ export default function Review() {
   // ---- 09.12.2026: "התמלול המלא" — כל הטקסט מההתחלה עד הסוף, עם סימון של מה שתוקן, ותיקון של כל מילה מתוכו
   const [textChunks, setTextChunks] = useState<RawChunk[] | null>(null);
   const [textState, setTextState] = useState<"idle" | "loading" | "error">("idle");
+  /** מצב ניסיון: ההקלטה שהשרת מגיש, גם כשלא נשאר בה מקום לבדיקה. */
+  const [mockRec, setMockRec] = useState<null | { key: string; title: string; setTitle: string }>(null);
   /** השמע המלא של ההקלטה (לנגן של התמלול המלא), והמילה שמושמעת עכשיו: מקום מלאכותי שהנגן הרגיל יודע לנגן. */
   const [textAudio, setTextAudio] = useState<TextAudio | null>(null);
   const [txtItem, setTxtItem] = useState<ReviewItem | null>(null);
@@ -337,6 +339,7 @@ export default function Review() {
   // ------------------------------------------------------------ טעינת המקומות: קודם מהטלפון, אחר כך מהענן
   const load = useCallback(async (quiet = false) => {
     if (MOCK) {
+      void fetchMockRecording().then(setMockRec).catch(() => undefined);
       try { setItems(await fetchMockItems()); setCloudState("ok"); } catch (e) { setCloudState("error"); if (!quiet) say((e as Error).message, true, 6000); }
       setLoaded(true);
       return;
@@ -1307,7 +1310,12 @@ export default function Review() {
   };
 
   const home = () => {
-    const recs = recordings(shown);
+    // 09.12.2026 (תקלה שהמשתמש דיווח: "לא רואים את השיעור, הכול ריק") — הקלטה שכל המקומות שלה נענו נעלמה מהרשימה,
+    // ואיתה הדרך ל"נבדקו" ולתמלול המלא. עכשיו כל הקלטה שהמחשב העלה מוצגת, גם כשלא נשאר בה מה לבדוק.
+    const open = recordings(shown);
+    const known = [...ops.map(o => ({ key: o.recording, title: o.title || o.recording, setTitle: o.setTitle || "" })), ...(mockRec ? [mockRec] : [])];
+    const recs = [...open, ...known.filter((r, i) => !open.some(x => x.key === r.key) && known.findIndex(x => x.key === r.key) === i)
+      .map(r => ({ ...r, counts: { a: 0, b: 0, c: 0 }, total: 0 }))];
     return (
       <div className="rv-q">
         {DRY && <div className="rv-dry">{MOCK ? "מצב ניסיון מהשרת שבמחשב: התשובות לא יישמרו." : "מצב ניסיון: התשובות לא יישמרו."}</div>}
@@ -1328,9 +1336,9 @@ export default function Review() {
             <button key={r.key} type="button" className="rv-rec" onClick={() => openRecording(r.key)}>
               <h3>{r.title}</h3>
               <div className="rv-muted rv-small">{r.setTitle}</div>
-              <div className="rv-counts">
+              {r.total ? <div className="rv-counts">
                 <span>חשד חזק <b>{r.counts.a}</b></span><span>לא הוכרע <b>{r.counts.b}</b></span><span>חשד חלש <b>{r.counts.c}</b></span>
-              </div>
+              </div> : <div className="rv-counts" data-testid="rv-rec-done"><span><CheckCircle2 className="i" /> הכול נבדק · נבדקו והתמלול המלא בפנים</span></div>}
             </button>
           ))}
         </div>
@@ -1367,7 +1375,7 @@ export default function Review() {
       <button type="button" aria-pressed={prefs.tier === v} onClick={() => { setPrefs({ tier: v }); setQ(mergeItems(emptyQueue(), selectItems(shown, recording, v, range, prefs.onlySig, prefs.pick), pendingIds)); }}>{t}</button>
     );
     // 09.12.2026 — שתי לשוניות: מה שנשאר לבדוק, ומה שכבר נבדק (לפי השלבים שבוצעו, עם אפשרות לשמוע שוב ולשנות)
-    const recTitle = whole[0]?.item_title || history[0]?.item.item_title || "";
+    const recTitle = whole[0]?.item_title || history[0]?.item.item_title || ops.find(o => o.recording === recording)?.title || (mockRec?.key === recording ? mockRec.title : "") || "";
     const tabs = (
       <div className="rv-tabs" role="tablist">
         <button type="button" role="tab" aria-selected={startTab === "todo"} data-testid="rv-tab-todo" onClick={() => setStartTab("todo")}>לבדיקה ({n})</button>

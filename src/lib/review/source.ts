@@ -94,12 +94,15 @@ export async function fetchMockText(target = "zilberman/lesson"): Promise<FullTe
 }
 
 /** השורה המיוחדת של כל הקלטה (09.12.2026): אליה נשלחים תיקוני מילה וכללי החלפה, והיא נושאת את הכללים שבתוקף. */
-export interface OpsRow { id: string; recording: string; rules: Rule[] }
+export interface OpsRow { id: string; recording: string; rules: Rule[];
+  /** שם ההקלטה ושם המבחן — כדי שהקלטה שכל המקומות שלה נענו תמשיך להופיע ברשימה (09.12.2026). */
+  title?: string; setTitle?: string }
 export async function fetchOps(): Promise<OpsRow[]> {
-  const { data, error } = await sb.from("review_items").select("id,set_id,item_id,readings").eq("place_key", OPS_KEY);
+  const { data, error } = await sb.from("review_items").select("id,set_id,item_id,set_title,item_title,readings").eq("place_key", OPS_KEY);
   if (error) throw cloudError(error, "קריאת כללי ההחלפה");
-  type Row = { id: string; set_id: string; item_id: string; readings: Reading[] | null };
-  return ((data ?? []) as unknown as Row[]).map(r => ({ id: r.id, recording: `${r.set_id}/${r.item_id}`, rules: rulesFromReadings(r.readings ?? []) }));
+  type Row = { id: string; set_id: string; item_id: string; set_title: string | null; item_title: string | null; readings: Reading[] | null };
+  return ((data ?? []) as unknown as Row[]).map(r => ({ id: r.id, recording: `${r.set_id}/${r.item_id}`, rules: rulesFromReadings(r.readings ?? []),
+    title: r.item_title || r.item_id, setTitle: r.set_title || r.set_id }));
 }
 
 /** הערות מהמחשב: תשובות שלא הוחלו כי המקום כבר הוכרע אחרת. */
@@ -173,6 +176,16 @@ interface LabQueueItem {
   alone?: boolean; sample?: boolean; fixed?: CtxFix[];
   /** כלל של "אחוזים גבוהים" מציע במקום הזה את הטקסט הזה. */
   suggest?: string;
+}
+
+/** במצב ניסיון: ההקלטה עצמה (מפתח ושם), גם כשלא נשאר בה אף מקום לבדיקה. */
+export async function fetchMockRecording(target = "zilberman/lesson"): Promise<{ key: string; title: string; setTitle: string }> {
+  const base = getServerUrl().replace(/\/$/, "");
+  const [setId, itemId] = target.split("/");
+  const r = await fetch(`${base}/lab/api/queue/${encodeURIComponent(setId)}/${encodeURIComponent(itemId)}?limit=1`, { cache: "no-store" });
+  if (!r.ok) throw new Error("השרת שבמחשב לא ענה");
+  const q = await r.json() as { set: string; item: string; title: string; item_title: string };
+  return { key: `${q.set}/${q.item}`, title: q.item_title || q.item, setTitle: q.title || q.set };
 }
 
 export async function fetchMockItems(target = "zilberman/lesson", limit = 60): Promise<ReviewItem[]> {

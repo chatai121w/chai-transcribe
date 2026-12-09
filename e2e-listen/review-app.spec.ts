@@ -1213,3 +1213,21 @@ test('התמלול המלא: בחלונית של מילה יש "ודאי", "לה
   await expect(page.getByTestId('rv-rule-to')).toHaveValue('דברים');
   await expect(page.getByTestId('rv-rule')).toHaveCount(1);                    // הכלל שנוצר קודם מופיע ברשימה
 });
+
+test('הקלטה שכל המקומות שלה נענו ממשיכה להופיע ברשימה, ואפשר להיכנס ל"נבדקו" ולתמלול המלא', async ({ page }) => {
+  // תקלה שהמשתמש דיווח (09.12, 21:40): "כעת לא רואים את השיעור והבדיקות, הכול ריק" — אחרי שענה על המקום האחרון
+  await fakeQueue(page, []);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TIMED_TEXT }));
+  await page.goto(SITE + '/review?mock=1');
+  const rec = page.locator('.rv-rec');
+  await expect(rec).toHaveCount(1, { timeout: 40_000 });
+  await expect(rec).toContainText('הקלטה מלאכותית');
+  await expect(page.getByTestId('rv-rec-done')).toContainText('הכול נבדק');
+  await rec.click();
+  await expect(page.getByTestId('rv-count')).toContainText('אין כרגע מקומות לבדיקה');
+  await expect(page.locator('.rv-h1')).toContainText('הקלטה מלאכותית');
+  await page.getByTestId('rv-tab-done').tap();
+  await expect(page.getByTestId('rv-tab-done')).toHaveAttribute('aria-selected', 'true');
+  await page.getByTestId('rv-tab-text').tap();
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(19);                    // כל התמלול, גם כשאין מה לבדוק
+});
