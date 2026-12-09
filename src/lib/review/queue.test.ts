@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   answerCurrent, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordings, selectItems,
-  skipCurrent, undoLast, visibleReadings, checkedLine, checkedRanges } from "./queue";
+  skipCurrent, passCurrent, undoLast, visibleReadings, checkedLine, checkedRanges } from "./queue";
 import type { ReviewItem } from "./types";
 
 const item = (id: string, priority: number, extra: Partial<ReviewItem> = {}): ReviewItem => ({
@@ -120,5 +120,18 @@ describe("אילו דקות כבר נבדקו (09.12.2026)", () => {
     expect(checkedLine([])).toBe("");
     expect(checkedRanges([{ t0: null, readings: rd(4) }], [{ t0: null }, { t0: 70 }])).toEqual([{ from: 1, to: 2, done: 1, light: 0 }]);
     expect(checkedRanges([{ t0: 65, readings: [] }], done(70))).toEqual([]);
+  });
+
+  it("מעבר הלאה בלי תשובה (מצב עריכה): לא חוזר לסוף התור, ולא נכנס לרשימת הביטולים", () => {
+    let q = start([item("a", 0), item("b", 1), item("c", 2)]);
+    q = passCurrent(q);                                   // "השאר" על א
+    expect(currentItem(q)?.id).toBe("b");
+    expect(q.history).toEqual([]);
+    q = answerCurrent(q, "new-b");                        // תשובה חדשה על ב
+    q = passCurrent(q);                                   // "השאר" על ג
+    expect(currentItem(q)).toBeNull();                    // התור נגמר; א לא חזר
+    const { state, undone } = undoLast(q);                // "בטל": רק התשובה שניתנה עכשיו, על ב
+    expect(undone).toEqual({ itemId: "b", answerId: "new-b" });
+    expect(undoLast(state).undone).toBeNull();            // ואין עוד מה לבטל: התשובות שרק עברו עליהן לא נגעו בהן
   });
 });

@@ -153,6 +153,13 @@ export function answerCurrent(state: QueueState, answerId: string): QueueState {
   });
 }
 
+/** מעבר הלאה בלי תשובה ובלי חזרה לסוף התור (מצב עריכה: "השאר כמו שהוא"). לא נרשם ברשימת הביטולים. */
+export function passCurrent(state: QueueState): QueueState {
+  if (!state.current) return state;
+  const id = state.current;
+  return next({ ...state, answered: [...state.answered, id], done: state.done + 1, current: null });
+}
+
 /** דלג: השאלה עוברת לסוף התור. */
 export function skipCurrent(state: QueueState): QueueState {
   if (!state.current) return state;

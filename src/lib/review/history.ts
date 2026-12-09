@@ -14,6 +14,8 @@ import { recordingKey } from "./queue";
 export interface AnswerRow {
   id: string; item_id: string; kind: string; chosen_text: string | null; typed_text: string | null; certain: boolean;
   undo_of: string | null; answered_at: string; status?: string | null; conflict_note?: string | null; item: ReviewItem | null;
+  /** מילות המקום כפי שהיו כשענו (נשמר עם התשובה), ותוצאת ההחלה במחשב. */
+  old_key?: string | null; apply_result?: { skipped?: boolean } | null;
 }
 export interface HistoryAnswer {
   id: string; item: ReviewItem; kind: "pick" | "typed" | "unclear"; text: string; certain: boolean; at: string;
@@ -21,6 +23,10 @@ export interface HistoryAnswer {
   status: string; note: string;
   /** מתי המקום נענה בפעם הראשונה — לפי זה משייכים לשלב, כדי שתשובה ששונתה אחר כך תישאר בשלב שלה. */
   firstAt: string;
+  /** השורה בענן קיבלה בינתיים מקום אחר (הסרגל זז): התשובה אמיתית, אבל אי אפשר לשנות אותה מהטלפון. */
+  moved: boolean;
+  /** מילות המקום כפי שהיו כשענו (להצגה כשהמקום זז). */
+  was: string;
 }
 export interface Stage {
   key: string; from: number; to: number; tagged: boolean; first: string; last: string; answers: HistoryAnswer[];
@@ -32,7 +38,9 @@ export type StageTags = Record<string, [number, number]>;
 export function liveAnswers(rows: AnswerRow[], recording: string): HistoryAnswer[] {
   const seen = new Set<string>(), uniq: AnswerRow[] = [];
   for (const r of rows) if (!seen.has(r.id)) { seen.add(r.id); uniq.push(r); }
-  const undone = new Set(uniq.filter(r => r.kind === "undo" && r.undo_of).map(r => r.undo_of as string));
+  // ביטול מוריד תשובה מהרשימה רק אם המחשב ביצע אותו או שהוא עוד מחכה. ביטול שנדחה או דולג — התשובה עדיין בתוקף
+  const failed = (r: AnswerRow) => r.status === "conflict" || r.status === "error" || !!r.apply_result?.skipped;
+  const undone = new Set(uniq.filter(r => r.kind === "undo" && r.undo_of && !failed(r)).map(r => r.undo_of as string));
   const byItem = new Map<string, HistoryAnswer>(), firstAt = new Map<string, string>();
   for (const r of uniq) {
     if (r.kind !== "pick" && r.kind !== "typed" && r.kind !== "unclear") continue;
@@ -45,6 +53,7 @@ export function liveAnswers(rows: AnswerRow[], recording: string): HistoryAnswer
     .forEach(r => byItem.set(r.item_id, {
       id: r.id, item: r.item as ReviewItem, kind: r.kind as HistoryAnswer["kind"], text: (r.kind === "typed" ? r.typed_text : r.chosen_text) ?? "",
       certain: !!r.certain, at: r.answered_at, status: r.status || "pending", note: r.conflict_note || "", firstAt: firstAt.get(r.item_id) ?? r.answered_at,
+      moved: !!r.old_key && !!(r.item as ReviewItem).old_key && r.old_key !== (r.item as ReviewItem).old_key, was: r.old_key || "",
     }));
   return [...byItem.values()].sort((a, b) => a.at.localeCompare(b.at));
 }
@@ -87,19 +96,21 @@ export function buildStages(answers: HistoryAnswer[], tags: StageTags = {}, gapM
 export const answerText = (a: Pick<HistoryAnswer, "kind" | "text">): string =>
   a.kind === "unclear" ? "לא ברור" : (a.text || "(כלום — המילים לא נאמרו)");
 
-export function statusText(a: Pick<HistoryAnswer, "status" | "note">): string {
+export function statusText(a: Pick<HistoryAnswer, "status" | "note"> & { moved?: boolean }): string {
+  if (a.moved) return "הוחל במחשב · המקום זז, ואפשר לשנות אותו רק במחשב";
   if (a.status === "applied") return "הוחל במחשב";
   if (a.status === "conflict" || a.status === "error") return "לא הוחל" + (a.note ? `: ${a.note}` : "");
   return "מחכה למחשב";
 }
 
 /** השורה שמסכמת שלב: כמה נענו, כמה "לא ברור", כמה עוד פתוחים באותן דקות. */
-export function stageLine(s: Stage, openNow: number): string {
+export function stageLine(s: Stage, openNow: number | null): string {
   const parts = [`נענו ${s.answers.length}`];
   if (s.unclear) parts.push(`מהם "לא ברור" ${s.unclear}`);
   if (s.waiting) parts.push(`מחכות למחשב ${s.waiting}`);
   if (s.notApplied) parts.push(`לא הוחלו ${s.notApplied}`);
-  parts.push(openNow ? `עוד לא נענו בדקות האלה: ${openNow}` : "לא נשארו מקומות פתוחים בדקות האלה");
+  // שלב ישן (בלי קטע דקות שמור) משתרע על דקות שחופפות לשלבים אחרים, ולכן לא סופרים בו מקומות פתוחים (כדי לא לספור פעמיים)
+  if (openNow != null) parts.push(openNow ? `עוד לא נענו בדקות האלה: ${openNow}` : "לא נשארו מקומות פתוחים בדקות האלה");
   return parts.join(" · ");
 }
 

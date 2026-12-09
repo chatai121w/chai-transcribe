@@ -65,6 +65,8 @@ export class Outbox {
 
   /** מוציא תשובה שעוד לא נשלחה. מחזיר true אם הייתה בתיבה. */
   async withdraw(id: string): Promise<boolean> {
+    // מזהה שאינו בתיבה (כבר נשלח מזמן): אין למה לחכות. מזהה שבתיבה בזמן שליחה: מחכים שתסתיים, כדי לדעת אם נשלח
+    if (!(await this.store.all()).some(r => r.id === id)) return false;
     if (this.flushing) await this.flushing.catch(() => undefined);
     const had = (await this.store.all()).some(r => r.id === id);
     if (had) {
@@ -77,7 +79,15 @@ export class Outbox {
   /** שולח את כל מה שבתיבה, לפי הסדר. קריאה כפולה בזמן שליחה מחזירה את אותה הבטחה. */
   flush(): Promise<FlushReport> {
     if (!this.flushing) {
-      this.flushing = this.run().finally(() => { this.flushing = null; });
+      // מה שנכנס לתיבה בזמן השליחה (למשל תשובה חדשה מיד אחרי ביטול) נשלח מיד אחריה, ולא מחכה לפעם הבאה
+      this.flushing = (async () => {
+        let report = await this.run();
+        for (let i = 0; i < 5 && !report.stoppedOnError && report.waiting > 0; i++) {
+          const more = await this.run();
+          report = { ...more, sent: [...report.sent, ...more.sent], dropped: [...report.dropped, ...more.dropped] };
+        }
+        return report;
+      })().finally(() => { this.flushing = null; });
     }
     return this.flushing;
   }

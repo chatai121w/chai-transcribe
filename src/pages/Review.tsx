@@ -19,7 +19,7 @@ import { playWindow, marginsInClip } from "@/lib/review/clipWindow";
 import { makeAnswer, newId, Outbox } from "@/lib/review/outbox";
 import { ReviewPlayer } from "@/lib/review/player";
 import {
-  answerCurrent, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordingKey, recordings, selectItems,
+  answerCurrent, currentItem, emptyQueue, mergeItems, next, passCurrent, progress, readingLine, recordingKey, recordings, selectItems,
   checkedLine, checkedRanges, flagsOf, severityOf, type Group, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
@@ -31,7 +31,7 @@ import { answerText, buildStages, liveAnswers, stageLine, stageTitle, statusText
 import { activeRules, applyToItems, core, coversRule, normalizePair, opNames, resolvedBy, sharedPrefix, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
-import type { ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
+import type { AnswerOp, ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
 import "./review/review.css";
 
 const PREF_KEY = "review-prefs";
@@ -168,6 +168,12 @@ export default function Review() {
     try { localStorage.setItem(STAGE_TAGS_KEY, JSON.stringify(Object.fromEntries(Object.entries(stageTags).slice(-4000)))); } catch { /* */ }
   }, [stageTags, DRY]);
   const [startTab, setStartTab] = useState<"todo" | "done">("todo");
+  /** פעולות שמחכות בתיבת היציאה (גם אחרי סגירה ופתיחה) — נכנסות ל"נבדקו" כדי ששינוי שעוד לא נשלח לא ייעלם. */
+  const [pendingOps, setPendingOps] = useState<AnswerOp[]>([]);
+  const histRef = useRef<AnswerRow[]>([]);
+  useEffect(() => { histRef.current = histRows; }, [histRows]);
+  /** נעילה קצרה: נגיעה שנייה בזמן שתשובה נרשמת לא יוצרת תשובה כפולה. */
+  const busy = useRef(false);
   const [openStage, setOpenStage] = useState<string | null>(null);
   /** מצב עריכה: עוברים שוב על תשובות של שלב אחד. answers: מקום ← התשובה שבתוקף עליו. */
   const [editMode, setEditMode] = useState<null | { title: string; range: [number, number]; answers: Record<string, { answerId: string; shown: string }> }>(null);
@@ -270,6 +276,7 @@ export default function Review() {
   const refreshPending = useCallback(async () => {
     const list = await outbox.pending();
     setPending(list.length);
+    setPendingOps(list);
     setPendingIds(list.filter(o => o.kind !== "undo").map(o => o.item_id));
     plat.onPending?.(list.length);
   }, [outbox, plat]);
@@ -309,7 +316,8 @@ export default function Review() {
       fetchOps().then(o => { setOps(o); void kvSet(OPS_ROWS_KEY, o); }).catch(() => undefined);
       fetchMyAnswers().then(a => { setHistRows(a); void kvSet(ANSWERS_KEY, a); }).catch(() => undefined);
       // קטעים של מקומות שכבר לא בתור — נמחקים מהטלפון
-      void clipPrune(new Set(fresh.map(i => i.clip_path).filter(Boolean) as string[]))
+      // נשארים גם הקטעים של מקומות שכבר נענו ("נבדקו"), כדי שאפשר יהיה לשמוע אותם שוב גם בלי חיבור
+      void clipPrune(new Set([...fresh.map(i => i.clip_path), ...histRef.current.map(r => r.item?.clip_path)].filter(Boolean) as string[]))
         // הקטעים של המקומות הראשונים בתור — כבר עכשיו, כדי שהבדיקה תעבוד גם אם החיבור ייפול
         .then(() => prefetchClips(fresh.slice(0, plat.prefetch).map(i => i.clip_path).filter(Boolean) as string[]));
     } catch (e) {
@@ -365,12 +373,8 @@ export default function Review() {
   }, [screen, cur, q]);   // eslint-disable-line react-hooks/exhaustive-deps
   // תשובה שמחכה שייכת תמיד לשאלה שמוצגת. אם השאלה התחלפה בלי לחיצה — התשובה נשארת שמורה, ורק השורה יורדת
   useEffect(() => { if (held && cur && held.itemId !== cur.id) setHeld(null); }, [held, cur]);
-  // מצב עריכה: על כל מקום מוצגת התשובה שכבר ניתנה. תשובה אחרת מחליפה אותה, "בטל" מבטל אותה, "הבא" משאיר אותה
-  useEffect(() => {
-    if (!editMode || !cur || held || screen !== "question") return;
-    const a = editMode.answers[cur.id];
-    if (a) setHeld({ state: answerCurrent(q, a.answerId), opId: a.answerId, itemId: cur.id, shown: a.shown });
-  }, [editMode, cur, held, q, screen]);
+  // מצב עריכה (תוקן 09.12 אחרי ביקורת): התשובה הישנה מוצגת בשורה משלה, עם "השאר" ו"מחק תשובה". היא לא נכנסת
+  // ל"נשמר" ולא לרשימת הביטולים, ולכן "בטל" מבטל רק תשובה שניתנה עכשיו, ולעולם לא תשובה שרק עברו עליה.
   useEffect(() => { if (editMode && screen === "home") setEditMode(null); }, [editMode, screen]);
 
   // ------------------------------------------------------------ הורדה מראש של הקטעים הבאים (באתר 30, באפליקציה 50)
@@ -448,11 +452,18 @@ export default function Review() {
     setScreen("start");
   };
   /** התשובות שבתוקף בהקלטה, מחולקות לשלבים. */
-  const history = useMemo(() => (recording ? liveAnswers([...histRows, ...sessionLog], recording) : []), [histRows, sessionLog, recording]);
+  const pendingRows = useMemo<AnswerRow[]>(() => {
+    const byId = new Map<string, ReviewItem>();
+    histRows.forEach(r => { if (r.item) byId.set(r.item.id, r.item); });
+    items.forEach(i => byId.set(i.id, i));
+    return pendingOps.map(o => ({ id: o.id, item_id: o.item_id, kind: o.kind, chosen_text: o.chosen_text, typed_text: o.typed_text, certain: o.certain,
+      undo_of: o.undo_of, answered_at: o.answered_at, status: "local", item: byId.get(o.item_id) ?? null }));
+  }, [pendingOps, histRows, items]);
+  const history = useMemo(() => (recording ? liveAnswers([...histRows, ...pendingRows, ...sessionLog], recording) : []), [histRows, pendingRows, sessionLog, recording]);
   const stages = useMemo(() => buildStages(history, stageTags), [history, stageTags]);
   /** פותח שלב לעריכה: עוברים על התשובות שלו לפי סדר ההקלטה, מהתשובה שנבחרה. */
   const startEdit = (stage: Stage, from = 0) => {
-    const list = stage.answers.slice(from);
+    const list = stage.answers.slice(from).filter(a => !a.moved);     // מקום שזז בענן אי אפשר לשנות מהטלפון
     if (!list.length) return;
     unlocked.current = true;
     playerRef.current?.unlock();
@@ -544,12 +555,26 @@ export default function Review() {
 
   /** `certain`: "ודאי" מהחלונית של המילה — תשובה אחת ודאית, בלי לשנות את המתג "ודאי" שבתחתית. */
   const answer = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean) => {
+    if (!cur || busy.current) return;
+    busy.current = true;
+    try { await answerNow(kind, text, reading, idx, certain); } finally { busy.current = false; }
+  };
+  const answerNow = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean) => {
     if (!cur) return;
-    await withdrawHeld();                                            // עונים שוב על אותה שאלה: התשובה הקודמת מוחלפת
-    setWordPop(null);
+    setWordPop(null);                                                // תגובה מיד בנגיעה, לפני כל המתנה
     setHit(idx ?? null);
     try { if (navigator.vibrate) navigator.vibrate(12); } catch { /* */ }
     playerRef.current?.stop();
+    // מצב עריכה: תשובה חדשה מחליפה את התשובה הישנה של המקום הזה — הביטול והתשובה החדשה נכנסים לתיבה יחד, לפי הסדר
+    const prior = editMode && !held ? editMode.answers[cur.id] : undefined;
+    await withdrawHeld();                                            // עונים שוב על אותה שאלה: התשובה הקודמת מוחלפת
+    if (prior) {
+      logUndo(prior.answerId, cur.id);
+      if (!DRY && !(await outbox.withdraw(prior.answerId))) {
+        await outbox.add(makeAnswer({ item_id: cur.id, kind: "undo", undo_of: prior.answerId, label: cur.place }));
+        await new Promise(r => window.setTimeout(r, 3));              // כדי שהתשובה החדשה תיווצר אחרי הביטול
+      }
+    }
     const op = makeAnswer({
       item_id: cur.id, kind, chosen_text: kind === "pick" ? text : null, typed_text: kind === "typed" ? text : null,
       certain: certain ?? prefs.certain, names: reading?.names ?? [], old_key: cur.old_key, label: cur.place,
@@ -574,6 +599,22 @@ export default function Review() {
     if (!DRY) void flush();
   };
   const goHeld = () => { if (held) goNext(held.state); };
+  /** מצב עריכה: מחיקה מפורשת של התשובה הישנה של המקום שמוצג (כפתור נפרד, עם שם ברור). */
+  const deletePrior = async () => {
+    if (!cur || !editMode || busy.current) return;
+    const a = editMode.answers[cur.id];
+    if (!a) return;
+    busy.current = true;
+    try {
+      logUndo(a.answerId, cur.id);
+      if (!DRY && !(await outbox.withdraw(a.answerId))) {
+        await outbox.add(makeAnswer({ item_id: cur.id, kind: "undo", undo_of: a.answerId, label: cur.place }));
+        void flush();
+      }
+      setSessionDone(m => { const c = { ...m }; delete c[cur.id]; return c; });
+      say("התשובה נמחקה. המקום חוזר לתור הבדיקה" + (DRY ? " (מצב ניסיון)" : ""), false, 3600);
+    } finally { busy.current = false; }
+  };
 
   // ---- החלונית של המילה המודגשת
   const placeReading = () => cur?.readings.find(r => r.text === cur.place) ?? cur?.readings.find(r => r.is_ref || r.is_main);
@@ -770,7 +811,7 @@ export default function Review() {
     void answer("typed", text);
   };
 
-  const skip = () => { if (held) goNext(held.state); else goNext(skipCurrent(q)); };
+  const skip = () => { if (held) goNext(held.state); else goNext(editMode ? passCurrent(q) : skipCurrent(q)); };
 
   const undo = async () => {
     if (held) { await withdrawHeld(); setHit(null); say("התשובה בוטלה"); return; }      // התשובה שמחכה במקום
@@ -991,7 +1032,8 @@ export default function Review() {
     );
     if (startTab === "done") {
       const stillOpen = whole.filter(i => !answeredHere.has(i.id));
-      const openIn = (s: Stage) => stillOpen.filter(i => i.t0 != null && i.t0 >= s.from * 60 && i.t0 < s.to * 60).length;
+      const openIn = (s: Stage) => (s.tagged ? stillOpen.filter(i => i.t0 != null && i.t0 >= s.from * 60 && i.t0 < s.to * 60).length : null);
+      const openIds = new Set(stillOpen.map(i => i.id));
       const when = (s: Stage) => { try { return new Date(s.first).toLocaleString("he-IL", { day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }); } catch { return ""; } };
       return (
         <div className="rv-q">
@@ -1011,13 +1053,14 @@ export default function Review() {
                   {isOpen && <div className="rv-stage-body">
                     <div className="rv-row">
                       <button className="rv-btn primary" type="button" data-testid="rv-stage-edit" onClick={() => startEdit(s)}><Play className="i" />לעבור שוב על כל השלב</button>
-                      {left > 0 && <button className="rv-btn" type="button" data-testid="rv-stage-rest" onClick={() => { applyRange([s.from, s.to]); setStartTab("todo"); }}>לענות על {left} שנשארו</button>}
+                      {!!left && <button className="rv-btn" type="button" data-testid="rv-stage-rest" onClick={() => { applyRange([s.from, s.to]); setStartTab("todo"); }}>לענות על {left} שנשארו</button>}
                     </div>
                     {s.answers.map((a, i) => { const txt = answerText(a), same = a.kind !== "unclear" && txt === a.item.place; return (
-                      <button key={a.id} type="button" className="rv-hrow" data-testid="rv-hrow" onClick={() => startEdit(s, i)}>
-                        <span className="t">{mmss(a.item.t0)}</span>
-                        <span className="x">{same ? <><Check className="i" /> <b>{txt}</b></> : <><s>{a.item.place || "(כלום)"}</s> ← <b>{txt}</b></>}
-                          <small>{statusText(a)}{a.certain ? " · ודאי" : ""}</small></span>
+                      <button key={a.id} type="button" className="rv-hrow" data-testid="rv-hrow"
+                        onClick={() => (a.moved ? say("המקום הזה זז בטקסט אחרי שענית. התשובה שלך שמורה ונספרת; לשנות אותה אפשר רק במחשב", true, 6000) : startEdit(s, i))}>
+                        <span className="t">{a.moved ? "—" : mmss(a.item.t0)}</span>
+                        <span className="x">{a.moved ? <><s>{a.was}</s> ← <b>{txt}</b></> : same ? <><Check className="i" /> <b>{txt}</b></> : <><s>{a.item.place || "(כלום)"}</s> ← <b>{txt}</b></>}
+                          <small>{statusText(a)}{a.certain ? " · ודאי" : ""}{!a.moved && openIds.has(a.item.id) ? " · המקום חזר לתור הבדיקה" : ""}</small></span>
                         <Pencil className="i" />
                       </button>); })}
                   </div>}
@@ -1163,6 +1206,11 @@ export default function Review() {
           {clipState === "missing" && <div className="rv-note">{cur.t0 == null ? "אין זמן למקום הזה, ולכן אין קטע שמע." : "קטע השמע לא הורד עדיין (צריך חיבור פעם אחת)."}</div>}
         </div>
         <div className="rv-pick">
+          {editMode && !held && editMode.answers[cur.id] && <div className="rv-held" data-testid="rv-prior">
+            <span>התשובה שלך: <b>{editMode.answers[cur.id].shown}</b></span>
+            <button className="rv-btn primary" type="button" data-testid="rv-keep" onClick={() => goNext(passCurrent(q))}><Check className="i" />השאר</button>
+            <button className="rv-btn" type="button" data-testid="rv-delete" onClick={() => void deletePrior()}><Ban className="i" />מחק תשובה</button>
+          </div>}
           {held && <div className="rv-held" data-testid="rv-held">
             <span><CheckCircle2 className="i" /> נשמר: <b>{held.shown}</b></span>
             <button className="rv-btn primary" type="button" data-testid="rv-next" onClick={goHeld}><SkipForward className="i" />לשאלה הבאה</button>
@@ -1275,7 +1323,7 @@ export default function Review() {
             <CheckCircle2 className="i" /><span>ודאי</span></button>
           <button type="button" onClick={() => { setTyping(true); setTyped(cur.place || ""); }}><Pencil className="i" /><span>הקלד</span></button>
           <button type="button" onClick={() => void answer("unclear", null)}><Ban className="i" /><span>לא ברור</span></button>
-          <button type="button" onClick={skip}><SkipForward className="i" /><span>{held ? "הבא" : "דלג"}</span></button>
+          <button type="button" onClick={skip}><SkipForward className="i" /><span>{held || editMode ? "הבא" : "דלג"}</span></button>
           <button type="button" disabled={!q.history.length && !held} onClick={() => void undo()}><Undo2 className="i" /><span>בטל</span></button>
         </div>
       </footer>

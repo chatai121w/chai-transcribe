@@ -642,12 +642,15 @@ test('הלשונית "נבדקו": רשימה לפי השלבים שבוצעו, 
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(1)).toContainText('מילה1');
   await expect(rows.nth(1)).toContainText('מחכה למחשב');
-  // לחיצה על תשובה: המקום נפתח שוב, עם ההשמעה, והתשובה שניתנה מוצגת
+  // לחיצה על תשובה: המקום נפתח שוב, עם ההשמעה, והתשובה שניתנה מוצגת בשורה משלה
   const plays = await page.evaluate(() => (window as any).__plays || 0);
+  const undoBtn = page.getByRole('button', { name: 'בטל', exact: true });
   await rows.nth(1).tap();
   await expect(page.getByTestId('rv-editbar')).toContainText('דקות 0–10');
   await expect(page.getByTestId('rv-place')).toHaveText('מילה1');
-  await expect(page.getByTestId('rv-held')).toContainText('מילה1');
+  await expect(page.getByTestId('rv-prior')).toContainText('מילה1');
+  await expect(page.getByTestId('rv-held')).toHaveCount(0);                   // התשובה הישנה אינה "נשמר" של הסבב
+  await expect(undoBtn).toBeDisabled();                                       // ולכן "בטל" לא יכול לגעת בה
   await page.locator('.rv-ib.big').tap();                                     // שומעים שוב
   await expect.poll(() => page.evaluate(() => (window as any).__plays || 0)).toBeGreaterThan(plays);
   await page.locator('.rv-ans').nth(1).tap();                                 // משנים את התשובה
@@ -657,16 +660,33 @@ test('הלשונית "נבדקו": רשימה לפי השלבים שבוצעו, 
   await expect(tabDone).toContainText('נבדקו (3)');                           // אותה כמות: התשובה הוחלפה, לא נוספה
   await expect(stages).toHaveCount(2);                                        // והיא נשארה בשלב שלה
   await expect(stages.nth(0).getByTestId('rv-hrow').nth(1)).toContainText('מלה1');
-  // ביטול של תשובה מתוך הרשימה
+  // "השאר" עובר הלאה בלי לגעת בתשובה; "בטל" אחריו לא מבטל שום דבר (פגם חמור שנמצא בביקורת)
   await stages.nth(0).getByTestId('rv-hrow').nth(0).tap();
-  await expect(page.getByTestId('rv-held')).toContainText('מילה0');
-  await page.getByRole('button', { name: 'בטל', exact: true }).tap();
+  await expect(page.getByTestId('rv-prior')).toContainText('מילה0');
+  await page.getByTestId('rv-keep').tap();
+  await expect(page.getByTestId('rv-place')).toHaveText('מילה1');
+  await expect(page.getByTestId('rv-prior')).toContainText('מלה1');
+  await expect(undoBtn).toBeDisabled();
+  // שינוי במקום הזה, ואז "בטל": מתבטל רק השינוי שנעשה עכשיו
+  await toggle(page, 'rv-advance');                                           // נשארים בשאלה אחרי תשובה
+  await page.locator('.rv-ans').nth(0).tap();
+  await expect(page.getByTestId('rv-held')).toContainText('מילה1');
+  await undoBtn.tap();
   await expect(page.getByTestId('rv-held')).toBeHidden();
   await page.getByTestId('rv-editbar').getByRole('button', { name: 'חזרה לרשימה' }).tap();
-  await expect(tabDone).toContainText('נבדקו (2)');
-  await expect(stages.nth(0)).toContainText('נענו 1');
+  await expect(tabDone).toContainText('נבדקו (2)');                           // מילה0 נשארה; התשובה של מילה1 בוטלה (היא הוחלפה ואז בוטלה)
+  await expect(stages.nth(0).getByTestId('rv-hrow')).toHaveCount(1);
+  await expect(stages.nth(0).getByTestId('rv-hrow').nth(0)).toContainText('מילה0');
+  // מחיקה מפורשת של תשובה: כפתור נפרד, עם שם ברור
+  await stages.nth(0).getByTestId('rv-hrow').nth(0).tap();
+  await page.getByTestId('rv-delete').tap();
+  await expect(page.locator('.rv-toast')).toContainText('התשובה נמחקה');
+  await expect(page.getByTestId('rv-prior')).toHaveCount(0);
+  await page.getByTestId('rv-editbar').getByRole('button', { name: 'חזרה לרשימה' }).tap();
+  await expect(tabDone).toContainText('נבדקו (1)');
+  await expect(stages).toHaveCount(1);
   // "לענות על מה שנשאר": חוזרים ללשונית הבדיקה עם אותן דקות
-  await stages.nth(1).locator('.rv-stage-head').tap();
+  await stages.nth(0).locator('.rv-stage-head').tap();
   await page.getByTestId('rv-stage-rest').tap();
   await expect(page.getByTestId('rv-count')).toContainText('בדקות 10–20');
 });

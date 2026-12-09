@@ -61,7 +61,7 @@ export async function fetchMyAnswers(): Promise<AnswerRow[]> {
   const out: AnswerRow[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await sb.from("review_answers")
-      .select(`id,item_id,kind,chosen_text,typed_text,certain,undo_of,answered_at,status,conflict_note,item:review_items(${ITEM_FIELDS})`)
+      .select(`id,item_id,kind,chosen_text,typed_text,certain,undo_of,answered_at,status,conflict_note,old_key,apply_result,item:review_items(${ITEM_FIELDS})`)
       .order("answered_at", { ascending: true }).range(from, from + 999);
     if (error) throw cloudError(error, "קריאת התשובות");
     out.push(...((data ?? []) as unknown as AnswerRow[]));

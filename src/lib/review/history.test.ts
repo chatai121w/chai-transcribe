@@ -75,4 +75,25 @@ describe("נבדקו: התשובות שבתוקף, והחלוקה לשלבים (
     expect([s.waiting, s.notApplied]).toEqual([2, 1]);
     expect(stageLine(s, 0)).toContain("מחכות למחשב 2 · לא הוחלו 1");
   });
+
+  it("ביטול שהמחשב לא ביצע (נדחה או דולג) לא מוריד את התשובה מהרשימה; ביטול שמחכה או בוצע כן", () => {
+    const rows = [ans("1", a, T("10:00")), ans("2", b, T("10:01")), ans("3", c, T("10:02")), ans("4", d, T("10:03")),
+      ans("u1", a, T("11:00"), { kind: "undo", undo_of: "1", status: "conflict" }),                       // נדחה: ההכרעה השתנתה בינתיים
+      ans("u2", b, T("11:01"), { kind: "undo", undo_of: "2", status: "applied", apply_result: { skipped: true } }),   // "אין מה לבטל"
+      ans("u3", c, T("11:02"), { kind: "undo", undo_of: "3", status: "applied" }),                        // בוצע
+      ans("u4", d, T("11:03"), { kind: "undo", undo_of: "4", status: "pending" })];                       // מחכה למחשב
+    expect(liveAnswers(rows, "zil/one").map(x => x.id)).toEqual(["1", "2"]);
+  });
+
+  it("שורה בענן שקיבלה מקום אחר: התשובה נשארת ברשימה, מסומנת שהמקום זז, עם המילים שעליהן ענו", () => {
+    const reused = item("r1", 1725, { old_key: "יומו", place: "יומו.", status: "open" });
+    const live = liveAnswers([ans("1", reused, T("10:19"), { chosen_text: "אפילו", old_key: "אפילו" }), ans("2", item("r2", 60, { old_key: "מה" }), T("10:20"), { old_key: "מה" })], "zil/one");
+    expect(live.map(x => [x.id, x.moved, x.was])).toEqual([["1", true, "אפילו"], ["2", false, "מה"]]);
+    expect(statusText(live[0])).toContain("המקום זז");
+  });
+
+  it("שלב ישן, בלי קטע דקות שמור, לא סופר מקומות פתוחים (כדי לא לספור אותם פעמיים בשלבים חופפים)", () => {
+    const s = buildStages(liveAnswers([ans("1", a, T("10:00"))], "zil/one"))[0];
+    expect(stageLine(s, null)).toBe("נענו 1");
+  });
 });
