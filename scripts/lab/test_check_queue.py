@@ -444,6 +444,31 @@ def test_rule_also_corrects_the_ruler_and_removal_restores_it(zil):
 
 
 @needs_zil
+def test_permanent_rule_is_kept_outside_the_lesson_and_still_corrects_its_ruler(zil):
+    """09.12.2026 — "יהיו מילים פר שיעור, ויהיו מילים באופן קבוע": כלל קבוע נשמר ליד תיקיות השיעורים ולא בתוך השיעור,
+    מתקן את הסרגל של השיעור כמו כלל רגיל, מופיע בתור מסומן "קבוע", וביטול מחזיר הכול."""
+    from relisten_rerun import known_reference
+    before_ref = known_reference(zil, ec.ZIL_UNTIL)
+    before_version = ec.ref_version("zilberman", "lesson")
+    q = cq.build("zilberman", "lesson")
+    target = next(x for x in q["items"] if x["kind"] == "listen" and len(x["readings"]) == 2
+                  and all(len((r["text"] or "").split()) == 1 for r in x["readings"]))
+    wrong, right = target["readings"][1]["text"], target["readings"][0]["text"]
+    out = cq.add_rule({"set": "zilberman", "item": "lesson", "from": [wrong], "to": right, "id": "op-perm", "scope": "global"})
+    store = cq.replace_rules.global_store(zil)
+    assert os.path.exists(cq.replace_rules.path_of(store)) and not os.path.exists(cq.replace_rules.path_of(zil))
+    assert out["rule"]["id"] == "op-perm"
+    after_ref = known_reference(zil, ec.ZIL_UNTIL)
+    assert sum(k for _, k in after_ref) > sum(k for _, k in before_ref)             # המקום שנפתר נעשה ידוע
+    assert ec.ref_version("zilberman", "lesson") > before_version
+    rules = cq.build("zilberman", "lesson")["rules"]
+    assert [(r["id"], r.get("scope")) for r in rules] == [("op-perm", "global")]
+    gone = cq.remove_rule({"set": "zilberman", "item": "lesson", "id": "op-perm"})
+    assert gone["rule"]["scope"] == "global" and known_reference(zil, ec.ZIL_UNTIL) == before_ref
+    assert cq.build("zilberman", "lesson")["rules"] == []
+
+
+@needs_zil
 def test_failed_remap_is_healed_and_corrections_return_to_their_words(zil, monkeypatch):
     """09.12.2026 — התקלה האמיתית: ההכרעה בשמיעה נכתבה, הזזת התיקונים נכשלה, ו-19 הכרעות נשארו מילה ליד המקום.
     עכשיו כל שמירה (וכל העלאה לענן) מחזירה תיקונים כאלה למקומם לפי המילים שלהם."""

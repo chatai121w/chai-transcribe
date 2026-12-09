@@ -173,6 +173,8 @@ def _stamp(set_id: str, item_id: str) -> tuple:
     for name in (replace_rules.FILE, SAMPLE_FILE):                 # כלל החלפה חדש או מדגם חדש — התור נבנה מחדש
         f = os.path.join(folder, name) if folder else ""
         extra.append((os.path.getmtime(f), os.path.getsize(f)) if f and os.path.exists(f) else None)
+    g = os.path.join(replace_rules.global_store(folder), replace_rules.FILE) if folder else ""       # הכללים הקבועים, לכל השיעורים
+    extra.append((os.path.getmtime(g), os.path.getsize(g)) if g and os.path.exists(g) else None)
     return (ec._data_stamp(set_id, item_id), corr, tuple(extra))
 
 
@@ -947,9 +949,12 @@ def add_rule(body: dict, via: str = "desktop") -> dict:
         return {"dry_run": True, "kind": "rule", "saved": False, "rule": trial, "resolved": stats.get("rule", 0)}
     ticket = _before_ruler_change(set_id, item_id)
     rule = replace_rules.add(folder, sources, target, prefixes=body.get("prefixes", True) is not False, via=via,
-                             rule_id=str(body.get("id") or "")[:60] or None, asis=bool(body.get("asis")), after=after)
+                             rule_id=str(body.get("id") or "")[:60] or None, asis=bool(body.get("asis")), after=after,
+                             scope="global" if body.get("scope") == "global" else "lesson")
     with _CACHE_LOCK:
         _CACHE.pop((set_id, item_id), None)
+        if body.get("scope") == "global":
+            _CACHE.clear()                                          # כלל קבוע משנה את התור של כל ההקלטות
     _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),
                         {"action": "rule", "via": via, "from": rule["from"], "to": rule["to"], "rule": rule["id"]})
     return {"kind": "rule", "saved": True, "rule": rule, "resolved": max(0, before - build(set_id, item_id)["total"])}

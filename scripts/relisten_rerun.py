@@ -103,8 +103,14 @@ def ruler_rules(old_dir: str) -> list[dict]:
 
 def rules_stamp(old_dir: str):
     """סימן שמשתנה כשכללי ההחלפה של ההקלטה משתנים — לזיכרון מטמון של סרגל."""
-    p = os.path.join(old_dir, "כללי-החלפה.json")
-    return (os.path.getmtime(p), os.path.getsize(p)) if os.path.exists(p) else None
+    lab = os.path.join(HERE, "scripts", "lab")
+    if lab not in sys.path:
+        sys.path.insert(0, lab)
+    import replace_rules
+    out = []
+    for p in (replace_rules.path_of(old_dir), replace_rules.path_of(replace_rules.global_store(old_dir))):     # גם הכללים הקבועים
+        out.append((os.path.getmtime(p), os.path.getsize(p)) if os.path.exists(p) else None)
+    return tuple(out) if any(out) else None
 
 
 def known_reference_base(old_dir: str, until: float, with_times: bool = False, saved: dict | None = None,

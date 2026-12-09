@@ -1291,11 +1291,12 @@ function openRules() {
       <li>מילה שהמנוע טועה בה שוב ושוב: קובעים פעם אחת מה היא באמת, והיא מוחלפת בכל השיעור הזה בלבד.</li>
       <li>הכלל חל על הטקסט הסופי ועל הטקסט שמולו נמדד הדיוק, חוץ ממילים שהכרעת או תיקנת בעצמך.</li>
       <li>מקום שכל הנוסחים שלו נעשים זהים אחרי הכלל מסומן "נפתר בכלל החלפה" ולא נשאל. ביטול הכלל מחזיר הכול.</li></ul></div>
-    <div id="rulelist">${RULES.length ? RULES.map(r => `<div class="rulerow" data-rule="${esc(r.id)}"><span>${r.after && r.after.length ? `אחרי ${esc(r.after.join(", "))}: ` : ""}<b>${esc(r.from.join(", "))}</b> ← <b>${esc(r.to)}</b>${r.prefixes === false ? " · בלי אות בתחילת המילה" : ""}</span><button data-del="${esc(r.id)}">${I("ban")}בטל</button></div>`).join("") : `<p class="hint" id="norules">עדיין אין כללים בשיעור הזה.</p>`}</div>
+    <div id="rulelist">${RULES.length ? RULES.map(r => `<div class="rulerow" data-rule="${esc(r.id)}"><span>${r.after && r.after.length ? `אחרי ${esc(r.after.join(", "))}: ` : ""}<b>${esc(r.from.join(", "))}</b> ← <b>${esc(r.to)}</b>${r.scope === "global" ? " · קבוע" : ""}${r.prefixes === false ? " · בלי אות בתחילת המילה" : ""}</span><button data-del="${esc(r.id)}">${I("ban")}בטל</button></div>`).join("") : `<p class="hint" id="norules">עדיין אין כללים בשיעור הזה.</p>`}</div>
     <div class="ruleform">
       <label>מה כתוב בטעות (אפשר כמה צורות, עם פסיק ביניהן)<input type="text" id="rulefrom" autocomplete="off" placeholder="גדרה, גדירה"></label>
       <label>מה צריך להיות<input type="text" id="ruleto" autocomplete="off" placeholder="קדירה"></label>
       <label>רק אחרי המילה (לא חובה)<input type="text" id="ruleafter" autocomplete="off" placeholder="יד"></label>
+      <label class="chk"><input type="checkbox" id="ruleperm">קבוע: גם בשיעורים אחרים</label>
       <label class="chk"><input type="checkbox" id="rulepre" checked>גם כשיש אות בתחילת המילה (הגדרה ← הקדירה)</label>
       <label class="chk" id="rulestripbox" hidden><input type="checkbox" id="rulestrip"><span id="rulestriptext"></span></label>
       <p id="rulehint"></p>
@@ -1308,7 +1309,7 @@ function openRules() {
     const d = ruleDraft();
     if (!d.from.length || !d.to) { alertBox("כתוב את המילה השגויה ואת המילה הנכונה"); return; }
     const after = document.getElementById("ruleafter").value.split(/[\s,،]+/).map(w => w.trim()).filter(Boolean);
-    if (await sendRule({ from: d.from, to: d.to, prefixes: d.prefixes, strip: d.strip, after })) openRules();
+    if (await sendRule({ from: d.from, to: d.to, prefixes: d.prefixes, strip: d.strip, after, scope: document.getElementById("ruleperm").checked ? "global" : "lesson" })) openRules();
   };
   document.getElementById("ruleadd").onclick = add;
   document.getElementById("ruleto").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };

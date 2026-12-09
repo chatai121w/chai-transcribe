@@ -195,3 +195,26 @@ def test_rule_with_a_condition_applies_only_after_that_word(tmp_path):
     assert more["id"] not in (rule["id"], plain["id"])
     same = rr.add(folder, ["סוללת"], "סולדת", after=["יד"])                                                   # אותו תנאי: מתאחד
     assert same["id"] == rule["id"] and "סוללת" in same["from"]
+
+
+def test_permanent_rules_apply_to_every_lesson_and_lesson_rules_stay_in_their_lesson(tmp_path):
+    """09.12.2026 — המשתמש: "צריך שיהיו מילים פר שיעור, ויהיו מילים באופן קבוע". כלל קבוע נשמר ליד תיקיות ההקלטות
+    וחל בכל שיעור; כלל של שיעור חל רק בו, וקודם לכלל הקבוע; ביטול מוצא את הכלל בשני המקומות."""
+    a, b = tmp_path / "שיעור-א", tmp_path / "שיעור-ב"
+    a.mkdir(); b.mkdir()
+    perm = rr.add(str(a), ["מרשל"], 'מהרש"ל', scope="global")                         # נוצר מתוך שיעור א, אבל קבוע
+    assert os.path.exists(rr.path_of(rr.global_store(str(a)))) and not os.path.exists(rr.path_of(str(a)))
+    rr.add(str(a), ["צוללת"], "סולדת", after=["יד"])                                   # רק בשיעור א
+    assert [(r["to"], r.get("scope")) for r in rr.load(str(a))] == [("סולדת", None), ('מהרש"ל', "global")]
+    assert [(r["to"], r.get("scope")) for r in rr.load(str(b))] == [('מהרש"ל', "global")]
+    assert rr.apply_text("המרשל אמר שהיד צוללת", rr.load(str(b)))[0] == 'המהרש"ל אמר שהיד צוללת'       # בשיעור ב: רק הכלל הקבוע
+    assert rr.apply_text("המרשל אמר שהיד צוללת", rr.load(str(a)))[0] == 'המהרש"ל אמר שהיד סולדת'
+    assert [r["to"] for r in rr.load(str(a), scope="lesson")] == ["סולדת"] and [r["to"] for r in rr.load(str(a), scope="global")] == ['מהרש"ל']
+    # כלל של השיעור קודם לכלל קבוע לאותה צורה
+    rr.add(str(b), ["מרשל"], "מרשל-אחר")
+    assert rr.apply_word("מרשל", rr.load(str(b))) == "מרשל-אחר" and rr.apply_word("מרשל", rr.load(str(a))) == 'מהרש"ל'
+    # גרסת הסרגל של כל שיעור עולה גם כשכלל קבוע משתנה
+    before = (rr.revision(str(a)), rr.revision(str(b)))
+    gone = rr.remove(str(b), perm["id"])                                               # ביטול כלל קבוע, מכל שיעור
+    assert gone and gone["scope"] == "global" and all(r.get("scope") != "global" for r in rr.load(str(a)))
+    assert rr.revision(str(a)) == before[0] + 1 and rr.revision(str(b)) == before[1] + 1

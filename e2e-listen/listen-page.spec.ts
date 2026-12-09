@@ -24,6 +24,7 @@ test.beforeEach(async ({ page }) => {
   fs.rmSync(STATE, { force: true });
   fs.rmSync(path.join(FOLDER, 'גיבויי-החלטות'), { recursive: true, force: true });
   fs.rmSync(path.join(FOLDER, 'כללי-החלפה.json'), { force: true });
+  fs.rmSync(path.join(FOLDER, 'כללים-קבועים'), { recursive: true, force: true });
   await page.addInitScript(() => {                     // בלי קול בזמן הבדיקות
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () { this.muted = true; return play.call(this); };
@@ -438,4 +439,21 @@ test('כלל החלפה עם תנאי "רק אחרי המילה": מחליף ר�
   expect(await ev(page, 'buildFinal().text.split(" ").slice(2, 4).join(" ")')).toBe(`${w[2]} מוחלפת`);
   expect(await ev(page, `ruleWord(${JSON.stringify(w[3])})`)).toBe(w[3]);       // בלי המילה שלפני: לא נוגעים
   expect(JSON.parse(fs.readFileSync(path.join(FOLDER, 'כללי-החלפה.json'), 'utf-8')).rules[0].after).toEqual([w[2]]);
+});
+
+test('כלל קבוע (לכל השיעורים): נשמר בנפרד מהכללים של השיעור, מסומן "קבוע", ואפשר לבטל אותו', async ({ page }) => {
+  const w = await ev<string[]>(page, 'DATA.base_words.slice(0, 6)');
+  await page.click('#rulesbtn');
+  await page.fill('#rulefrom', w[3]);
+  await page.fill('#ruleto', 'קבועה');
+  await page.check('#ruleperm');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toContainText('קבוע');
+  const store = path.join(FOLDER, 'כללים-קבועים', 'כללי-החלפה.json');
+  expect(JSON.parse(fs.readFileSync(store, 'utf-8')).rules.map((r: { to: string }) => r.to)).toEqual(['קבועה']);
+  expect(fs.existsSync(path.join(FOLDER, 'כללי-החלפה.json'))).toBe(false);            // לא נכנס לכללים של השיעור
+  expect(await ev(page, 'buildFinal().text.split(" ")[3]')).toBe('קבועה');
+  await page.locator('.rulerow button').click();                                       // ביטול
+  await expect(page.locator('.rulerow')).toHaveCount(0);
+  expect(JSON.parse(fs.readFileSync(store, 'utf-8')).rules[0].removed).toBeTruthy();
 });

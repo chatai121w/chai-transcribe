@@ -227,7 +227,8 @@ def ops_row(q: dict) -> dict:
     כל כלל נוסע כ"נוסח": text = הצורה הנכונה, names = הצורות השגויות, key = מזהה הכלל, is_main = עם אותיות שימוש."""
     readings = [{"text": r.get("to") or "", "key": r.get("id") or "", "count": len(r.get("from") or []),
                  "families": [], "names": list(r.get("from") or []), "is_ref": False, "is_main": bool(r.get("prefixes", True)),
-                 **({"after": list(r["after"])} if r.get("after") else {})}          # תנאי "רק אחרי המילה..."
+                 **({"after": list(r["after"])} if r.get("after") else {}),          # תנאי "רק אחרי המילה..."
+                 **({"scope": "global"} if r.get("scope") == "global" else {})}       # כלל קבוע, לכל השיעורים
                 for r in q.get("rules") or []]
     row = {"set_id": q["set"], "item_id": q["item"], "set_title": q.get("title") or "", "item_title": q.get("item_title") or "",
            "place_key": OPS_KEY, "kind": "ref", "spot_id": None, "ref_start": None, "ref_end": None, "old_key": "", "tier": "c",
@@ -274,7 +275,8 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
         elif kind == "rule":
             res = cq.add_rule({**base, "id": op.get("id") or str(ans.get("id") or ""), "from": op.get("from"),
                                "to": op.get("to"), "prefixes": op.get("prefixes", True), "asis": bool(op.get("asis")),
-                               "after": op.get("after") if isinstance(op.get("after"), list) else []}, via=VIA)
+                               "after": op.get("after") if isinstance(op.get("after"), list) else [],
+                               "scope": "global" if op.get("scope") == "global" else "lesson"}, via=VIA)
         elif kind == "rule-off":
             res = cq.remove_rule({**base, "id": op.get("id")}, via=VIA)
         elif kind == "undo" and op.get("entry"):

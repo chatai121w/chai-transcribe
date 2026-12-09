@@ -385,15 +385,17 @@ def change_rules(folder: str, body: dict) -> dict:
         prefixes = body.get("prefixes", True) is not False
         after = body.get("after") if isinstance(body.get("after"), list) else str(body.get("after") or "").replace(",", " ").split()
         after = [str(a).strip() for a in after if str(a).strip()][:6]            # תנאי: רק אחרי אחת מהמילים האלה
+        scope = "global" if body.get("scope") == "global" else "lesson"          # כלל קבוע: לכל השיעורים
         # strip: כן — האות המשותפת יורדת; לא — כפי שנכתב; לא נמסר — ה' הידיעה יורדת לבד (כמו בטלפון)
         strip = body.get("strip")
         sources, to = rr.normalize_pair(raw, to, strip=False if not prefixes else (None if strip is None else bool(strip)))
         if not sources or not to:
             raise ValueError("כלל החלפה צריך מילה שגויה ומילה נכונה, שונות זו מזו")
         if target:
-            target[2].add_rule({"set": target[0], "item": target[1], "from": sources, "to": to, "prefixes": prefixes, "asis": True, "after": after}, via="desktop")
+            target[2].add_rule({"set": target[0], "item": target[1], "from": sources, "to": to, "prefixes": prefixes, "asis": True, "after": after,
+                                "scope": scope}, via="desktop")
         else:
-            rr.add(folder, sources, to, prefixes=prefixes, via="desktop", asis=True, after=after)
+            rr.add(folder, sources, to, prefixes=prefixes, via="desktop", asis=True, after=after, scope=scope)
     return {"rules": rr.load(folder)}
 
 

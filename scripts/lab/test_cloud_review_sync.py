@@ -349,6 +349,10 @@ def test_ops_row_is_closed_shape_and_carries_the_rules():
                                 "is_ref": False, "is_main": True}]
     assert set(crs.ITEM_COLUMNS) - {"status", "owner_id"} <= set(row)
     assert crs.ops_row({**q, "rules": []})["content_hash"] != row["content_hash"]           # שינוי בכללים = שורה שמתעדכנת
+    # 09.12.2026 — כלל קבוע (לכל השיעורים) וכלל עם תנאי מגיעים לטלפון מסומנים
+    perm = crs.ops_row({**q, "rules": [{"id": "g1", "from": ["מרשל"], "to": 'מהרש"ל', "prefixes": True, "scope": "global"},
+                                        {"id": "y1", "from": ["צוללת"], "to": "סולדת", "prefixes": True, "after": ["יד"]}]})
+    assert [(r.get("scope"), r.get("after")) for r in perm["readings"]] == [("global", None), (None, ["יד"])]
 
 
 def test_pull_routes_ops_and_never_reopens_or_closes_the_ops_item(tmp_path):

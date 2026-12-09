@@ -157,5 +157,10 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
     expect(applyToItem(far, [yad])).not.toBeNull();                            // בלי "יד" לפני: הכלל לא חל
     expect(coversRule(yad, { id: "l", from: ["צוללת"], to: "סולדת", prefixes: true })).toBe(false);          // בלי תנאי: כלל אחר
     expect(coversRule(yad, { id: "l", from: ["צוללת"], to: "סולדת", prefixes: true, after: ["יד"] })).toBe(true);
+    // כלל קבוע (לכל השיעורים) וכלל של השיעור הם שני כללים, והסימון מגיע מהענן
+    expect(coversRule({ ...yad, scope: "global" }, { id: "l", from: ["צוללת"], to: "סולדת", prefixes: true, after: ["יד"] })).toBe(false);
+    expect(coversRule({ ...yad, scope: "global" }, { id: "l", from: ["צוללת"], to: "סולדת", prefixes: true, after: ["יד"], scope: "global" })).toBe(true);
+    const fromCloud = rulesFromReadings([{ key: "g1", text: "קדירה", names: ["גדרה"], is_main: true, scope: "global" } as never, { key: "l1", text: "גובר", names: ["גובה"], is_main: true } as never]);
+    expect(fromCloud.map(r => r.scope)).toEqual(["global", undefined]);
   });
 });

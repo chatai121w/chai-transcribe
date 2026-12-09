@@ -18,6 +18,8 @@ export interface Rule {
   pending?: boolean;
   /** תנאי (09.12.2026): הכלל חל רק כשהמילה הקודמת היא אחת מאלה, עם או בלי אותיות שימוש ("יד" ← גם "היד", "שהיד"). */
   after?: string[];
+  /** כלל קבוע (09.12.2026): חל בכל השיעורים, ולא רק בשיעור שבו נוצר. */
+  scope?: "global";
 }
 
 /** השורה המיוחדת של כל הקלטה בענן, שאליה נשלחים תיקוני מילה וכללי החלפה. */
@@ -230,8 +232,9 @@ export function seenCount(items: ReviewItem[], rule: Rule): number {
 /** הכללים מהשורה המיוחדת שבענן: כל כלל נוסע כ"נוסח" (text = הנכון, names = השגויות, key = מזהה, is_main = אותיות שימוש). */
 export function rulesFromReadings(readings: Reading[]): Rule[] {
   return (readings || []).filter(r => r.key && r.text).map(r => {
-    const after = (r as Reading & { after?: string[] }).after;
-    return { id: r.key, from: [...r.names], to: r.text, prefixes: r.is_main !== false, ...(after?.length ? { after: [...after] } : {}) };
+    const extra = r as Reading & { after?: string[]; scope?: string };
+    return { id: r.key, from: [...r.names], to: r.text, prefixes: r.is_main !== false, ...(extra.after?.length ? { after: [...extra.after] } : {}),
+      ...(extra.scope === "global" ? { scope: "global" as const } : {}) };
   });
 }
 
@@ -249,6 +252,7 @@ export function activeRules(cloud: Rule[], local: Rule[], removed: string[]): Ru
 export const coversRule = (covers: Rule, rule: Rule): boolean => {
   if (covers.id === rule.id) return true;
   if ([...(covers.after ?? [])].sort().join(" ") !== [...(rule.after ?? [])].sort().join(" ")) return false;     // תנאי אחר: כלל אחר
+  if ((covers.scope === "global") !== (rule.scope === "global")) return false;                                    // כלל קבוע וכלל של השיעור: שני כללים
   if (covers.to === rule.to && rule.from.every(f => covers.from.includes(f))) return true;
   // עותק מקומי מגרסה ישנה ("הגדרה ← הקדירה") מול הכלל כפי שהמחשב שומר אותו היום ("גדרה ← קדירה")
   const n = rule.prefixes ? normalizePair(rule.from, rule.to) : { from: rule.from, to: rule.to };

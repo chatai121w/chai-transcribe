@@ -218,7 +218,24 @@ def path_of(folder: str) -> str:
     return os.path.join(folder, FILE)
 
 
-def load(folder: str | None, include_removed: bool = False) -> list[dict]:
+GLOBAL_DIR = "כללים-קבועים"        # ליד תיקיות ההקלטות: כללים שחלים בכל השיעורים (09.12.2026, המשתמש: "מילים פר שיעור, ומילים באופן קבוע")
+
+
+def global_store(folder: str) -> str:
+    """התיקייה של הכללים הקבועים: אחות של תיקיית ההקלטה. (בבדיקות על עותק זמני זו תיקייה זמנית, בלי הכללים האמיתיים.)
+    תיקיית בדיקה מלאכותית (auto-test-...) יושבת ליד השיעורים האמיתיים, ולכן הכללים ה"קבועים" שלה נשמרים בתוכה."""
+    folder = os.path.normpath(folder)
+    if os.path.basename(folder).startswith("auto-test"):
+        return os.path.join(folder, GLOBAL_DIR)
+    return os.path.join(os.path.dirname(folder), GLOBAL_DIR)
+
+
+def _is_global(folder: str) -> bool:
+    return os.path.basename(os.path.normpath(folder)) == GLOBAL_DIR
+
+
+def _own(folder: str | None, include_removed: bool = False) -> list[dict]:
+    """הכללים שבקובץ של התיקייה הזאת בלבד."""
     if not folder:
         return []
     try:
@@ -229,10 +246,22 @@ def load(folder: str | None, include_removed: bool = False) -> list[dict]:
     return rules if include_removed else [r for r in rules if not r.get("removed")]
 
 
+def load(folder: str | None, include_removed: bool = False, scope: str = "all") -> list[dict]:
+    """הכללים שחלים על ההקלטה: קודם הכללים של השיעור, ואחריהם הכללים הקבועים (מסומנים scope="global").
+    כלל של השיעור קודם לכלל קבוע לאותה צורה שגויה. scope: "all" / "lesson" / "global"."""
+    if not folder:
+        return []
+    own = _own(folder, include_removed)
+    if scope == "lesson" or _is_global(folder):
+        return own
+    shared = [{**r, "scope": "global"} for r in _own(global_store(folder), include_removed)]
+    return shared if scope == "global" else own + shared
+
+
 def renormalize(folder: str) -> list[dict]:
     """מעביר את הכללים הקיימים דרך הניקוי הנוכחי (ה' הידיעה יורדת), ומאחד כללים שנעשו אותו כלל.
     מחזיר את מה שהשתנה: [{id, before: [from, to], after: [from, to], merged_into}]. כותב רק אם משהו השתנה."""
-    rules = load(folder, include_removed=True)
+    rules = _own(folder, include_removed=True)
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     changes = []
     for r in rules:
@@ -269,6 +298,11 @@ def revision(folder: str | None) -> int:
     """מספר שעולה בכל שינוי בכללים (הוספה, איחוד, ביטול) — כדי שהסרגל והלוחות יידעו שצריך לספור מחדש."""
     if not folder:
         return 0
+    own = _own_revision(folder)
+    return own if _is_global(folder) else own + _own_revision(global_store(folder))      # גם כלל קבוע משנה את הסרגל
+
+
+def _own_revision(folder: str) -> int:
     try:
         with io.open(path_of(folder), encoding="utf-8") as handle:
             return int((json.load(handle) or {}).get("rev") or 0)
@@ -279,13 +313,13 @@ def revision(folder: str | None) -> int:
 def _save(folder: str, rules: list[dict]) -> None:
     tmp = path_of(folder) + ".tmp"
     with io.open(tmp, "w", encoding="utf-8") as handle:
-        json.dump({"rules": rules, "rev": revision(folder) + 1, "saved": time.strftime("%Y-%m-%d %H:%M:%S")},
+        json.dump({"rules": rules, "rev": _own_revision(folder) + 1, "saved": time.strftime("%Y-%m-%d %H:%M:%S")},
                   handle, ensure_ascii=False, indent=1)
     os.replace(tmp, path_of(folder))
 
 
 def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via: str = "desktop",
-        rule_id: str | None = None, asis: bool = False, after: list[str] | None = None) -> dict:
+        rule_id: str | None = None, asis: bool = False, after: list[str] | None = None, scope: str = "lesson") -> dict:
     """מוסיף כלל. כלל עם אותו מזהה (שליחה חוזרת מהטלפון) לא נוסף שוב. צורות שכבר בכלל אחר עם אותו יעד מתאחדות אליו."""
     # asis: מי ששלח כבר החליט (הטלפון או דף השמיעה, שבהם המשתמש רואה מתג) — הכלל נשמר כפי שהגיע.
     # בלי asis (גרסה ישנה של האפליקציה, או שורת הפקודה): ה' הידיעה המשותפת יורדת לבד.
@@ -293,7 +327,10 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
     if not sources or not target:
         raise ValueError("כלל החלפה צריך לפחות צורה שגויה אחת, וצורה נכונה ששונה ממנה")
     after = sorted({core(a) for a in (after or []) if core(a)})     # תנאי: רק אחרי אחת מהמילים האלה
-    rules = load(folder, include_removed=True)
+    if scope == "global" and not _is_global(folder):                # כלל קבוע: נשמר בתיקיית הכללים הקבועים, ולא בשיעור
+        folder = global_store(folder)
+        os.makedirs(folder, exist_ok=True)
+    rules = _own(folder, include_removed=True)
     if rule_id:
         hit = next((r for r in rules if r.get("id") == rule_id or any(m.get("id") == rule_id for m in r.get("merged") or [])), None)
         if hit:
@@ -328,8 +365,8 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
 
 
 def remove(folder: str, rule_id: str) -> dict | None:
-    """מסמן כלל כמבוטל (לא מוחק אותו מהקובץ). מחזיר את הכלל, או None אם אין כזה."""
-    rules = load(folder, include_removed=True)
+    """מסמן כלל כמבוטל (לא מוחק אותו מהקובץ). מחזיר את הכלל, או None אם אין כזה. מחפש בשיעור, ואחר כך בכללים הקבועים."""
+    rules = _own(folder, include_removed=True)
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     hit = next((r for r in rules if r.get("id") == rule_id and not r.get("removed")), None)
     if hit:
@@ -348,6 +385,9 @@ def remove(folder: str, rule_id: str) -> dict | None:
             rule["removed"] = now
         _save(folder, rules)
         return {**rule, "from": list(part.get("from") or [])}
+    if not _is_global(folder) and os.path.isdir(global_store(folder)):
+        gone = remove(global_store(folder), rule_id)
+        return {**gone, "scope": "global"} if gone else None
     return None
 
 
@@ -366,6 +406,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--list", action="store_true", help="להציג את הכללים")
     parser.add_argument("--add", nargs=2, metavar=("שגויות", "נכונה"), help="כלל חדש: צורות שגויות (עם פסיק ביניהן), והצורה הנכונה")
     parser.add_argument("--no-prefixes", action="store_true", help="עם --add: בלי אותיות שימוש בתחילת המילה")
+    parser.add_argument("--global", dest="glob", action="store_true", help="עם --add: כלל קבוע, לכל השיעורים")
+    parser.add_argument("--after", metavar="מילה", help="עם --add: רק אחרי המילה הזאת")
     parser.add_argument("--remove", metavar="מזהה", help="לבטל כלל")
     parser.add_argument("--apply", metavar="קובץ", help="להחיל את הכללים על קובץ טקסט ולהדפיס כמה מילים הוחלפו")
     parser.add_argument("--out", metavar="קובץ", help="עם --apply: לשמור את הטקסט החדש כאן (הקובץ המקורי לא משתנה)")
@@ -374,7 +416,8 @@ def main(argv: list[str] | None = None) -> int:
         print("אין תיקייה כזאת:", args.folder)
         return 2
     if args.add:
-        rule = add(args.folder, [w.strip() for w in args.add[0].split(",") if w.strip()], args.add[1], prefixes=not args.no_prefixes)
+        rule = add(args.folder, [w.strip() for w in args.add[0].split(",") if w.strip()], args.add[1], prefixes=not args.no_prefixes,
+                   after=[args.after] if args.after else None, scope="global" if args.glob else "lesson")
         print(f"נוסף: {', '.join(rule['from'])} ← {rule['to']}  (מזהה {rule['id']})")
     if args.remove:
         gone = remove(args.folder, args.remove)
@@ -392,7 +435,8 @@ def main(argv: list[str] | None = None) -> int:
         rules = load(args.folder)
         print(f"כללים בתוקף: {len(rules)}")
         for r in rules:
-            print(f"  {r['id']}: {', '.join(r['from'])} ← {r['to']}" + ("" if r.get("prefixes", True) else "  (בלי אותיות שימוש)")
+            print(f"  {r['id']}: " + (f"אחרי {', '.join(r['after'])}: " if r.get("after") else "") + f"{', '.join(r['from'])} ← {r['to']}"
+                  + ("  (קבוע)" if r.get("scope") == "global" else "") + ("" if r.get("prefixes", True) else "  (בלי אותיות שימוש)")
                   + f"  · {r.get('via', '')} · {r.get('created', '')}")
     return 0
 

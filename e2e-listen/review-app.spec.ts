@@ -143,6 +143,7 @@ test('הנגן ליד השאלה: מצב, קפיצה, חלונית מהירות 
 });
 
 test('Ctrl+Z מבטל את התשובה האחרונה, גם במקלדת עברית', async ({ page }) => {
+  await fakeQueue(page, STANDARD);                                            // תור מלאכותי: הבדיקה לא תלויה בכמה מקומות נשארו בשיעור האמיתי
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
   await expect(page.locator('.rv-prog b')).toContainText('1 מתוך');
@@ -155,6 +156,7 @@ test('Ctrl+Z מבטל את התשובה האחרונה, גם במקלדת עבר
 const lastAnswer = async (page: Page) => JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-last')) || 'null');
 
 test('נגיעה במילה המודגשת פותחת את האפשרויות: ודאי, לא, נוסחים אחרים, כתיבה', async ({ page }) => {
+  await fakeQueue(page, STANDARD);                                            // תור מלאכותי: הבדיקה לא תלויה בכמה מקומות נשארו בשיעור האמיתי
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
   const place = page.getByTestId('rv-place'), pop = page.getByTestId('rv-wpop');
@@ -843,4 +845,31 @@ test('כלל עם תנאי: "רק אחרי יד" — צוללת הופכת לס�
   await page.getByTestId('rv-rule-after').fill('היד');
   await page.getByTestId('rv-rule-add').tap();
   await expect(page.getByTestId('rv-rule')).toHaveCount(2);
+});
+
+test('כלל קבוע: המתג "גם בשיעורים אחרים" שולח כלל לכל השיעורים, והוא מסומן "קבוע"; כלל של השיעור אפשר להפוך לקבוע', async ({ page }) => {
+  // בקשת המשתמש מ-09.12, 19:00: "צריך שזה יהיה פר שיעור — יהיו מילים פר שיעור, ויהיו מילים באופן קבוע"
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  await page.getByTestId('rv-rules-open').tap();
+  await page.getByTestId('rv-rule-from').fill('מרשל');
+  await page.getByTestId('rv-rule-to').fill('מהרש"ל');
+  await expect(page.getByTestId('rv-rule-perm-sw')).toHaveAttribute('aria-checked', 'false');       // ברירת המחדל: רק השיעור הזה
+  await page.getByTestId('rv-rule-perm-sw').tap();
+  await page.getByTestId('rv-rule-add').tap();
+  await expect(page.locator('.rv-toast')).toContainText('נשמר לכל השיעורים');
+  const lastOp = async () => JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-lastop')) || 'null');
+  expect(await lastOp()).toMatchObject({ op: 'rule', to: 'מהרש"ל', scope: 'global' });
+  await expect(page.getByTestId('rv-rule')).toHaveCount(1);
+  await expect(page.getByTestId('rv-rule-perm')).toHaveCount(1);
+  await expect(page.getByTestId('rv-rule-toperm')).toHaveCount(0);                                 // כלל קבוע: אין מה להפוך
+  // כלל רגיל של השיעור: בלי הסימון, ועם כפתור "קבוע"
+  await page.getByTestId('rv-rule-from').fill('גובה');
+  await page.getByTestId('rv-rule-to').fill('גובר');
+  await expect(page.getByTestId('rv-rule-perm-sw')).toHaveAttribute('aria-checked', 'false');       // המתג לא נשאר דלוק
+  await page.getByTestId('rv-rule-add').tap();
+  await expect(page.locator('.rv-toast')).toContainText('נשמר לכל השיעור:');
+  expect((await lastOp()).scope).toBeUndefined();
+  await expect(page.getByTestId('rv-rule')).toHaveCount(2);
+  await expect(page.getByTestId('rv-rule-perm')).toHaveCount(1);
 });
