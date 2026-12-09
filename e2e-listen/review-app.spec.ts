@@ -761,7 +761,7 @@ const FULL_TEXT = { chunks: [
 const longPress = async (page: Page, sel: string) => {
   const el = page.locator(sel).first();
   await el.dispatchEvent('pointerdown', { pointerType: 'touch', bubbles: true });
-  await page.waitForTimeout(600);
+  await page.waitForTimeout(950);                                           // הרבה מעל 450 מילישניות: כשהמחשב עמוס השעון של הדף מתעכב
   await el.dispatchEvent('pointerup', { pointerType: 'touch', bubbles: true });
 };
 
