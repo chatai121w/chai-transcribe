@@ -498,6 +498,7 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
                                               "status": "eq.pending", "order": "created_at.asc"})
     counts = {"applied": 0, "conflict": 0, "error": 0, "skipped": 0}
     touched = set()
+    settled: set = set()                                     # מקומות שתשובה הכריעה אותם בריצה הזאת
     by_id = {}
     for ans in answers:
         item = ans.get("item")
@@ -532,8 +533,13 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
         if ans.get("kind") != "undo" and not special:                 # השורה המיוחדת נשארת סגורה תמיד
             item_status = {"applied": "applied", "conflict": "conflict"}.get(out["status"])
             if item_status:
+                settled.add(item["id"])
                 cloud.patch("review_items", [item["id"]], {"status": item_status,
                                                             "conflict_note": out.get("note") if out["status"] == "conflict" else None})
+            elif out["status"] == "error" and item.get("status") == "answered" and item["id"] not in settled:
+                # תשובה שנכשלה בשגיאה: המקום חוזר ל"פתוח" (אחרת הוא נשאר "נענה" לתמיד — לא נשאל שוב ולא הוכרע).
+                # רק מקום שחיכה לתשובה הזאת, ושלא הוכרע בתשובה אחרת באותה ריצה. ההעלאה שאחרי תסגור אותו אם כבר אינו בתור.
+                cloud.patch("review_items", [item["id"]], {"status": "open"})
         if out["status"] == "applied" and not (out.get("result") or {}).get("skipped") and not (out.get("result") or {}).get("same"):
             touched.add((item["set_id"], item["item_id"]))
     if touched:

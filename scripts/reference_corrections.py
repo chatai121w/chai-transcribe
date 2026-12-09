@@ -59,6 +59,63 @@ def empty() -> dict:
     return {"version": 0, "corrections": []}
 
 
+class RulerLock:
+    """נעילה אחת לכל מי שקורא-משנה-וכותב את ההכרעות בשמיעה ואת תיקוני הסרגל (09.12.2026): גם בין חוטים באותו
+    תהליך, וגם בין תהליכים (השרת ומשימת הסנכרון רצים במקביל, ועד היום לא חיכו זה לזה). אותו חוט יכול לקחת אותה שוב.
+    נעילת קובץ של מערכת ההפעלה: משתחררת מעצמה כשתהליך נופל. אם היא תפוסה יותר מחצי דקה — ממשיכים בלעדיה
+    (עדיף שמירה בלי נעילה מתשובה שהולכת לאיבוד; רשת הביטחון תתקן אי-התאמה), ורושמים זאת."""
+
+    def __init__(self, wait: float = 30.0):
+        import threading
+        self._thread = threading.RLock()
+        self._depth = 0
+        self._file = None
+        self.wait = wait
+        self.timeouts = 0
+
+    def __enter__(self):
+        self._thread.acquire()
+        self._depth += 1
+        if self._depth == 1:
+            try:
+                from filelock import FileLock, Timeout
+                os.makedirs(BP, exist_ok=True)
+                lock = FileLock(os.path.join(BP, ".ruler.lock"), timeout=self.wait)
+                try:
+                    lock.acquire()
+                    self._file = lock
+                except Timeout:
+                    self.timeouts += 1
+                    self._file = None
+            except ImportError:
+                self._file = None
+        return self
+
+    def __exit__(self, *exc):
+        self._depth -= 1
+        if self._depth == 0 and self._file is not None:
+            try:
+                self._file.release()
+            finally:
+                self._file = None
+        self._thread.release()
+        return False
+
+
+RULER_LOCK = RulerLock()
+
+
+def _locked(fn):
+    """כל פעולה שקוראת את קובץ התיקונים, משנה וכותבת — בתוך הנעילה המשותפת."""
+    import functools
+
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        with RULER_LOCK:
+            return fn(*args, **kwargs)
+    return inner
+
+
 def replace_file(source: str, target: str, tries: int = 12, wait: float = 0.15) -> None:
     """החלפת קובץ בבת אחת, עם ניסיון חוזר (09.12.2026). בחלונות ההחלפה נכשלת כשתהליך אחר קורא את הקובץ באותו
     רגע (השרת והסנכרון רצים במקביל) — כך אבדה ב-16:04 הזזה של התיקונים, ו-19 הכרעות נשארו מילה ליד המקום."""
@@ -158,6 +215,7 @@ def make_entry(ref_start: int, ref_end: int, old: str, new: str, decision: str, 
     return entry
 
 
+@_locked
 def decide(set_id: str, item_id: str, entry: dict | None, remove_id: str | None = None) -> tuple[dict, dict, list]:
     """מוסיף החלטה (ומוחק החלטות קודמות שחופפות לה), או מבטל החלטה לפי id.
 
@@ -181,6 +239,7 @@ def decide(set_id: str, item_id: str, entry: dict | None, remove_id: str | None 
     return before, after, removed
 
 
+@_locked
 def apply_change(set_id: str, item_id: str, remove_ids: list[str], add: list[dict]) -> tuple[dict, dict, list]:
     """ביטול או ביצוע שוב של החלטה (מרכז הבדיקות): מוחק החלטות לפי id ומחזיר החלטות שלמות כמו שהיו.
 
@@ -206,6 +265,7 @@ def apply_change(set_id: str, item_id: str, remove_ids: list[str], add: list[dic
     return before, after, removed
 
 
+@_locked
 def remap(set_id: str, item_id: str, before_words: list[str], after_words: list[str], bump: bool = False) -> int:
     """הסרגל המקורי השתנה מתחת לתיקונים (הכרעה חדשה בשמיעה, למשל מקום של 2 מילים שהוכרע ל-3) — מזיזים כל
     תיקון למקומו החדש, כדי שלא יהפוך ל"לא תואם" (09.12.2026, תור הבדיקה).
@@ -253,8 +313,8 @@ def reanchor_plan(base_words: list[str], corrs: list[dict], to_words, window: in
 
     כללי הזהירות — תיקון זז רק אם:
       1. המילים הישנות שלו כתובות במקום החדש בדיוק;
-      2. אותה הזזה מתאימה לפחות לשני תיקונים סמוכים (ברצף התיקונים הלא-תואמים), או שלתיקון הבודד יש בחלון
-         מקום אחד ויחיד שבו המילים שלו כתובות;
+      2. אותה הזזה מתאימה לפחות לשני תיקונים סמוכים (ברצף התיקונים הלא-תואמים). תיקון בודד לא זז אף פעם:
+         המילה שלו יכולה להיות כתובה במקרה גם ליד, במקום שהמשתמש לא בדק;
       3. המקום החדש לא חופף לתיקון אחר (תקין, או אחד שכבר הוזז) — אחרת הוא נשאר "לא תואם" ומדווח כ"נדרס".
     מחזיר {"moves": [{id, old, from, to, delta}], "left": [{id, old, at, why}]} — בלי לכתוב דבר.
     """
@@ -295,8 +355,8 @@ def reanchor_plan(base_words: list[str], corrs: list[dict], to_words, window: in
             continue
         d = chosen[k]
         run = sum(1 for j in chosen if chosen[j] == d and all(chosen.get(m) == d for m in range(min(j, k), max(j, k) + 1) if m in chosen))
-        if run < 2 and len(options[k]) != 1:
-            left.append({**info, "why": "תיקון בודד, והמילים שלו כתובות בכמה מקומות בסביבה"})
+        if run < 2:
+            left.append({**info, "why": "תיקון בודד: אין תיקון שכן שמאשר את ההזזה, ולכן לא מנחשים"})
             continue
         ns, ne = s + d, e + d
         if any(a < ne and ns < b for a, b in taken):
@@ -307,6 +367,7 @@ def reanchor_plan(base_words: list[str], corrs: list[dict], to_words, window: in
     return {"moves": moves, "left": left}
 
 
+@_locked
 def reanchor(set_id: str, item_id: str, base_words: list[str], to_words, dry: bool = False) -> dict:
     """מחזיר למקומם תיקונים שהסרגל זז מתחתם (reanchor_plan). כותב רק אם יש מה להזיז, עם עותק קודם בגיבויים,
     מעלה את גרסת הסרגל באחד, ורושם את השינוי בהיסטוריה של הסרגל. ההכרעות עצמן (מה נבחר) לא משתנות."""
@@ -329,6 +390,7 @@ def reanchor(set_id: str, item_id: str, base_words: list[str], to_words, dry: bo
     return {**plan, "written": True, "version": after["version"]}
 
 
+@_locked
 def set_certain(set_id: str, item_id: str, cid: str, certain: bool) -> dict:
     """ודאות אינה משנה את הספירה — לכן גרסת הסרגל לא עולה."""
     state = load(set_id, item_id)

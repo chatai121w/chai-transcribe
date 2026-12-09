@@ -44,13 +44,12 @@ def test_two_changes_give_two_steps():
     assert [(m["id"], m["delta"]) for m in plan["moves"]] == [("p", -1), ("q", -1), ("r", -2), ("s", -2)]
 
 
-def test_a_lone_correction_with_several_possible_places_is_left_alone():
-    """מילה נפוצה שכתובה כמה פעמים בסביבה, ואין תיקון שכן שמאשר את ההזזה: לא מנחשים."""
-    words = W("זה מה שאמר מה שהוא מה שכתב ועוד")
-    plan = rcorr.reanchor_plan(words, [corr("m", 2, "מה")], W)          # במקום 2 כתוב "שאמר"; "מה" נמצא ב-1, 4, 6
-    assert plan["moves"] == [] and plan["left"][0]["id"] == "m" and "כמה מקומות" in plan["left"][0]["why"]
-    plan = rcorr.reanchor_plan(W("זה מה שאמר והוא הלך"), [corr("m", 2, "מה")], W)     # מקום אחד ויחיד: מותר
-    assert [(m["id"], m["delta"]) for m in plan["moves"]] == [("m", -1)]
+def test_a_lone_correction_never_moves():
+    """תיקון בודד, בלי תיקון שכן שמאשר את ההזזה, לא זז אף פעם — גם כשהמילה שלו כתובה במקום אחד בלבד בסביבה:
+    זו יכולה להיות הופעה אחרת של אותה מילה, שהמשתמש לא בדק (ממצא מאומת בביקורת, 09.12.2026)."""
+    for words in (W("זה מה שאמר מה שהוא מה שכתב ועוד"), W("זה מה שאמר והוא הלך")):
+        plan = rcorr.reanchor_plan(words, [corr("m", 2, "מה")], W)
+        assert plan["moves"] == [] and plan["left"][0]["id"] == "m" and "תיקון בודד" in plan["left"][0]["why"]
 
 
 def test_does_not_land_on_a_newer_decision():
@@ -121,3 +120,31 @@ def test_read_retries_when_the_file_is_half_written(tmp_path, monkeypatch):
     path.write_text('{"a": 1', encoding="utf-8")
     monkeypatch.setattr(rcorr.time, "sleep", lambda s: path.write_text('{"a": 1}', encoding="utf-8"))
     assert rcorr.read_json(str(path)) == {"a": 1}
+
+
+def test_two_processes_writing_together_lose_nothing(tmp_path):
+    """השרת והסנכרון כותבים לאותו קובץ משני תהליכים. עם הנעילה המשותפת אף הכרעה לא הולכת לאיבוד, והקובץ תמיד קריא."""
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    script = tmp_path / "writer.py"
+    script.write_text("\n".join([
+        "import sys, os",
+        f"sys.path.insert(0, {here!r})",
+        "import reference_corrections as rcorr",
+        f"rcorr.BP = {str(tmp_path)!r}",
+        "rcorr.ROOT = os.path.join(rcorr.BP, 'references')",
+        "who = int(sys.argv[1])",
+        "for i in range(40):",
+        "    n = who * 1000 + i * 2",
+        "    rcorr.decide('zilberman', 'lesson', {'id': f'{who}-{i}', 'ref_start': n, 'ref_end': n + 1, 'old': 'a', 'new': 'b', 'decision': 'pick'})",
+    ]), encoding="utf-8")
+    procs = [subprocess.Popen([sys.executable, str(script), str(k)], stdout=subprocess.PIPE, stderr=subprocess.PIPE) for k in (1, 2, 3)]
+    errors = [p.communicate(timeout=180)[1].decode("utf-8", "replace") for p in procs]
+    assert all(p.returncode == 0 for p in procs), errors
+    old_bp, old_root = rcorr.BP, rcorr.ROOT
+    try:
+        rcorr.BP, rcorr.ROOT = str(tmp_path), os.path.join(str(tmp_path), "references")
+        state = rcorr.load("zilberman", "lesson")
+    finally:
+        rcorr.BP, rcorr.ROOT = old_bp, old_root
+    assert len(state["corrections"]) == 120 and state["version"] == 120              # שלושה תהליכים, 40 כל אחד: כולן נשמרו

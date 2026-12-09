@@ -92,7 +92,7 @@ def write_state(folder: str, state: dict) -> str:
                 os.remove(extra)
             except OSError:
                 pass
-    temp = path + f".{os.getpid()}.tmp"
+    temp = path + f".{os.getpid()}-{int(time.time() * 1e6) % 1000000}.tmp"
     with io.open(temp, "w", encoding="utf-8") as handle:
         handle.write(data)
     _rcorr().replace_file(temp, path)
@@ -101,7 +101,7 @@ def write_state(folder: str, state: dict) -> str:
 
 # ---------------------------------------------------------------- תור הבדיקה והטלפון (09.12.2026)
 # שמירה אחת בכל פעם לכל קובצי ההכרעות: דף השמיעה ותור הבדיקה (גם מהטלפון) כותבים לאותו קובץ.
-STATE_LOCK = threading.RLock()
+STATE_LOCK = _rcorr().RULER_LOCK        # 09.12.2026: נעילה משותפת גם בין השרת לסנכרון, ולא רק בין חוטים
 QUIZ = "quiz"          # meta.quiz: {מקום: {value, via, certain, at}} — הכרעות שנעשו בתור הבדיקה
 
 

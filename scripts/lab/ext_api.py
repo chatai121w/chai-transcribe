@@ -57,9 +57,10 @@ def item_title(set_id: str, item_id: str) -> str:
 def item_payload(set_id: str, item_id: str) -> dict:
     item_id = ec.resolve_item(set_id, item_id)
     meta = ec.SETS[set_id]
+    stamp = ec._data_stamp(set_id, item_id)    # לפני הבנייה: אם קובץ משתנה באמצע, נשמרת חותמת ישנה והסרגל ייבנה מחדש
     sc = ec.Scorer(set_id, item_id)
     with decisions._BASE_LOCK:                 # הסרגל המקורי מוכן מראש להחלטה הראשונה (שתהיה מהירה)
-        decisions._BASE[(set_id, item_id)] = (ec._data_stamp(set_id, item_id), sc)
+        decisions._BASE[(set_id, item_id)] = (stamp, sc)
     return {"set": set_id, "item": item_id, "title": item_title(set_id, item_id), "set_title": meta["title"],
             "about": meta["about"], "method": meta["method"], "unit": meta["unit"], "overlap": meta["overlap"],
             "overlap_why": meta["overlap_why"], "ours": ec.ours_table(set_id, item_id, sc),
