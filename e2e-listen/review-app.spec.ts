@@ -48,6 +48,12 @@ async function openRecording(page: Page) {
   await page.locator('.rv-rec').first().click({ timeout: 40_000 });
   await expect(page.getByTestId('rv-count')).toBeVisible();
 }
+/** המתגים "אחרי תשובה" ו"תיקון מילה במילה" יושבים בחלונית שנפתחת מהסמל שבפס העליון (בקשת המשתמש, 09.12 16:40). */
+const openQuick = async (page: Page) => { await page.getByTestId('rv-quick').tap(); await expect(page.locator('.rv-sheet')).toBeVisible(); };
+const closeQuick = async (page: Page) => { await page.locator('.rv-sheet').getByRole('button', { name: 'סגור' }).click(); await expect(page.locator('.rv-sheet')).toHaveCount(0); };
+const toggle = async (page: Page, id: 'rv-advance' | 'rv-editwords') => { await openQuick(page); await page.getByTestId(id).tap(); await closeQuick(page); };
+const switchIs = async (page: Page, id: 'rv-advance' | 'rv-editwords', on: boolean) => {
+  await openQuick(page); await expect(page.getByTestId(id)).toHaveAttribute('aria-checked', String(on)); await closeQuick(page); };
 const count = async (page: Page) => Number((await page.getByTestId('rv-count').innerText()).match(/^(\d+)/)?.[1] ?? 0);
 
 test('קטע לפי דקות: נקבע בהקלדה, מצמצם את התור, ונשמר אחרי סגירה ופתיחה', async ({ page }) => {
@@ -197,15 +203,15 @@ test('המתג "אחרי תשובה": פועל — לשאלה הבאה עם הש
   await fakeQueue(page, STANDARD);
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
-  const sw = page.getByTestId('rv-advance'), prog = page.locator('.rv-prog b'), held = page.getByTestId('rv-held');
-  await expect(sw).toHaveAttribute('aria-checked', 'true');                  // ברירת המחדל: פועל
+  const prog = page.locator('.rv-prog b'), held = page.getByTestId('rv-held');
+  await switchIs(page, 'rv-advance', true);                  // ברירת המחדל: פועל
   await expect(prog).toContainText('1 מתוך');
   const plays = await page.evaluate(() => (window as any).__plays || 0);
   await page.locator('.rv-ans').first().tap();
   await expect(prog).toContainText('2 מתוך');                                // עברנו לבד
   await expect.poll(() => page.evaluate(() => (window as any).__plays || 0)).toBeGreaterThan(plays);   // והשאלה הבאה הושמעה
-  await sw.tap();
-  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await toggle(page, 'rv-advance');
+  await switchIs(page, 'rv-advance', false);
   await page.locator('.rv-ans').first().tap();
   await expect(held).toBeVisible();                                          // נשמר, ונשארים
   await page.waitForTimeout(500);
@@ -223,7 +229,8 @@ test('המתג "אחרי תשובה": פועל — לשאלה הבאה עם הש
   await page.reload();                                                       // המתג נשמר
   await page.locator('.rv-rec').first().click({ timeout: 40_000 });
   await page.getByRole('button', { name: 'התחל' }).click();
-  await expect(page.getByTestId('rv-advance')).toHaveAttribute('aria-checked', 'false');
+  await switchIs(page, 'rv-advance', false);
+  await expect(page.getByTestId('rv-advance')).toHaveCount(0);                // המתגים כבר לא תופסים מקום במסך השאלה
 });
 
 test('דרגת המשמעות מוצגת ליד השאלה, ויש מתג "רק משמעותיים" שנשמר', async ({ page }) => {
@@ -436,7 +443,7 @@ test('כלל שפותר את השאלה הנוכחית: עוברים לשאלה 
   await fakeQueue(page, KEDERA);
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
-  await page.getByTestId('rv-advance').tap();                                // המתג כבוי: תשובה נשמרת ונשארים בשאלה
+  await toggle(page, 'rv-advance');                                // המתג כבוי: תשובה נשמרת ונשארים בשאלה
   await expect(page.getByTestId('rv-place')).toHaveText('גדרה');
   await page.getByTestId('rv-place').tap();
   await page.getByTestId('rv-winput').fill('קדירה');
@@ -457,12 +464,12 @@ test('המתג "תיקון מילה במילה" נשמר אחרי סגירה ו�
   await fakeQueue(page, STANDARD);
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
-  await page.getByTestId('rv-editwords').tap();
-  await expect(page.getByTestId('rv-editwords')).toHaveAttribute('aria-checked', 'true');
+  await toggle(page, 'rv-editwords');
+  await switchIs(page, 'rv-editwords', true);
   await page.reload();
   await page.locator('.rv-rec').first().click({ timeout: 40_000 });
   await page.getByRole('button', { name: 'התחל' }).click();
-  await expect(page.getByTestId('rv-editwords')).toHaveAttribute('aria-checked', 'true');
+  await switchIs(page, 'rv-editwords', true);
   await page.getByTestId('rv-pw').first().tap();                        // נגיעה במילה שלמעלה פותחת תיקון, לא שומרת תשובה
   await expect(page.getByTestId('rv-cpop')).toBeVisible();
 });
@@ -478,7 +485,7 @@ test('מילים שנקבעו למעלה גוברות על נוסח של מתמ�
   await second.getByTestId('rv-ow').nth(1).tap();                            // נגיעה בנוסח שלמטה תמיד בוחרת אותו — שם לא מתקנים מילים
   expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: 'ויש מחמירים בכסוי דאף על פי', typed: null, certain: false });
   await page.getByRole('button', { name: 'בטל' }).click();
-  await page.getByTestId('rv-editwords').tap();                              // מפעילים "תיקון מילה במילה"
+  await toggle(page, 'rv-editwords');                              // מפעילים "תיקון מילה במילה"
   await second.getByTestId('rv-ow').nth(1).tap();                            // גם כשהמתג פועל: למטה רק בוחרים
   await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
   await page.getByRole('button', { name: 'בטל' }).click();
@@ -505,7 +512,7 @@ test('המתג "תיקון מילה במילה": גם במקום המודגש ש
   await openRecording(page);
   await page.getByRole('button', { name: 'התחל' }).click();
   await expect(page.getByTestId('rv-pw')).toHaveCount(0);                     // המתג כבוי: המקום המודגש הוא יחידה אחת
-  await page.getByTestId('rv-editwords').tap();
+  await toggle(page, 'rv-editwords');
   await expect(page.getByTestId('rv-pw')).toHaveCount(5);                     // חמש מילים, כל אחת לבדה
   await page.getByTestId('rv-pw').nth(3).tap();                               // "סילביית"
   await expect(page.getByTestId('rv-cpop')).toContainText('סילביית');
@@ -589,7 +596,7 @@ test('פלוס ומינוס קטנים לגודל הטקסט בשורה שמתח
   expect(await w('.rv-ctrl .rv-ib.big')).toBeLessThanOrEqual(50);
   expect(await w('.rv-ctrl .rv-ib:not(.big)')).toBeLessThanOrEqual(42);
   // "עם מה שקבעת": שורה קטנה עם סימן אישור קטן, גם כשהמקום ארוך
-  await page.getByTestId('rv-editwords').tap();
+  await toggle(page, 'rv-editwords');
   await page.getByTestId('rv-pw').nth(0).tap();
   await page.getByTestId('rv-csave').tap();
   const box = await page.getByTestId('rv-pfix').boundingBox();
@@ -662,4 +669,23 @@ test('הלשונית "נבדקו": רשימה לפי השלבים שבוצעו, 
   await stages.nth(1).locator('.rv-stage-head').tap();
   await page.getByTestId('rv-stage-rest').tap();
   await expect(page.getByTestId('rv-count')).toContainText('בדקות 10–20');
+});
+
+test('כמה שפחות הסברים: במקום משפט ההסבר רק "23/25", המתגים מאחורי סמל בפס העליון, ומתחת למשפט רק זמן וגודל טקסט', async ({ page }) => {
+  const q = { ...place('s:9', 30, 'מילה', 'מלה', 'אחת שתיים', 'שלוש ארבע', 'listen'), why: 'עוד לא הוכרע בשמיעה · 23 מתוך 25 נוסחים כתבו אחרת מהנפוץ' };
+  await fakeQueue(page, [q, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-ratio')).toHaveText('23/25');
+  await expect(page.locator('.rv-why')).not.toContainText('נוסחים כתבו');       // ההסבר הארוך לא מוצג
+  await expect(page.locator('.rv-when')).not.toContainText('מודגש');            // גם לא ההסבר שמתחת למשפט
+  await expect(page.locator('.rv-pick .rv-auto')).toHaveCount(0);               // שני המתגים ירדו ממסך השאלה
+  await page.getByTestId('rv-ratio').tap();                                     // מי שרוצה את ההסבר: נגיעה
+  await expect(page.locator('.rv-toast')).toContainText('23 מתוך 25');
+  await openQuick(page);                                                        // הסמל החדש בפס העליון
+  await expect(page.getByTestId('rv-advance')).toBeVisible();
+  await expect(page.getByTestId('rv-editwords')).toBeVisible();
+  await closeQuick(page);
+  const top = await page.locator('.rv-top-row').boundingBox();
+  expect(top!.height).toBeLessThan(50);                                         // בלי שורה נוספת בפס העליון
 });

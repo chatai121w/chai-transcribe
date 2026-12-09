@@ -12,7 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Ban, Check, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
-  Plus, Repeat, RotateCcw, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2, Gauge,
+  Plus, Repeat, RotateCcw, ListChecks, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2, Gauge,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { playWindow, marginsInClip } from "@/lib/review/clipWindow";
@@ -135,7 +135,7 @@ export default function Review() {
   const [expanded, setExpanded] = useState(false);
   const [hit, setHit] = useState<number | null>(null);
   const [extra, setExtra] = useState({ b: 0, a: 0 });
-  const [sheet, setSheet] = useState<null | "audio" | "look">(null);
+  const [sheet, setSheet] = useState<null | "audio" | "look" | "quick">(null);
   /** החלונית שנפתחת מתחת לסמל המהירות או לסמל העוצמה (09.12.2026) */
   const [drop, setDrop] = useState<null | "spd" | "vol">(null);
   const [rangeDraft, setRangeDraft] = useState({ a: "", b: "" });
@@ -887,6 +887,8 @@ export default function Review() {
           <b>{screen === "home" ? "בדיקת תמלולים" : (cur?.item_title || q.byId[q.order[0]]?.item_title || "בדיקת תמלולים")}</b>
           <span>{screen === "home" ? "שאלה אחת בכל פעם · מהחשודה ביותר" : (cur?.set_title || "")}</span>
         </div>
+        {screen === "question" && <button className="rv-ib" type="button" data-testid="rv-quick" aria-pressed={editWords}
+          aria-label="מצב העבודה: מעבר לשאלה הבאה, ותיקון מילה במילה" onClick={() => setSheet("quick")}><ListChecks className="i" /></button>}
         <button className="rv-ib" type="button" aria-label="הגדרות השמעה ומראה" onClick={() => setSheet(screen === "question" ? "audio" : "look")}>
           <SlidersHorizontal className="i" />
         </button>
@@ -1126,7 +1128,8 @@ export default function Review() {
             {flagsOf(cur).alone && <span className="rv-tier rv-alone" title="אף מקור חזק לא כתב כמו הטקסט שלנו" data-testid="rv-alone">אנחנו לבד</span>}
             {(() => { const sev = severityOf(cur); return sev ? <span className={`rv-tier rv-sev r${sev.rank}`} title={sev.why} data-testid="rv-sev">{sev.label}</span> : null; })()}
             <span className={`rv-tier ${cur.tier}`}>{TIER_LETTER[cur.tier]} · {TIER_NAME[cur.tier]}</span>
-            <span>{cur.why}</span>
+            {(() => { const m = /(\d+) מתוך (\d+)/.exec(cur.why || ""); return (m || cur.why) ? <button type="button" className="rv-whyb" data-testid="rv-ratio"
+              aria-label={cur.why || ""} onClick={() => say(cur.why || "", false, 5000)}>{m ? `${m[1]}/${m[2]}` : "?"}</button> : null; })()}
           </div>
           <div className="rv-card rv-sent">
             {/* 09.12.2026: נגיעה במילה המודגשת פותחת את האפשרויות (כן, ודאי, לא, נוסחים, כתיבה) — כמו לחיצה על מילה במחשב.
@@ -1151,7 +1154,6 @@ export default function Review() {
                 <button type="button" aria-label="הקטן את הטקסט" data-testid="rv-zoom-out" disabled={prefs.size <= 14} onClick={() => setPrefs({ size: clamp(prefs.size - 2, 14, 34) })}>א−</button>
                 <button type="button" aria-label="הגדל את הטקסט" data-testid="rv-zoom-in" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
               </span>
-              <span>{placeEdit ? "נגיעה במילה מודגשת קובעת אותה" : cur.kind === "listen" ? "מודגש: הנוסח הראשי" : "מודגש: מה שבטקסט הנכון עכשיו"}</span>
             </div>
             {hasFixes && <div className="rv-pfix" data-testid="rv-pfix">
               <span className="txt">עם מה שקבעת: <b>{pFixedText || "(כלום — המילים לא נאמרו)"}</b></span>
@@ -1161,21 +1163,10 @@ export default function Review() {
           {clipState === "missing" && <div className="rv-note">{cur.t0 == null ? "אין זמן למקום הזה, ולכן אין קטע שמע." : "קטע השמע לא הורד עדיין (צריך חיבור פעם אחת)."}</div>}
         </div>
         <div className="rv-pick">
-          {/* המתג: אחרי תשובה לעבור לבד לשאלה הבאה ולהשמיע אותה. נשמר בטלפון. */}
-          <button type="button" className="rv-auto" role="switch" aria-checked={prefs.advance} data-testid="rv-advance"
-            onClick={() => { const on = !prefs.advance; setPrefs(on ? { advance: true, auto: true } : { advance: false }); if (on && held) goHeld();
-              say(on ? "אחרי תשובה: עוברים לבד לשאלה הבאה ומשמיעים אותה" : "אחרי תשובה: נשארים בשאלה, עד שלוחצים \"לשאלה הבאה\"", false, 2600); }}>
-            <span className="knob" aria-hidden="true" /><SkipForward className="i" />
-            <span>אחרי תשובה: לשאלה הבאה, עם השמעה</span><b>{prefs.advance ? "פועל" : "כבוי"}</b></button>
           {held && <div className="rv-held" data-testid="rv-held">
             <span><CheckCircle2 className="i" /> נשמר: <b>{held.shown}</b></span>
             <button className="rv-btn primary" type="button" data-testid="rv-next" onClick={goHeld}><SkipForward className="i" />לשאלה הבאה</button>
           </div>}
-          {/* 09.12.2026 — תיקון מילה במילה: כשהמתג פועל, נגיעה במילה במקום המודגש שלמעלה קובעת אותה (תיקון, אישור או
-              "לא נאמרה"). המילים שנקבעו גוברות על כל נוסח שנבחר; שאר המילים הן של הנוסח שנבחר. */}
-          <button type="button" className="rv-auto" role="switch" aria-checked={editWords} data-testid="rv-editwords"
-            onClick={() => { const on = !editWords; setPrefs({ editWords: on }); say(on ? "נגיעה במילה במקום המודגש שלמעלה קובעת אותה. המילים שקבעת יגברו על כל נוסח שתבחר" : "נגיעה במקום המודגש פותחת את האפשרויות", false, 3600); }}>
-            <span className="knob" aria-hidden="true" /><Pencil className="i" /><span>תיקון מילה במילה במקום המודגש</span><b>{editWords ? "פועל" : "כבוי"}</b></button>
           <div className="rv-answers" role="group" aria-label="מה נאמר?">
             {shown.map((r, i) => (
               <button key={i} type="button" className={`rv-ans ${r.text ? "" : "empty"} ${hit === i ? "hit" : ""}`} onClick={() => chooseReading(r, i)}>
@@ -1306,6 +1297,21 @@ export default function Review() {
       <section className="rv-sheet" role="dialog" aria-modal="true" aria-label="הגדרות" onKeyDown={e => { if (e.key === "Escape") setSheet(null); }}>
         <div className="rv-sheet-in">
           <div className="grab" aria-hidden="true" />
+          {/* 09.12.2026 — בקשת המשתמש: שני המתגים יושבים כאן, מאחורי סמל בפס העליון, ולא תופסים מקום במסך השאלה */}
+          {sheet === "quick" && <>
+            <h2><ListChecks className="i" />מצב העבודה</h2>
+          {/* המתג: אחרי תשובה לעבור לבד לשאלה הבאה ולהשמיע אותה. נשמר בטלפון. */}
+          <button type="button" className="rv-auto" role="switch" aria-checked={prefs.advance} data-testid="rv-advance"
+            onClick={() => { const on = !prefs.advance; setPrefs(on ? { advance: true, auto: true } : { advance: false }); if (on && held) goHeld();
+              say(on ? "אחרי תשובה: עוברים לבד לשאלה הבאה ומשמיעים אותה" : "אחרי תשובה: נשארים בשאלה, עד שלוחצים \"לשאלה הבאה\"", false, 2600); }}>
+            <span className="knob" aria-hidden="true" /><SkipForward className="i" />
+            <span>אחרי תשובה: לשאלה הבאה, עם השמעה</span><b>{prefs.advance ? "פועל" : "כבוי"}</b></button>
+          {/* 09.12.2026 — תיקון מילה במילה: כשהמתג פועל, נגיעה במילה במקום המודגש שלמעלה קובעת אותה (תיקון, אישור או
+              "לא נאמרה"). המילים שנקבעו גוברות על כל נוסח שנבחר; שאר המילים הן של הנוסח שנבחר. */}
+          <button type="button" className="rv-auto" role="switch" aria-checked={editWords} data-testid="rv-editwords"
+            onClick={() => { const on = !editWords; setPrefs({ editWords: on }); say(on ? "נגיעה במילה במקום המודגש שלמעלה קובעת אותה. המילים שקבעת יגברו על כל נוסח שתבחר" : "נגיעה במקום המודגש פותחת את האפשרויות", false, 3600); }}>
+            <span className="knob" aria-hidden="true" /><Pencil className="i" /><span>תיקון מילה במילה במקום המודגש</span><b>{editWords ? "פועל" : "כבוי"}</b></button>
+          </>}
           {sheet === "audio" && <>
             <h2><Volume2 className="i" />השמעה</h2>
             <h3>מהירות</h3>
@@ -1327,11 +1333,13 @@ export default function Review() {
             <h3>כל שאלה</h3>
             <div className="rv-chips"><button type="button" aria-pressed={prefs.auto} onClick={() => setPrefs({ auto: !prefs.auto })}>השמעה אוטומטית</button></div>
           </>}
+          {sheet !== "quick" && <>
           <h2><Palette className="i" />מראה</h2>
           <div className="rv-chips">{THEMES.map(([k, n, c]) => (
             <button key={k} type="button" aria-pressed={prefs.theme === k} onClick={() => setPrefs({ theme: k })}><span className="rv-swatch" style={{ background: c }} />{n}</button>
           ))}</div>
           {step("גודל הטקסט", String(prefs.size), () => setPrefs({ size: clamp(prefs.size - 2, 14, 34) }), () => setPrefs({ size: clamp(prefs.size + 2, 14, 34) }))}
+          </>}
           <button className="rv-btn primary" type="button" style={{ width: "100%", marginTop: 18 }} onClick={() => setSheet(null)}>סגור</button>
         </div>
       </section>

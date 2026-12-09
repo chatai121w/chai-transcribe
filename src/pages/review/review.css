@@ -351,3 +351,8 @@
 .rv-editbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 4px;padding:3px 10px;border-radius:99px;background:var(--warnbg);color:var(--warnfg);font-size:13px;font-family:"Assistant",sans-serif}
 .rv-editbar .i{width:14px;height:14px;vertical-align:-2px}
 .rv-editbar button{border:0;background:transparent;color:inherit;font-weight:700;text-decoration:underline;padding:2px 4px;font-size:13px}
+
+/* 09.12.2026 — כמה שפחות הסברים: במקום משפט ההסבר רק "23/25" (נגיעה מציגה את ההסבר המלא) */
+.rv-whyb{flex:none;border:1px solid var(--line);background:var(--opt);color:var(--muted);border-radius:99px;padding:1px 9px;font-size:12px;font-weight:700;font-variant-numeric:tabular-nums;min-height:22px}
+.rv-why{align-items:center;flex-wrap:wrap;gap:6px}
+.rv-sheet .rv-auto{width:100%;margin-bottom:8px}
