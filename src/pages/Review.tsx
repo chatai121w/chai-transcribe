@@ -20,7 +20,7 @@ import { makeAnswer, Outbox } from "@/lib/review/outbox";
 import { ReviewPlayer } from "@/lib/review/player";
 import {
   answerCurrent, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordingKey, recordings, selectItems,
-  skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
+  severityOf, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
   clipBlob, fetchConflicts, fetchMockItems, fetchOpenItems, mockAllowed, NotReady, prefetchClips, sendAnswer,
@@ -45,13 +45,15 @@ const TIER_LETTER: Record<Tier, string> = { a: "א", b: "ב", c: "ג" };
 interface Prefs {
   theme: string; size: number; rate: number; boost: number; clarity: boolean; repeat: number; auto: boolean;
   certain: boolean; textB: number; textA: number; audioB: number; audioA: number; tier: Tier | "";
+  /** רק מקומות שההבדל בהם משמעותי (בינוני ומעלה) — 09.12.2026. */
+  onlySig: boolean;
   /** אחרי תשובה: לעבור לבד לשאלה הבאה (ולהשמיע אותה). כבוי — התשובה נשמרת ונשארים בשאלה (09.12.2026). */
   advance: boolean;
   /** קטע לפי דקות, לכל הקלטה בנפרד (09.12.2026): [מדקה, עד דקה]. נשמר בטלפון יחד עם שאר ההגדרות. */
   ranges: Record<string, [number, number]>;
 }
 const DEF: Prefs = { theme: "paper", size: 18, rate: 1, boost: 1, clarity: false, repeat: 1, auto: true, certain: false,
-  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "", advance: true, ranges: {} };
+  textB: 6, textA: 6, audioB: 0.8, audioA: 0.6, tier: "", onlySig: false, advance: true, ranges: {} };
 
 function loadPrefs(): Prefs {
   const base = { ...DEF, theme: reviewPlatform().defaultTheme ?? DEF.theme };
@@ -237,7 +239,7 @@ export default function Review() {
   const rangeOf = useCallback((key: string | null): MinuteRange => (key && prefs.ranges?.[key]) || null, [prefs.ranges]);
   const range = rangeOf(recording);
   // רשימה חדשה → התור מתעדכן (בלי להקפיץ את השאלה הנוכחית)
-  const selected = useMemo(() => selectItems(items, recording, prefs.tier, range), [items, recording, prefs.tier, range]);
+  const selected = useMemo(() => selectItems(items, recording, prefs.tier, range, prefs.onlySig), [items, recording, prefs.tier, range, prefs.onlySig]);
   useEffect(() => {
     if (!recording) return;
     setQ(s => mergeItems(s, selected, pendingIds));
@@ -313,7 +315,7 @@ export default function Review() {
     const r = rangeOf(key);
     setRecording(key);
     setRangeDraft(r ? { a: String(r[0]), b: String(r[1]) } : { a: "", b: "" });
-    setQ(mergeItems(emptyQueue(), selectItems(items, key, prefs.tier, r), pendingIds));
+    setQ(mergeItems(emptyQueue(), selectItems(items, key, prefs.tier, r, prefs.onlySig), pendingIds));
     setScreen("start");
   };
   /** קובע את הקטע של ההקלטה הנוכחית (או מבטל אותו), שומר, ובונה את התור מחדש. */
@@ -323,7 +325,7 @@ export default function Review() {
     if (r) ranges[recording] = r; else delete ranges[recording];
     setPrefs({ ranges });
     setRangeDraft(keepDraft ?? (r ? { a: String(r[0]), b: String(r[1]) } : { a: "", b: "" }));   // תוך כדי הקלדה לא נוגעים במה שכתוב
-    setQ(mergeItems(emptyQueue(), selectItems(items, recording, prefs.tier, r), pendingIds));
+    setQ(mergeItems(emptyQueue(), selectItems(items, recording, prefs.tier, r, prefs.onlySig), pendingIds));
   };
   /** קורא את שני השדות. הקטע נקבע מיד כשיש התחלה וסוף תקינים (גם תוך כדי הקלדה — בלי לחכות ליציאה מהשדה),
       או באנטר על ההתחלה לבדה (אז: חמש דקות). תוך כדי הקלדה לא מציגים הודעת שגיאה. */
@@ -357,7 +359,7 @@ export default function Review() {
     const ranges = { ...(prefs.ranges || {}), [recording]: r };
     setPrefs({ ranges });
     setRangeDraft({ a: String(r[0]), b: String(r[1]) });
-    const s = next(mergeItems(emptyQueue(), selectItems(items, recording, prefs.tier, r), pendingIds));
+    const s = next(mergeItems(emptyQueue(), selectItems(items, recording, prefs.tier, r, prefs.onlySig), pendingIds));
     goNext(s);
     setScreen(s.current ? "question" : "done");
   };
@@ -611,13 +613,14 @@ export default function Review() {
 
   const start = () => {
     const whole = selectItems(items, recording, "");
-    const all = selectItems(items, recording, "", range);
+    const all = selectItems(items, recording, "", range, prefs.onlySig);
+    const lightCount = selectItems(items, recording, prefs.tier, range).length - selectItems(items, recording, prefs.tier, range, true).length;
     const c = { a: 0, b: 0, c: 0 } as Record<Tier, number>;
     all.forEach(i => { c[i.tier] += 1; });
     const n = selected.filter(i => !pendingIds.includes(i.id)).length;
     const lastMinute = Math.ceil(Math.max(0, ...whole.map(i => i.t0 ?? 0)) / 60);
     const chip = (v: Tier | "", t: string) => (
-      <button type="button" aria-pressed={prefs.tier === v} onClick={() => { setPrefs({ tier: v }); setQ(mergeItems(emptyQueue(), selectItems(items, recording, v, range), pendingIds)); }}>{t}</button>
+      <button type="button" aria-pressed={prefs.tier === v} onClick={() => { setPrefs({ tier: v }); setQ(mergeItems(emptyQueue(), selectItems(items, recording, v, range, prefs.onlySig), pendingIds)); }}>{t}</button>
     );
     return (
       <div className="rv-q">
@@ -632,6 +635,12 @@ export default function Review() {
           </div>
           <h3 className="rv-small rv-muted" style={{ margin: "16px 0 8px" }}>אילו מקומות</h3>
           <div className="rv-chips">{chip("", "הכול")}{chip("a", "חשד חזק")}{chip("b", "לא הוכרע")}{chip("c", "חשד חלש")}</div>
+          {/* 09.12.2026 — רק משמעותיים: בלי הבדלים של אות אחת, מילה קטנה, תחילית או כתיב */}
+          <div className="rv-chips" style={{ marginTop: 8 }}>
+            <button type="button" role="switch" aria-checked={prefs.onlySig} aria-pressed={prefs.onlySig} data-testid="rv-onlysig"
+              onClick={() => { const on = !prefs.onlySig; setPrefs({ onlySig: on }); setQ(mergeItems(emptyQueue(), selectItems(items, recording, prefs.tier, range, on), pendingIds)); }}>
+              רק משמעותיים{lightCount ? ` (בלי ${lightCount} קלים)` : ""}</button>
+          </div>
           {/* עבודה בשלבים (09.12.2026): רק קטע אחד של ההקלטה בכל פעם. נשמר לכל הקלטה, גם אחרי סגירת האפליקציה */}
           <h3 className="rv-small rv-muted" style={{ margin: "16px 0 8px" }}>אילו דקות{lastMinute ? ` (ההקלטה: עד דקה ${lastMinute})` : ""}</h3>
           <div className={`rv-range ${range ? "on" : ""}`}>
@@ -682,6 +691,7 @@ export default function Review() {
           {audioCard(room)}
           <div className="rv-why">
             {range && <span className="rv-tier" data-testid="rv-range-chip">דקות {range[0]}–{range[1]}</span>}
+            {(() => { const sev = severityOf(cur); return sev ? <span className={`rv-tier rv-sev r${sev.rank}`} title={sev.why} data-testid="rv-sev">{sev.label}</span> : null; })()}
             <span className={`rv-tier ${cur.tier}`}>{TIER_LETTER[cur.tier]} · {TIER_NAME[cur.tier]}</span>
             <span>{cur.why}</span>
           </div>

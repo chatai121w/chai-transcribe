@@ -1175,15 +1175,16 @@
     if (!box || !MULTI) return;
     LISTS.multi = MULTI.places;
     const sevOk = p => { const l = p.severity ? p.severity.level : 2;
-      return MULTI_SEV === "all" || (MULTI_SEV === "sub" ? l > 0 : String(l) === MULTI_SEV); };
+      return MULTI_SEV === "all" || (MULTI_SEV === "sub" ? l >= 1 && l <= 3 : String(l) === MULTI_SEV); };   // משמעותיים: הכי חמור, מהותי, בינוני
     const items = MULTI.places.map((p, i) => [p, i]).filter(([p]) => passFilter(p, MULTI_FILTER) && sevOk(p));
     const done = MULTI.places.filter(p => corrFor(p)).length;
     const cnt = l => MULTI.places.filter(p => (p.severity ? p.severity.level : 2) === l).length;
     const shown = items.slice(0, MULTI_SHOWN);
     box.innerHTML = `<div class="tools"><b>${num(MULTI.places.length)} מקומות שונים, ${num(done)} הוכרעו</b>
         ${filterSelect("mflt", MULTI_FILTER)}
-        <label class="small">דרגה: <select id="msev">${[["sub", `מהותיים בלבד (${num(cnt(1) + cnt(2) + cnt(3))})`], ["1", `1 · הכי חמור (${num(cnt(1))})`],
-          ["2", `2 · מהותי (${num(cnt(2))})`], ["3", `3 · קל (${num(cnt(3))})`], ["0", `לא מהותי — פסיק, קו, כתיב (${num(cnt(0))})`], ["all", "הכול"]]
+        <label class="small">דרגה: <select id="msev">${[["sub", `משמעותיים בלבד (${num(cnt(1) + cnt(2) + cnt(3))})`], ["1", `1 · הכי חמור (${num(cnt(1))})`],
+          ["2", `2 · מהותי (${num(cnt(2))})`], ["3", `3 · בינוני — שתי אותיות, או מילה קטנה שחסרה (${num(cnt(3))})`], ["4", `4 · קל — אות אחת, מילה קטנה, תחילית (${num(cnt(4))})`],
+          ["0", `לא מהותי — פסיק, קו, כתיב (${num(cnt(0))})`], ["all", "הכול"]]
           .map(([v, t]) => `<option value="${v}" ${MULTI_SEV === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <span class="muted small">לפי סדר הזמן בהקלטה. נוסחים זהים מקובצים יחד.</span></div>
       ${items.length ? `<ul class="ex">${shown.map(([p, i]) => multiCard(p, i)).join("")}</ul>` : `<p class="muted">אין מקומות בסינון הזה.</p>`}

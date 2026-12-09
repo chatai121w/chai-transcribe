@@ -352,6 +352,19 @@ label.opt .who{display:inline-flex;align-items:center;gap:5px}
 [data-ratelabel],[data-vollabel] bdi{direction:ltr;unicode-bidi:isolate}
 .mvol{flex:none;width:30px;height:30px;padding:0;border-radius:50%;display:inline-grid;place-items:center;background:var(--ibg);border:1.5px solid var(--iring);color:var(--iglyph)}
 .mvol.boosted{border-color:var(--accent);background:var(--mark)}
+/* ---- דרגת המשמעות של ההבדל, וסגירת קטע כבדוק (09.12.2026) ---- */
+.sevb{display:inline-flex;align-items:center;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;border:1.5px solid var(--line);white-space:nowrap;vertical-align:middle;margin-inline-start:6px}
+.sevb.r4{border-color:#b23b2e;color:#b23b2e;background:rgba(178,59,46,.10)}
+.sevb.r3{border-color:#b7791f;color:#8a5a12;background:rgba(183,121,31,.12)}
+.sevb.r2{border-color:var(--accent);color:var(--accent)}
+.sevb.r1,.sevb.r0{color:var(--muted)}
+#sigbtn.on{background:var(--accent);color:var(--onaccent);border-color:var(--accent)}
+.rangebox #rclose{font-weight:700}
+.rangebox #rclose.closed{background:var(--okbg);border-color:var(--ok);color:var(--ok)}
+.rcov{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 12px;border-radius:999px;border:1.5px solid var(--ok);color:var(--ok);background:var(--okbg);font-size:13px;font-weight:700;white-space:nowrap}
+.rcov.bad{border-color:#b23b2e;color:#b23b2e;background:rgba(178,59,46,.08)}
+.rcov[hidden]{display:none}
+.ln.closedln{box-shadow:inset -4px 0 0 var(--ok)}
 /* ---- קטע לפי דקות, בצע שוב, ותצוגת "שורה מול שורה" (09.12.2026) ---- */
 .rangebox{display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 10px;border-radius:999px;border:1.5px solid var(--iring);background:var(--ibg);font-size:14px;white-space:nowrap}
 .rangebox.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--ihalo)}
@@ -444,9 +457,12 @@ label.opt,.col,table.grid td.cell{font-size:calc(var(--optsize) * .85);line-heig
   <span data-ic="clock"></span><span>קטע: מדקה</span><input id="r0" type="number" min="0" step="1" inputmode="numeric" placeholder="התחלה" aria-label="מדקה">
   <span>עד דקה</span><input id="r1" type="number" min="0" step="1" inputmode="numeric" placeholder="סוף" aria-label="עד דקה">
   <button id="rprev" class="rstep" title="הקטע הקודם, באותו אורך"><span data-ic="prev"></span></button><button id="rnext" class="rstep" title="הקטע הבא, באותו אורך"><span data-ic="next"></span></button>
-  <button id="rall" title="ביטול הקטע: כל ההקלטה">הכול</button><b id="rinfo" class="rinfo"></b></span>
+  <button id="rall" title="ביטול הקטע: כל ההקלטה">הכול</button><b id="rinfo" class="rinfo"></b>
+  <button id="rclose" hidden title="מסמן שכל הקטע נבדק ונכון. אפשר רק כשכל המקומות בקטע הוכרעו"></button></span>
+ <span id="rcov" class="rcov" hidden></span>
  <span class="grow"></span>
  <span class="hgroup">
+  <button id="sigbtn" class="tbtn" title="להציג רק מקומות שההבדל בהם משמעותי (בינוני ומעלה). פסיק, כתיב, אות אחת או מילה קטנה — מוסתרים"><span data-ic="target"></span><span class="wide">רק </span>משמעותיים</button>
   <button id="markbtn" class="tbtn" title="לחיצה על מילה מסמנת אותה כשגויה או מתקנת (מקש M)"><span data-ic="mark"></span>סימון מילים</button>
   <button id="undobtn" class="tbtn" disabled title="אין מה לבטל"><span data-ic="undo"></span>בטל<span class="wide"> פעולה אחרונה</span></button>
   <button id="redobtn" class="tbtn" disabled title="אין מה לבצע שוב"><span data-ic="redo"></span><span class="wide">בצע שוב</span></button>
@@ -734,9 +750,27 @@ function paintRange(writeFields) {
   if (writeFields) { a.value = workRange ? workRange[0] : ""; b.value = workRange ? workRange[1] : ""; }
   document.getElementById("rangebox").classList.toggle("on", !!workRange);
   const info = document.getElementById("rinfo");
-  if (!workRange) { info.textContent = ""; return; }
+  if (!workRange) { info.textContent = ""; paintClosed(); return; }
   const inside = rangeSpots(), done = inside.filter(s => isDone(s.id)).length;
   info.textContent = `${done} מתוך ${inside.length}`; info.title = `בקטע הזה הוכרעו ${done} מתוך ${inside.length} מקומות`;
+  paintClosed();
+}
+function paintClosed() {
+  const btn = document.getElementById("rclose"), cov = document.getElementById("rcov"); if (!btn || !cov) return;
+  const list = closedList(), mine = workRange && list.find(c => c.key === rangeKey(workRange));
+  btn.hidden = !workRange;
+  if (workRange) {
+    btn.className = mine && mine.ok ? "closed" : "";
+    btn.innerHTML = mine ? (mine.ok ? I("check") + "נסגר — לחיצה מבטלת" : I("warn") + "נפתח מחדש — לחיצה מבטלת") : I("checkc") + "סגור קטע כבדוק";
+  }
+  cov.hidden = !list.length;
+  if (list.length) {
+    // אורך ההקלטה לפי המילה האחרונה בתמלול — מספר קבוע, שלא תלוי בשאלה אם קובץ השמע כבר נטען
+    const t = DATA.main_times, total = Math.ceil((t && t.length ? t[t.length - 1][1] : lastSecond()) / 60), bad = list.filter(c => !c.ok);
+    cov.className = "rcov" + (bad.length ? " bad" : "");
+    cov.innerHTML = `${I(bad.length ? "warn" : "checkc")}נסגרו ${closedMinutes()} מתוך ${total} דקות${bad.length ? ` · ${bad.length} נפתחו מחדש` : ""}`;
+    cov.title = list.map(c => `דקות ${c.from}–${c.to}: ${c.ok ? "סגור" : `נפתח מחדש (${c.missing} מקומות בלי הכרעה)`}`).join("\n");
+  }
 }
 function setRange(r) {
   workRange = r && r[1] > r[0] ? [Math.max(0, r[0]), r[1]] : null;
@@ -752,8 +786,48 @@ function stepRange(dir) {
   if (a * 60 >= lastSecond()) { alertBox("זה הקטע האחרון של ההקלטה", 1800); return; }
   setRange([a, a + len]);
 }
+/* ---------- רק משמעותיים (09.12.2026): לפי דרגת המשמעות שחושבה לכל מקום (scripts/lab/severity.py) ---------- */
+let onlySig = false; try { onlySig = localStorage.getItem(PREF + ":sig") === "1"; } catch (e) {}
+function isSignificant(spot) { return !spot.severity || spot.severity.rank >= 2; }      // בינוני ומעלה; בלי דרגה — לא מסתירים
+function sevBadge(spot) {
+  const v = spot.severity; return v ? `<span class="sevb r${v.rank}" title="${esc(v.why)}">${esc(v.label)}</span>` : "";
+}
+/* ---------- סגירת קטע כבדוק (09.12.2026) ----------
+   המשתמש עובר על ההקלטה בשלבים, וכשכל הקטע נבדק ונכון — סוגר אותו. הסגירה נשמרת בקובץ שבמחשב (meta.closed),
+   כך שגם כלים אחרים יודעים אילו דקות כבר נבדקו. תקינות: קטע סגור שאחת ההכרעות בו בוטלה מסומן "נפתח מחדש". */
+function rangeKey(r) { return `${r[0]}-${r[1]}`; }
+function spotsIn(r) { return DATA.spots.filter(s => { const t = spotAt(s); return t >= r[0] * 60 && t < r[1] * 60; }); }
+function closedList() {
+  return Object.entries(meta.closed || {}).map(([key, c]) => {
+    const missing = spotsIn([c.from, c.to]).filter(s => !isDone(s.id)).length;
+    return { key, from: c.from, to: c.to, at: c.at, ok: missing === 0, missing };
+  }).sort((x, y) => x.from - y.from || x.to - y.to);
+}
+function closedMinutes() {                       // כמה דקות מכוסות בקטעים סגורים ותקינים (בלי לספור חפיפה פעמיים)
+  let covered = 0, end = -1;
+  closedList().filter(c => c.ok).forEach(c => { const a = Math.max(c.from, end); if (c.to > a) { covered += c.to - a; end = c.to; } });
+  return covered;
+}
+function isClosedAt(t) { return closedList().some(c => c.ok && t >= c.from * 60 && t < c.to * 60); }
+function toggleClose() {
+  if (!workRange) return;
+  const key = rangeKey(workRange);
+  if (meta.closed[key]) { delete meta.closed[key]; saveMeta(); alertBox(`הסגירה של ${rangeLabel()} בוטלה`, 2200); paintRange(); if (view === "lines") drawLines(); return; }
+  const inside = rangeSpots(), open = inside.filter(s => !isDone(s.id));
+  if (open.length) {
+    alertBox(`אי אפשר לסגור את ${rangeLabel()}: ${open.length} מקומות בקטע עוד לא הוכרעו`, 3600);
+    if (view === "focus") showFocus(open.sort((x, y) => x.id - y.id)[0], true, false);
+    return;
+  }
+  const unclear = inside.filter(s => saved[s.id] === "unclear").length;
+  meta.closed[key] = { from: workRange[0], to: workRange[1], at: Date.now(), spots: inside.length, unclear };
+  saveMeta();
+  alertBox(`${rangeLabel()} נסגר כבדוק (${inside.length} מקומות${unclear ? `, מהם ${unclear} "לא ברור"` : ""})`, 3200);
+  paintRange(); if (view === "lines") drawLines();
+}
 function order() {
   let list = rangeSpots().slice();
+  if (onlySig) list = list.filter(isSignificant);
   if (document.getElementById("order").value === "rand") {
     let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     for (let i = list.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [list[i], list[j]] = [list[j], list[i]]; }
@@ -848,7 +922,8 @@ const ERROR_TYPES = [["asr-word", "שגיאת זיהוי"], ["torah-term", "מו
   ["punctuation", "פיסוק"], ["segmentation", "חלוקה"], ["editorial", "עריכת ניסוח"], ["other", "אחר"]];
 /* sure: "ודאי" למקום; no: נוסחים שנדחו ("לא") בלי לדעת עדיין מה נכון; words: סימון או תיקון של מילה שכל המנועים
    כתבו זהה, לפי מקומה בנוסח הבסיסי (09.12.2026, תצוגת "שורה מול שורה") */
-let meta = { errtype: {}, notes: {}, gold: {}, bulk: {}, mismatch: {}, sure: {}, no: {}, words: {} };
+let meta = { errtype: {}, notes: {}, gold: {}, bulk: {}, mismatch: {}, sure: {}, no: {}, words: {}, closed: {} };
+/* closed (09.12.2026): קטעים שהמשתמש סגר כבדוקים — "מדקה-עד דקה": { from, to, at, spots }. נשמר בקובץ שבמחשב. */
 try { meta = { ...meta, ...JSON.parse(localStorage.getItem(KEY + ":meta") || "{}") }; } catch (e) {}
 function saveMeta() { try { localStorage.setItem(KEY + ":meta", JSON.stringify(meta)); } catch (e) {} }
 function metaRow(spot) {
@@ -1243,7 +1318,7 @@ async function loadFromComputer() {
     Object.entries(st.decisions || {}).forEach(([k, v]) => { if (saved[k] == null && v != null) { saved[k] = v; added++; } });
     Object.entries(st.refs || {}).forEach(([k, v]) => { if (!refs[k]) refs[k] = v; });
     Object.entries(st.times || {}).forEach(([k, v]) => { if (!times[k]) times[k] = v; }); saveTimes();
-    ["errtype", "notes", "gold", "bulk", "mismatch", "sure", "no", "words"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
+    ["errtype", "notes", "gold", "bulk", "mismatch", "sure", "no", "words", "closed"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
     (st.word_marks || []).forEach(m => { const k = `${m.spot}|${m.where}|${m.i}`; if (!wmarks[k]) wmarks[k] = m; });
     try {
       localStorage.setItem(KEY, JSON.stringify(saved)); localStorage.setItem(KEY + ":ref", JSON.stringify(refs));
@@ -1272,7 +1347,7 @@ if (SERVER_MODE) {
 
 /* ---------- כרטיסים ---------- */
 function cardHtml(spot) {
-  let h = `<div class="top">${miniPlayer(spot)}<span class="num">מקום ${spot.id + 1}</span></div>`;
+  let h = `<div class="top">${miniPlayer(spot)}<span class="num">מקום ${spot.id + 1}${sevBadge(spot)}</span></div>`;
   const mc = spot.ctx[SHOW] || spot.ctx[DATA.main] || [spot.before, spot.after];
   const mv = variantOf(spot, SHOW);
   h += `<div class="ctxline"><div class="ctx">${wh(tail(mc[0], ctxB), spot, "לפני")} <b class="hl">…</b> ${wh(head(mc[1], ctxA), spot, "אחרי")}</div>${acts(mv ? mv.text : "", tail(mc[0], ctxB), head(mc[1], ctxA), spotTimes(spot)[0])}</div><div class="opts">`;
@@ -1415,7 +1490,7 @@ function focusHtml(spot) {
   const left = Math.max(0, goal - done), minutes = Math.max(1, Math.round(left * perDecision / 60));
   let h = `<div class="fcard entering" id="fcard"><div class="fhead">${ring(done, goal)}<div class="fmeta">
     <div class="big">${workRange ? `קטע ${rangeLabel()}: הוכרעו ${done} מתוך ${total}` : rand ? `מדגם הוגן: ${done} מתוך ${goal}` : `הוכרעו ${done} מתוך ${total}`}</div>
-    <div class="small">מקום ${spot.id + 1} · דקה ${mmss(spot.start)} · נשארו בערך ${minutes} דקות עבודה</div></div>
+    <div class="small">מקום ${spot.id + 1} · דקה ${mmss(spot.start)}${sevBadge(spot)} · נשארו בערך ${minutes} דקות עבודה</div></div>
     <button class="chip ${fAuto ? "on" : ""}" id="fauto" aria-pressed="${fAuto}" title="${fAuto ? "פועל: אחרי שבוחרים משפט עוברים לבד למקום הבא ומשמיעים אותו. לחיצה מכבה" : "כבוי: הבחירה נשמרת ונשארים במקום, עד שלוחצים 'למקום הבא'. לחיצה מפעילה"}">${I("next")}מעבר אוטומטי והשמעה: ${fAuto ? "פועל" : "כבוי"}</button>
     <button class="chip ${fBlind ? "" : "on"}" id="fnames">${fBlind ? "הצג מי כתב" : "הסתר שמות"}</button></div>
     <div class="fplay"><button class="playbig" id="fplay" title="השמע / עצור (רווח)">${I("play")}</button>
@@ -1650,7 +1725,7 @@ function lineItemHtml(it, name, row) {
 }
 function lineHtml(L) {
   const row = (name, r) => `<div class="lrow ${r}"><span class="lname" title="${esc(name)}">${esc(name)}</span><span class="ltext">${L.items.map(it => lineItemHtml(it, name, r)).join(" ")}</span></div>`;
-  return `<div class="ln" data-ln="${L.n}"><div class="lplay"><button data-lplay title="השמע את השורה">${I("play")}</button><span>${mmss(L.t0)}</span></div>${row(lineA, "a")}${row(lineB, "b")}</div>`;
+  return `<div class="ln${isClosedAt(L.t0) ? " closedln" : ""}" data-ln="${L.n}"><div class="lplay"><button data-lplay title="השמע את השורה">${I("play")}</button><span>${mmss(L.t0)}</span></div>${row(lineA, "a")}${row(lineB, "b")}</div>`;
 }
 function drawLines() {
   const box = document.getElementById("list"), y = window.scrollY, had = !!box.querySelector(".lines");
@@ -1709,7 +1784,7 @@ function openLinePop(el, opt = {}) {
     const sel = `.lrow.${rowA ? "a" : "b"} .ls[data-id="${spot.id}"]`;
     lastLineSpot = spot.id;
     pop.innerHTML = `${close}<div class="wh">"${text ? esc(text) : "∅ (לא נאמר)"}"</div>
-      <div class="where">מקום ${spot.id + 1} · דקה ${mmss(spotAt(spot))} · כך כתב: ${esc(whoShort(v.who))}</div>
+      <div class="where">מקום ${spot.id + 1} · דקה ${mmss(spotAt(spot))}${sevBadge(spot)} · כך כתב: ${esc(whoShort(v.who))}</div>
       ${d != null ? `<div class="where">ההכרעה עכשיו: <b>${d === "unclear" ? "לא שומעים ברור" : dt ? esc(dt) : "∅ (לא נאמר)"}</b>${sure ? " · ודאי" : ""}</div>` : ""}
       ${yn(isThis && !sure, isThis && sure, rejected.includes(keyOf(text)))}
       <div class="sugg">${spot.variants.map((x, i) => `<button data-sg="${i}" class="${rejected.includes(keyOf(x.text)) ? "rej" : ""}" title="${esc(x.who.join(", "))}">${x.text ? esc(x.text) : "∅ (לא נאמר)"}<small>${esc(whoShort(x.who))}</small></button>`).join("")}</div>
@@ -2071,6 +2146,11 @@ document.getElementById("next").onclick = () => {
   document.getElementById("rprev").onclick = () => stepRange(-1);
   document.getElementById("rnext").onclick = () => stepRange(1);
   document.getElementById("rall").onclick = () => setRange(null);
+  document.getElementById("rclose").onclick = toggleClose;
+  const sig = document.getElementById("sigbtn");
+  const paintSig = () => { sig.classList.toggle("on", onlySig); sig.setAttribute("aria-pressed", String(onlySig)); };
+  sig.onclick = () => { onlySig = !onlySig; try { localStorage.setItem(PREF + ":sig", onlySig ? "1" : "0"); } catch (e) {} paintSig(); fSpot = null; draw(); };
+  paintSig();
 })();
 function saveToFile() {
   const blob = new Blob([JSON.stringify(snapshot(), null, 1)], { type: "application/json" });

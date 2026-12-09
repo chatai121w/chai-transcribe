@@ -197,3 +197,17 @@ test('המתג "אחרי תשובה": פועל — לשאלה הבאה עם הש
   await page.getByRole('button', { name: 'התחל' }).click();
   await expect(page.getByTestId('rv-advance')).toHaveAttribute('aria-checked', 'false');
 });
+
+test('דרגת המשמעות מוצגת ליד השאלה, ויש מתג "רק משמעותיים" שנשמר', async ({ page }) => {
+  await openRecording(page);
+  const sw = page.getByTestId('rv-onlysig');
+  await expect(sw).toHaveAttribute('aria-checked', 'false');
+  await sw.tap();
+  await expect(sw).toHaveAttribute('aria-checked', 'true');
+  expect(await page.evaluate('JSON.parse(localStorage.getItem("review-prefs")).onlySig')).toBe(true);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const sev = page.getByTestId('rv-sev');
+  await expect(sev).toBeVisible();
+  expect(['הכי חמור', 'מהותי', 'בינוני']).toContain((await sev.innerText()).trim());   // התור מתחיל במשמעותיים
+  await expect(sev).toHaveAttribute('title', /.+/);                                    // עם הסבר למה
+});

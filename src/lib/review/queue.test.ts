@@ -72,6 +72,11 @@ describe("התור", () => {
     expect(selectItems(timed, null, "", [1, 2]).map(i => i.id)).toEqual(["y", "z"]);
     expect(selectItems(timed, null, "", [0, 1]).map(i => i.id)).toEqual(["x"]);
     expect(selectItems(timed, null, "", null).map(i => i.id)).toEqual(["x", "y", "z", "w", "n"]);
+    // 09.12.2026 — רק משמעותיים: בינוני ומעלה; מקום בלי דרגה לא מוסתר
+    const rd = (rank: number) => [{ text: "א", key: "א", count: 1, families: [], names: [], is_ref: true, is_main: false, sev: { level: 0, label: "", why: "", rank } }];
+    const graded = [item("q0", 0, { readings: rd(0) }), item("q1", 1, { readings: rd(1) }), item("q2", 2, { readings: rd(2) }), item("q4", 3, { readings: rd(4) }), item("old", 4)];
+    expect(selectItems(graded, null, "", null, true).map(i => i.id)).toEqual(["q2", "q4", "old"]);
+    expect(selectItems(graded, null, "", null, false).length).toBe(5);
     const recs = recordings(items);
     expect(recs.find(r => r.key === "zilberman/lesson")).toMatchObject({ total: 2, counts: { a: 1, b: 1, c: 0 } });
   });

@@ -149,15 +149,40 @@ def test_rerender_keeps_spots_and_decisions(tmp_path, monkeypatch):
     import listen_compare as lc
     folder = tmp_path / "שיעור"
     folder.mkdir()
-    data = {"audio": "a.mp3", "names": ["א", "ב"], "main": "א", "base": "א", "spots": [{"id": 0, "a": 1, "b": 2}], "main_words": ["x", "y"]}
+    data = {"audio": "a.mp3", "names": ["א", "ב"], "main": "א", "base": "א", "main_words": ["x", "y"],
+            "spots": [{"id": 0, "a": 1, "b": 2, "variants": [{"text": "מנחה", "who": ["א"]}, {"text": "מלכה", "who": ["ב"]}]}]}
     (folder / "השוואה.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     (folder / "השוואה-בשמיעה.html").write_text("דף ישן", encoding="utf-8")
     (folder / "החלטות-שמורות.json").write_text('{"decisions": {"0": "y"}}', encoding="utf-8")
     page = lc.rerender(str(folder), backup_tag="בדיקה")
     assert page and "דף ישן" not in io.open(page, encoding="utf-8").read()
     assert (folder / "השוואה-בשמיעה.html.לפני-בדיקה.bak").read_text(encoding="utf-8") == "דף ישן"       # הדף הקודם נשמר
-    assert json.loads((folder / "השוואה.json").read_text(encoding="utf-8")) == data                    # המקומות לא זזו
+    after = json.loads((folder / "השוואה.json").read_text(encoding="utf-8"))
+    assert after["spots"][0].pop("severity")["label"] == "בינוני"                                       # נוספה רק דרגת המשמעות (09.12.2026)
+    assert after == data                                                                                # המקומות והמספור לא זזו
     assert json.loads((folder / "החלטות-שמורות.json").read_text(encoding="utf-8")) == {"decisions": {"0": "y"}}
-    assert '"spots": [{"id": 0, "a": 1, "b": 2}]' in io.open(page, encoding="utf-8").read()
+    assert '"spots": [{"id": 0, "a": 1, "b": 2, ' in io.open(page, encoding="utf-8").read()
     assert lc.rerender(str(folder), backup_tag="בדיקה") is None                                         # אין שינוי — אין כתיבה
     assert lc.rerender(str(tmp_path / "אין")) is None
+
+
+def test_closed_ranges_are_read_back_with_a_validity_check(tmp_path):
+    """09.12.2026: קטע שהמשתמש סגר כבדוק נשמר בקובץ; אם הכרעה בתוכו בוטלה אחר כך — הוא "נפתח מחדש"."""
+    import json
+    import os
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
+    import listen_compare as lc
+    folder = tmp_path / "שיעור"
+    folder.mkdir()
+    times = [[i * 30.0, i * 30.0 + 1] for i in range(8)]                          # מילה כל חצי דקה
+    spots = [{"id": 0, "a": 1, "b": 2}, {"id": 1, "a": 3, "b": 4}, {"id": 2, "a": 5, "b": 6}]     # 0:30, 1:30, 2:30
+    (folder / "השוואה.json").write_text(json.dumps({"main_times": times, "spots": spots}), encoding="utf-8")
+    assert lc.closed_ranges(str(folder)) == []                                    # אין עדיין קובץ הכרעות
+    state = {"decisions": {"0": "א", "1": "ב"}, "meta": {"closed": {"0-2": {"from": 0, "to": 2, "at": 5}, "2-3": {"from": 2, "to": 3, "at": 6}}}}
+    (folder / "החלטות-שמורות.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    got = lc.closed_ranges(str(folder))
+    assert [(c["from"], c["to"], c["spots"], c["ok"], c["missing"]) for c in got] == [(0, 2, 2, True, 0), (2, 3, 1, False, 1)]
+    state["decisions"].pop("1")                                                   # הכרעה בוטלה אחרי הסגירה
+    (folder / "החלטות-שמורות.json").write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    assert lc.closed_ranges(str(folder))[0]["ok"] is False

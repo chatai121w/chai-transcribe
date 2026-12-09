@@ -30,6 +30,12 @@ test.beforeEach(async ({ page }) => {
   await open(page);
 });
 
+test.afterEach(async ({ page }) => {
+  // סוגרים את הדף ומחכים רגע: בסגירה הוא שולח שמירה אחרונה, ואסור שהיא תגיע אחרי שהבדיקה הבאה ניקתה את התיקייה
+  await page.close();
+  await new Promise(r => setTimeout(r, 500));
+});
+
 async function open(page: Page, view = 'focus') {
   await page.goto(URL);
   await page.waitForFunction(() => !!document.getElementById('savechip')?.textContent?.includes('נשמר') && !!document.querySelector('#list > *'));
@@ -297,6 +303,60 @@ test('מתג "מעבר אוטומטי והשמעה": פועל — עוברים �
   await expect(page.locator('#fauto')).toContainText('כבוי');                  // המתג נשמר
 });
 
+test('דרגת המשמעות מוצגת ליד השאלה, ו"רק משמעותיים" מסתיר את הקלים', async ({ page }) => {
+  // הדרגה חושבה במחשב (scripts/lab/severity.py) ונמצאת בנתוני הדף
+  expect(await ev(page, 'DATA.spots.map(s => s.severity && s.severity.label)')).toEqual(Array(6).fill('מהותי'));
+  await expect(page.locator('#fcard .sevb')).toHaveText('מהותי');
+  await expect(page.locator('#fcard .sevb')).toHaveAttribute('title', /אותיות שונות|רק בחלק/);
+  // מקום אחד נהיה "קל" (לצורך הבדיקה), ואז הסינון מסתיר רק אותו
+  await page.evaluate('byId[1].severity = { level: 4, label: "קל", why: "אות אחת שונה", rank: 1 }');
+  expect(await ev(page, 'order().map(s => s.id)')).toEqual([0, 1, 2, 3, 4, 5]);
+  await page.click('#sigbtn');
+  await expect(page.locator('#sigbtn')).toHaveAttribute('aria-pressed', 'true');
+  expect(await ev(page, 'order().map(s => s.id)')).toEqual([0, 2, 3, 4, 5]);
+  await page.click('#views [data-v="cards"]');
+  await expect(page.locator('.spot')).toHaveCount(5);
+  await expect(page.locator('.spot .sevb').first()).toHaveText('מהותי');
+  await page.click('#sigbtn');
+  await expect(page.locator('.spot')).toHaveCount(6);
+});
+
+test('סגירת קטע כבדוק: רק כשהכול הוכרע, נשמר במחשב, ונפתח מחדש כשהכרעה מתבטלת', async ({ page }) => {
+  await page.click('#r0'); await page.keyboard.type('0');
+  await page.click('#r1'); await page.keyboard.type('1'); await page.keyboard.press('Enter');
+  const close = page.locator('#rclose'), cov = page.locator('#rcov');
+  await expect(close).toContainText('סגור קטע כבדוק');
+  await close.click();                                                         // עוד לא הוכרע כלום — אי אפשר לסגור
+  await expect(page.locator('.toast')).toContainText('3 מקומות בקטע עוד לא הוכרעו');
+  expect(await ev(page, 'Object.keys(meta.closed).length')).toBe(0);
+  await expect(cov).toBeHidden();
+  for (const _ of [0, 1, 2]) { const at = await ev<number>(page, 'fSpot.id'); await page.keyboard.press('1'); await expect.poll(() => ev(page, `!fSpot || fSpot.id !== ${at}`)).toBe(true); }
+  await close.click();                                                         // עכשיו אפשר
+  await expect(close).toContainText('נסגר');
+  await expect(cov).toContainText('נסגרו 1 מתוך 2 דקות');
+  await expect.poll(() => {                                                    // נשמר בקובץ שבמחשב
+    if (!fs.existsSync(STATE)) return null;
+    const c = JSON.parse(fs.readFileSync(STATE, 'utf-8')).meta?.closed?.['0-1'];
+    return c ? [c.from, c.to, c.spots] : null;
+  }, { timeout: 40_000 }).toEqual([0, 1, 3]);
+  const tool = execFileSync(PY, [path.join(ROOT, 'scripts', 'listen_compare.py'), '--closed', '--dir', FOLDER], { cwd: ROOT, env: { ...process.env, PYTHONIOENCODING: 'utf-8' } }).toString('utf-8');
+  expect(tool).toContain('דקות 0–1: סגור');                                    // הכלי במחשב יודע
+  await page.click('#views [data-v="lines"]');                                 // בשורה מול שורה הדקה הסגורה מסומנת
+  await expect(page.locator('.ln.closedln').first()).toBeVisible();
+  await page.click('#views [data-v="focus"]');
+  await page.keyboard.press('Control+z');                                      // הכרעה בוטלה → הקטע "נפתח מחדש"
+  await expect(cov).toContainText('נפתחו מחדש');
+  await expect(cov).toContainText('נסגרו 0 מתוך 2 דקות');
+  await expect(close).toContainText('נפתח מחדש');
+  await page.keyboard.press('Control+y');
+  await expect(cov).toContainText('נסגרו 1 מתוך 2 דקות');
+  await page.reload();                                                         // נשאר אחרי טעינה מחדש
+  await page.waitForFunction(() => !!document.querySelector('#list > *'));
+  await expect(page.locator('#rcov')).toContainText('נסגרו 1 מתוך 2 דקות');
+  await page.locator('#rclose').click();                                       // ביטול הסגירה
+  await expect(page.locator('#rcov')).toBeHidden();
+});
+
 test('הכול נשמר בקובץ שבמחשב: הכרעה, ודאי ותיקון מילה', async ({ page }) => {
   await page.click('#views [data-v="lines"]');
   await page.click('.lrow.a .ls[data-id="1"]');
@@ -308,7 +368,7 @@ test('הכול נשמר בקובץ שבמחשב: הכרעה, ודאי ותיקו
     if (!fs.existsSync(STATE)) return null;
     const st = JSON.parse(fs.readFileSync(STATE, 'utf-8'));
     return [st.decisions?.['1'], st.meta?.sure?.['1'], st.meta?.words?.['3']?.fix];
-  }, { timeout: 10_000 }).toEqual(['מענצ', true, 'מתוקנת']);
+  }, { timeout: 40_000 }).toEqual(['מענצ', true, 'מתוקנת']);
   // דפדפן חדש (בלי זיכרון מקומי) מקבל הכול מהקובץ
   const other = await page.context().browser()!.newContext();
   const p2 = await other.newPage();

@@ -144,6 +144,7 @@ def build(folder: str, main_name: str, audio: str, until: float, base: str | Non
             ctx[name] = [" ".join(own[max(0, s - MAX_CONTEXT):s]), " ".join(own[e:e + MAX_CONTEXT])]
         bounds = [a, b] if base == main_name else [maps[base][a], maps[base][b]]
         rows.append({"id": index, "a": a, "b": b, "start": round(start, 2), "end": round(end, 2), "base": bounds,
+                     "severity": spot_severity(list(variants.values())),
                      "before": " ".join(main[max(0, a - CONTEXT):a]), "after": " ".join(main[b:b + CONTEXT]),
                      "variants": list(variants.values()), "ctx": ctx})
 
@@ -213,6 +214,44 @@ def render(data: dict) -> str:
     return page.replace("__DATA__", payload).replace("__AUDIO__", html.escape(data["audio"]))
 
 
+def closed_ranges(folder: str) -> list[dict]:
+    """הקטעים שהמשתמש סגר כבדוקים בדף השמיעה (09.12.2026), עם בדיקת תקינות — כדי שמדידות וכלים יוכלו לדעת אילו
+    דקות של ההקלטה כבר נבדקו עד הסוף. כל קטע: {from, to, at, spots, ok, missing}; ok=False כשאחת ההכרעות בקטע
+    בוטלה אחרי הסגירה ("נפתח מחדש"). הדקות: [from, to) — הסוף לא כלול, כמו בדף."""
+    data_path, state_path = os.path.join(folder, "השוואה.json"), os.path.join(folder, "החלטות-שמורות.json")
+    if not (os.path.isfile(data_path) and os.path.isfile(state_path)):
+        return []
+    data = json.load(io.open(data_path, encoding="utf-8"))
+    state = json.load(io.open(state_path, encoding="utf-8"))
+    decisions = state.get("decisions") or {}
+    times = data.get("main_times") or []
+
+    def spot_time(spot: dict) -> float:
+        if not times:
+            return float(spot.get("start") or 0)
+        a = min(spot["a"], len(times) - 1)
+        return times[a][0] if spot["b"] > spot["a"] else times[max(0, a - 1)][1]
+
+    out = []
+    for c in ((state.get("meta") or {}).get("closed") or {}).values():
+        inside = [sp for sp in data.get("spots") or [] if c["from"] * 60 <= spot_time(sp) < c["to"] * 60]
+        missing = sum(1 for sp in inside if decisions.get(str(sp["id"])) is None)
+        out.append({"from": c["from"], "to": c["to"], "at": c.get("at"), "spots": len(inside), "ok": missing == 0, "missing": missing})
+    return sorted(out, key=lambda c: (c["from"], c["to"]))
+
+
+def spot_severity(variants: list[dict]) -> dict | None:
+    """דרגת המשמעות של ההבדל בין הנוסחים במקום (scripts/lab/severity.py). סיווג בלבד — לא משנה שום מקום."""
+    try:
+        lab = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lab")
+        if lab not in sys.path:
+            sys.path.insert(0, lab)
+        import severity
+        return severity.classify([v.get("text") or "" for v in variants] or ["", ""])
+    except Exception:  # noqa: BLE001 — בלי הסיווג הדף עובד כמו קודם
+        return None
+
+
 def rerender(folder: str, backup_tag: str | None = None) -> str | None:
     """מרענן רק את קובץ הדף מתוך השוואה.json הקיים, אחרי שינוי בתבנית. המקומות לא מחושבים מחדש, ולכן המספור
     וההכרעות השמורות נשארים בדיוק כמו שהם. backup_tag: שומר פעם אחת עותק של הדף הקודם, בשם עם התווית."""
@@ -221,6 +260,16 @@ def rerender(folder: str, backup_tag: str | None = None) -> str | None:
         return None
     with io.open(data_path, encoding="utf-8") as handle:
         data = json.load(handle)
+    # דרגת המשמעות מחושבת מחדש בכל רענון (מהנוסחים בלבד): המקומות, המספור וההכרעות לא משתנים
+    changed = False
+    for spot in data.get("spots") or []:
+        sev = spot_severity(spot.get("variants") or [])
+        if sev and spot.get("severity") != sev:
+            spot["severity"] = sev
+            changed = True
+    if changed:
+        with io.open(data_path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False)
     fresh = render(data)
     if os.path.isfile(page):
         if io.open(page, encoding="utf-8").read() == fresh:
@@ -397,6 +446,7 @@ def main() -> int:
     parser.add_argument("--dir")
     parser.add_argument("--rerender", action="store_true", help="לרענן את הדף מהנתונים הקיימים אחרי שינוי בתבנית (בלי --dir: כל הדפים)")
     parser.add_argument("--backup-tag", help="עם --rerender: לשמור עותק של הדף הקודם בשם עם התווית הזאת")
+    parser.add_argument("--closed", action="store_true", help="להציג אילו דקות נסגרו כבדוקות בשיעור (עם --dir)")
     parser.add_argument("--main", default="מאומן-שני", help="הנוסח שהדף מציג כבסיס (חייבים לו זמנים)")
     parser.add_argument("--audio", default="audio.mp3", help="קובץ השמע, יחסית לתיקייה")
     parser.add_argument("--until", type=float, default=1e9, help="רק מילים שמתחילות לפני השנייה הזאת")
@@ -412,6 +462,12 @@ def main() -> int:
         return 0
     if not args.dir:
         parser.error("חסר --dir")
+    if args.closed:
+        ranges = closed_ranges(args.dir)
+        print(f"קטעים סגורים: {len(ranges)}")
+        for c in ranges:
+            print(f"  דקות {c['from']}–{c['to']}: " + ("סגור" if c["ok"] else f"נפתח מחדש ({c['missing']} מקומות בלי הכרעה)") + f" · {c['spots']} מקומות")
+        return 0
     if args.score:
         score(args.dir, args.score)
         return 0

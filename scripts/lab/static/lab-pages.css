@@ -413,4 +413,5 @@ a.lab-kpi:hover{border-color:var(--accent2)}
 .xc .badge.sev1{border-color:var(--badfg);color:var(--badfg);background:var(--badbg);font-weight:700}
 .xc .badge.sev2{border-color:var(--warnfg);color:var(--warnfg);background:var(--warnbg)}
 .xc .badge.sev3{border-color:var(--accent);color:var(--accent2);background:var(--card)}
+.xc .badge.sev4{border-color:var(--line);color:var(--fg);background:var(--card)}
 .xc .badge.sev0{border-color:var(--line);color:var(--muted);background:var(--card)}

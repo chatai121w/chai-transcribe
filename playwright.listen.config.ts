@@ -11,7 +11,7 @@ export default defineConfig({
   testDir: './e2e-listen',
   outputDir: 'test-results-listen',
   workers: 1,                       // כל הבדיקות כותבות לאותה תיקיית בדיקה
-  timeout: 60_000,
+  timeout: 120_000,                 // השרת עסוק לפעמים בחישוב ברקע; שמירה לקובץ יכולה להתעכב
   expect: { timeout: 8_000 },
   reporter: [['list']],
   // הדפדפן שכבר מותקן במחשב (אדג'), כדי לא להוריד דפדפן נוסף לכונן

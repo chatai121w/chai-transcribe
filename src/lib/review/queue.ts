@@ -4,6 +4,7 @@
  * ורענון מהענן לא מקפיץ את השאלה הנוכחית ולא מחזיר שאלות שכבר נענו.
  * פונקציות טהורות בלבד (בלי דפדפן) — נבדקות ב-queue.test.ts.
  */
+import type { Severity } from "./types";
 import type { ReviewItem, Tier } from "./types";
 
 export interface QueueState {
@@ -33,13 +34,26 @@ export function inMinuteRange(it: Pick<ReviewItem, "t0">, range: MinuteRange): b
   return it.t0 != null && it.t0 >= range[0] * 60 && it.t0 < range[1] * 60;
 }
 
-/** `range` (09.12.2026): עבודה בשלבים — רק המקומות שמתחילים בין הדקות האלה. */
-export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = "", range: MinuteRange = null): ReviewItem[] {
+/** דרגת המשמעות של ההבדל במקום, אם המחשב חישב אותה. */
+export function severityOf(it: Pick<ReviewItem, "readings">): Severity | null {
+  return it.readings.find(r => r.sev)?.sev ?? null;
+}
+
+/** משמעותי = בינוני ומעלה. מקום בלי דרגה (הועלה לפני 09.12.2026) לא מוסתר. */
+export function isSignificant(it: Pick<ReviewItem, "readings">): boolean {
+  const s = severityOf(it);
+  return !s || s.rank >= 2;
+}
+
+/** `range` (09.12.2026): עבודה בשלבים — רק המקומות שמתחילים בין הדקות האלה. `significantOnly`: בלי קלים ולא-מהותיים. */
+export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = "", range: MinuteRange = null,
+  significantOnly = false): ReviewItem[] {
   return items
     .filter(it => it.status === "open")
     .filter(it => !recording || recordingKey(it) === recording)
     .filter(it => !tier || it.tier === tier)
     .filter(it => inMinuteRange(it, range))
+    .filter(it => !significantOnly || isSignificant(it))
     .sort(byPriority);
 }
 

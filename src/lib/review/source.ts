@@ -11,7 +11,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { getServerUrl } from "@/lib/serverConfig";
 import { SendError, type SendResult } from "./outbox";
 import { clipGet, clipSet } from "./storage";
-import type { AnswerOp, ConflictNote, Reading, ReviewItem } from "./types";
+import type { AnswerOp, ConflictNote, Reading, ReviewItem, Severity } from "./types";
 
 export const BUCKET = "review-clips";
 const sb = supabase as unknown as SupabaseClient;
@@ -108,6 +108,7 @@ export function mockAllowed(): boolean {
 interface LabQueueItem {
   id: string; kind: "ref" | "listen"; tier: "a" | "b" | "c"; why: string; old_key?: string | null;
   t0: number | null; t1: number | null; before: string[]; place: string; after: string[]; readings: Reading[];
+  severity?: Severity | null;
 }
 
 export async function fetchMockItems(target = "zilberman/lesson", limit = 60): Promise<ReviewItem[]> {
@@ -120,7 +121,9 @@ export async function fetchMockItems(target = "zilberman/lesson", limit = 60): P
   return q.items.map((x, i) => ({
     id: `${q.set}/${q.item}/${x.id}`, set_id: q.set, item_id: q.item, set_title: q.title, item_title: q.item_title,
     place_key: x.id, kind: x.kind, tier: x.tier, priority: i, why: x.why, context_before: x.before || [], place: x.place || "",
-    context_after: x.after || [], readings: x.readings || [], old_key: x.old_key ?? null, t0: x.t0, t1: x.t1,
+    // דרגת המשמעות נוסעת על הנוסח הראשון — כמו שהמחשב מעלה אותה לענן
+    context_after: x.after || [], readings: (x.readings || []).map((r, k) => (k === 0 && x.severity ? { ...r, sev: x.severity } : r)),
+    old_key: x.old_key ?? null, t0: x.t0, t1: x.t1,
     clip_path: null, clip_t0: null, clip_t1: null, status: "open", conflict_note: null, audio_url: audio,
   }));
 }
