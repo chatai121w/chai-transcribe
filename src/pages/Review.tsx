@@ -27,7 +27,7 @@ import {
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
 import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
-import { audioPiece, baseKey, canConfirm, counts as textCounts, expand as expandText, fixKeyOf, fixRuns, isLooseWord, isSuggestion, looseRun, settled, staleSpots, type LocalFixes, type RawChunk, type TextAudio, type TextUnit } from "@/lib/review/fulltext";
+import { addedWords, audioPiece, baseKey, canConfirm, counts as textCounts, expand as expandText, fixKeyOf, fixRuns, isLooseWord, isSuggestion, looseRun, settled, staleSpots, type LocalFixes, type RawChunk, type TextAudio, type TextUnit } from "@/lib/review/fulltext";
 import { answerText, buildMinutes, liveAnswers, statusText, type AnswerRow, type HistoryAnswer } from "@/lib/review/history";
 import { activeRules, applyText, applyToItems, autoPrefix, isSure, core, coversRule, edges, isRealWord, normalizePair, opNames, resolvedBy, ruleLine, sharedPrefix, staleEdits, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
@@ -432,6 +432,10 @@ export default function Review() {
   /** לאיזה מקום שייך הקטע שטעון עכשיו בנגן, ומאיזה קובץ. */
   const clipFor = useRef<string | null>(null);
   const clipFile = useRef<string | null>(null);
+  /** "עוד לפני / אחרי": הערך העדכני, האם מחזיקים עכשיו לחיצה ארוכה, והשעונים שלה. */
+  const extraRef = useRef(extra);
+  const holding = useRef(false);
+  const holdState = useRef<{ wait: number | null; rep: number | null; did: boolean }>({ wait: null, rep: null, did: false });
   const windowFor = useCallback((it: ReviewItem) => playWindow(
     { t0: it.t0, t1: it.t1, clip_t0: it.clip_t0, clip_t1: it.clip_t1, hasClip: !it.audio_url },
     prefs.audioB + extra.b, prefs.audioA + extra.a), [prefs.audioB, prefs.audioA, extra]);
@@ -497,7 +501,8 @@ export default function Review() {
 
   // "עוד לפני / אחרי" — משמיעים מחדש עם החלון הרחב
   useEffect(() => {
-    if (!(extra.b || extra.a)) return;
+    extraRef.current = extra;
+    if (!(extra.b || extra.a) || holding.current) return;            // בזמן לחיצה ארוכה לא משמיעים מחדש בכל שנייה שנוספת
     if (txtItem && screen === "start" && startTab === "text") void playItem(txtItem); else void play();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extra]);
@@ -685,7 +690,7 @@ export default function Review() {
       if (n) say((certain ? "סומן ודאי" : n === 1 ? "אושר" : `אושרו ${n} מילים`) + (DRY ? " (מצב ניסיון)" : ""));
     } finally { busy.current = false; }
   };
-  const saveTxt = async (mode: "save" | "drop" | "restore") => {
+  const saveTxt = async (mode: "save" | "drop" | "restore", more = false) => {
     if (!txtPop || !recording || busy.current) return;
     const u = txtPop.unit, key = fixKeyOf(recording, u.s), prev = textFixes[key];
     const typed = mode === "save" ? txtPop.text.trim() : "", extra = (txtPop.extra || "").trim().replace(/\s+/g, " ");
@@ -726,6 +731,12 @@ export default function Review() {
       if (mode === "save" && !back && txtPop.all && txtRuleOk(txtPop) && !/\s/.test(text) && core(text) !== core(u.base)) {
         const r = txtRule(txtPop);
         await createRule([u.base], text, true, undefined, r.after, !!txtPop.perm, { next: r.next, ask: r.ask });
+      }
+      // "הוסף עוד": החלונית נשארת פתוחה על אותה מילה, עם מה שכבר נוסף, והתיבה ריקה למילה הבאה
+      if (more && mode === "save" && txtPop.add && !back) {
+        setTxtPop({ unit: { ...u, text, kind: "p", was: u.kind === "p" || u.kind === "f" ? u.was : u.text }, text, add: txtPop.add, extra: "" });
+        say(`נוסף: ${(txtPop.extra || "").trim()}` + (DRY ? " (מצב ניסיון)" : ""), false, 1600);
+        return;
       }
       setTxtPop(null);
       say((back ? "הוחזר למה שהיה" : `נשמר: ${u.text} ← ${text || "(לא נאמרה)"}`) + (DRY ? " (מצב ניסיון)" : ""));
@@ -1415,7 +1426,11 @@ export default function Review() {
                 {(() => {
                   const word = (u: TextUnit) => (
                     <span key={u.s} className={`ftw ${u.kind ? "k" + u.kind : ""} ${u.sure ? "sure" : ""} ${txtItem?.id === `text:${recording}:${u.s}` ? "now" : ""}`} data-testid="rv-ftw" data-s={u.s} data-kind={u.kind || undefined} data-sure={u.sure ? "1" : undefined}
-                      title={u.was && u.was !== u.text ? `היה: ${u.was}` : undefined} {...pressProps(() => openTxt(u), () => listenUnit(u))}>{u.text || "∅"}{" "}</span>);
+                      title={u.was && u.was !== u.text ? `היה: ${u.was}` : undefined} {...pressProps(() => openTxt(u), () => listenUnit(u))}>{(() => {
+                        const add = addedWords(u);                    // מילים שנוספו: מסומנות בנפרד, כדי שיראו מה התווסף
+                        if (!add) return u.text || "∅";
+                        return <>{add.before && <b className="add" data-testid="rv-ftadd">{add.before} </b>}{add.same}{add.after && <b className="add" data-testid="rv-ftadd"> {add.after}</b>}</>;
+                      })()}{" "}</span>);
                   // "רק תיקונים": רק התיקונים עצמם, כל אחד עם שלוש מילים מכל צד (ולא קטעים שלמים)
                   if (onlyFixes) return chunks.map(c => ({ c, runs: fixRuns(c.units) })).filter(x => x.runs.length).map(({ c, runs }) => (
                     <div key={c.key} className="rv-ftp"><small className="t">{mmss(c.t0)}</small>
@@ -1662,6 +1677,37 @@ export default function Review() {
 
   // ------------------------------------------------------------ כרטיס ההשמעה (למעלה, מעל המשפט)
   const p = playerRef.current;
+  /**
+   * "עוד לפני" / "עוד אחרי" (09.12.2026, בקשת המשתמש): נגיעה מוסיפה שנייה; לחיצה ארוכה ממשיכה להוסיף כל עוד מחזיקים,
+   * וההשמעה מתחילה פעם אחת כשמרפים, עם כל מה שנוסף.
+   */
+  const holdMore = (side: "b" | "a", limit: number) => {
+    const base = side === "b" ? prefs.audioB : prefs.audioA;
+    const room = () => base + extraRef.current[side] < limit;
+    const step = () => setExtra(x => { const n = base + x[side] >= limit ? x : { ...x, [side]: x[side] + 1 }; extraRef.current = n; return n; });
+    const stop = () => {
+      const h = holdState.current;
+      if (h.wait) { window.clearTimeout(h.wait); h.wait = null; }
+      if (h.rep) { window.clearInterval(h.rep); h.rep = null; }
+      if (holding.current) { holding.current = false; setExtra(x => ({ ...x })); }       // משמיעים פעם אחת, עם החלון הסופי
+    };
+    return {
+      onPointerDown: () => {
+        stop();
+        holdState.current.did = false;
+        holdState.current.wait = window.setTimeout(() => {
+          const h = holdState.current;
+          h.wait = null; h.did = true; holding.current = true;
+          try { if (navigator.vibrate) navigator.vibrate(12); } catch { /* */ }
+          step();
+          h.rep = window.setInterval(() => { if (room()) step(); else stop(); }, 140);
+        }, 380);
+      },
+      onPointerUp: stop, onPointerLeave: stop, onPointerCancel: stop,
+      onClick: () => { if (holdState.current.did) { holdState.current.did = false; return; } step(); },
+      onContextMenu: (e: { preventDefault: () => void }) => e.preventDefault(),
+    };
+  };
   const audioCard = (room: { before: number; after: number }, target: ReviewItem | null = cur) => {
     if (!target || !p) return null;
     // הנגן של התמלול המלא משמיע מקום שאינו השאלה המוצגת: "השמע" מנגן אותו, ולא את השאלה
@@ -1680,7 +1726,7 @@ export default function Review() {
     const setBoost = (v: number) => { p.setBoost(v); setPrefs({ boost: p.settings.boost }); };
     const boostStep = (up: boolean) => setBoost(st.boost + (up ? (st.boost < 1 ? 0.25 : 0.5) : -(st.boost <= 1 ? 0.25 : 0.5)));
     return (
-      <section className="rv-card rv-audio" aria-label="השמעה">
+      <section className="rv-card rv-audio" aria-label="השמעה" data-extra={`${extra.b},${extra.a}`}>
         <div className="rv-ctrl">
           <button className={`rv-chip ${st.rate !== 1 ? "on" : ""} ${drop === "spd" ? "open" : ""}`} type="button" data-testid="rv-spd"
             aria-label="מהירות ההשמעה: להאט או להאיץ" aria-expanded={drop === "spd"}
@@ -1713,8 +1759,8 @@ export default function Review() {
           </div>
         </div>}
         <div className="rv-seekrow">
-          <button type="button" className="rv-more" disabled={prefs.audioB + extra.b >= room.before}
-            onClick={() => setExtra(x => ({ ...x, b: x.b + 1 }))}><Plus className="i" />עוד לפני</button>
+          <button type="button" className="rv-more" disabled={prefs.audioB + extra.b >= room.before} data-testid="rv-more-before"
+            title="נגיעה מוסיפה שנייה; לחיצה ארוכה ממשיכה להוסיף" {...holdMore("b", room.before)}><Plus className="i" />עוד לפני</button>
           <div className="rv-seek" role="slider" aria-label="המקום בהשמעה" aria-valuenow={Math.round(f * 100)}
             aria-valuetext={`${mmss(base + now)} מתוך ${w ? mmss(base + w[1]) : "0:00"}`} tabIndex={0}
             onPointerDown={e => { if (!p.window) return; e.currentTarget.setPointerCapture(e.pointerId); seekAt(e); }}
@@ -1722,8 +1768,8 @@ export default function Review() {
             <div className="bar"><i style={{ width: `${f * 100}%` }} /></div>
             <span className="knob" style={{ insetInlineStart: `${f * 100}%` }} />
           </div>
-          <button type="button" className="rv-more" disabled={prefs.audioA + extra.a >= room.after}
-            onClick={() => setExtra(x => ({ ...x, a: x.a + 1 }))}><Plus className="i" />עוד אחרי</button>
+          <button type="button" className="rv-more" disabled={prefs.audioA + extra.a >= room.after} data-testid="rv-more-after"
+            title="נגיעה מוסיפה שנייה; לחיצה ארוכה ממשיכה להוסיף" {...holdMore("a", room.after)}><Plus className="i" />עוד אחרי</button>
         </div>
         {/* מצב הנגן: איפה ההשמעה עכשיו, ועד איפה הקטע */}
         <div className="rv-times" data-testid="rv-times"><span>{mmss(base + now)}</span><span>{w ? mmss(base + w[1]) : "—"}</span></div>
@@ -2038,7 +2084,8 @@ export default function Review() {
                 aria-label={txtPop.add === "before" ? "המילים החסרות לפני המילה" : "המילים החסרות אחרי המילה"}
                 placeholder={txtPop.add === "before" ? `מה חסר לפני "${txtPop.text.trim()}"` : `מה חסר אחרי "${txtPop.text.trim()}"`}
                 onChange={e => setTxtPop(p => (p ? { ...p, extra: e.target.value } : p))}
-                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveTxt("save"); } }} />
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveTxt("save", true); } }} />
+              <button className="rv-btn" type="button" data-testid="rv-tadd-more" aria-label="שמור את המילה והוסף עוד אחת" onClick={() => void saveTxt("save", true)}><Plus className="i" />עוד</button>
             </div>}
             {!txtPop.item && <div className="rv-chips" style={{ marginTop: 8 }}>
               <button type="button" aria-pressed={txtPop.add === "before"} data-testid="rv-tadd-before"

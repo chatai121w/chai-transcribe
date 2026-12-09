@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { audioPiece, baseKey, counts, expand, fixKeyOf, fixRuns, isFix, isLooseWord, looseRun, settled, staleSpots, type LocalFixes, type RawChunk } from "./fulltext";
+import { addedWords, audioPiece, baseKey, counts, expand, fixKeyOf, fixRuns, isFix, isLooseWord, looseRun, settled, staleSpots, type LocalFixes, type RawChunk } from "./fulltext";
 
 const CHUNKS: RawChunk[] = [
   { key: "0", t0: 0.5, u: ["שמו", "את", ["הקדירה", "הגדירה", "h", "", 1], "על", ["האש הגדולה", "אש", "f", "c1", 1], "ואז"] },
@@ -135,5 +135,23 @@ describe("השמעה של כל מילה, ו'רק תיקונים' (09.12.2026, 20
     const runs = fixRuns(c.units);
     expect(runs.map(r => [r[0].s, r[r.length - 1].s])).toEqual([[2, 10], [22, 28]]);
     expect(fixRuns(expand([{ key: "0", t0: 0, u: ["א", "ב"] }], "zil/one")[0].units)).toEqual([]);      // אין תיקונים: אין מה להציג
+  });
+});
+
+describe("מילים שנוספו לטקסט מסומנות בנפרד (09.12.2026, 21:54)", () => {
+  it("מזהה מה נוסף לפני המילה, אחריה, או משני הצדדים; תיקון רגיל אינו הוספה", () => {
+    expect(addedWords({ kind: "p", text: "כן. אנחנו למדנו", was: "כן." })).toEqual({ before: "", same: "כן.", after: "אנחנו למדנו" });
+    expect(addedWords({ kind: "f", text: "קם ואמר", was: "ואמר" })).toEqual({ before: "קם", same: "ואמר", after: "" });
+    expect(addedWords({ kind: "f", text: "קם ואמר לו", was: "ואמר" })).toEqual({ before: "קם", same: "ואמר", after: "לו" });
+    expect(addedWords({ kind: "f", text: "הקדירה", was: "גדירה" })).toBeNull();
+    expect(addedWords({ kind: "f", text: "כן.", was: "כן." })).toBeNull();
+    expect(addedWords({ kind: "h", text: "כן. עוד", was: "כן." })).toBeNull();              // רק תיקון יד
+  });
+  it("אחרי הוספה מהטלפון, ואחרי שהמחשב קלט אותה — אותה תוצאה", () => {
+    const raw: RawChunk[] = [{ key: "0", t0: 1, u: ["כיסוי,", "כן.", "אנחנו"] }];
+    const local: LocalFixes = { [fixKeyOf("zil/one", 1)]: { text: "כן. המילה שחסרה", opId: "a" } };
+    expect(addedWords(expand(raw, "zil/one", local)[0].units[1])).toEqual({ before: "", same: "כן.", after: "המילה שחסרה" });
+    const synced: RawChunk[] = [{ key: "0", t0: 1, u: ["כיסוי,", ["כן. המילה שחסרה", "כן.", "f", "c1", 1], "אנחנו"] }];
+    expect(addedWords(expand(synced, "zil/one")[0].units[1])).toEqual({ before: "", same: "כן.", after: "המילה שחסרה" });
   });
 });

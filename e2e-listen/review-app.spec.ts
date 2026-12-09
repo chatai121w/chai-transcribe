@@ -1264,3 +1264,76 @@ test('התמלול המלא: מילים שחסרות בטקסט מוסיפים �
   await page.getByTestId('rv-tadd-after').tap();
   await expect(page.getByTestId('rv-textra')).toHaveCount(0);
 });
+
+test('הנגן: לחיצה ארוכה על "עוד לפני" / "עוד אחרי" ממשיכה להוסיף; נגיעה מוסיפה שנייה אחת', async ({ page }) => {
+  // בקשת המשתמש (09.12, 21:54): "שלוחץ עם לחיצה ארוכה בפלוס... זה עושה הרבה, מוסיף, לא צריך לחיצה [חוזרת]"
+  await fakeQueue(page, STANDARD);
+  const len = 8000 * 120, wav = Buffer.alloc(44 + len); wav.write('RIFF', 0); wav.writeUInt32LE(36 + len, 4); wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28);
+  wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(len, 40); wav.fill(128, 44);
+  await page.route('**/lab/audio/**', r => r.fulfill({ body: wav, contentType: 'audio/wav', headers: { 'Accept-Ranges': 'bytes' } }));
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: { chunks: [{ key: '0', t0: 60, u: ['אחת', 'שתיים', 'שלוש'], t: [60, 61, 62] }] } }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  await shortTap(page, '[data-testid="rv-ftw"][data-s="1"]');
+  const card = page.getByTestId('rv-ftplayer').locator('.rv-audio');
+  const extra = async () => (await card.getAttribute('data-extra'))!.split(',').map(Number);
+  expect(await extra()).toEqual([0, 0]);
+  // נגיעה רגילה: שנייה אחת
+  await page.getByTestId('rv-more-before').click();
+  expect(await extra()).toEqual([1, 0]);
+  // לחיצה ארוכה: ממשיך להוסיף כל עוד מחזיקים, ונעצר כשמרפים
+  const hold = async (id: string, ms: number) => {
+    const el = page.getByTestId(id);
+    await el.dispatchEvent('pointerdown', { pointerType: 'touch', bubbles: true });
+    await page.waitForTimeout(ms);
+    await el.dispatchEvent('pointerup', { pointerType: 'touch', bubbles: true });
+  };
+  const plays = await page.evaluate(() => (window as any).__plays || 0);
+  await hold('rv-more-after', 1300);
+  const [, a] = await extra();
+  expect(a).toBeGreaterThanOrEqual(5);                                         // הרבה יותר משנייה אחת
+  await page.waitForTimeout(500);
+  expect((await extra())[1]).toBe(a);                                          // אחרי שמרפים: לא ממשיך
+  // ההשמעה מתחילה מחדש פעם אחת בסוף, ולא בכל שנייה שנוספה
+  const after = await page.evaluate(() => (window as any).__plays || 0);
+  expect(after - plays).toBeGreaterThanOrEqual(1);
+  expect(after - plays).toBeLessThanOrEqual(2);
+});
+
+test('התמלול המלא: המילים שנוספו מסומנות, ו"עוד" מוסיף מילה אחרי מילה בלי לסגור את החלונית', async ({ page }) => {
+  // בקשת המשתמש (09.12, 21:54): "כשאני מוסיף מילה, שיראו את המילה שהתווספה, וגם... לעשות אחרי זה עוד מילה"
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TIMED_TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  const w = (s: number) => page.locator(`[data-testid="rv-ftw"][data-s="${s}"]`);
+  await expect(page.getByTestId('rv-ftadd')).toHaveCount(0);
+  await longPress(page, '[data-testid="rv-ftw"][data-s="5"]');
+  await page.getByTestId('rv-tadd-after').tap();
+  await page.getByTestId('rv-textra').fill('שמענו');
+  await page.getByTestId('rv-tadd-more').tap();                                // "עוד": נשמר, והחלונית נשארת
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 5, e: 6, old: 'ואז', new: 'ואז שמענו' });
+  await expect(page.getByTestId('rv-tpop')).toBeVisible();
+  await expect(page.getByTestId('rv-textra')).toHaveValue('');
+  await expect(page.getByTestId('rv-tinput')).toHaveValue('ואז שמענו');
+  await page.getByTestId('rv-textra').fill('היטב');
+  await page.getByTestId('rv-textra').press('Enter');                          // גם "אנטר" מוסיף וממשיך
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 5, e: 6, old: 'ואז', new: 'ואז שמענו היטב' });
+  await page.getByTestId('rv-textra').fill('מאוד');
+  await page.getByTestId('rv-tsave').tap();                                    // "שמור": נשמר ונסגר
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 5, e: 6, old: 'ואז', new: 'ואז שמענו היטב מאוד' });
+  await expect(page.getByTestId('rv-tpop')).toHaveCount(0);
+  // בטקסט: המילה המקורית רגילה, ומה שנוסף מסומן בנפרד
+  await expect(w(5)).toHaveText(/ואז שמענו היטב מאוד/);
+  await expect(w(5).getByTestId('rv-ftadd')).toHaveText(/שמענו היטב מאוד/);
+  expect(await w(5).getByTestId('rv-ftadd').evaluate(el => getComputedStyle(el).fontWeight)).toBe('700');
+  // הוספה לפני מילה: מסומן רק מה שנוסף
+  await longPress(page, '[data-testid="rv-ftw"][data-s="8"]');
+  await page.getByTestId('rv-tadd-before').tap();
+  await page.getByTestId('rv-textra').fill('קם');
+  await page.getByTestId('rv-tsave').tap();
+  await expect(w(8).getByTestId('rv-ftadd')).toHaveText(/קם/);
+  // תיקון רגיל (בלי הוספה) אינו מסומן כהוספה
+  await expect(w(2).getByTestId('rv-ftadd')).toHaveCount(0);
+});

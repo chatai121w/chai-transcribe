@@ -60,6 +60,18 @@ export interface TextChunk { key: string; t0: number | null; units: TextUnit[] }
     confirm: המילה אושרה כמו שהיא ("נכון"). */
 export type LocalFixes = Record<string, { text: string; opId: string; restore?: boolean; spot?: { itemId: string; at: number }; confirm?: boolean }>;
 
+/**
+ * מילים שנוספו ליחידה (09.12.2026, בקשת המשתמש: "כשאני מוסיף מילה, שיראו את המילה שהתווספה"): כשהטקסט החדש הוא
+ * הטקסט הקודם ועוד מילים לפניו או אחריו. מחזיר את שלושת החלקים, או null כשזה תיקון רגיל.
+ */
+export function addedWords(u: Pick<TextUnit, "text" | "was" | "kind">): { before: string; same: string; after: string } | null {
+  if ((u.kind !== "f" && u.kind !== "p") || !u.was || u.was === u.text) return null;
+  if (u.text.startsWith(u.was + " ")) return { before: "", same: u.was, after: u.text.slice(u.was.length + 1) };
+  if (u.text.endsWith(" " + u.was)) return { before: u.text.slice(0, u.text.length - u.was.length - 1), same: u.was, after: "" };
+  const at = u.text.indexOf(" " + u.was + " ");
+  return at > 0 ? { before: u.text.slice(0, at), same: u.was, after: u.text.slice(at + u.was.length + 2) } : null;
+}
+
 /** מילה שכלל של "אחוזים גבוהים" מציע להחליף: ההצעה עצמה נוסעת במזהה היחידה. */
 export const isSuggestion = (u: Pick<TextUnit, "kind" | "id">) => u.kind === "s" && !!u.id;
 /** מילה שאפשר לאשר כמו שהיא ("נכון"): מילה פתוחה, או מילה שכלל מציע להחליף. */
