@@ -1,8 +1,12 @@
 # -*- coding: utf-8 -*-
 """בדיקות לתיקוני הייחוס: ההלבשה, ספירה מחדש בכיוון הצפוי, "האם הכלי מסוגל להיכשל", ושומר השוויון
-(בלי תיקונים — מעבדת ההנחיות נותנת בדיוק 148 שגיאות, 94.20%).
+(בלי תיקונים — מעבדת ההנחיות, הספירה הישירה והלוח נותנים בדיוק אותו מספר).
 
 כל השמירות לתיקייה זמנית, ויומן הלקחים נתפס כאן — שום החלטה אמיתית לא נשמרת.
+
+בלי תלות בנתונים חיים (09.12.2026): הסרגל של שיעור זילברמן גדל בכל פעם שהמשתמש מכריע עוד מקום, ולכן אין
+כאן מספרים קבועים שלו. הבדיקות רצות על עותק זמני של תיקיית השיעור (frozen_zil ב-conftest.py) ובודקות יחסים:
+לפני מול אחרי, ושוויון בין דרכי חישוב. כללי הספירה במספרים קבועים — ב-test_prompt_lab, על סרגל שכתוב ביד.
 """
 from __future__ import annotations
 
@@ -22,9 +26,8 @@ needs_zil = pytest.mark.skipif(not os.path.exists(RECORD_TXT), reason="אין א
 
 
 @pytest.fixture
-def sandbox(tmp_path, monkeypatch):
-    """תיקיית תיקונים זמנית, ויומן לקחים מזויף."""
-    monkeypatch.setattr(rcorr, "ROOT", str(tmp_path / "references"))
+def sandbox(frozen_zil, monkeypatch):
+    """עותק זמני של תיקיית השיעור, תיקיית תיקונים זמנית וריקה (שתיהן ב-frozen_zil), ויומן לקחים מזויף."""
     logged = []
     monkeypatch.setattr(ec.rc, "add_lesson", lambda label, fields, result=None: logged.append({"label": label, **fields}))
     monkeypatch.setattr(ec.rc, "set_last_lesson_verdict", lambda v: logged[-1].update(verdict=v))
@@ -89,12 +92,23 @@ def test_masked_scorer_equals_project_scorer_without_exclusions():
 
 # ------------------------------------------------------------------ שומר השוויון
 @needs_zil
-def test_parity_no_corrections_prompt_lab_is_148(sandbox):
-    assert rr.known_reference(lab.OLD_DIR, lab.UNTIL) == rr.known_reference_base(lab.OLD_DIR, lab.UNTIL)
-    s = lab.score_text(_ref_text())
-    assert (s["errors"], s["known"], s["percent"]) == (148, 2552, 94.20)
-    row = next(r for r in ec.board("zilberman", "lesson")["rows"] if r["name"] == "מאומן-ועוד-פייבל")
-    assert (row["correct"], row["words"]) == (2552 - 148, 2552)
+def test_parity_no_corrections_lab_direct_count_and_board_agree(sandbox):
+    """בלי תיקונים: הסרגל הוא הסרגל המקורי, ושלוש דרכי חישוב נותנות לשיא בדיוק אותו מספר."""
+    from listen_compare import load_versions
+    folder = lab.OLD_DIR                                                # העותק הזמני
+    base = rr.known_reference_base(folder, lab.UNTIL)
+    assert rr.known_reference(folder, lab.UNTIL, rules=[]) == base      # בלי תיקונים ובלי כללי החלפה — בלי שום שינוי
+    ruler = rr.known_reference(folder, lab.UNTIL)
+    assert len(ruler) == len(base)                                      # כלל החלפה מחליף מילה במילה
+    assert lab.reference() == ruler
+    known = sum(k for _, k in ruler)
+    s = lab.score_text(_ref_text())                                     # 1. מעבדת ההנחיות
+    assert s["known"] == known > 0 and s["errors"] + s["correct"] == known
+    assert s["percent"] == round(100.0 * s["correct"] / known, 2)
+    version = load_versions(folder, lab.UNTIL)[0]["מאומן-ועוד-פייבל"]   # 2. הספירה הישירה, כמו --known-only
+    assert rr.score_known(ruler, rr.words_norm(version)) == (s["errors"], s["known"])
+    row = next(r for r in ec.board("zilberman", "lesson")["rows"] if r["name"] == "מאומן-ועוד-פייבל")   # 3. הלוח
+    assert (row["correct"], row["words"]) == (s["correct"], s["known"])
 
 
 # ------------------------------------------------------------------ ספירה מחדש בכיוון הצפוי
@@ -109,6 +123,8 @@ needs_sub = pytest.mark.skipif(not (os.path.exists(RECORD_TXT) and _lovable()), 
 @needs_sub
 def test_marking_they_were_right_raises_them_and_lowers_us(sandbox):
     sub = _lovable()
+    errors_at_start = lab.score_text(_ref_text())["errors"]
+    v0 = ec.ref_version("zilberman", "lesson")      # גרסת הסרגל כוללת גם את מספר השינויים בכללי ההחלפה, ולכן לא תמיד 0
     res = ec.score("zilberman", "lesson", sub["text"], sub["source"], False, None, k=0)
     vs = res["examples"]["vs"]
     place = next(p for p in res["examples"]["we_right"]
@@ -121,21 +137,21 @@ def test_marking_they_were_right_raises_them_and_lowers_us(sandbox):
     ext = next(n for n in after if n.startswith(sub["source"]))
     assert after[ext]["correct"] > before[ext]["correct"]               # השירות נספר עכשיו כנכון במקום הזה
     assert after[vs]["correct"] < before[vs]["correct"]                 # ואנחנו כטועים
-    assert out["version"] == 1 and out["counts"]["certain"] == 1 and out["entry"]["certain"] is True
+    assert out["version"] == v0 + 1 and out["counts"]["certain"] == 1 and out["entry"]["certain"] is True
     assert out["board_before"]["rows"] == ec.board("zilberman", "lesson", {"lesson": []})["rows"]
     # מעבדת ההנחיות רואה את הסרגל המתוקן בלי שום שינוי בה (הזיכרון מתרענן)
     lab_score = lab.score_text(_ref_text())
     assert after["מאומן-ועוד-פייבל"]["correct"] == lab_score["correct"]
     hist = rcorr.read_history("zilberman", "lesson")
-    assert hist[-1]["version"] == 1 and hist[-1]["board_after"]["rows"] == out["board_after"]["rows"]
+    assert hist[-1]["version"] == v0 + 1 and hist[-1]["board_after"]["rows"] == out["board_after"]["rows"]
     # רישום אחד ביומן הלקחים לסבב, בעברית, ולא פעמיים
     logged = ec.end_session("zilberman", "lesson", "t1")
     assert logged and sandbox[-1]["verdict"] == "לא הוכרע" and "תיקון-סרגל" in sandbox[-1]["label"]
     assert ec.end_session("zilberman", "lesson", "t1") is None and len(sandbox) == 1
     # ביטול מחזיר בדיוק את הלוח המקורי
     undo = ec.decide_reference("zilberman", "lesson", {"decision": "undo", "id": out["entry"]["id"], "session": "t2"})
-    assert undo["board_after"]["rows"] == out["board_before"]["rows"] and undo["version"] == 2
-    assert lab.score_text(_ref_text())["errors"] == 148
+    assert undo["board_after"]["rows"] == out["board_before"]["rows"] and undo["version"] == v0 + 2
+    assert lab.score_text(_ref_text())["errors"] == errors_at_start
 
 
 @needs_zil
@@ -223,11 +239,31 @@ def test_summary_accounts_for_every_reference_word_and_third_list(sandbox):
     s = ex["summary"]
     assert s["both_right"] + s["only_them"] + s["only_us"] + s["both_wrong"] + s["not_counted"] == s["total"]
     assert s["not_counted"] == s["total"] - res["words"]                 # בלי תיקונים: לא נספר = לא ידוע
-    assert ex["both_wrong_total"] == len(ex["both_wrong"]) > 0 and ex["vs_default"] is True
+    assert ex["both_wrong_total"] == len(ex["both_wrong"]) and ex["vs_default"] is True
+    # רשימת המקומות נבנית מול הסרגל המקורי (בלי כללי החלפה), כדי שכל מקום יישאר במקומו. לכן היא נבדקת מול ספירה
+    # של אותו סרגל מקורי, ולא מול הסיכום — שנספר מול הסרגל הנוכחי, ויכול לכלול מקומות שכלל החלפה פתר.
+    sc = ec.Scorer("zilberman", "lesson")
+    ext_n = sc._words_norm([w for w in sub["text"].split() if sc._norm(w)])
+    ours_n = sc._words_norm(next(r["version"] for r in sc.rows if r["name"] == ex["vs"]))
+    base = ec.word_summary(sc.base_ref, ext_n, ours_n, "difflib", sc.base_known)
+    assert bool(ex["both_wrong"]) == (base["both_wrong"] > 0)          # יש מילים ששניהם טעו בהן — יש גם מקומות ברשימה
     # מקומות קרובים מתאחדים (רווח של מילה אחת), ולכן המקומות מכסים לפחות את כל המילים שבהן שניהם טועים
-    assert sum(p["ref_end"] - p["ref_start"] for p in ex["both_wrong"]) >= s["both_wrong"]
+    assert sum(p["ref_end"] - p["ref_start"] for p in ex["both_wrong"]) >= base["both_wrong"]
     other = ec.score("zilberman", "lesson", sub["text"], sub["source"], False, None, examples_vs="מאומן-ועוד-פייבל")
-    assert other["examples"]["vs"] == "מאומן-ועוד-פייבל" and other["examples"]["summary"] != s
+    o = other["examples"]["summary"]
+    assert other["examples"]["vs"] == "מאומן-ועוד-פייבל" and other["examples"]["vs_default"] is False
+    assert o["both_right"] + o["only_them"] + o["only_us"] + o["both_wrong"] + o["not_counted"] == o["total"] == s["total"]
+    # הסיכום באמת נספר מול הנוסח שנבחר: "אנחנו צדקנו" (יחד או לבד) הוא מספר המילים הידועות שאותו נוסח כתב נכון,
+    # בספירה נפרדת כאן. לכן שני נוסחים שלנו נותנים סיכום שונה כשהם שונים — בלי להניח כאן שהם שונים.
+    versions = {r["name"]: r["version"] for r in sc.rows}
+
+    def right(name):
+        ok = ec._word_status(sc.ref, sc._words_norm(versions[name]), "difflib")[0]
+        return sum(1 for good, known in zip(ok, sc.known) if good and known)
+
+    assert o["both_right"] + o["only_us"] == right("מאומן-ועוד-פייבל")
+    assert s["both_right"] + s["only_us"] == right(ex["vs"])
+    assert (o != s) or right(ex["vs"]) == right("מאומן-ועוד-פייבל")
 
 
 # ------------------------------------------------------------------ תיקון מילה בודדת והצעות

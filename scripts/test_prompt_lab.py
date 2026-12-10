@@ -2,6 +2,11 @@
 """בדיקות למעבדת ההנחיות: ספירה זהה לכלי הקיים, שומר ההוצאות, ושהספירה מסוגלת להיכשל.
 
 בלי פנייה לקלוד: ההרצה נבדקת עם "שרת" מזויף שמחזיר טקסט מוכן.
+
+בלי תלות בנתונים חיים (09.12.2026): הסרגל של שיעור זילברמן גדל בכל פעם שהמשתמש מכריע עוד מקום, ולכן
+הבדיקות כאן לא נועלות את המספרים שלו. הן רצות על עותק זמני של התיקייה (frozen_zil ב-conftest.py) ובודקות
+יחסים: שתי דרכי חישוב שחייבות להסכים, וקלקול מכוון שחייב להוריד. המספרים הקבועים היחידים הם של סרגל קטן
+שכתוב כאן ביד (test_counting_rules_on_a_small_hand_made_ruler).
 """
 from __future__ import annotations
 
@@ -13,7 +18,9 @@ import sys
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import external_compare as ec  # noqa: E402
 import prompt_lab as lab  # noqa: E402
+import record_judge  # noqa: E402
 import relisten_rerun as rr  # noqa: E402
 
 RECORD_TXT = os.path.join(lab.OLD_DIR, "מאומן-ועוד-פייבל.txt")
@@ -23,23 +30,82 @@ needs_data = pytest.mark.skipif(not (os.path.exists(RECORD_TXT) and os.path.exis
 
 
 @pytest.fixture(autouse=True)
-def original_reference(tmp_path, monkeypatch):
-    """הבדיקות כאן נועלות את המספרים של הסרגל המקורי (148 שגיאות). תיקוני ייחוס אמיתיים שהמשתמש שמר
-    משנים את הסרגל בכוונה, ולכן כאן קוראים תיקייה ריקה — הבדיקות של התיקונים עצמם ב-test_reference_corrections."""
-    import reference_corrections
-    monkeypatch.setattr(reference_corrections, "ROOT", str(tmp_path / "no-corrections"))
+def frozen_ruler(frozen_zil):
+    """כל הבדיקות כאן רצות על עותק זמני של תיקיית השיעור, ובלי תיקוני ייחוס (הבדיקות של התיקונים עצמם
+    ב-test_reference_corrections). ההכרעות האמיתיות של המשתמש לא נקראות באמצע בדיקה ולא נכתבות."""
+    return frozen_zil
 
 
 def read(path):
     return io.open(path, encoding="utf-8").read()
 
 
+def spoil(text, every=8):
+    """נוסח שקלקלנו בכוונה: כל מילה שמינית מוחלפת במילה שגויה."""
+    return " ".join("שגוי" if i % every == 3 else w for i, w in enumerate(text.split()))
+
+
+# ---------------------------------------------------------------- המספרים הקבועים: סרגל קטן שכתוב כאן
+RULER = "אמר רבי יוחנן הלכה כרבי מאיר ושמואל אמר מצוה גדולה היא"
+
+
+def test_counting_rules_on_a_small_hand_made_ruler(monkeypatch):
+    """כללי הספירה עצמם, במספרים קבועים שלא תלויים בשום קובץ: 11 מילים, ואחת מהן ("מאיר") מקום שלא הוכרע."""
+    ruler = [(w, w != "מאיר") for w in RULER.split()]
+    monkeypatch.setattr(lab, "reference", lambda: ruler)
+    count = lambda text: (lambda s: (s["errors"], s["known"], s["correct"], s["percent"]))(lab.score_text(text))  # noqa: E731
+    assert count(RULER) == (0, 10, 10, 100.0)
+    assert count(RULER.replace("יוחנן", "יונתן")) == (1, 10, 9, 90.0)            # טעות במילה ידועה
+    assert count(RULER.replace("מאיר", "יהודה")) == (0, 10, 10, 100.0)           # טעות במקום שלא הוכרע — לא נספרת
+    assert count(RULER.replace("הלכה", "כן הלכה")) == (1, 10, 9, 90.0)           # מילה מיותרת בין שתי מילים ידועות
+    assert count(RULER.replace("מצוה ", "")) == (1, 10, 9, 90.0)                 # מילה שנשמטה
+    assert count(RULER.replace("מצוה גדולה", "מצווה קטנה")) == (2, 10, 8, 80.0)  # שתי מילים שגויות ברצף
+    assert count(RULER + " ועוד דברים אחרים") == (0, 10, 10, 100.0)              # אחרי סוף הקטע שנבדק — לא נספר
+    assert count('אמר: רבי "יוחנן", ' + RULER.split(" ", 3)[3]) == (0, 10, 10, 100.0)   # פיסוק אינו טעות
+    # ורשימות המקומות: הנוסח החדש טעה ב"יוחנן", השיא לא
+    s = lab.spots(RULER.replace("יוחנן", "יונתן"), RULER)
+    assert (s["errors_new"], s["errors_record"], s["השתפר"]) == (1, 0, [])
+    assert [(p["truth"], p["new"], p["record"], p["at"]) for p in s["נפגע"]] == [("יוחנן", "יונתן", "יוחנן", 2)]
+    back = lab.spots(RULER, RULER.replace("יוחנן", "יונתן"))
+    assert (back["errors_new"], back["errors_record"], back["נפגע"]) == (0, 1, [])
+    assert [(p["truth"], p["new"], p["record"]) for p in back["השתפר"]] == [("יוחנן", "יוחנן", "יונתן")]
+
+
+@needs_data
+def test_counting_reads_the_frozen_copy_and_never_the_live_folder(frozen_zil):
+    """שומר על הבידוד עצמו: אם מחר יתווסף לקוד נתיב נוסף לתיקיית השיעור האמיתית, הבדיקות יחזרו בשקט להיות תלויות
+    בנתונים חיים. כאן משנים את ההכרעות ואת כללי ההחלפה בעותק בלבד, והסרגל של כל הכלים חייב להשתנות בהתאם."""
+    real = os.path.join(lab.HERE, "benchmark_private", "zilberman")
+    assert os.path.normcase(os.path.abspath(real)) != os.path.normcase(os.path.abspath(frozen_zil))
+    assert lab.OLD_DIR == ec.ZIL_OLD == frozen_zil
+    copy = os.path.join(frozen_zil, "החלטות-שמורות.json")
+    saved = json.load(io.open(copy, encoding="utf-8"))
+    rules = os.path.join(frozen_zil, "כללי-החלפה.json")
+    if os.path.exists(rules):
+        os.remove(rules)                                  # בעותק הזמני בלבד
+    with_decisions = sum(k for _, k in rr.known_reference(frozen_zil, lab.UNTIL))
+    assert sum(k for _, k in lab.reference()) == with_decisions == ec.board("zilberman", "lesson")["words"]
+    json.dump({**saved, "decisions": {}}, io.open(copy, "w", encoding="utf-8"), ensure_ascii=False)
+    lab._REF, lab._REF_STAMP = None, None                  # הסרגל שבזיכרון של המעבדה מתרענן רק לפי תיקונים וכללים
+    without = sum(k for _, k in lab.reference())
+    assert without == sum(k for _, k in rr.known_reference(frozen_zil, lab.UNTIL)) == ec.board("zilberman", "lesson")["words"]
+    bulk = set(((saved.get("meta") or {}).get("bulk") or {}).keys())
+    decided = sum(1 for k, v in (saved.get("decisions") or {}).items() if v not in (None, "unclear") and k not in bulk)
+    assert without <= with_decisions and (without < with_decisions or decided == 0)
+
+
 @needs_data
 def test_record_scores_exactly_like_the_board():
-    s = lab.score_text(read(RECORD_TXT))
-    assert (s["errors"], s["known"], s["percent"]) == (148, 2552, 94.20)
-    s = lab.score_text(read(AGAIN_TXT))
-    assert (s["errors"], s["known"], s["percent"]) == (166, 2552, 93.50)
+    """שתי דרכי חישוב, אותה תשובה: מעבדת ההנחיות, והלוח של ההשוואה החיצונית שבונה את השורות בעצמו."""
+    rows = {r["name"]: r for r in ec.board("zilberman", "lesson")["rows"]}
+    known = sum(k for _, k in lab.reference())
+    assert known > 0
+    for path in (RECORD_TXT, AGAIN_TXT):
+        s = lab.score_text(read(path))
+        assert s["known"] == known and s["errors"] + s["correct"] == known and 0 <= s["errors"] <= known
+        assert s["percent"] == round(100.0 * s["correct"] / known, 2)
+        row = rows[os.path.splitext(os.path.basename(path))[0]]
+        assert (row["correct"], row["words"]) == (s["correct"], s["known"])
 
 
 @needs_data
@@ -68,11 +134,21 @@ def test_degraded_copy_scores_lower():
 
 @needs_data
 def test_spot_lists_match_the_error_counts():
-    s = lab.spots(read(AGAIN_TXT), read(RECORD_TXT))
-    assert (s["errors_new"], s["errors_record"]) == (166, 148)
-    assert s["השתפר"] and s["נפגע"]
-    same = lab.spots(read(RECORD_TXT), read(RECORD_TXT))
-    assert same["השתפר"] == [] and same["נפגע"] == []
+    """הרשימות נספרות בדרך משלהן, וחייבות להגיע לאותו מספר שגיאות כמו הספירה הרגילה."""
+    new, record = read(AGAIN_TXT), read(RECORD_TXT)
+    s = lab.spots(new, record)
+    assert (s["errors_new"], s["errors_record"]) == (lab.score_text(new)["errors"], lab.score_text(record)["errors"])
+    same = lab.spots(record, record)
+    assert same["השתפר"] == [] and same["נפגע"] == [] and same["errors_new"] == same["errors_record"]
+    # הרשימות מסוגלות להתמלא, ובצד הנכון: נוסח שקלקלנו בכוונה מול השיא, ואחר כך בכיוון ההפוך
+    spoiled = spoil(record)
+    worse = lab.spots(spoiled, record)
+    assert worse["נפגע"] and worse["errors_new"] > worse["errors_record"]
+    assert worse["errors_new"] == lab.score_text(spoiled)["errors"]
+    assert len(worse["נפגע"]) > len(worse["השתפר"])
+    better = lab.spots(record, spoiled)
+    assert better["השתפר"] and len(better["השתפר"]) > len(better["נפגע"])
+    assert (better["errors_new"], better["errors_record"]) == (worse["errors_record"], worse["errors_new"])
 
 
 @pytest.fixture
@@ -134,15 +210,31 @@ def test_run_variant_saves_scores_and_ledgers(sandbox):
     assert len(sent["text"].split()) == len(lab.base_text().split())   # 34 הדקות, כמו בשיא
     for name in ("prompt.txt", "output.txt", "meta.json", "score.json"):
         assert os.path.exists(os.path.join(r["folder"], name))
-    assert r["score"]["errors"] == 148
-    assert r["judgement"]["verdict"] == "מדידה ראשונה"   # בארגז החול אין שיא קודם
+    assert r["score"] == lab.score_text(read(RECORD_TXT))   # הציון של ההרצה הוא הספירה הרגילה של אותו טקסט
+    assert json.load(io.open(os.path.join(r["folder"], "score.json"), encoding="utf-8")) == r["score"]
+    assert r["judgement"]["verdict"] == record_judge.FIRST   # בארגז החול אין שיא קודם
     assert lab.spent_today() == 0.5
-    # הרצה שנייה נשפטת מול הראשונה, עם הרעש שנמדד
+    # הרצה שנייה נשפטת מול הראשונה, לפי השופט מול השיא ועם הרעש שנמדד
     r2 = lab.run_variant(lab.build_prompt(), label="בדיקה2",
                          poster=lambda *a: {"text": read(AGAIN_TXT), "dollars": 0.5, "chunks": 7, "truncated": 0})
-    assert r2["judgement"]["verdict"] == "בתוך הרעש"
-    assert r2["judgement"]["measured_noise"] == 18
+    j2 = r2["judgement"]
+    assert r2["score"] == lab.score_text(read(AGAIN_TXT))
+    assert (j2["record_id"], j2["record_errors"], j2["record_percent"]) == (r["id"], r["score"]["errors"], r["score"]["percent"])
+    expected = record_judge.judge_one(r2["score"]["correct"], r2["score"]["known"], r["score"]["correct"])
+    assert {k: j2[k] for k in expected} == expected and j2["delta"] == r2["score"]["correct"] - r["score"]["correct"]
+    assert j2["verdict"] != record_judge.FIRST
+    assert j2["measured_noise"] == lab.MEASURED_NOISE["errors"]
     assert lab.spent_today() == 1.0
+    # אותו טקסט בדיוק כמו ההרצה הראשונה: אף פעם לא שיא חדש
+    r3 = lab.run_variant(lab.build_prompt(), label="בדיקה3",
+                         poster=lambda *a: {"text": read(RECORD_TXT), "dollars": 0.5, "chunks": 6, "truncated": 0})
+    assert r3["score"] == r["score"] and r3["judgement"]["verdict"] in (record_judge.EQUAL, record_judge.WITHIN_NOISE,
+                                                                       record_judge.BELOW)
+    # הפסיקה מסוגלת להיכשל: נוסח שקלקלנו בכוונה נפסק "מתחת לשיא"
+    r4 = lab.run_variant(lab.build_prompt(), label="בדיקה4",
+                         poster=lambda *a: {"text": spoil(read(RECORD_TXT)), "dollars": 0.5, "chunks": 6, "truncated": 0})
+    assert r4["judgement"]["verdict"] == record_judge.BELOW and r4["judgement"]["delta"] < 0
+    assert lab.spent_today() == 2.0
 
 
 def test_build_prompt_variants(tmp_path, monkeypatch):

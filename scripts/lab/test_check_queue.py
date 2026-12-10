@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import glob
-import hashlib
 import json
 import os
 import shutil
@@ -29,19 +28,8 @@ import listen_compare_routes as lcr  # noqa: E402
 import reference_corrections as rcorr  # noqa: E402
 
 REAL_ZIL = ec.ZIL_OLD
-REAL_REFS = os.path.join(ROOT, "benchmark_private", "references")
 needs_zil = pytest.mark.skipif(not os.path.exists(os.path.join(REAL_ZIL, "השוואה.json")),
                                reason="אין את נתוני שיעור זילברמן במחשב הזה")
-
-
-def tree_hash(root, pattern="**/*"):
-    h = hashlib.sha1()
-    for path in sorted(glob.glob(os.path.join(root, pattern), recursive=True)):
-        if os.path.isfile(path) and not path.endswith(".mp3"):
-            h.update(path.encode("utf-8"))
-            with open(path, "rb") as fh:
-                h.update(fh.read())
-    return h.hexdigest()
 
 
 # ====================================================================== משפחות וכתיב
@@ -153,9 +141,12 @@ def test_decided_places_are_not_in_the_queue():
 
 # ====================================================================== הכרעות — על עותק זמני
 @pytest.fixture
-def zil(tmp_path, monkeypatch):
-    """תיקיית שמיעה של זילברמן בעותק זמני (בלי השמע), תיקונים בתיקייה זמנית, ויומן הלקחים מזויף."""
-    real_hash = (tree_hash(REAL_ZIL, "*.json"), tree_hash(REAL_REFS))
+def zil(tmp_path, monkeypatch, real_data_guard):
+    """תיקיית שמיעה של זילברמן בעותק זמני (בלי השמע), תיקונים בתיקייה זמנית, ויומן הלקחים מזויף.
+
+    10.12.2026: "לא נגענו בהכרעות האמיתיות" נבדק בשומר real_data_guard (scripts/real_data_guard.py), שחוסם ורושם כל
+    ניסיון כתיבה של הבדיקות לשם. קודם הושוותה טביעת אצבע של התיקיות האמיתיות לפני ואחרי — וזה נכשל לשווא כשהמשתמש
+    שמר הכרעה או כלל בזמן שהבדיקה רצה."""
     copy = tmp_path / "zilberman"
     copy.mkdir()
     for path in glob.glob(os.path.join(REAL_ZIL, "*")):
@@ -181,7 +172,7 @@ def zil(tmp_path, monkeypatch):
         decisions._BASE.clear()
     with decisions._JOBS_LOCK:
         decisions._JOBS.clear()
-    assert (tree_hash(REAL_ZIL, "*.json"), tree_hash(REAL_REFS)) == real_hash, "נגענו בהכרעות האמיתיות!"
+    assert not real_data_guard, f"נגענו בהכרעות האמיתיות! {real_data_guard}"
 
 
 @needs_zil

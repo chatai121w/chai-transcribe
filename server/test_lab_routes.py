@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
 """בדיקות למרכז הבדיקות בשרת הראשי (lab_routes): שומר המחשב המקומי, הדפים, זהות המספרים מול הכלים
 הקיימים, ויומן ההכרעות עם ביטול וביצוע שוב — על תיקיית תיקונים זמנית בלבד (לא נוגעים בהכרעות האמיתיות)."""
-import hashlib
-import glob
 import io
 import json
 import os
@@ -19,7 +17,6 @@ for p in (os.path.join(ROOT, "scripts"), os.path.join(ROOT, "scripts", "lab")):
 
 import lab_routes  # noqa: E402
 
-REAL_REFS = os.path.join(ROOT, "benchmark_private", "references")
 
 
 def client(allowed=True):
@@ -28,17 +25,6 @@ def client(allowed=True):
     return app.test_client()
 
 
-def tree_hash(root):
-    h = hashlib.sha1()
-    for path in sorted(glob.glob(os.path.join(root, "**", "*"), recursive=True)):
-        if os.path.isfile(path):
-            h.update(path.encode("utf-8"))
-            with open(path, "rb") as fh:
-                h.update(fh.read())
-    return h.hexdigest()
-
-
-# ------------------------------------------------------------ שומר
 def test_only_this_computer():
     c = client(allowed=False)
     for url in ["/lab/", "/lab/sets/", "/lab/prompts/", "/lab/history/", "/lab/api/home", "/lab/static/lab-theme.css",
@@ -176,22 +162,22 @@ def test_memo_invalidated_by_decision(temp_refs):
     assert len(ext_after["ref"]["corrections"]) == len(ext_before["ref"]["corrections"]) + 1
 
 
-def test_dry_run_never_saves():
-    before = tree_hash(REAL_REFS)
+def test_dry_run_never_saves(real_data_guard):
+    """רץ מול תיקיית התיקונים האמיתית, ולכן עם השומר: כל ניסיון כתיבה לשם נחסם ונרשם (10.12.2026 — במקום
+    השוואת טביעת אצבע לפני ואחרי, שנכשלת לשווא כשהמשתמש מכריע בזמן הבדיקה)."""
     c = client()
     r = c.post("/lab/api/ext/ref/decide", json={"set": "zilberman", "item": "lesson", "dry_run": True,
                                                   "decision": "theirs", "ref_start": 0, "ref_end": 1, "new": "x"})
     assert r.status_code == 400
     assert c.post("/lab/api/ext/ref/undo", json={"set": "zilberman", "item": "lesson", "dry_run": True}).status_code == 400
-    assert tree_hash(REAL_REFS) == before
+    assert not real_data_guard, f"ניסיון יבש כתב להכרעות האמיתיות: {real_data_guard}"
 
 
 # ------------------------------------------------------------ יומן ההכרעות, ביטול וביצוע שוב (תיקייה זמנית)
 @pytest.fixture
-def temp_refs(tmp_path, monkeypatch):
+def temp_refs(tmp_path, monkeypatch, real_data_guard):
     import external_compare as ec
     import reference_corrections as rcorr
-    before = tree_hash(REAL_REFS)
     monkeypatch.setattr(rcorr, "ROOT", str(tmp_path))
     monkeypatch.setattr(ec, "_log_open_sessions", lambda *a, **k: None)      # לא לכתוב ביומן הלקחים האמיתי
     import decisions
@@ -202,7 +188,7 @@ def temp_refs(tmp_path, monkeypatch):
         decisions.wait_idle(*key)
     decisions._JOBS.clear()
     decisions._BASE.clear()
-    assert tree_hash(REAL_REFS) == before                                     # ההכרעות האמיתיות לא נגעו
+    assert not real_data_guard, f"נגענו בהכרעות האמיתיות: {real_data_guard}"   # השומר חוסם ורושם כל כתיבה לשם
 
 
 def test_undo_redo_and_log(temp_refs):
