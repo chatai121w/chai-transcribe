@@ -191,6 +191,30 @@ export function skipCurrent(state: QueueState): QueueState {
   });
 }
 
+/**
+ * "הקודם" (10.12.2026, בקשת המשתמש: "חץ ימינה — הקודם", לשמוע שוב או לשנות את התשובה): חזרה לשאלה שכבר עברת עליה.
+ * השאלה הנוכחית חוזרת לראש התור. אם ענית על השאלה ההיא — היא נפתחת שוב (ובלי התשובה ברשימת הביטולים), ומוחזר
+ * גם `resume`: המצב שאליו "הבא" מחזיר בלי לשנות כלום (התשובה הקודמת נשארת), ומזהה התשובה הקודמת, כדי שתשובה חדשה
+ * תחליף אותה. אם דילגת עליה — היא פשוט הנוכחית, ו"הבא" ידלג עליה שוב.
+ */
+export function backTo(state: QueueState, itemId: string): { state: QueueState; resume: QueueState | null; answerId: string | null } {
+  if (!state.byId[itemId] || state.current === itemId) return { state, resume: null, answerId: null };
+  const last = [...state.history].reverse().find(h => h.itemId === itemId) ?? null;
+  const wasAnswered = state.answered.includes(itemId);
+  const order = [...(state.current ? [state.current] : []), ...state.order.filter(x => x !== itemId)];
+  const back: QueueState = {
+    ...state, current: itemId, order,
+    answered: state.answered.filter(x => x !== itemId),
+    skipped: state.skipped.filter(x => x !== itemId),
+    history: state.history.filter(h => h.itemId !== itemId),
+    done: wasAnswered ? Math.max(0, state.done - 1) : state.done,
+  };
+  if (!wasAnswered || !last) return { state: back, resume: null, answerId: null };
+  const resume = next({ ...back, current: null, answered: [...back.answered, itemId], done: back.done + 1,
+    history: [...back.history, { itemId, answerId: last.answerId }] });
+  return { state: back, resume, answerId: last.answerId };
+}
+
 /** ביטול התשובה האחרונה: השאלה חוזרת להיות הנוכחית, והנוכחית חוזרת לראש התור. */
 export function undoLast(state: QueueState): { state: QueueState; undone: { itemId: string; answerId: string } | null } {
   const last = state.history[state.history.length - 1];

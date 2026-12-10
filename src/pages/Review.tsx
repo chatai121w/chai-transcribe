@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  Ban, Check, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
+  ArrowLeft, ArrowRight, Ban, Check, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
   Plus, Repeat, RotateCcw, ListChecks, FileText, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2, Gauge,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -19,17 +19,17 @@ import { playWindow, marginsInClip } from "@/lib/review/clipWindow";
 import { makeAnswer, newId, Outbox } from "@/lib/review/outbox";
 import { ReviewPlayer } from "@/lib/review/player";
 import {
-  answerCurrent, answerItem, reopenItem, currentItem, emptyQueue, mergeItems, next, passCurrent, progress, readingLine, recordingKey, recordings, selectItems,
+  answerCurrent, answerItem, backTo, reopenItem, currentItem, emptyQueue, mergeItems, next, passCurrent, progress, readingLine, recordingKey, recordings, selectItems,
   checkedLine, checkedRanges, flagsOf, severityOf, type Group, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
   clipBlob, fetchConflicts, fetchDoneMarks, fetchFullText, fetchMockText, fetchMyAnswers, fetchMockItems, fetchMockRecording, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
   type DoneMark, type OpsRow,
 } from "@/lib/review/source";
-import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
+import { contextFixesInPlace, mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
 import { addedWords, audioPiece, baseKey, canConfirm, counts as textCounts, expand as expandText, fixKeyOf, fixRuns, isLooseWord, isSuggestion, looseRun, settled, staleSpots, type LocalFixes, type RawChunk, type TextAudio, type TextUnit } from "@/lib/review/fulltext";
 import { answerText, buildMinutes, liveAnswers, statusText, type AnswerRow, type HistoryAnswer } from "@/lib/review/history";
-import { activeRules, appliesTo, applyText, applyToItems, autoPrefix, isSure, core, coversRule, edges, isRealWord, normalizePair, opNames, resolvedBy, ruleLine, sharedPrefix, staleEdits, type Rule } from "@/lib/review/rules";
+import { activeRules, appliesTo, applyText, applyToItems, autoPrefix, hasCondition, isSure, core, coversRule, edges, isRealWord, normalizePair, opNames, resolvedBy, ruleLine, sharedPrefix, staleEdits, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
 import type { AnswerOp, ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
@@ -262,8 +262,11 @@ export default function Review() {
   const shown = useMemo(() => applyToItems(items, rulesOf), [items, rulesOf]);
   /** המתג כבוי: התשובה כבר נשמרה, והמעבר לשאלה הבאה מחכה ללחיצה. */
   const [held, setHeld] = useState<null | { state: QueueState; opId: string; itemId: string; shown: string }>(null);
+  /** השאלות שעברת עליהן בסבב הזה, לפי הסדר — ל"הקודם" (10.12.2026) */
+  const [trail, setTrail] = useState<string[]>([]);
   /** התשובה האחרונה, לבדיקות אוטומטיות בלבד (מוצג כתכונה על הדף, לא למשתמש). */
   const [lastOp, setLastOp] = useState("");
+  const [lastNames, setLastNames] = useState("");                  // השמות שנשלחו עם התשובה האחרונה (לבדיקות: ההקשר שהוצג)
   const [toast, setToast] = useState<{ text: string; warn?: boolean } | null>(null);
   const [, setTick] = useState(0);
   const [clipState, setClipState] = useState<"none" | "loading" | "ready" | "missing">("none");
@@ -872,6 +875,7 @@ export default function Review() {
     setScreen(s.current ? "question" : "done");
   };
   const goNext = (s: QueueState) => {
+    if (cur && s.current !== cur.id) setTrail(t => [...t.filter(x => x !== cur.id), cur.id].slice(-200));
     resetQuestion();
     setQ(s);
     if (!s.current) { playerRef.current?.stop(); setScreen("done"); }
@@ -898,6 +902,13 @@ export default function Review() {
     setHeld(null);
   };
 
+  /** ההקשר שהוצג בשאלה (שתי מילים לכל צד, כפי שהן בטקסט הנכון — לפני כללי ההחלפה) נשלח עם התשובה (10.12.2026, יט6):
+   *  המחשב מזהה לפיו את המקום, גם אם השורה בענן קיבלה בינתיים מקום אחר. נוסע ברשימת השמות עם הסימון "@ctx:". */
+  const ctxTag = (it: ReviewItem): string[] => {
+    if (!/^r:/.test(it.place_key)) return [];
+    const before = (it.orig?.before ?? it.context_before).slice(-2), after = (it.orig?.after ?? it.context_after).slice(0, 2);
+    return [`@ctx:${JSON.stringify({ b: before, a: after })}`];
+  };
   /** `certain`: "ודאי" מהחלונית של המילה — תשובה אחת ודאית, בלי לשנות את המתג "ודאי" שבתחתית. */
   const answer = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean) => {
     if (!cur || busy.current) return;
@@ -922,9 +933,10 @@ export default function Review() {
     }
     const op = makeAnswer({
       item_id: cur.id, kind, chosen_text: kind === "pick" ? text : null, typed_text: kind === "typed" ? text : null,
-      certain: certain ?? prefs.certain, names: reading?.names ?? [], old_key: cur.old_key, label: cur.place,
+      certain: certain ?? prefs.certain, names: [...(reading?.names ?? []).slice(0, 7), ...ctxTag(cur)], old_key: cur.old_key, label: cur.place,
     });
     setLastOp(JSON.stringify({ kind: op.kind, chosen: op.chosen_text, typed: op.typed_text, certain: op.certain }));
+    setLastNames(JSON.stringify(op.names ?? []));
     if (DRY) say("מצב ניסיון — התשובה לא נשמרה", false, 1200);
     else await outbox.add(op);
     setSessionDone(m => ({ ...m, [cur.id]: { set_id: cur.set_id, item_id: cur.item_id, t0: cur.t0 } }));
@@ -1003,11 +1015,24 @@ export default function Review() {
     return out;
   }, [textChunks, recording]);
   /** ברירת המחדל לרמת הכלל: "אחוזים גבוהים" כשהמילה השגויה היא מילה אמיתית בשיעור ואין תנאי; אחרת "ודאי". */
+  /** כלל קיים בלי תנאי על אותה צורה שגויה (10.12.2026: כלל חדש "לוקח" את הצורה מהכלל הקיים — הכלל הוודאי "מרשל"
+   *  ירד כך בלי כוונה ל"אחוזים גבוהים"). */
+  const existingRuleFor = (word: string, target = "", strip?: boolean) => {
+    const forms = target ? normalizePair([word], target, strip).from : [core(word)];
+    return recRules.find(r => !hasCondition(r) && (r.from || []).some(f => forms.includes(core(f))));
+  };
   const askByDefault = (word: string, conditioned: boolean, target = "", strip?: boolean) => {
     if (conditioned) return false;
+    const ex = existingRuleFor(word, target, strip);
+    if (ex) return !isSure(ex);                                     // כמו הכלל הקיים על המילה הזאת
     // בודקים את הצורה שהכלל באמת שומר: "הגדרה ← הקדירה" נשמר כ"גדרה ← קדירה"
     const forms = target ? normalizePair([word], target, strip).from : [core(word)];
     return forms.some(f => isRealWord(f, knownWords));
+  };
+  /** שורה קטנה ליד הבחירה ברמה: יש כבר כלל על המילה — ומה הרמה שלו. */
+  const existingNote = (word: string, target = "", strip?: boolean) => {
+    const ex = existingRuleFor(word, target, strip);
+    return ex ? <p className="rv-note" data-testid="rv-rule-exists">כבר יש כלל: {ruleLine(ex)} · {isSure(ex) ? "ודאי" : "אחוזים גבוהים"}</p> : null;
   };
   const createRule = async (sources: string[], target: string, prefixes = true, strip?: boolean, afterWords?: string[], perm = false,
     extra: { next?: string[]; ask?: boolean; topics?: string[] } = {}): Promise<boolean> => {
@@ -1108,7 +1133,13 @@ export default function Review() {
   const placeWords = () => (cur?.place || "").split(/\s+/).filter(Boolean);
   /** המילים שהמשתמש קבע במקום המודגש של השאלה הזאת: מספר המילה ← מה שנקבע ("" = לא נאמרה; אותה מילה = אושרה). */
   const placeFixes = (): Record<number, string> => {
-    const out: Record<number, string> = {};
+    // מילה שתוקנה מתוך ההקשר של שאלה אחרת באותה הקלטה, ושייכת למקום הזה — מוצגת כאן מתוקנת מיד (10.12.2026)
+    const others = cur ? Object.entries(wordFixes).flatMap(([k, f]) => {
+      const [itemId, side, d] = k.split("|"), it = q.byId[itemId];
+      return it && itemId !== cur.id && recordingKey(it) === recordingKey(cur) && (side === "before" || side === "after")
+        ? [{ placeKey: it.place_key, side, d: Number(d), text: f.text }] : [];
+    }) : [];
+    const out: Record<number, string> = cur ? contextFixesInPlace(cur.place_key, others) : {};
     placeWords().forEach((_, wi) => { const f = optFixes[optKey(wi)]; if (f !== undefined) out[wi] = f; });
     return out;
   };
@@ -1248,6 +1279,25 @@ export default function Review() {
   };
 
   const skip = () => { if (held) goNext(held.state); else goNext(editMode ? passCurrent(q) : skipCurrent(q)); };
+  /** "הקודם" (10.12.2026): חזרה לשאלה שעברת עליה. אם ענית עליה — התשובה מוצגת כמו תשובה שמחכה במקום:
+   *  "הבא" משאיר אותה, תשובה אחרת מחליפה אותה, "בטל" מבטל אותה. */
+  const goBack = () => {
+    if (busy.current) return;
+    const ids = trail.filter(id => id !== cur?.id && q.byId[id]);
+    const id = ids[ids.length - 1];
+    if (!id) { say("אין שאלה קודמת בסבב הזה"); return; }
+    const { state, resume, answerId } = backTo(q, id);
+    setTrail(t => t.filter(x => x !== id));
+    playerRef.current?.stop();
+    resetQuestion();
+    setQ(state);
+    setScreen("question");
+    if (resume && answerId) {
+      const log = [...sessionLog].reverse().find(e => e.id === answerId);
+      const shownText = !log ? "" : log.kind === "unclear" ? "לא ברור" : (log.typed_text || log.chosen_text || "(כלום — המילים לא נאמרו)");
+      setHeld({ state: resume, opId: answerId, itemId: id, shown: shownText });
+    }
+  };
 
   const undo = async () => {
     if (held) { await withdrawHeld(); setHit(null); say("התשובה בוטלה"); return; }      // התשובה שמחכה במקום
@@ -1881,14 +1931,19 @@ export default function Review() {
     if (screen !== "question" || !cur || auth !== "in") return null;
     return (
       <footer className="rv-dock">
-        <div className="rv-dock-in rv-bar">
+        {/* 10.12.2026 (המשתמש): סמלים קטנים, הכול בשורה אחת; "אישור" שומר את מה שמוצג במקום המודגש; חצים לקודם ולבא; בלי "דלג" */}
+        <div className="rv-dock-in rv-bar" data-testid="rv-bar">
+          <button type="button" data-testid="rv-prev" aria-label="הקודם" disabled={!trail.some(id => id !== cur.id && q.byId[id])}
+            onClick={goBack}><ArrowRight className="i" /><span>הקודם</span></button>
           <button type="button" className="cert" aria-pressed={prefs.certain} aria-label="ודאי — שמעתי ואין ספק"
             onClick={() => { setPrefs({ certain: !prefs.certain }); say(prefs.certain ? "ודאי כבוי" : "ודאי: התשובות יסומנו \"שמעתי ואין ספק\"", false, 1800); }}>
             <CheckCircle2 className="i" /><span>ודאי</span></button>
           <button type="button" onClick={() => { setTyping(true); setTyped(cur.place || ""); }}><Pencil className="i" /><span>הקלד</span></button>
+          <button type="button" data-testid="rv-approve" aria-label="אישור" title="אישור: מה שמוצג במקום המודגש נכון" onClick={() => popYes(false)}>
+            <Check className="i" /><span>אישור</span></button>
           <button type="button" onClick={() => void answer("unclear", null)}><Ban className="i" /><span>לא ברור</span></button>
-          <button type="button" onClick={skip}><SkipForward className="i" /><span>{held || editMode ? "הבא" : "דלג"}</span></button>
           <button type="button" disabled={!q.history.length && !held} onClick={() => void undo()}><Undo2 className="i" /><span>בטל</span></button>
+          <button type="button" data-testid="rv-bar-next" aria-label="הבא" onClick={skip}><ArrowLeft className="i" /><span>הבא</span></button>
         </div>
       </footer>
     );
@@ -2008,6 +2063,7 @@ export default function Review() {
             const on = wordPop.ask ?? askByDefault((cur.orig?.place ?? cur.place).trim(), !!wordPop.after || !!wordPop.nextOn, wordPop.text.trim());
             return <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={on} data-testid="rv-wask" onClick={() => setWordPop(w => (w ? { ...w, ask: !on } : w))}>
               <span className="knob" aria-hidden="true" /><span>אחוזים גבוהים: לשאול אותי בכל מקום</span><b>{on ? "כן" : "לא"}</b></button>; })()}
+          {wordPop.all && existingNote((cur.orig?.place ?? cur.place).trim(), wordPop.text.trim())}
           <div className="rv-row" style={{ marginTop: 10 }}>
             <button className="rv-btn" type="button" onClick={() => void answer("unclear", null)}><Ban className="i" />לא ברור</button>
             {editMode && !held && editMode.answers[cur.id] && <button className="rv-btn" type="button" data-testid="rv-delete"
@@ -2061,6 +2117,7 @@ export default function Review() {
           {ctxPop.all && (() => { const on = !!ctxRuleExtra().ask;
             return <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={on} data-testid="rv-cask" onClick={() => setCtxPop(c => (c ? { ...c, ask: !on } : c))}>
               <span className="knob" aria-hidden="true" /><span>אחוזים גבוהים: לשאול אותי בכל מקום</span><b>{on ? "כן" : "לא"}</b></button>; })()}
+          {ctxPop.all && existingNote(ctxPop.word, ctxPop.text.trim(), ctxPop.strip)}
           {ctxPop.all && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!ctxPop.perm} data-testid="rv-cperm"
             onClick={() => setCtxPop(c => (c ? { ...c, perm: !c.perm } : c))}>
             <span className="knob" aria-hidden="true" /><span>קבוע: גם בשיעורים אחרים</span><b>{ctxPop.perm ? "כן" : "לא"}</b></button>}
@@ -2153,6 +2210,7 @@ export default function Review() {
             {dcut && !ruleDraft.edit && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={dOn} data-testid="rv-rule-strip"
               onClick={() => setRuleDraft(d => ({ ...d, strip: !dOn }))}>
               <span className="knob" aria-hidden="true" /><span>האות "{dcut}" בתחילת המילה אינה חלק ממנה ({core(sources[0]).slice(1)} ← {core(ruleDraft.to).slice(1)})</span><b>{dOn ? "כן" : "לא"}</b></button>}
+            {!ruleDraft.edit && sources[0] && existingNote(sources[0], ruleDraft.to.trim())}
             {draft && !!draft.from.length && <p className="rv-small rv-rulehint" data-testid="rv-rule-hint"><b>{ruleLine({ ...draft, after: dAfter, next: dNext })}</b>
               {dAsk ? " · לא יוחלף לבד: אשאל אותך בכל מקום" : solved ? ` · ${solved} מקומות ירדו מהתור` : " · אין כרגע מקומות בתור שהכלל פותר"}</p>}
             <button className="rv-btn primary" type="button" data-testid="rv-rule-add" onClick={() => void addDraftRule()}>{ruleDraft.edit ? <Check className="i" /> : <Plus className="i" />}{ruleDraft.edit ? "שמור" : "הוסף כלל"}</button>
@@ -2167,7 +2225,7 @@ export default function Review() {
   };
 
   return (
-    <div ref={rootRef} className="rv" dir="rtl" lang="he" data-rv-theme={prefs.theme} data-rv-last={lastOp} data-rv-screen={auth === "in" ? screen : "login"} style={{ ["--rv-size" as string]: `${prefs.size}px` }} data-testid="review-app"
+    <div ref={rootRef} className="rv" dir="rtl" lang="he" data-rv-theme={prefs.theme} data-rv-last={lastOp} data-rv-lastnames={lastNames} data-rv-screen={auth === "in" ? screen : "login"} style={{ ["--rv-size" as string]: `${prefs.size}px` }} data-testid="review-app"
       data-review-recording={recording ? recordingKey({ set_id: recording.split("/")[0], item_id: recording.split("/")[1] }) : ""}>
       {top}
       <main className="rv-main" aria-live="polite">{body()}</main>

@@ -239,13 +239,24 @@ def answer_to_request(ans: dict, item: dict) -> tuple[str, dict]:
     else:
         raise ValueError("סוג תשובה לא מוכר")
     names = ans.get("names") if isinstance(ans.get("names"), list) else []
+    # ההקשר שהטלפון הציג (גרסה 1.0.26 ואילך, יט6): נוסע ברשימת השמות עם הסימון "@ctx:" — והוא קובע, ולא השורה בענן
+    shown_ctx = None
+    for n in names:
+        if isinstance(n, str) and n.startswith("@ctx:"):
+            try:
+                got = json.loads(n[5:])
+                shown_ctx = {"before": [str(w) for w in got.get("b") or []][-2:], "after": [str(w) for w in got.get("a") or []][:2]}
+            except (ValueError, AttributeError):
+                shown_ctx = None
+    names = [n for n in names if not (isinstance(n, str) and n.startswith("@ctx:"))]
     return "decide", {**base, "id": base_key(item["place_key"]), "answer": answer, "certain": bool(ans.get("certain")),
                       # המילים שהמשתמש ראה (נשמרו עם התשובה) קובעות; השורה בענן יכולה לקבל בינתיים מקום אחר כשהסרגל זז
                       # (טז25/טז31, 10.12.2026: קודם נלקחו מילות השורה, והתשובה חלה בשקט על המילה שליד). בלי מילים
                       # בתשובה (גרסה ישנה) — מילות השורה, כמו קודם
                       "old_key": ans.get("old_key") or item.get("old_key") or "", "names": [str(n) for n in names[:8]],
                       # ההקשר שהוצג בשאלה (שמור בשורה): המקום מזוהה גם לפיו — טז42 — רק כשהמילים של התשובה הן של השורה
-                      **({"ctx": {"before": list(item.get("context_before") or [])[-2:], "after": list(item.get("context_after") or [])[:2]}}
+                      **({"ctx": shown_ctx} if shown_ctx is not None else
+                         {"ctx": {"before": list(item.get("context_before") or [])[-2:], "after": list(item.get("context_after") or [])[:2]}}
                          if not ans.get("old_key") or ans.get("old_key") == item.get("old_key") else {})}
 
 

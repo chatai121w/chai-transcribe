@@ -69,3 +69,27 @@ export function mergeFixes(place: string[], fixes: Record<number, string>, targe
 }
 
 export const piecesText = (pieces: Piece[]): string => pieces.map(p => p.text).filter(Boolean).join(" ");
+
+/** המקום בסרגל של שאלת "מקום בטקסט" ("r:התחלה-סוף", גם עם סיומת "~...") — או null לשאלת שמיעה. */
+export function refSpan(placeKey: string): [number, number] | null {
+  const m = /^r:(\d+)-(\d+)/.exec(String(placeKey || "").split("~")[0]);
+  return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+/**
+ * 10.12.2026 (המשתמש: "לקבל את התיקון ולהראות את התיקון מיידי בכותרת שבה הטקסט, ואת השאר להשאיר כשאלה"):
+ * מילה שתוקנה מתוך ההקשר של שאלה אחת, ושייכת למקום המודגש של שאלה אחרת — מוצגת מתוקנת בשאלה ההיא.
+ * מחזיר: מספר המילה במקום המודגש ← מה שנקבע. מילת הקשר במרחק d: לפני — המילה s−d; אחרי — המילה e+d−1 (כמו במחשב).
+ */
+export function contextFixesInPlace(placeKey: string, fixes: { placeKey: string; side: string; d: number; text: string }[]): Record<number, string> {
+  const span = refSpan(placeKey);
+  const out: Record<number, string> = {};
+  if (!span) return out;
+  for (const f of fixes) {
+    const o = refSpan(f.placeKey);
+    if (!o || f.placeKey === placeKey) continue;
+    const pos = f.side === "before" ? o[0] - f.d : o[1] + f.d - 1;
+    if (pos >= span[0] && pos < span[1]) out[pos - span[0]] = f.text;
+  }
+  return out;
+}

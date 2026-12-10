@@ -1041,7 +1041,7 @@ test('כלל של "אחוזים גבוהים" לא סוגר את המקום: ה�
   // בשאלה עצמה: ההצעה של הכלל מוצגת, ונגיעה בה היא התשובה
   await page.getByRole('button', { name: 'התחל' }).click();
   const place = page.getByTestId('rv-place');
-  for (let i = 0; i < 4 && (await place.innerText()).trim() !== 'אמר'; i++) await page.getByRole('button', { name: 'דלג' }).click();
+  for (let i = 0; i < 4 && (await place.innerText()).trim() !== 'אמר'; i++) await page.getByTestId('rv-bar-next').click();
   await expect(place).toHaveText('אמר');
   await expect(page.getByTestId('rv-hint')).toContainText('לפי כלל:');
   await expect(page.getByTestId('rv-hint')).toContainText('אומר');
@@ -1607,4 +1607,109 @@ test('"נכון" על מילה פתוחה שהכלל מציג אחרת שומר 
   await longPress(page, '[data-testid="rv-ftw"][data-s="1"]');
   await page.getByTestId('rv-tok').tap();
   expect(await opOf(page)).toEqual({ op: 'word-at', s: 1, e: 2, old: 'את', new: 'את', confirm: true });
+});
+
+// ------------------------------------------------------------------ 10.12.2026, 15:50: השורה התחתונה (כ1–כ6)
+test('השורה התחתונה: שבעה כפתורים קטנים בשורה אחת, בלי "דלג"; אישור, הבא, והקודם שמחזיר לשאלה שנענתה', async ({ page }) => {
+  await fakeQueue(page, STANDARD);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const bar = page.getByTestId('rv-bar'), place = page.getByTestId('rv-place');
+  const buttons = bar.locator('button');
+  await expect(buttons).toHaveCount(7);
+  expect(await buttons.evaluateAll(bs => bs.map(b => b.getAttribute('aria-label') || (b.textContent || '').trim())))
+    .toEqual(['הקודם', 'ודאי — שמעתי ואין ספק', 'הקלד', 'אישור', 'לא ברור', 'בטל', 'הבא']);
+  await expect(bar.getByText('דלג')).toHaveCount(0);
+  // שורה אחת: כל הכפתורים באותו גובה, ואף אחד לא חורג מהרוחב שלו (גם במסך של 390)
+  const boxes = await buttons.evaluateAll(bs => bs.map(b => { const r = b.getBoundingClientRect(); return { top: Math.round(r.top), over: b.scrollWidth > b.clientWidth + 1 }; }));
+  expect(new Set(boxes.map(b => b.top)).size).toBe(1);
+  expect(boxes.some(b => b.over)).toBe(false);
+  await expect(page.getByTestId('rv-prev')).toBeDisabled();                 // עוד לא עברנו על שום שאלה
+  // ✓ אישור: שומר את מה שמוצג במקום המודגש
+  const w0 = (await place.innerText()).trim();
+  await page.getByTestId('rv-approve').tap();
+  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: w0, typed: null, certain: false });
+  await expect(place).not.toHaveText(w0);                                   // מעבר אוטומטי אחרי תשובה (ברירת המחדל)
+  // ← הבא: לשאלה הבאה בלי לענות
+  const w1 = (await place.innerText()).trim();
+  await page.getByTestId('rv-bar-next').tap();
+  await expect(place).not.toHaveText(w1);
+  // → הקודם: לשאלה שדילגנו עליה, ושוב — לשאלה שנענתה: התשובה מוצגת, "הבא" משאיר אותה
+  await page.getByTestId('rv-prev').tap();
+  await expect(place).toHaveText(w1);
+  await expect(page.getByTestId('rv-held')).toHaveCount(0);
+  await page.getByTestId('rv-prev').tap();
+  await expect(place).toHaveText(w0);
+  await expect(page.getByTestId('rv-held')).toContainText(w0);
+  await page.getByTestId('rv-bar-next').tap();
+  await expect(place).toHaveText(w1);                                      // חזרה לאן שהיינו, והתשובה נשארה
+  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: w0, typed: null, certain: false });
+  // שוב אחורה, ותשובה אחרת מחליפה את הקודמת
+  await page.getByTestId('rv-prev').tap();
+  await expect(place).toHaveText(w0);
+  const other = w0.replace('מילה', 'מלה');
+  await page.locator('.rv-ans', { hasText: other }).first().tap();
+  expect(await lastAnswer(page)).toEqual({ kind: 'pick', chosen: other, typed: null, certain: false });
+});
+
+test('מילה שתוקנה מההקשר של שאלה אחת, ושייכת לשאלה אחרת: מוצגת שם מתוקנת מיד, והאישור שומר אותה עם שאר המילים', async ({ page }) => {
+  // שאלה א על מילה 10; שאלה ב על מילים 11–12. המילה השנייה אחרי א ("גימל", מילה 12) היא המילה השנייה של ב
+  await fakeQueue(page, [
+    place('r:10-11', 10, 'אלף', 'אלפא', 'אחת שתיים שלוש ארבע', 'בית גימל דלת הא'),
+    place('r:11-13', 20, 'בית גימל', 'בית גמל', 'שלוש ארבע אלף', 'דלת הא וו זין'),
+  ]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const placeEl = page.getByTestId('rv-place');
+  await expect(placeEl).toHaveText('אלף');
+  await page.locator('[data-testid="rv-ctx-after"][data-d="2"]').tap();
+  await expect(page.getByTestId('rv-cinput')).toHaveValue('גימל');
+  await page.getByTestId('rv-cinput').fill('גמליאל');
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
+  await page.getByTestId('rv-bar-next').tap();                              // לשאלה ב, בלי לענות על א
+  await expect(placeEl).toContainText('בית');
+  await expect(placeEl).toContainText('גמליאל');                            // התיקון מוצג מיד בשאלה שהמילה שייכת לה
+  await expect(placeEl).not.toContainText('גימל');
+  await page.getByTestId('rv-approve').tap();
+  expect(await lastAnswer(page)).toEqual({ kind: 'typed', chosen: null, typed: 'בית גמליאל', certain: false });
+});
+
+test('כלל חדש על מילה שכבר יש לה כלל: מתחיל באותה רמה של הכלל הקיים, ומראה אותו (10.12.2026, יט5)', async ({ page }) => {
+  // מה שקרה: הכלל הוודאי "מרשל" ירד ל"אחוזים גבוהים" — הטלפון סימן מראש "אחוזים גבוהים" כי המילה אמיתית בשיעור
+  const TEXT = { chunks: [{ key: '0', t0: 5, u: ['שמו', 'את', 'המכסה', 'על', 'גדרה', 'של', 'בשר', 'אתה', 'צודק'] }] };
+  await fakeQueue(page, KEDERA);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  await expect(page.getByTestId('rv-ftw')).toHaveCount(9);
+  await page.getByTestId('rv-tab-todo').tap();
+  await page.getByTestId('rv-rules-open').tap();
+  // "אתה" — מילה אמיתית: בלי כלל קיים מסומן "אחוזים גבוהים"; בוחרים "ודאי" ושומרים
+  await page.getByTestId('rv-rule-from').fill('אתה');
+  await page.getByTestId('rv-rule-to').fill('תתאה');
+  await expect(page.getByTestId('rv-rule-ask')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('rv-rule-exists')).toHaveCount(0);
+  await page.getByTestId('rv-rule-sure').tap();
+  await page.getByTestId('rv-rule-add').tap();
+  expect(await opOf(page)).toMatchObject({ op: 'rule', from: ['אתה'], to: 'תתאה', sure: true });
+  // שוב על אותה מילה: מתחיל ב"ודאי", כמו הכלל הקיים, ומראה אותו
+  await page.getByTestId('rv-rule-from').fill('אתה');
+  await page.getByTestId('rv-rule-to').fill('תתאה');
+  await expect(page.getByTestId('rv-rule-sure')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('rv-rule-exists')).toContainText('אתה ← תתאה');
+  await expect(page.getByTestId('rv-rule-exists')).toContainText('ודאי');
+});
+
+test('הטלפון שולח עם התשובה את ההקשר שהציג — שתי מילים לכל צד, לפני כללי ההחלפה (10.12.2026, יט6)', async ({ page }) => {
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-place')).toHaveText('גדרה');
+  await page.getByTestId('rv-approve').tap();
+  const names = JSON.parse((await page.getByTestId('review-app').getAttribute('data-rv-lastnames')) || '[]') as string[];
+  const tag = names.find(n => n.startsWith('@ctx:'));
+  expect(tag).toBeTruthy();
+  expect(JSON.parse(tag!.slice(5))).toEqual({ b: ['המכסה', 'על'], a: ['של', 'בשר'] });
+  expect(names.length).toBeLessThanOrEqual(8);
 });

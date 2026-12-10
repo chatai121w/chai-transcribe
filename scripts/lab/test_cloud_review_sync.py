@@ -481,6 +481,24 @@ def test_a_lock_left_by_a_process_that_is_gone_is_taken(tmp_path, monkeypatch):
     assert not lock.exists()
 
 
+def test_the_context_the_phone_showed_travels_with_the_answer_and_wins_over_the_row():
+    """יט6 (10.12.2026): מגרסה 1.0.26 הטלפון שולח עם התשובה את שתי המילים לכל צד שהוא הציג (ברשימת השמות, "@ctx:").
+    הן קובעות — גם כשהשורה בענן קיבלה בינתיים הקשר של מקום אחר. השמות של הנוסח נשארים נקיים מהסימון."""
+    item = {"set_id": "zilberman", "item_id": "lesson", "place_key": "r:40-41", "old_key": "לשער",
+            "context_before": ["אם", "צריך"], "context_after": ["כנגד", "כל"]}                 # השורה כבר של מקום אחר
+    shown = json.dumps({"b": ["מהשולחון", "יצטרך"], "a": ["נגד", "כל"]}, ensure_ascii=False)
+    ans = {"id": "c" * 8, "kind": "pick", "chosen_text": "לשער", "old_key": "לשער", "names": ["מילאי", "גמיני", "@ctx:" + shown]}
+    body = crs.answer_to_request(ans, item)[1]
+    assert body["ctx"] == {"before": ["מהשולחון", "יצטרך"], "after": ["נגד", "כל"]}
+    assert body["names"] == ["מילאי", "גמיני"]
+    # גרסה ישנה, בלי הסימון: ההקשר מהשורה, כמו קודם
+    old = crs.answer_to_request({**ans, "names": ["מילאי"]}, item)[1]
+    assert old["ctx"] == {"before": ["אם", "צריך"], "after": ["כנגד", "כל"]} and old["names"] == ["מילאי"]
+    # סימון שבור — לא מפיל: חוזרים להקשר מהשורה
+    bad = crs.answer_to_request({**ans, "names": ["@ctx:{לא תקין"]}, item)[1]
+    assert bad["ctx"]["before"] == ["אם", "צריך"] and bad["names"] == []
+
+
 def test_a_stuck_audio_tool_does_not_freeze_the_sync(monkeypatch):
     """10.12.2026: תוכנת השמע נתקעה במחשב, והסנכרון נתקע איתה מ-14:44 (התשובות מהטלפון לא נקלטו). עכשיו: אחרי הזמן
     הקצוב ממשיכים, ובאותו סבב לא מפעילים אותה שוב — וגם מדידת האורך מחזירה "לא ידוע" במקום להיתקע."""

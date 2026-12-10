@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  answerCurrent, answerItem, reopenItem, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordings, selectItems,
+  answerCurrent, answerItem, backTo, reopenItem, currentItem, emptyQueue, mergeItems, next, progress, readingLine, recordings, selectItems,
   skipCurrent, passCurrent, undoLast, visibleReadings, checkedLine, checkedRanges } from "./queue";
 import type { ReviewItem } from "./types";
 
@@ -91,6 +91,33 @@ describe("התור", () => {
     expect(selectItems(mixed, null, "", null, true, "").map(i => i.id)).toEqual(["heavy"]);
     const recs = recordings(items);
     expect(recs.find(r => r.key === "zilberman/lesson")).toMatchObject({ total: 2, counts: { a: 1, b: 1, c: 0 } });
+  });
+
+  it("הקודם (10.12.2026): חוזרים לשאלה שנענתה — היא נפתחת, \"הבא\" משאיר את התשובה, והנוכחית חוזרת לראש התור", () => {
+    let q = start([item("a", 0), item("b", 1), item("c", 2)]);
+    q = answerCurrent(q, "op-a");                                   // ענינו על a, עכשיו b
+    expect(currentItem(q)?.id).toBe("b");
+    const { state, resume, answerId } = backTo(q, "a");
+    expect(currentItem(state)?.id).toBe("a");
+    expect(answerId).toBe("op-a");
+    expect(state.answered).not.toContain("a");
+    expect(state.history.map(h => h.itemId)).not.toContain("a");    // "בטל" לא יבטל אותה פעמיים
+    expect(state.order[0]).toBe("b");                               // הנוכחית חוזרת לראש התור
+    expect(progress(state).done).toBe(progress(q).done - 1);
+    // "הבא" בלי שינוי: התשובה נשארת, וחוזרים לאותה שאלה שהיינו בה
+    expect(currentItem(resume!)?.id).toBe("b");
+    expect(resume!.answered).toContain("a");
+    expect(resume!.history).toContainEqual({ itemId: "a", answerId: "op-a" });
+    expect(progress(resume!).done).toBe(progress(q).done);
+    // שאלה שדילגנו עליה: פשוט חוזרת להיות הנוכחית, בלי תשובה להחליף
+    const skipped = skipCurrent(q);                                 // דילגנו על b, עכשיו c
+    const back = backTo(skipped, "b");
+    expect(currentItem(back.state)?.id).toBe("b");
+    expect(back.resume).toBeNull();
+    expect(back.state.order.filter(x => x === "b")).toEqual([]);    // לא כפולה בתור
+    // שאלה שהיא כבר הנוכחית, או שאינה קיימת — אין שינוי
+    expect(backTo(q, "b").state).toBe(q);
+    expect(backTo(q, "zzz").state).toBe(q);
   });
 
   it("נוסחים: שישה ראשונים ו'עוד'; השורה 'כתבו כך'", () => {

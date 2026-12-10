@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeFixes, piecesText } from "./wordfix";
+import { contextFixesInPlace, mergeFixes, piecesText, refSpan } from "./wordfix";
 
 const w = (s: string) => s.split(" ").filter(Boolean);
 const merged = (place: string, fixes: Record<number, string>, target: string) => piecesText(mergeFixes(w(place), fixes, w(target)));
@@ -45,5 +45,21 @@ describe("מילים שנקבעו במקום המודגש גוברות על הנ
   it("כמה מילים שנקבעו בבת אחת", () => {
     expect(merged("נת ברנת צדיקי סילביית הרמוא", { 2: "", 3: "שולחן" }, "נת ברנת צדיקי סילביית הרמוא")).toBe("נת ברנת שולחן הרמוא");
     expect(merged("נת ברנת צדיקי סילביית הרמוא", { 0: "נותן", 4: "הרמ\"א" }, "נת בר נת ציטט הרמא")).toBe("נותן בר נת ציטט הרמ\"א");
+  });
+});
+
+describe("מילה שתוקנה מההקשר של שאלה אחרת (10.12.2026)", () => {
+  it("מוצגת מתוקנת במקום המודגש של השאלה שהיא שייכת אליה — באותו חישוב כמו במחשב", () => {
+    // שאלה א על מילה 30; שאלה ב על מילים 32–33. תיקון של המילה השנייה אחרי א (d=2) הוא מילה 32 — הראשונה של ב
+    expect(contextFixesInPlace("r:32-34", [{ placeKey: "r:30-31", side: "after", d: 2, text: "מתוקנת" }])).toEqual({ 0: "מתוקנת" });
+    // לפני: d=1 לפני שאלה על 35 הוא מילה 34 — מחוץ ל-32–33
+    expect(contextFixesInPlace("r:32-34", [{ placeKey: "r:35-36", side: "before", d: 1, text: "x" }])).toEqual({});
+    expect(contextFixesInPlace("r:32-34", [{ placeKey: "r:35-36", side: "before", d: 2, text: "y" }])).toEqual({ 1: "y" });
+    // שאלה עם סיומת, שאלת שמיעה, והשאלה עצמה — לא משנים
+    expect(contextFixesInPlace("r:32-34~2", [{ placeKey: "r:30-31~1", side: "after", d: 2, text: "z" }])).toEqual({ 0: "z" });
+    expect(contextFixesInPlace("s:5", [{ placeKey: "r:30-31", side: "after", d: 2, text: "z" }])).toEqual({});
+    expect(contextFixesInPlace("r:32-34", [{ placeKey: "r:32-34", side: "after", d: 1, text: "z" }])).toEqual({});
+    expect(refSpan("r:7-9~x")).toEqual([7, 9]);
+    expect(refSpan("s:3")).toBeNull();
   });
 });

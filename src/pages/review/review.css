@@ -210,10 +210,12 @@
 .rv-dock{position:sticky;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);box-shadow:0 -6px 20px rgba(0,0,0,.06);
  padding:8px calc(env(safe-area-inset-right) + 8px) calc(env(safe-area-inset-bottom) + 8px) calc(env(safe-area-inset-left) + 8px)}
 .rv-dock-in{max-width:640px;margin:0 auto}
-.rv-bar{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
-.rv-bar button{min-height:58px;border-radius:14px;border:2px solid var(--line);background:var(--opt);display:flex;flex-direction:column;
- align-items:center;justify-content:center;gap:3px;padding:6px 4px;font-size:14px;font-weight:600;line-height:1.2;text-align:center}
-.rv-bar button svg.i{width:22px;height:22px;color:var(--iglyph)}
+/* 10.12.2026: שבעה כפתורים בשורה אחת, סמלים קטנים (בקשת המשתמש) */
+.rv-bar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.rv-bar button{min-height:48px;border-radius:12px;border:2px solid var(--line);background:var(--opt);display:flex;flex-direction:column;
+ align-items:center;justify-content:center;gap:2px;padding:4px 1px;font-size:11.5px;font-weight:600;line-height:1.15;text-align:center;min-width:0}
+.rv-bar button span{white-space:nowrap;overflow:hidden;text-overflow:clip;max-width:100%}
+.rv-bar button svg.i{width:17px;height:17px;color:var(--iglyph)}
 .rv-bar button:active{transform:scale(.97)}
 .rv-bar button:disabled{opacity:.4}
 .rv-bar button.cert[aria-pressed="true"]{border-color:var(--ok);background:var(--okbg);color:var(--ok)}
@@ -271,7 +273,7 @@
  .rv-chip{min-width:50px;min-height:50px;padding:0 6px}
  .rv-row .rv-btn{padding:8px 6px;gap:6px;white-space:nowrap;font-size:16px}
  .rv-row .rv-btn svg.i{width:20px;height:20px}
- .rv-bar button{font-size:13px}
+ .rv-bar button{font-size:11px}
 }
 
 /* טלפון עומד: כל השאלה — השמעה, משפט ושני נוסחים — נכנסת במסך אחד בלי גלילה */
@@ -301,7 +303,7 @@
  .rv-qa,.rv-pick{flex:1 1 0;min-width:0}
  .rv-pick{margin-top:0;padding-top:0}
  .rv-ans{min-height:56px}
- .rv-bar button{min-height:52px;flex-direction:row;gap:6px}
+ .rv-bar button{min-height:42px}
  .rv-sheet{max-height:92dvh}
 }
 
