@@ -28,7 +28,12 @@ export interface Rule {
   at?: number;
   /** כלל קבוע (09.12.2026): חל בכל השיעורים, ולא רק בשיעור שבו נוצר. */
   scope?: "global";
+  /** כלל קבוע "לפי נושא" (10.12.2026): חל רק על שיעורים שיש להם אחד מהנושאים האלה (גמרא, הלכה...). */
+  topics?: string[];
 }
+
+/** כלל חל על שיעור עם הנושאים האלה: כלל בלי נושאים — על כולם; עם נושאים — רק כשיש נושא משותף. כמו במחשב. */
+export const appliesTo = (r: Pick<Rule, "topics">, topics: string[]): boolean => !r.topics?.length || r.topics.some(t => topics.includes(t));
 
 /** השורה המיוחדת של כל הקלטה בענן, שאליה נשלחים תיקוני מילה וכללי החלפה. */
 export const OPS_KEY = "@ops";
@@ -300,13 +305,13 @@ export function seenCount(items: ReviewItem[], rule: Rule): number {
 export function rulesFromReadings(readings: Reading[]): Rule[] {
   // כלל עם תנאי "לפני" או ברמת "אחוזים גבוהים" נוסע עם text ריק והיעד ב-to: גרסה ישנה של האפליקציה מתעלמת ממנו,
   // במקום להחיל אותו ככלל ודאי בלי תנאי.
-  type Extra = Reading & { after?: string[]; next?: string[]; scope?: string; sure?: boolean; edits?: number; to?: string };
+  type Extra = Reading & { after?: string[]; next?: string[]; scope?: string; sure?: boolean; edits?: number; to?: string; topics?: string[] };
   return (readings || []).filter(r => r.key && (r.text || (r as Extra).to)).map(r => {
     const extra = r as Extra;
     return { id: r.key, from: [...r.names], to: r.text || extra.to || "", prefixes: r.is_main !== false,
       ...(extra.after?.length ? { after: [...extra.after] } : {}), ...(extra.next?.length ? { next: [...extra.next] } : {}),
       ...(extra.sure === false ? { sure: false } : {}), ...(extra.edits ? { edits: extra.edits } : {}),
-      ...(extra.scope === "global" ? { scope: "global" as const } : {}) };
+      ...(extra.scope === "global" ? { scope: "global" as const } : {}), ...(extra.topics?.length ? { topics: [...extra.topics] } : {}) };
   });
 }
 
@@ -327,6 +332,7 @@ export const coversRule = (covers: Rule, rule: Rule): boolean => {
   const cond = (r: Rule) => [...(r.after ?? [])].sort().join(" ") + "|" + [...(r.next ?? [])].sort().join(" ") + "|" + isSure(r);
   if (cond(covers) !== cond(rule)) return false;                                                                  // תנאי אחר או רמה אחרת: כלל אחר
   if ((covers.scope === "global") !== (rule.scope === "global")) return false;                                    // כלל קבוע וכלל של השיעור: שני כללים
+  if ([...(covers.topics ?? [])].sort().join(",") !== [...(rule.topics ?? [])].sort().join(",")) return false;     // נושאים אחרים: כלל אחר
   if (covers.to === rule.to && rule.from.every(f => covers.from.includes(f))) return true;
   // עותק מקומי מגרסה ישנה ("הגדרה ← הקדירה") מול הכלל כפי שהמחשב שומר אותו היום ("גדרה ← קדירה")
   const n = rule.prefixes ? normalizePair(rule.from, rule.to) : { from: rule.from, to: rule.to };

@@ -333,15 +333,58 @@ def _own(folder: str | None, include_removed: bool = False) -> list[dict]:
     return rules if include_removed else [r for r in rules if not r.get("removed")]
 
 
+TOPICS_FILE = "נושאים.json"        # בתיקיית השיעור: הנושאים שלו (גמרא, הלכה...) — לכללים "לפי נושא" (10.12.2026)
+
+
+def clean_topics(topics) -> list[str]:
+    """רשימת נושאים נקייה: בלי רווחים מיותרים, בלי כפילויות, עד 8."""
+    out: list[str] = []
+    for t in topics if isinstance(topics, list) else []:
+        t = re.sub(r"\s+", " ", str(t or "")).strip()[:30]
+        if t and t not in out:
+            out.append(t)
+    return out[:8]
+
+
+def topics_of(folder: str | None) -> list[str]:
+    """הנושאים של השיעור (מהקובץ נושאים.json בתיקייה שלו), או רשימה ריקה."""
+    if not folder or _is_global(folder):
+        return []
+    try:
+        with io.open(os.path.join(folder, TOPICS_FILE), encoding="utf-8") as handle:
+            return clean_topics((json.load(handle) or {}).get("topics"))
+    except (OSError, ValueError):
+        return []
+
+
+def set_topics(folder: str, topics) -> list[str]:
+    """קובע את הנושאים של השיעור. כלל "לפי נושא" חל על שיעור שיש לו לפחות נושא אחד משותף איתו."""
+    topics = clean_topics(topics)
+    path = os.path.join(folder, TOPICS_FILE)
+    tmp = f"{path}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+    with io.open(tmp, "w", encoding="utf-8") as handle:
+        json.dump({"topics": topics, "saved": time.strftime("%Y-%m-%d %H:%M:%S")}, handle, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+    return topics
+
+
+def applies_to(rule: dict, topics: list[str]) -> bool:
+    """כלל מהכללים הקבועים חל על שיעור: כלל בלי נושאים — על כולם; כלל עם נושאים — רק על שיעור עם נושא משותף."""
+    want = rule.get("topics") or []
+    return not want or bool(set(want) & set(topics))
+
+
 def load(folder: str | None, include_removed: bool = False, scope: str = "all") -> list[dict]:
     """הכללים שחלים על ההקלטה: קודם הכללים של השיעור, ואחריהם הכללים הקבועים (מסומנים scope="global").
+    כלל קבוע "לפי נושא" (עם topics) נכלל רק כשלשיעור יש נושא משותף איתו.
     כלל של השיעור קודם לכלל קבוע לאותה צורה שגויה. scope: "all" / "lesson" / "global"."""
     if not folder:
         return []
     own = _own(folder, include_removed)
     if scope == "lesson" or _is_global(folder):
         return own
-    shared = [{**r, "scope": "global"} for r in _own(global_store(folder), include_removed)]
+    mine = topics_of(folder)
+    shared = [{**r, "scope": "global"} for r in _own(global_store(folder), include_removed) if applies_to(r, mine)]
     return shared if scope == "global" else own + shared
 
 
@@ -414,9 +457,10 @@ def _save(folder: str, rules: list[dict]) -> None:
 
 
 def merge_key(rule: dict) -> tuple:
-    """שני כללים הם "אותו כלל" (ומתאחדים) רק כשהכול שווה חוץ מהצורות השגויות: היעד, אותיות השימוש, התנאים והרמה."""
+    """שני כללים הם "אותו כלל" (ומתאחדים) רק כשהכול שווה חוץ מהצורות השגויות: היעד, אותיות השימוש, התנאים, הנושאים
+    והרמה. (merge_key(...)[:5] — הכול חוץ מהרמה.)"""
     return (rule.get("to"), bool(rule.get("prefixes", True)), tuple(sorted(rule.get("after") or [])),
-            tuple(sorted(rule.get("next") or [])), is_sure(rule))
+            tuple(sorted(rule.get("next") or [])), tuple(sorted(rule.get("topics") or [])), is_sure(rule))
 
 
 def _cond_words(words) -> list[str]:
@@ -426,7 +470,7 @@ def _cond_words(words) -> list[str]:
 @locked
 def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via: str = "desktop",
         rule_id: str | None = None, asis: bool = False, after: list[str] | None = None, scope: str = "lesson",
-        nxt: list[str] | None = None, sure: bool = True) -> dict:
+        nxt: list[str] | None = None, sure: bool = True, topics: list[str] | None = None) -> dict:
     """מוסיף כלל. כלל עם אותו מזהה (שליחה חוזרת מהטלפון) לא נוסף שוב. צורות שכבר בכלל אחר עם אותו יעד מתאחדות אליו.
     after / nxt: תנאי על המילה שלפני / שאחרי. sure=False: כלל של "אחוזים גבוהים" (מציע, לא מחליף לבד)."""
     # asis: מי ששלח כבר החליט (הטלפון או דף השמיעה, שבהם המשתמש רואה מתג) — הכלל נשמר כפי שהגיע.
@@ -436,7 +480,8 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
         raise ValueError("כלל החלפה צריך לפחות צורה שגויה אחת, וצורה נכונה ששונה ממנה")
     after = _cond_words(after)                                      # תנאי: רק אחרי אחת מהמילים האלה
     nxt = _cond_words(nxt)                                          # תנאי: רק לפני אחת מהמילים האלה
-    probe = {"to": target, "prefixes": bool(prefixes), "after": after, "next": nxt, "sure": bool(sure)}
+    topics = clean_topics(topics) if scope == "global" else []    # כלל קבוע "לפי נושא": רק בשיעורים עם הנושאים האלה
+    probe = {"to": target, "prefixes": bool(prefixes), "after": after, "next": nxt, "sure": bool(sure), "topics": topics}
     if scope == "global" and not _is_global(folder):                # כלל קבוע: נשמר בתיקיית הכללים הקבועים, ולא בשיעור
         folder = global_store(folder)
         os.makedirs(folder, exist_ok=True)
@@ -451,7 +496,7 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
     for other in rules:
         if other.get("removed") or (other.get("to") == target and is_sure(other) == bool(sure)):
             continue                                                # אותו יעד ואותה רמה: מתאחדים (או שני כללים שחיים יחד)
-        if merge_key({**other, "to": target, "prefixes": prefixes})[:4] != merge_key(probe)[:4]:
+        if merge_key({**other, "to": target, "prefixes": prefixes})[:5] != merge_key(probe)[:5]:
             continue                                                # תנאים אחרים: כלל אחר
         left = [s for s in other.get("from") or [] if s not in sources]
         if len(left) != len(other.get("from") or []):
@@ -475,6 +520,8 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
         rule["next"] = nxt
     if not sure:
         rule["sure"] = False
+    if topics:
+        rule["topics"] = topics
     rules.append(rule)
     _save(folder, rules)
     return rule
@@ -493,7 +540,7 @@ def find(folder: str, rule_id: str) -> tuple[str, dict] | None:
 @locked
 def update(folder: str, rule_id: str, sources: list[str], target: str, prefixes: bool = True, after: list[str] | None = None,
            nxt: list[str] | None = None, sure: bool = True, scope: str | None = None, via: str = "desktop",
-           seen: list[str] | None = None) -> dict:
+           seen: list[str] | None = None, topics: list[str] | None = None) -> dict:
     """עריכה של כלל קיים (09.12.2026, בקשת המשתמש: "יהיה גם עריכה, הוספה, מחיקה"): הצורות השגויות, הצורה הנכונה,
     התנאים, הרמה, והאם הוא קבוע. המזהה נשאר, והכלל נכתב כפי שנשלח (מה שהמשתמש רואה במסך העריכה הוא מה שנשמר).
     scope: "lesson" / "global" מעביר את הכלל בין השיעור לכללים הקבועים; None משאיר אותו במקומו.
@@ -529,6 +576,10 @@ def update(folder: str, rule_id: str, sources: list[str], target: str, prefixes:
         fresh["next"] = _cond_words(nxt)
     if not sure:
         fresh["sure"] = False
+    lands_global = _is_global(target_store)
+    keep_topics = clean_topics(topics) if topics is not None else list(rule.get("topics") or [])
+    if lands_global and keep_topics:                              # הנושאים נשמרים רק בכלל קבוע
+        fresh["topics"] = keep_topics
     # תוספות שאוחדו לכלל (לפי מזהה, לביטול מהטלפון): נשארות רק צורות שעדיין בכלל
     merged = [{**m, "from": [f for f in m.get("from") or [] if f in src]} for m in rule.get("merged") or []]
     merged = [m for m in merged if m["from"]]
@@ -555,7 +606,7 @@ def _steal(rules: list[dict], mine: dict, now: str) -> None:
     for other in rules:
         if other is mine or other.get("removed") or other.get("id") == mine.get("id"):
             continue
-        if merge_key({**other, "to": mine["to"], "prefixes": mine["prefixes"]})[:4] != merge_key(mine)[:4]:
+        if merge_key({**other, "to": mine["to"], "prefixes": mine["prefixes"]})[:5] != merge_key(mine)[:5]:
             continue                                                # אותם תנאים; הרמה לא משנה (ראו add)
         left = [f for f in other.get("from") or [] if f not in mine["from"]]
         if len(left) != len(other.get("from") or []):

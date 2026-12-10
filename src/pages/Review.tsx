@@ -29,7 +29,7 @@ import {
 import { mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
 import { addedWords, audioPiece, baseKey, canConfirm, counts as textCounts, expand as expandText, fixKeyOf, fixRuns, isLooseWord, isSuggestion, looseRun, settled, staleSpots, type LocalFixes, type RawChunk, type TextAudio, type TextUnit } from "@/lib/review/fulltext";
 import { answerText, buildMinutes, liveAnswers, statusText, type AnswerRow, type HistoryAnswer } from "@/lib/review/history";
-import { activeRules, applyText, applyToItems, autoPrefix, isSure, core, coversRule, edges, isRealWord, normalizePair, opNames, resolvedBy, ruleLine, sharedPrefix, staleEdits, type Rule } from "@/lib/review/rules";
+import { activeRules, appliesTo, applyText, applyToItems, autoPrefix, isSure, core, coversRule, edges, isRealWord, normalizePair, opNames, resolvedBy, ruleLine, sharedPrefix, staleEdits, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
 import type { AnswerOp, ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
@@ -137,7 +137,7 @@ export default function Review() {
   const [drop, setDrop] = useState<null | "spd" | "vol">(null);
   const [rangeDraft, setRangeDraft] = useState({ a: "", b: "" });
   /** חלונית האפשרויות שנפתחת בנגיעה במילה המודגשת: כן, ודאי, לא, אפשרויות, כתיבה (09.12.2026) */
-  const [wordPop, setWordPop] = useState<null | { no: boolean; text: string; all?: boolean; after?: boolean; perm?: boolean;
+  const [wordPop, setWordPop] = useState<null | { no: boolean; text: string; all?: boolean; after?: boolean; perm?: boolean; byTopic?: boolean;
     /** הכלל יחול רק לפני המילה הבאה; ורמת הכלל: true — "אחוזים גבוהים" (שואל), false — "ודאי". לא נקבע = ברירת המחדל. */
     nextOn?: boolean; ask?: boolean }>(null);
   /** 09.12.2026 — תיקון של מילה מההקשר (לא המקום המודגש), וכללי החלפה לכל ההקלטה ("כל X הוא Y"). */
@@ -153,12 +153,12 @@ export default function Review() {
     /** רמת הכלל: true — "אחוזים גבוהים" (שואל), false — "ודאי". לא נקבע = ברירת המחדל לפי המילה. */
     ask?: boolean;
     /** כלל קבוע: יחול בכל השיעורים, ולא רק בזה. */
-    perm?: boolean }>(null);
+    perm?: boolean; byTopic?: boolean }>(null);
   /** 09.12.2026 — תיקון מילה במילה בתוך נוסח: המילים שתוקנו ביד גוברות כשמאשרים את הנוסח, ושאר המילים מאושרות כמו שהן. */
   const editWords = prefs.editWords;
   const [optFixes, setOptFixes] = useState<Record<string, string>>({});
   const [rulesOpen, setRulesOpen] = useState(false);
-  const [ruleDraft, setRuleDraft] = useState<{ from: string; to: string; prefixes: boolean; strip?: boolean; after?: string; perm?: boolean;
+  const [ruleDraft, setRuleDraft] = useState<{ from: string; to: string; prefixes: boolean; strip?: boolean; after?: string; perm?: boolean; byTopic?: boolean;
     /** "רק לפני המילה"; רמת הכלל (true — שואל); ומזהה הכלל שעורכים עכשיו. */
     next?: string; ask?: boolean; edit?: string }>({ from: "", to: "", prefixes: true });
   const [ops, setOps] = useState<OpsRow[]>([]);
@@ -197,7 +197,7 @@ export default function Review() {
     /** מקום שעוד לא הוכרע: המקום בתור הבדיקה שהתשובה נשמרת עליו. */
     item?: ReviewItem;
     /** "להחליף כך בכל השיעור" (כלל), והמתגים שלו: רק אחרי / רק לפני המילה הצמודה, אחוזים גבוהים, קבוע. */
-    all?: boolean; afterOn?: boolean; nextOn?: boolean; ask?: boolean; perm?: boolean;
+    all?: boolean; afterOn?: boolean; nextOn?: boolean; ask?: boolean; perm?: boolean; byTopic?: boolean;
     /** הוספת מילים שחסרות בטקסט (09.12.2026, בקשת המשתמש): לפני המילה או אחריה, והמילים עצמן.
         dupOk: המשתמש כבר הוזהר שהמילה כתובה שם, ובחר להוסיף בכל זאת. */
     add?: "before" | "after"; extra?: string; dupOk?: boolean }>(null);
@@ -247,13 +247,17 @@ export default function Review() {
       return changed ? { ...v, rules } : v;
     });
   }, [ops]);
+  /** הנושאים של שיעור (גמרא, הלכה...): מה שנקבע כאן ועוד לא חזר מהמחשב, או מה שהמחשב שלח. */
+  const [localTopics, setLocalTopics] = useState<Record<string, string[]>>({});
+  const topicsOf = useCallback((rec: string | null) => (rec ? localTopics[rec] ?? ops.find(o => o.recording === rec)?.topics ?? [] : []), [localTopics, ops]);
   const rulesOf = useCallback((rec: string) => {
     const cloud = ops.find(o => o.recording === rec)?.rules ?? [];
-    // כלל קבוע שנוצר או נערך מתוך שיעור אחר ועוד לא חזר מהמחשב: העותק המקומי שלו חל גם כאן
-    const elsewhere = Object.entries(localRules.rules).filter(([k]) => k !== rec).flatMap(([, l]) => l.filter(r => r.scope === "global"));
+    // כלל קבוע שנוצר או נערך מתוך שיעור אחר ועוד לא חזר מהמחשב: העותק המקומי שלו חל גם כאן (כלל "לפי נושא" — רק בנושא שלו)
+    const mineTopics = topicsOf(rec);
+    const elsewhere = Object.entries(localRules.rules).filter(([k]) => k !== rec).flatMap(([, l]) => l.filter(r => r.scope === "global" && appliesTo(r, mineTopics)));
     const mine = localRules.rules[rec] ?? [];
     return activeRules(cloud, [...mine, ...elsewhere.filter(g => !mine.some(m => m.id === g.id))], localRules.removed);
-  }, [ops, localRules]);
+  }, [ops, localRules, topicsOf]);
   /** התור אחרי כללי ההחלפה: מקום שכלל פתר לא נשאל, והנוסחים מוצגים אחרי הכלל. */
   const shown = useMemo(() => applyToItems(items, rulesOf), [items, rulesOf]);
   /** המתג כבוי: התשובה כבר נשמרה, והמעבר לשאלה הבאה מחכה ללחיצה. */
@@ -711,10 +715,15 @@ export default function Review() {
       let n = 0;
       for (const part of parts) {
         const s = part[0].s, e = part[part.length - 1].e, old = part.map(x => x.base).join(" ");
-        const sent = await sendOp({ op: "word-at", s, e, old, new: old, confirm: true, ...(certain ? { certain: true } : {}) }, `${certain ? "ודאי" : "אישור"}: ${old}`);
+        // מה שמוצג על המסך (אחרי כללי ההחלפה) הוא מה ש"נכון" מאשר. כשהכלל שינה את המילה ("המרשל" מוצגת "המהרש"ל"),
+        // נשמר תיקון למה שמוצג — ולא אישור של המילה הגולמית (תקלה מ-10.12: "המרשל" אושרה ונשארה למרות הכלל).
+        const shown = part.map(x => x.text).join(" ");
+        const changed = shown.split(/\s+/).map(core).join(" ") !== old.split(/\s+/).map(core).join(" ");
+        const sent = await sendOp(changed ? { op: "word-at", s, e, old, new: shown } : { op: "word-at", s, e, old, new: old, confirm: true, ...(certain ? { certain: true } : {}) },
+          changed ? `תיקון בטקסט: ${old} ← ${shown}` : `${certain ? "ודאי" : "אישור"}: ${old}`);
         if (!sent) break;
         setLastFix(part[0].s);
-        setTextFixes(f => { const c = { ...f }; part.forEach(x => { c[fixKeyOf(recording, x.s)] = { text: x.text, opId: sent, confirm: true }; }); return c; });
+        setTextFixes(f => { const c = { ...f }; part.forEach(x => { c[fixKeyOf(recording, x.s)] = changed ? { text: x.text, opId: sent } : { text: x.text, opId: sent, confirm: true }; }); return c; });
         n += part.length;
       }
       setTxtPop(null);
@@ -774,7 +783,7 @@ export default function Review() {
       // "להחליף כך בכל השיעור": אותה החלפה נשמרת גם ככלל (מילה אחת במילה אחת)
       if (mode === "save" && !back && txtPop.all && txtRuleOk(txtPop) && !/\s/.test(text) && core(text) !== core(u.base)) {
         const r = txtRule(txtPop);
-        await createRule([u.base], text, true, undefined, r.after, !!txtPop.perm, { next: r.next, ask: r.ask });
+        await createRule([u.base], text, true, undefined, r.after, !!txtPop.perm, { next: r.next, ask: r.ask, topics: txtPop.byTopic ? topicsOf(recording) : undefined });
       }
       // "הוסף עוד": החלונית נשארת פתוחה על אותה מילה, עם מה שכבר נוסף, והתיבה ריקה למילה הבאה
       if (more && mode === "save" && txtPop.add && !back) {
@@ -1000,7 +1009,7 @@ export default function Review() {
     return forms.some(f => isRealWord(f, knownWords));
   };
   const createRule = async (sources: string[], target: string, prefixes = true, strip?: boolean, afterWords?: string[], perm = false,
-    extra: { next?: string[]; ask?: boolean } = {}): Promise<boolean> => {
+    extra: { next?: string[]; ask?: boolean; topics?: string[] } = {}): Promise<boolean> => {
     if (!recording) return false;
     const { from, to } = normalizePair(sources, target, prefixes ? strip : false);
     if (!from.length || !to) { say("כלל החלפה צריך מילה שגויה ומילה נכונה, שונות זו מזו", true, 4000); return false; }
@@ -1009,16 +1018,27 @@ export default function Review() {
     const after = (afterWords ?? []).map(core).filter(Boolean);
     const nextWords = (extra.next ?? []).map(core).filter(Boolean);
     const rule: Rule = { id: newId(), from, to, prefixes, ...(after.length ? { after } : {}), ...(nextWords.length ? { next: nextWords } : {}),
-      ...(extra.ask ? { sure: false } : {}), ...(perm ? { scope: "global" as const } : {}) };
+      ...(extra.ask ? { sure: false } : {}), ...(perm ? { scope: "global" as const } : {}), ...(perm && extra.topics?.length ? { topics: extra.topics } : {}) };
     const solved = resolvedBy(applyToItems(recItems, () => recRules), rule);
     // מזהה אחד לכלל ולפעולה: כך ביטול של הכלל מוצא אותו גם בתור השליחה וגם במחשב
     const sent = await sendOp({ op: "rule", id: rule.id, from, to, prefixes, asis: true, sure: !extra.ask, ...(after.length ? { after } : {}),
-      ...(nextWords.length ? { next: nextWords } : {}), ...(perm ? { scope: "global" } : {}) }, `כלל: ${ruleLine(rule)}`, rule.id);
+      ...(nextWords.length ? { next: nextWords } : {}), ...(perm ? { scope: "global" } : {}), ...(rule.topics ? { topics: rule.topics } : {}) }, `כלל: ${ruleLine(rule)}`, rule.id);
     if (!sent) return false;
     setLocalRules(v => ({ ...v, rules: { ...v.rules, [recording]: [...(v.rules[recording] ?? []), rule] } }));
-    if (extra.ask) { say(`נשמר, ${perm ? "לכל השיעורים" : "לשיעור הזה"}: ${ruleLine(rule)} · אחוזים גבוהים: אשאל אותך בכל מקום`, false, 4200); return true; }
-    say(`${perm ? "נשמר לכל השיעורים" : "נשמר לכל השיעור"}: ${nextWords.length ? `לפני ${nextWords.join(", ")}: ` : ""}${after.length ? `אחרי ${after.join(", ")}: ` : ""}${from.join(", ")} ← ${to}` + (solved ? ` · ${solved} מקומות ירדו מהתור` : "") + (DRY ? " (מצב ניסיון)" : ""), false, 4200);
+    const where = rule.topics ? `לשיעורי ${rule.topics.join(", ")}` : perm ? "לכל השיעורים" : "לשיעור הזה";
+    if (extra.ask) { say(`נשמר, ${where}: ${ruleLine(rule)} · אחוזים גבוהים: אשאל אותך בכל מקום`, false, 4200); return true; }
+    say(`${rule.topics ? `נשמר ${where}` : perm ? "נשמר לכל השיעורים" : "נשמר לכל השיעור"}: ${nextWords.length ? `לפני ${nextWords.join(", ")}: ` : ""}${after.length ? `אחרי ${after.join(", ")}: ` : ""}${from.join(", ")} ← ${to}` + (solved ? ` · ${solved} מקומות ירדו מהתור` : "") + (DRY ? " (מצב ניסיון)" : ""), false, 4200);
     return true;
+  };
+  /** עריכת נושאי השיעור (null = לא עורכים). */
+  const [topicsEdit, setTopicsEdit] = useState<string | null>(null);
+  const saveTopics = async () => {
+    if (!recording || topicsEdit === null) return;
+    const topics = [...new Set(topicsEdit.split(/[,،\n]+/).map(t => t.replace(/\s+/g, " ").trim()).filter(Boolean))].slice(0, 8);
+    if (!(await sendOp({ op: "topics", topics }, `נושאי השיעור: ${topics.join(", ") || "אין"}`))) return;
+    setLocalTopics(v => ({ ...v, [recording]: topics }));
+    setTopicsEdit(null);
+    say(`נושאי השיעור: ${topics.join(", ") || "אין"}` + (DRY ? " (מצב ניסיון)" : ""));
   };
   const removeRule = async (rule: Rule) => {
     if (!recording) return;
@@ -1040,13 +1060,19 @@ export default function Review() {
     const after = list(ruleDraft.after), next = list(ruleDraft.next);
     const ask = ruleDraft.ask ?? sources.some(w => askByDefault(w, after.length + next.length > 0, ruleDraft.to.trim(), ruleDraft.edit || !ruleDraft.prefixes ? false : ruleDraft.strip));
     if (ruleDraft.edit) {
-      if (await editRule(ruleDraft.edit, sources, ruleDraft.to.trim(), ruleDraft.prefixes, after, next, ask, !!ruleDraft.perm)) setRuleDraft({ from: "", to: "", prefixes: true });
+      if (await editRule(ruleDraft.edit, sources, ruleDraft.to.trim(), ruleDraft.prefixes, after, next, ask, !!ruleDraft.perm, draftTopics())) setRuleDraft({ from: "", to: "", prefixes: true });
       return;
     }
-    if (await createRule(sources, ruleDraft.to.trim(), ruleDraft.prefixes, ruleDraft.strip, after, !!ruleDraft.perm, { next, ask })) setRuleDraft({ from: "", to: "", prefixes: true });
+    if (await createRule(sources, ruleDraft.to.trim(), ruleDraft.prefixes, ruleDraft.strip, after, !!ruleDraft.perm, { next, ask, topics: draftTopics() })) setRuleDraft({ from: "", to: "", prefixes: true });
+  };
+  /** הנושאים של כלל מהטופס: כשהמתג "רק בשיעורי..." דלוק — הנושאים של הכלל שעורכים, או של השיעור הזה. */
+  const draftTopics = (): string[] | undefined => {
+    if (!ruleDraft.perm || !ruleDraft.byTopic) return undefined;
+    const old = ruleDraft.edit ? recRules.find(r => r.id === ruleDraft.edit) : undefined;
+    return old?.topics?.length ? old.topics : topicsOf(recording);
   };
   /** עריכה של כלל קיים (09.12.2026): נשמר כפי שהוא בטופס, באותו מזהה. העותק המקומי גובר עד שהמחשב מתעדכן. */
-  const editRule = async (id: string, sources: string[], target: string, prefixes: boolean, afterWords: string[], nextWords: string[], ask: boolean, perm: boolean): Promise<boolean> => {
+  const editRule = async (id: string, sources: string[], target: string, prefixes: boolean, afterWords: string[], nextWords: string[], ask: boolean, perm: boolean, topics?: string[]): Promise<boolean> => {
     if (!recording) return false;
     const old = recRules.find(r => r.id === id);
     if (!old) { say("הכלל כבר לא קיים", true); return false; }
@@ -1056,9 +1082,9 @@ export default function Review() {
     if ([...sources, target].some(w => /\s/.test(w.trim()))) { say("כלל החלפה הוא של מילה אחת במילה אחת", true, 4000); return false; }
     const after = [...new Set(afterWords.map(core).filter(Boolean))], next = [...new Set(nextWords.map(core).filter(Boolean))];
     const rule: Rule = { id, from, to, prefixes, edits: (old.edits ?? 0) + 1, ...(after.length ? { after } : {}), ...(next.length ? { next } : {}),
-      ...(ask ? { sure: false } : {}), ...(perm ? { scope: "global" as const } : {}) };
+      ...(ask ? { sure: false } : {}), ...(perm ? { scope: "global" as const } : {}), ...(perm && topics?.length ? { topics } : {}) };
     const rule2: Rule = { ...rule, at: Date.now() };
-    const sent = await sendOp({ op: "rule-edit", id, from, to, prefixes, after, next, sure: !ask, scope: perm ? "global" : "lesson", seen: old.from },
+    const sent = await sendOp({ op: "rule-edit", id, from, to, prefixes, after, next, sure: !ask, scope: perm ? "global" : "lesson", seen: old.from, topics: perm && topics?.length ? topics : [] },
       `עריכת כלל: ${ruleLine(rule)}`);
     if (!sent) return false;
     setLocalRules(v => ({ ...v, rules: { ...v.rules, [recording]: [...(v.rules[recording] ?? []).filter(r => r.id !== id), rule2] } }));
@@ -1107,7 +1133,7 @@ export default function Review() {
     if (!ctxPop) return {};
     const next = ctxPop.nextOn && ctxPop.next ? [ctxPop.next] : [];
     const conditioned = !!(ctxPop.afterOn && ctxPop.prev) || next.length > 0;
-    return { next, ask: ctxPop.ask ?? askByDefault(ctxPop.word, conditioned, ctxPop.text.trim(), ctxPop.strip) };
+    return { next, ask: ctxPop.ask ?? askByDefault(ctxPop.word, conditioned, ctxPop.text.trim(), ctxPop.strip), topics: ctxPop.byTopic ? topicsOf(recording) : undefined };
   };
   const openCtx = (side: "before" | "after", d: number, word: string, shownWord: string, prev?: string, next?: string) => {
     const fixed = fixOf(side, d);
@@ -1212,7 +1238,7 @@ export default function Review() {
       const next = wordPop.nextOn && behind ? [behind] : [];
       const conditioned = !!(wordPop.after && before.length) || next.length > 0;
       void createRule([from], text, true, undefined, wordPop.after && before.length ? [before[before.length - 1]] : undefined, !!wordPop.perm,
-        { next, ask: wordPop.ask ?? askByDefault(from, conditioned, text) });
+        { next, ask: wordPop.ask ?? askByDefault(from, conditioned, text), topics: wordPop.byTopic ? topicsOf(recording) : undefined });
     }
     const r = cur.readings.find(x => x.text === text);
     if (r) { chooseReading(r, cur.readings.indexOf(r)); return; }
@@ -1968,6 +1994,9 @@ export default function Review() {
           {wordPop.all && (cur.orig?.before ?? cur.context_before).length > 0 && !/\s/.test((cur.orig?.place ?? cur.place).trim()) && <button type="button" className="rv-auto rv-allsw"
             role="switch" aria-checked={!!wordPop.perm} data-testid="rv-wperm" onClick={() => setWordPop(w => (w ? { ...w, perm: !w.perm } : w))}>
             <span className="knob" aria-hidden="true" /><span>קבוע: גם בשיעורים אחרים</span><b>{wordPop.perm ? "כן" : "לא"}</b></button>}
+          {wordPop && wordPop.perm && topicsOf(recording).length > 0 && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!wordPop.byTopic} data-testid="rv-wtopic"
+            onClick={() => setWordPop(x => (x ? { ...x, byTopic: !x.byTopic } : x))}>
+            <span className="knob" aria-hidden="true" /><span>רק בשיעורי {topicsOf(recording).join(", ")}</span><b>{wordPop.byTopic ? "כן" : "לא"}</b></button>}
           {wordPop.all && (cur.orig?.before ?? cur.context_before).length > 0 && !/\s/.test((cur.orig?.place ?? cur.place).trim()) && <button type="button" className="rv-auto rv-allsw"
             role="switch" aria-checked={!!wordPop.after} data-testid="rv-wafter" onClick={() => setWordPop(w => (w ? { ...w, after: !w.after } : w))}>
             <span className="knob" aria-hidden="true" /><span>רק אחרי "{core((cur.orig?.before ?? cur.context_before).slice(-1)[0])}"</span><b>{wordPop.after ? "כן" : "לא"}</b></button>}
@@ -2034,6 +2063,9 @@ export default function Review() {
           {ctxPop.all && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!ctxPop.perm} data-testid="rv-cperm"
             onClick={() => setCtxPop(c => (c ? { ...c, perm: !c.perm } : c))}>
             <span className="knob" aria-hidden="true" /><span>קבוע: גם בשיעורים אחרים</span><b>{ctxPop.perm ? "כן" : "לא"}</b></button>}
+          {ctxPop && ctxPop.perm && topicsOf(recording).length > 0 && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!ctxPop.byTopic} data-testid="rv-ctopic"
+            onClick={() => setCtxPop(x => (x ? { ...x, byTopic: !x.byTopic } : x))}>
+            <span className="knob" aria-hidden="true" /><span>רק בשיעורי {topicsOf(recording).join(", ")}</span><b>{ctxPop.byTopic ? "כן" : "לא"}</b></button>}
           {ctxPop.all && cut && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={stripOn} data-testid="rv-cstrip"
             onClick={() => setCtxPop(c => (c ? { ...c, strip: !stripOn } : c))}>
             <span className="knob" aria-hidden="true" /><span>האות "{cut}" בתחילת המילה אינה חלק ממנה ({core(ctxPop.word).slice(1)} ← {core(text).slice(1)})</span><b>{stripOn ? "כן" : "לא"}</b></button>}
@@ -2071,13 +2103,22 @@ export default function Review() {
         <div className="rv-sheet-in">
           <h2 className="rv-wpop-word" style={{ fontSize: 20 }}>כללי החלפה לכל השיעור</h2>
           <p className="rv-muted rv-small" style={{ margin: "0 0 10px" }}>מילה שהמנוע טועה בה שוב ושוב: קובעים פעם אחת מה היא באמת, והיא מוחלפת בכל השיעור הזה. מקומות שהכלל פותר לא נשאלים יותר.</p>
+          {/* הנושאים של השיעור: לפיהם חלים עליו כללים "לפי נושא" */}
+          <div className="rv-row" style={{ margin: "0 0 10px", alignItems: "center" }} data-testid="rv-topics">
+            {topicsEdit === null
+              ? <><span className="rv-small" style={{ flex: 1 }}>נושאי השיעור: <b data-testid="rv-topics-list">{topicsOf(recording).join(", ") || "אין"}</b></span>
+                <button className="rv-btn" type="button" aria-label="ערוך את נושאי השיעור" data-testid="rv-topics-edit" onClick={() => setTopicsEdit(topicsOf(recording).join(", "))}><Pencil className="i" /></button></>
+              : <><input type="text" dir="rtl" autoComplete="off" placeholder="גמרא, הלכה" data-testid="rv-topics-input" value={topicsEdit} style={{ flex: 1 }}
+                  onChange={e => setTopicsEdit(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveTopics(); } }} />
+                <button className="rv-btn primary" type="button" data-testid="rv-topics-save" onClick={() => void saveTopics()}><Check className="i" /></button></>}
+          </div>
           {!recRules.length && <p className="rv-small rv-muted" data-testid="rv-norules">עדיין אין כללים בשיעור הזה.</p>}
           {recRules.map(r => <div key={r.id} className="rv-rule" data-testid="rv-rule">
-            <span>{r.after?.length ? <small>אחרי {r.after.join(", ")}: </small> : null}{r.next?.length ? <small>לפני {r.next.join(", ")}: </small> : null}<b>{r.from.join(", ")}</b> ← <b>{r.to}</b>{r.sure === false ? <small data-testid="rv-rule-asks"> · שואל</small> : null}{r.scope === "global" ? <small data-testid="rv-rule-perm"> · קבוע</small> : null}{r.pending ? <small> · מחכה למחשב</small> : null}{!r.prefixes ? <small> · בלי אות בתחילת המילה</small> : null}</span>
+            <span>{r.after?.length ? <small>אחרי {r.after.join(", ")}: </small> : null}{r.next?.length ? <small>לפני {r.next.join(", ")}: </small> : null}<b>{r.from.join(", ")}</b> ← <b>{r.to}</b>{r.sure === false ? <small data-testid="rv-rule-asks"> · שואל</small> : null}{r.scope === "global" ? <small data-testid="rv-rule-perm"> · {r.topics?.length ? `שיעורי ${r.topics.join(", ")}` : "קבוע"}</small> : null}{r.pending ? <small> · מחכה למחשב</small> : null}{!r.prefixes ? <small> · בלי אות בתחילת המילה</small> : null}</span>
             {/* כלל שעוד מחכה למחשב לא עורכים (המחשב עוד לא מכיר אותו); במצב ניסיון שום דבר לא נשלח, ולכן אפשר */}
             {(!r.pending || DRY) && <button className="rv-btn" type="button" aria-label={`ערוך את הכלל ${r.to}`} data-testid="rv-rule-edit" aria-pressed={ruleDraft.edit === r.id}
               onClick={() => setRuleDraft({ from: r.from.join(", "), to: r.to, prefixes: r.prefixes, after: (r.after ?? []).join(", "), next: (r.next ?? []).join(", "),
-                ask: r.sure === false, perm: r.scope === "global", edit: r.id })}><Pencil className="i" /></button>}
+                ask: r.sure === false, perm: r.scope === "global", byTopic: !!r.topics?.length, edit: r.id })}><Pencil className="i" /></button>}
             <button className="rv-btn" type="button" aria-label={`בטל את הכלל ${r.to}`} data-testid="rv-rule-del" onClick={() => void removeRule(r)}><Ban className="i" />בטל</button>
           </div>)}
           <h3 data-testid="rv-rule-title">{ruleDraft.edit ? "עריכת כלל" : "כלל חדש"}</h3>
@@ -2102,6 +2143,9 @@ export default function Review() {
             <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!ruleDraft.perm} data-testid="rv-rule-perm-sw"
               onClick={() => setRuleDraft(d => ({ ...d, perm: !d.perm }))}>
               <span className="knob" aria-hidden="true" /><span>קבוע: גם בשיעורים אחרים</span><b>{ruleDraft.perm ? "כן" : "לא"}</b></button>
+            {ruleDraft.perm && (topicsOf(recording).length > 0 || ruleDraft.byTopic) && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!ruleDraft.byTopic} data-testid="rv-rule-topic-sw"
+              onClick={() => setRuleDraft(d => ({ ...d, byTopic: !d.byTopic }))}>
+              <span className="knob" aria-hidden="true" /><span>רק בשיעורי {(recRules.find(r => r.id === ruleDraft.edit)?.topics ?? topicsOf(recording)).join(", ")}</span><b>{ruleDraft.byTopic ? "כן" : "לא"}</b></button>}
             <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={ruleDraft.prefixes} data-testid="rv-rule-prefix"
               onClick={() => setRuleDraft(d => ({ ...d, prefixes: !d.prefixes }))}>
               <span className="knob" aria-hidden="true" /><span>גם כשיש אות בתחילת המילה (הגדרה ← הקדירה)</span><b>{ruleDraft.prefixes ? "כן" : "לא"}</b></button>
@@ -2186,6 +2230,9 @@ export default function Review() {
               {txtPop.all && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!txtPop.perm} data-testid="rv-tperm"
                 onClick={() => setTxtPop(p => (p ? { ...p, perm: !p.perm } : p))}>
                 <span className="knob" aria-hidden="true" /><span>קבוע: גם בשיעורים אחרים</span><b>{txtPop.perm ? "כן" : "לא"}</b></button>}
+              {txtPop && txtPop.perm && topicsOf(recording).length > 0 && <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={!!txtPop.byTopic} data-testid="rv-ttopic"
+            onClick={() => setTxtPop(x => (x ? { ...x, byTopic: !x.byTopic } : x))}>
+            <span className="knob" aria-hidden="true" /><span>רק בשיעורי {topicsOf(recording).join(", ")}</span><b>{txtPop.byTopic ? "כן" : "לא"}</b></button>}
             </>; })()}
             <div className="rv-row" style={{ marginTop: 10 }}>
               {!txtPop.item && txtPop.unit.t !== undefined && <button className="rv-btn" type="button" aria-label="השמע את המילה" data-testid="rv-tlisten" onClick={() => listenUnit(txtPop.unit)}><Play className="i" /></button>}

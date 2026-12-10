@@ -95,6 +95,8 @@ export async function fetchMockText(target = "zilberman/lesson"): Promise<FullTe
 
 /** השורה המיוחדת של כל הקלטה (09.12.2026): אליה נשלחים תיקוני מילה וכללי החלפה, והיא נושאת את הכללים שבתוקף. */
 export interface OpsRow { id: string; recording: string; rules: Rule[];
+  /** הנושאים של השיעור (גמרא, הלכה...), לכללים "לפי נושא". */
+  topics?: string[];
   /** שם ההקלטה ושם המבחן — כדי שהקלטה שכל המקומות שלה נענו תמשיך להופיע ברשימה (09.12.2026). */
   title?: string; setTitle?: string }
 export async function fetchOps(): Promise<OpsRow[]> {
@@ -102,7 +104,8 @@ export async function fetchOps(): Promise<OpsRow[]> {
   if (error) throw cloudError(error, "קריאת כללי ההחלפה");
   type Row = { id: string; set_id: string; item_id: string; set_title: string | null; item_title: string | null; readings: Reading[] | null };
   return ((data ?? []) as unknown as Row[]).map(r => ({ id: r.id, recording: `${r.set_id}/${r.item_id}`, rules: rulesFromReadings(r.readings ?? []),
-    title: r.item_title || r.item_id, setTitle: r.set_title || r.set_id }));
+    title: r.item_title || r.item_id, setTitle: r.set_title || r.set_id,
+    topics: [...((r.readings ?? []).find(x => x.key === "@topics")?.names ?? [])] }));
 }
 
 /** הערות מהמחשב: תשובות שלא הוחלו כי המקום כבר הוכרע אחרת. */

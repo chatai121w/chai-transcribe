@@ -329,3 +329,34 @@ def test_three_processes_adding_rules_together_lose_nothing(tmp_path):
     procs = [subprocess.Popen([_sys.executable, "-c", code, here, f, str(k)]) for k in range(3)]
     assert [p.wait(timeout=120) for p in procs] == [0, 0, 0]
     assert len(rr.load(f)) == 36 and rr.revision(f) == 36
+
+
+def test_rules_by_topic_apply_only_to_lessons_of_that_topic(tmp_path):
+    """10.12.2026 — המשתמש: "כלל קבוע בשיעורי גמרא והלכה... שיהיה גם אפשרות לכללים לשיעורים בנושאי...".
+    כלל קבוע עם נושאים חל רק על שיעור שיש לו נושא משותף; כלל קבוע בלי נושאים חל על כולם."""
+    gm, hl, other = tmp_path / "גמרא1", tmp_path / "הלכה1", tmp_path / "אחר"
+    for d in (gm, hl, other):
+        d.mkdir()
+    assert rr.topics_of(str(gm)) == []
+    assert rr.set_topics(str(gm), ["גמרא", " גמרא ", ""]) == ["גמרא"]
+    rr.set_topics(str(hl), ["הלכה", "בשר בחלב"])
+    r = rr.add(str(gm), ["חומרה"], "חומרא", scope="global", topics=["גמרא", "הלכה"], rule_id="hm")
+    assert r["topics"] == ["גמרא", "הלכה"]
+    rr.add(str(gm), ["מרשל"], 'מהרש"ל', scope="global", rule_id="all")
+    ids = lambda f: [(x["id"], x.get("scope")) for x in rr.load(str(f))]          # noqa: E731
+    assert ids(gm) == [("hm", "global"), ("all", "global")]
+    assert ids(hl) == [("hm", "global"), ("all", "global")]
+    assert ids(other) == [("all", "global")]                                       # שיעור בלי נושא משותף
+    assert rr.apply_text("החומרה הזאת", rr.load(str(hl)))[0] == "החומרא הזאת"
+    assert rr.apply_text("החומרה הזאת", rr.load(str(other)))[0] == "החומרה הזאת"
+    # נושאים של כלל: נשמרים בעריכה, ואפשר לשנות אותם; כלל של שיעור לא נושא נושאים
+    out = rr.update(str(gm), "hm", ["חומרה"], "חומרא")
+    assert out["topics"] == ["גמרא", "הלכה"]
+    out = rr.update(str(gm), "hm", ["חומרה"], "חומרא", topics=["הלכה"])
+    assert out["topics"] == ["הלכה"] and [x["id"] for x in rr.load(str(gm))] == ["all"]
+    assert "topics" not in rr.update(str(hl), "hm", ["חומרה"], "חומרא", scope="lesson")
+    # שני כללים קבועים לאותה צורה בנושאים שונים לא מתאחדים
+    rr.add(str(gm), ["תיקו"], "תיקו", scope="global", topics=["גמרא"], rule_id="t1") if False else None
+    a = rr.add(str(other), ["אמר"], "אומר", scope="global", topics=["גמרא"], rule_id="a1")
+    b = rr.add(str(other), ["אמר"], "אומר", scope="global", topics=["הלכה"], rule_id="a2")
+    assert a["id"] != b["id"]

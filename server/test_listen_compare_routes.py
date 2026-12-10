@@ -191,7 +191,7 @@ def test_closed_ranges_are_read_back_with_a_validity_check(tmp_path):
 def test_replace_rules_route_adds_lists_and_removes(lesson):
     """09.12.2026: כללי החלפה מדף השמיעה במחשב — אותו קובץ שהטלפון ומרכז הבדיקות קוראים."""
     c = client()
-    assert c.get("/listen/שיעור/rules").get_json() == {"rules": []}
+    assert c.get("/listen/שיעור/rules").get_json() == {"rules": [], "topics": []}
     got = c.post("/listen/שיעור/rules", json={"from": ["גדרה", "גדירה"], "to": "קדירה"}).get_json()
     assert [(r["from"], r["to"], r["prefixes"]) for r in got["rules"]] == [(["גדרה", "גדירה"], "קדירה", True)]
     assert os.path.exists(lesson / "כללי-החלפה.json")

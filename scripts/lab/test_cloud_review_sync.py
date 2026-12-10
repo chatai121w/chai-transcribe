@@ -357,6 +357,11 @@ def test_ops_row_is_closed_shape_and_carries_the_rules():
     new = crs.ops_row({**q, "rules": [{"id": "a", "from": ["אתה"], "to": "תתאה", "prefixes": True, "next": ["טועה"], "sure": False, "edits": 2},
                                        {"id": "y1", "from": ["צוללת"], "to": "סולדת", "prefixes": True, "after": ["יד"]}]})
     assert [(r["text"], r.get("to"), r.get("next"), r.get("sure"), r.get("edits")) for r in new["readings"]] ==         [("", "תתאה", ["טועה"], False, 2), ("סולדת", None, None, None, None)]
+    # כלל "לפי נושא" נושא את הנושאים, והשורה נושאת את נושאי השיעור ("נוסח" בלי text ובלי to — אפליקציה ישנה מתעלמת)
+    topic = crs.ops_row({**q, "topics": ["גמרא", "הלכה"], "rules": [{"id": "h", "from": ["חומרה"], "to": "חומרא", "prefixes": True,
+                                                                    "scope": "global", "topics": ["גמרא", "הלכה"]}]})
+    assert topic["readings"][0]["topics"] == ["גמרא", "הלכה"] and topic["readings"][0]["scope"] == "global"
+    assert topic["readings"][-1] == {"text": "", "key": "@topics", "count": 0, "families": [], "names": ["גמרא", "הלכה"], "is_ref": False, "is_main": False}
 
 
 def test_pull_routes_ops_and_never_reopens_or_closes_the_ops_item(tmp_path):

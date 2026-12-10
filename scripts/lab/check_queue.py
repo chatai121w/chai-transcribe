@@ -170,7 +170,7 @@ def _stamp(set_id: str, item_id: str) -> tuple:
     corr = (os.path.getmtime(p), os.path.getsize(p)) if os.path.exists(p) else None
     folder = listen_folder(set_id, item_id)
     extra = []
-    for name in (replace_rules.FILE, SAMPLE_FILE):                 # כלל החלפה חדש או מדגם חדש — התור נבנה מחדש
+    for name in (replace_rules.FILE, SAMPLE_FILE, replace_rules.TOPICS_FILE):   # כלל חדש, מדגם חדש או נושאים — התור נבנה מחדש
         f = os.path.join(folder, name) if folder else ""
         extra.append((os.path.getmtime(f), os.path.getsize(f)) if f and os.path.exists(f) else None)
     g = os.path.join(replace_rules.global_store(folder), replace_rules.FILE) if folder else ""       # הכללים הקבועים, לכל השיעורים
@@ -234,7 +234,8 @@ def build(set_id: str, item_id: str) -> dict:
     item_title = next((x["title"] for x in ec.list_items(set_id) if x["id"] == item_id), item_id)
     out = {"set": set_id, "item": item_id, "title": ec.SETS[set_id]["title"], "item_title": item_title,
            "items": items, "counts": counts,
-           "total": len(items), "stats": stats, "rules": rules, "tier_he": TIER_HE, "built_in": round(time.time() - t0, 2),
+           "total": len(items), "stats": stats, "rules": rules, "topics": replace_rules.topics_of(folder) if folder else [],
+           "tier_he": TIER_HE, "built_in": round(time.time() - t0, 2),
            "families": sorted({family_he(f) for f in fams.values() if f}), "timed": any(q["t0"] is not None for q in items)}
     with _CACHE_LOCK:
         _CACHE[(set_id, item_id)] = (stamp, out)
@@ -1209,7 +1210,8 @@ def add_rule(body: dict, via: str = "desktop") -> dict:
     ticket = _before_ruler_change(set_id, item_id)
     rule = replace_rules.add(folder, sources, target, prefixes=body.get("prefixes", True) is not False, via=via,
                              rule_id=str(body.get("id") or "")[:60] or None, asis=bool(body.get("asis")), after=after,
-                             scope="global" if body.get("scope") == "global" else "lesson", nxt=nxt, sure=sure)
+                             scope="global" if body.get("scope") == "global" else "lesson", nxt=nxt, sure=sure,
+                             topics=body.get("topics") if isinstance(body.get("topics"), list) else None)
     with _CACHE_LOCK:
         _CACHE.pop((set_id, item_id), None)
         if body.get("scope") == "global":
@@ -1269,12 +1271,26 @@ def edit_rule(body: dict, via: str = "desktop") -> dict:
     rule = replace_rules.update(folder, rule_id, sources, target, prefixes=body.get("prefixes", True) is not False,
                                 after=_cond_list(body.get("after")), nxt=_cond_list(body.get("next")),
                                 sure=body.get("sure", True) is not False, scope=scope, via=via,
-                                seen=[_clean(x) for x in body["seen"] if _clean(x)] if isinstance(body.get("seen"), list) else None)
+                                seen=[_clean(x) for x in body["seen"] if _clean(x)] if isinstance(body.get("seen"), list) else None,
+                                topics=body.get("topics") if isinstance(body.get("topics"), list) else None)
     with _CACHE_LOCK:
         _CACHE.clear()                                              # כלל קבוע (לפני או אחרי העריכה) נוגע לכל ההקלטות
     _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""),
                         {"action": "rule-edit", "via": via, "from": rule["from"], "to": rule["to"], "rule": rule["id"]})
     return {"kind": "rule-edit", "saved": True, "rule": rule, "resolved": before - build(set_id, item_id)["total"]}
+
+
+def set_topics(body: dict, via: str = "desktop") -> dict:
+    """הנושאים של השיעור (10.12.2026): body.topics — רשימה. כללים "לפי נושא" חלים על שיעור שיש לו נושא משותף איתם."""
+    set_id, item_id, folder = _rules_folder(body)
+    if body.get("dry_run"):
+        return {"dry_run": True, "kind": "topics", "saved": False}
+    ticket = _before_ruler_change(set_id, item_id)
+    topics = replace_rules.set_topics(folder, body.get("topics") if isinstance(body.get("topics"), list) else [])
+    with _CACHE_LOCK:
+        _CACHE.pop((set_id, item_id), None)
+    _after_ruler_change(set_id, item_id, ticket, str(body.get("session") or ""), {"action": "topics", "via": via, "topics": topics})
+    return {"kind": "topics", "saved": True, "topics": topics}
 
 
 def remove_rule(body: dict, via: str = "desktop") -> dict:

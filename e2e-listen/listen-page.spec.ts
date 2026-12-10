@@ -25,6 +25,7 @@ test.beforeEach(async ({ page }) => {
   fs.rmSync(path.join(FOLDER, 'גיבויי-החלטות'), { recursive: true, force: true });
   fs.rmSync(path.join(FOLDER, 'כללי-החלפה.json'), { force: true });
   fs.rmSync(path.join(FOLDER, 'כללים-קבועים'), { recursive: true, force: true });
+  fs.rmSync(path.join(FOLDER, 'נושאים.json'), { force: true });
   await page.addInitScript(() => {                     // בלי קול בזמן הבדיקות
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () { this.muted = true; return play.call(this); };
@@ -507,4 +508,31 @@ test('עריכת כלל, תנאי "רק לפני", ורמת "אחוזים גבו
   await page.click('#ruleeditoff');
   await expect(page.locator('#rulefrom')).toHaveValue('');
   await expect(page.locator('#ruleadd')).toContainText('הוסף כלל');
+});
+
+test('דף השמיעה: נושאי השיעור, וכלל קבוע "רק בשיעורי..."', async ({ page }) => {
+  const w = await ev<string[]>(page, 'DATA.base_words.slice(0, 6)');
+  await page.click('#rulesbtn');
+  await expect(page.locator('#ruletopicbox')).toBeHidden();
+  await page.fill('#lessontopics', 'גמרא, הלכה');
+  await page.click('#topicssave');
+  const topicsFile = path.join(FOLDER, 'נושאים.json');
+  await expect.poll(() => (fs.existsSync(topicsFile) ? JSON.parse(fs.readFileSync(topicsFile, 'utf-8')).topics : null)).toEqual(['גמרא', 'הלכה']);
+  await expect(page.locator('#lessontopics')).toHaveValue('גמרא, הלכה');
+  await page.fill('#rulefrom', w[3]);
+  await page.fill('#ruleto', 'לפינושא');
+  await page.check('#ruleperm');
+  await expect(page.locator('#ruletopicbox')).toBeVisible();
+  await expect(page.locator('#ruletopicnames')).toHaveText('גמרא, הלכה');
+  await page.check('#ruletopic');
+  await page.click('#ruleadd');
+  await expect(page.locator('.rulerow')).toContainText('שיעורי גמרא, הלכה');
+  const rules = JSON.parse(fs.readFileSync(path.join(FOLDER, 'כללים-קבועים', 'כללי-החלפה.json'), 'utf-8')).rules;
+  expect(rules[0].topics).toEqual(['גמרא', 'הלכה']);
+  expect(await ev(page, 'buildFinal().text.split(" ")[3]')).toBe('לפינושא');
+  // נושאי השיעור משתנים כך שאין נושא משותף: הכלל כבר לא חל על השיעור
+  await page.fill('#lessontopics', 'אגדה');
+  await page.click('#topicssave');
+  await expect(page.locator('.rulerow')).toHaveCount(0);
+  expect(await ev(page, 'buildFinal().text.split(" ")[3]')).toBe(w[3]);
 });

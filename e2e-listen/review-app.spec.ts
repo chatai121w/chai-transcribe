@@ -1007,7 +1007,7 @@ test('עריכת כלל: נגיעה בעיפרון ממלאת את הטופס, "
   await expect(page.getByTestId('rv-rule-hint')).toContainText('2 מקומות ירדו מהתור');
   await page.getByTestId('rv-rule-add').tap();
   // seen: הצורות שהטופס הציג כשהעריכה התחילה — כדי שצורה שנוספה לכלל בינתיים במחשב לא תימחק
-  expect(await opOf(page)).toEqual({ op: 'rule-edit', id, from: ['גדרה', 'גדירה'], to: 'קדירה', prefixes: true, after: [], next: [], sure: true, scope: 'lesson', seen: ['גדרה'] });
+  expect(await opOf(page)).toEqual({ op: 'rule-edit', id, from: ['גדרה', 'גדירה'], to: 'קדירה', prefixes: true, after: [], next: [], sure: true, scope: 'lesson', seen: ['גדרה'], topics: [] });
   await expect(page.getByTestId('rv-rule')).toHaveCount(1);                    // אותו כלל, לא כלל נוסף
   await expect(page.getByTestId('rv-rule')).toContainText('גדרה, גדירה ← קדירה');
   await expect(page.getByTestId('rv-rule-title')).toHaveText('כלל חדש');
@@ -1550,4 +1550,64 @@ test('מקום שתוקן בחלקו: המילים שנשארו הן שאלה ב
   await expect(w(4)).toHaveAttribute('data-kind', 'p');
   await expect(w(4)).toHaveText(/ברמ"א/);
   await expect(page.getByTestId('rv-ft-open')).toHaveCount(0);
+});
+
+test('כללים לפי נושא: נושאי השיעור, והמתג "רק בשיעורי..." ליד "קבוע"', async ({ page }) => {
+  // בקשת המשתמש (10.12, 11:40): "כלל קבוע בשיעורי גמרא והלכה... שיהיה גם אפשרות לכללים לשיעורים בנושאי..."
+  await fakeQueue(page, KEDERA);
+  await openRecording(page);
+  await page.getByTestId('rv-rules-open').tap();
+  await expect(page.getByTestId('rv-topics-list')).toHaveText('אין');
+  // בלי נושאים לשיעור: אין מתג "רק בשיעורי..."
+  await page.getByTestId('rv-rule-perm-sw').tap();
+  await expect(page.getByTestId('rv-rule-topic-sw')).toHaveCount(0);
+  await page.getByTestId('rv-rule-perm-sw').tap();
+  // קובעים נושאים לשיעור
+  await page.getByTestId('rv-topics-edit').tap();
+  await page.getByTestId('rv-topics-input').fill('גמרא, הלכה ,גמרא');
+  await page.getByTestId('rv-topics-save').tap();
+  expect(await opOf(page)).toEqual({ op: 'topics', topics: ['גמרא', 'הלכה'] });
+  await expect(page.getByTestId('rv-topics-list')).toHaveText('גמרא, הלכה');
+  // כלל קבוע לפי נושא
+  await page.getByTestId('rv-rule-from').fill('חומרה');
+  await page.getByTestId('rv-rule-to').fill('חומרא');
+  await page.getByTestId('rv-rule-perm-sw').tap();
+  await expect(page.getByTestId('rv-rule-topic-sw')).toContainText('רק בשיעורי גמרא, הלכה');
+  await page.getByTestId('rv-rule-topic-sw').tap();
+  await page.getByTestId('rv-rule-add').tap();
+  expect(await opOf(page)).toMatchObject({ op: 'rule', from: ['חומרה'], to: 'חומרא', scope: 'global', topics: ['גמרא', 'הלכה'] });
+  await expect(page.locator('.rv-toast')).toContainText('נשמר לשיעורי גמרא, הלכה');
+  await expect(page.getByTestId('rv-rule-perm')).toHaveText(/שיעורי גמרא, הלכה/);
+  // עריכה: המתג מתמלא, וכיבוי שלו הופך את הכלל לקבוע לכל השיעורים
+  await page.getByTestId('rv-rule-edit').tap();
+  await expect(page.getByTestId('rv-rule-topic-sw')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('rv-rule-topic-sw').tap();
+  await page.getByTestId('rv-rule-add').tap();
+  expect(await opOf(page)).toMatchObject({ op: 'rule-edit', scope: 'global', topics: [] });
+  await expect(page.getByTestId('rv-rule-perm')).toHaveText(/קבוע/);
+  // גם בחלונית של מילה: "להחליף כך בכל השיעור" ← "קבוע" ← "רק בשיעורי..."
+  await page.locator('.rv-sheet').getByRole('button', { name: 'סגור' }).click();
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await page.getByTestId('rv-ctx').first().tap();
+  await page.getByTestId('rv-cinput').fill('מילהאחרת');
+  await page.getByTestId('rv-call').tap();
+  await expect(page.getByTestId('rv-ctopic')).toHaveCount(0);
+  await page.getByTestId('rv-cperm').tap();
+  await expect(page.getByTestId('rv-ctopic')).toContainText('רק בשיעורי גמרא, הלכה');
+});
+
+test('"נכון" על מילה פתוחה שהכלל מציג אחרת שומר את מה שמוצג, ולא את המילה הגולמית', async ({ page }) => {
+  // תקלה מ-10.12: "המרשל" הוצגה "המהרש"ל" (כלל של השיעור), המשתמש לחץ "נכון", ונשמרה "המרשל" כמאושרת
+  const TEXT = { chunks: [{ key: '0', t0: 5, u: ['מביאים', ['את', 'את', 'o', 'w:9', 1], ['המהרש"ל', 'המרשל', 'o', 'w:9', 1], ['אומר', 'אומר', 'o', 'w:9', 1], 'סוף'] }] };
+  await fakeQueue(page, STANDARD);
+  await page.route('**/lab/api/text/**', r => r.fulfill({ json: TEXT }));
+  await openRecording(page);
+  await page.getByTestId('rv-tab-text').tap();
+  await longPress(page, '[data-testid="rv-ftw"][data-s="2"]');
+  await page.getByTestId('rv-tok').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 2, e: 3, old: 'המרשל', new: 'המהרש"ל' });
+  // מילה שהכלל לא שינה: אישור רגיל
+  await longPress(page, '[data-testid="rv-ftw"][data-s="1"]');
+  await page.getByTestId('rv-tok').tap();
+  expect(await opOf(page)).toEqual({ op: 'word-at', s: 1, e: 2, old: 'את', new: 'את', confirm: true });
 });

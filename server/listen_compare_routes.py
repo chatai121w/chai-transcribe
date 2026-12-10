@@ -371,6 +371,12 @@ def change_rules(folder: str, body: dict) -> dict:
     if not isinstance(body, dict):
         raise ValueError("בקשה לא תקינה")
     target = _queue_target(folder)
+    if isinstance(body.get("set_topics"), list):                                  # הנושאים של השיעור
+        if target:
+            target[2].set_topics({"set": target[0], "item": target[1], "topics": body["set_topics"]}, via="desktop")
+        else:
+            rr.set_topics(folder, body["set_topics"])
+        return {"rules": rr.load(folder), "topics": rr.topics_of(folder)}
     if body.get("remove"):
         rule_id = str(body["remove"])[:80]
         if target:
@@ -394,15 +400,16 @@ def change_rules(folder: str, body: dict) -> dict:
         if len(after) > 12 or len(nxt) > 12:                                     # לא חותכים בשקט: עריכה הייתה מוחקת מילים
             raise ValueError("יותר מדי מילים בתנאי אחד (עד 12)")
         sure = body.get("sure", True) is not False                               # לא ודאי = "אחוזים גבוהים": מציע, לא מחליף
+        topics = body.get("topics") if isinstance(body.get("topics"), list) else None   # כלל קבוע "לפי נושא"
         if body.get("edit"):                                                     # עריכה: הכלל נשמר כפי שנשלח, באותו מזהה
             rule_id = str(body["edit"])[:80]
             raw_from = [rr.core(w) for w in raw if rr.core(w)]
             if target:
                 target[2].edit_rule({"set": target[0], "item": target[1], "id": rule_id, "from": raw_from, "to": to, "prefixes": prefixes,
-                                     "after": after, "next": nxt, "sure": sure, "scope": scope}, via="desktop")
+                                     "after": after, "next": nxt, "sure": sure, "scope": scope, "topics": topics}, via="desktop")
             else:
-                rr.update(folder, rule_id, raw_from, to, prefixes=prefixes, after=after, nxt=nxt, sure=sure, scope=scope)
-            return {"rules": rr.load(folder)}
+                rr.update(folder, rule_id, raw_from, to, prefixes=prefixes, after=after, nxt=nxt, sure=sure, scope=scope, topics=topics)
+            return {"rules": rr.load(folder), "topics": rr.topics_of(folder)}
         # strip: כן — האות המשותפת יורדת; לא — כפי שנכתב; לא נמסר — ה' הידיעה יורדת לבד (כמו בטלפון)
         strip = body.get("strip")
         sources, to = rr.normalize_pair(raw, to, strip=False if not prefixes else (None if strip is None else bool(strip)))
@@ -410,10 +417,10 @@ def change_rules(folder: str, body: dict) -> dict:
             raise ValueError("כלל החלפה צריך מילה שגויה ומילה נכונה, שונות זו מזו")
         if target:
             target[2].add_rule({"set": target[0], "item": target[1], "from": sources, "to": to, "prefixes": prefixes, "asis": True, "after": after,
-                                "next": nxt, "sure": sure, "scope": scope}, via="desktop")
+                                "next": nxt, "sure": sure, "scope": scope, "topics": topics}, via="desktop")
         else:
-            rr.add(folder, sources, to, prefixes=prefixes, via="desktop", asis=True, after=after, scope=scope, nxt=nxt, sure=sure)
-    return {"rules": rr.load(folder)}
+            rr.add(folder, sources, to, prefixes=prefixes, via="desktop", asis=True, after=after, scope=scope, nxt=nxt, sure=sure, topics=topics)
+    return {"rules": rr.load(folder), "topics": rr.topics_of(folder)}
 
 
 def register_listen_compare_routes(app, allowed) -> None:
@@ -490,7 +497,7 @@ def register_listen_compare_routes(app, allowed) -> None:
         if not folder:
             return jsonify({"error": "אין דף השוואה בשם הזה"}), 404
         if request.method == "GET":
-            return jsonify({"rules": _replace_rules().load(folder)})
+            return jsonify({"rules": _replace_rules().load(folder), "topics": _replace_rules().topics_of(folder)})
         try:
             return jsonify(change_rules(folder, request.get_json(silent=True)))
         except (ValueError, KeyError) as error:

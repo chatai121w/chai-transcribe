@@ -258,8 +258,13 @@ def ops_row(q: dict) -> dict:
                  **({"next": list(r["next"])} if r.get("next") else {}),            # תנאי "רק לפני המילה..."
                  **({"sure": False} if r.get("sure") is False else {}),             # "אחוזים גבוהים": מציע, לא מחליף
                  **({"edits": int(r["edits"])} if r.get("edits") else {}),          # מונה עריכות
-                 **({"scope": "global"} if r.get("scope") == "global" else {})}       # כלל קבוע, לכל השיעורים
+                 **({"scope": "global"} if r.get("scope") == "global" else {}),       # כלל קבוע, לכל השיעורים
+                 **({"topics": list(r["topics"])} if r.get("topics") else {})}      # ...או רק לשיעורים בנושאים האלה
                 for r in q.get("rules") or []]
+    # הנושאים של השיעור: "נוסח" בלי text ובלי to, ולכן אפליקציה ישנה מתעלמת ממנו
+    if q.get("topics"):                                             # (בלי נושאים — אין "נוסח" כזה, והטלפון יודע שאין)
+        readings.append({"text": "", "key": "@topics", "count": 0, "families": [], "names": list(q["topics"]),
+                         "is_ref": False, "is_main": False})
     row = {"set_id": q["set"], "item_id": q["item"], "set_title": q.get("title") or "", "item_title": q.get("item_title") or "",
            "place_key": OPS_KEY, "kind": "ref", "spot_id": None, "ref_start": None, "ref_end": None, "old_key": "", "tier": "c",
            "priority": 1000000, "score": None, "why": "פעולות מיוחדות: תיקון מילה בהקשר וכללי החלפה", "context_before": [],
@@ -333,14 +338,18 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
                                "after": op.get("after") if isinstance(op.get("after"), list) else [],
                                "next": op.get("next") if isinstance(op.get("next"), list) else [],
                                **({"sure": op["sure"]} if isinstance(op.get("sure"), bool) else {}),
-                               "scope": "global" if op.get("scope") == "global" else "lesson"}, via=VIA)
+                               "scope": "global" if op.get("scope") == "global" else "lesson",
+                               **({"topics": op["topics"]} if isinstance(op.get("topics"), list) else {})}, via=VIA)
         elif kind == "rule-edit":                                   # עריכה של כלל קיים: אותו מזהה, הכלל כפי שנשלח
             res = cq.edit_rule({**base, "id": op.get("id"), "from": op.get("from"), "to": op.get("to"),
                                 "prefixes": op.get("prefixes", True), "sure": op.get("sure", True),
                                 "after": op.get("after") if isinstance(op.get("after"), list) else [],
                                 "next": op.get("next") if isinstance(op.get("next"), list) else [],
                                 "scope": op.get("scope") if op.get("scope") in ("lesson", "global") else None,
-                                "seen": op.get("seen") if isinstance(op.get("seen"), list) else None}, via=VIA)
+                                "seen": op.get("seen") if isinstance(op.get("seen"), list) else None,
+                                **({"topics": op["topics"]} if isinstance(op.get("topics"), list) else {})}, via=VIA)
+        elif kind == "topics":                                      # הנושאים של השיעור, לכללים "לפי נושא"
+            res = cq.set_topics({**base, "topics": op.get("topics") if isinstance(op.get("topics"), list) else []}, via=VIA)
         elif kind == "rule-off":
             res = cq.remove_rule({**base, "id": op.get("id")}, via=VIA)
         elif kind == "undo" and op.get("entry"):

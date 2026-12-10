@@ -360,6 +360,7 @@ label.opt .who{display:inline-flex;align-items:center;gap:5px}
 .sevb.r1,.sevb.r0{color:var(--muted)}
 .ruleb{display:inline-flex;align-items:center;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:700;border:1.5px solid #2e7d4f;color:#2e7d4f;background:rgba(46,125,79,.10);white-space:nowrap;vertical-align:middle;margin-inline-start:6px}
 #rulesn{margin-inline-start:5px;font-weight:700}
+.ruleform label[hidden]{display:none!important}
 .rulerow.editing{border-color:var(--accent,#b8860b);box-shadow:0 0 0 2px rgba(184,134,11,.25)}.rulebtns{display:flex;gap:6px;flex:none}
 .rulerow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:10px;margin:6px 0}
 .ruleform{display:grid;gap:8px;margin-top:10px}
@@ -597,7 +598,7 @@ function tail(text, n) { const w = text.split(" ").filter(Boolean); return w.sli
 function head(text, n) { return text.split(" ").filter(Boolean).slice(0, n).join(" "); }
 function mmss(t) { return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"); }
 /* כללי ההחלפה של השיעור (מוגדרים כאן, לפני כל ציור של הדף; הפונקציות עצמן בהמשך) */
-let RULES = [], EDIT_RULE = null;
+let RULES = [], EDIT_RULE = null, TOPICS = [];      /* TOPICS: נושאי השיעור (גמרא, הלכה...) — לכללים "לפי נושא" */
 const R_PREFIX = "ובכלמשה", R_EDGE = /^([^א-ת0-9]*)([\s\S]*?)([^א-ת0-9]*)$/, R_INNER = /["'\u05f3\u05f4\u05b0-\u05c7]/g;
 function isDone(id) { return saved[id] != null; }
 function persist() { try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} progress(); }
@@ -1274,7 +1275,7 @@ function paintRules() {
   document.getElementById("rulesn").textContent = RULES.length ? ` (${RULES.length})` : "";
 }
 async function loadRules() {
-  try { const r = await fetch("rules"); const j = await r.json(); RULES = j.rules || []; } catch (e) { RULES = []; }
+  try { const r = await fetch("rules"); const j = await r.json(); RULES = j.rules || []; TOPICS = j.topics || []; } catch (e) { RULES = []; }
   paintRules(); if (RULES.length) { draw(); progress(); }
 }
 async function sendRule(body) {
@@ -1282,7 +1283,7 @@ async function sendRule(body) {
     const r = await fetch("rules", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
     const j = await r.json();
     if (!r.ok || j.error) { alertBox(j.error || "הכלל לא נשמר"); return false; }
-    RULES = j.rules || []; paintRules(); fSpot = null; draw(); progress();
+    RULES = j.rules || []; if (j.topics) TOPICS = j.topics; paintRules(); fSpot = null; draw(); progress();
     return true;
   } catch (e) { alertBox("אין חיבור לשרת — הכלל לא נשמר"); return false; }
 }
@@ -1323,7 +1324,10 @@ function openRules() {
       <li>מילה שהמנוע טועה בה שוב ושוב: קובעים פעם אחת מה היא באמת, והיא מוחלפת בכל השיעור הזה בלבד.</li>
       <li>הכלל חל על הטקסט הסופי ועל הטקסט שמולו נמדד הדיוק, חוץ ממילים שהכרעת או תיקנת בעצמך.</li>
       <li>מקום שכל הנוסחים שלו נעשים זהים אחרי הכלל מסומן "נפתר בכלל החלפה" ולא נשאל. ביטול הכלל מחזיר הכול.</li></ul></div>
-    <div id="rulelist">${RULES.length ? RULES.map(r => `<div class="rulerow" data-rule="${esc(r.id)}"><span>${r.after && r.after.length ? `אחרי ${esc(r.after.join(", "))}: ` : ""}${r.next && r.next.length ? `לפני ${esc(r.next.join(", "))}: ` : ""}<b>${esc(r.from.join(", "))}</b> ← <b>${esc(r.to)}</b>${r.sure === false ? " · אחוזים גבוהים (שואל)" : ""}${r.scope === "global" ? " · קבוע" : ""}${r.prefixes === false ? " · בלי אות בתחילת המילה" : ""}</span><span class="rulebtns"><button data-edit="${esc(r.id)}">${I("edit")}ערוך</button><button data-del="${esc(r.id)}">${I("ban")}בטל</button></span></div>`).join("") : `<p class="hint" id="norules">עדיין אין כללים בשיעור הזה.</p>`}</div>
+    <div class="ruleform" style="margin-bottom:8px"><label>נושאי השיעור (לכללים "לפי נושא"; עם פסיק ביניהם)
+      <input type="text" id="lessontopics" autocomplete="off" placeholder="גמרא, הלכה" value="${esc(TOPICS.join(", "))}"></label>
+      <button id="topicssave">${I("check")}שמור נושאים</button></div>
+    <div id="rulelist">${RULES.length ? RULES.map(r => `<div class="rulerow" data-rule="${esc(r.id)}"><span>${r.after && r.after.length ? `אחרי ${esc(r.after.join(", "))}: ` : ""}${r.next && r.next.length ? `לפני ${esc(r.next.join(", "))}: ` : ""}<b>${esc(r.from.join(", "))}</b> ← <b>${esc(r.to)}</b>${r.sure === false ? " · אחוזים גבוהים (שואל)" : ""}${r.scope === "global" ? (r.topics && r.topics.length ? ` · שיעורי ${esc(r.topics.join(", "))}` : " · קבוע") : ""}${r.prefixes === false ? " · בלי אות בתחילת המילה" : ""}</span><span class="rulebtns"><button data-edit="${esc(r.id)}">${I("edit")}ערוך</button><button data-del="${esc(r.id)}">${I("ban")}בטל</button></span></div>`).join("") : `<p class="hint" id="norules">עדיין אין כללים בשיעור הזה.</p>`}</div>
     <div class="ruleform">
       <label>מה כתוב בטעות (אפשר כמה צורות, עם פסיק ביניהן)<input type="text" id="rulefrom" autocomplete="off" placeholder="גדרה, גדירה"></label>
       <label>מה צריך להיות<input type="text" id="ruleto" autocomplete="off" placeholder="קדירה"></label>
@@ -1331,6 +1335,7 @@ function openRules() {
       <label>רק לפני המילה (לא חובה, אפשר כמה)<input type="text" id="rulenext" autocomplete="off" placeholder="טועה, גבר"></label>
       <label class="chk"><input type="checkbox" id="ruleask">אחוזים גבוהים: רק להציע, לא להחליף לבד</label>
       <label class="chk"><input type="checkbox" id="ruleperm">קבוע: גם בשיעורים אחרים</label>
+      <label class="chk" id="ruletopicbox" hidden><input type="checkbox" id="ruletopic">רק בשיעורי <span id="ruletopicnames"></span></label>
       <label class="chk"><input type="checkbox" id="rulepre" checked>גם כשיש אות בתחילת המילה (הגדרה ← הקדירה)</label>
       <label class="chk" id="rulestripbox" hidden><input type="checkbox" id="rulestrip"><span id="rulestriptext"></span></label>
       <p id="rulehint"></p>
@@ -1353,6 +1358,19 @@ function openRules() {
     const row = box.querySelector(`.rulerow[data-rule="${CSS.escape(editing.id)}"]`); if (row) row.classList.add("editing");
     document.getElementById("ruleeditoff").onclick = () => { EDIT_RULE = null; openRules(); };
   }
+  // "רק בשיעורי...": מוצג כשהכלל קבוע ולשיעור יש נושאים
+  const paintTopic = () => {
+    const names = editing && editing.topics && editing.topics.length ? editing.topics : TOPICS;
+    document.getElementById("ruletopicbox").hidden = !(document.getElementById("ruleperm").checked && names.length);
+    document.getElementById("ruletopicnames").textContent = names.join(", ");
+  };
+  document.getElementById("ruleperm").addEventListener("change", paintTopic);
+  if (editing) document.getElementById("ruletopic").checked = !!(editing.topics && editing.topics.length);
+  paintTopic();
+  document.getElementById("topicssave").onclick = async () => {
+    const topics = document.getElementById("lessontopics").value.split(/[,،\n]+/).map(t => t.trim()).filter(Boolean);
+    if (await sendRule({ set_topics: topics })) openRules();
+  };
   ["rulefrom", "ruleto", "ruleafter", "rulenext", "ruleask", "rulepre", "rulestrip"].forEach(id => { const el = document.getElementById(id); el.oninput = paintRuleHint; el.onchange = paintRuleHint; });
   const add = async () => {
     const d = ruleDraft();
@@ -1360,6 +1378,8 @@ function openRules() {
     const list = id => document.getElementById(id).value.split(/[\s,،]+/).map(w => w.trim()).filter(Boolean);
     const body = { from: d.from, to: d.to, prefixes: d.prefixes, strip: d.strip, after: list("ruleafter"), next: list("rulenext"),
       sure: !document.getElementById("ruleask").checked, scope: document.getElementById("ruleperm").checked ? "global" : "lesson" };
+    if (body.scope === "global" && document.getElementById("ruletopic").checked)      // כלל קבוע "לפי נושא"
+      body.topics = editing && editing.topics && editing.topics.length ? editing.topics : TOPICS;
     if (EDIT_RULE) body.edit = EDIT_RULE;                                           // עריכה: הכלל נשמר כפי שהוא בטופס
     if (await sendRule(body)) { EDIT_RULE = null; openRules(); }
   };
