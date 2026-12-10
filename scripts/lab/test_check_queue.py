@@ -362,12 +362,13 @@ def test_fix_a_context_word_becomes_a_reference_correction(zil):
 
 
 @needs_zil
-def test_fix_word_never_guesses_between_identical_neighbours_or_breaks_another_question(zil):
+def test_fix_word_never_guesses_between_identical_neighbours_and_keeps_the_rest_of_another_question(zil):
     """ביקורת 09.12.2026: כשהמילה לא במקום המחושב ויש כמה מילים זהות בסביבה — דחייה, לא ניחוש.
-    מילה שהיא חלק משאלה אחרת (של כמה מילים) בתור — דחייה, כדי שהשאלה ההיא לא תרד מהתור בלי תשובה."""
+    10.12.2026 (המשתמש: "למה לא יכול לתקן תוך כדי?"): מילה שהיא חלק משאלה אחרת בתור — התיקון נשמר, והשאלה האחרת
+    נשארת בתור עם המילים שעוד שונות בין הנוסחים (קודם התיקון נדחה, כדי שהשאלה לא תרד מהתור בלי תשובה)."""
     q = cq.build("zilberman", "lesson")
     ref = cq.decisions.base_scorer("zilberman", "lesson").base_ref
-    refs = [x for x in q["items"] if x["kind"] == "ref"]
+    refs = [x for x in q["items"] if x["kind"] == "ref" and not x.get("partial") and not x.get("by_rule")]
     base = {"set": "zilberman", "item": "lesson", "side": "before", "new": "תיקוןלבדיקה"}
     twice = None
     for a in refs:
@@ -384,17 +385,36 @@ def test_fix_word_never_guesses_between_identical_neighbours_or_breaks_another_q
         a, d, word = twice
         with pytest.raises(cq.Conflict):
             cq.fix_word({**base, "place": a["id"], "d": d, "old": word, "old_key": a["old_key"]}, via="phone")
-    wide = [(x["ref_start"], x["ref_end"]) for x in refs if x["ref_end"] - x["ref_start"] > 1]
-    near = next(((a, a["ref_start"] - j, j) for a in refs for (x, y) in wide for j in range(x, y)
-                 if (x, y) != (a["ref_start"], a["ref_end"]) and 1 <= a["ref_start"] - j <= cq.CTX), None)
-    if near:
-        a, d, j = near
-        with pytest.raises(cq.Conflict) as err:
-            cq.fix_word({**base, "place": a["id"], "d": d, "old": ref[j], "old_key": a["old_key"]}, via="phone")
-        assert "שאלה אחרת" in str(err.value) or "מקום אחר" in str(err.value)
     assert rcorr.corrections("zilberman", "lesson") == []                   # שום דבר לא נשמר
-    if not twice and not near:
-        pytest.skip("אין בעותק מקרה מתאים")
+    # מילה בתוך שאלה אחרת של כמה מילים: מתקנים אותה מההקשר, והשאר נשאל
+    wide = [x for x in refs if x["ref_end"] - x["ref_start"] > 1]
+    near = next(((a, b, a["ref_start"] - j, j) for a in refs for b in wide for j in range(b["ref_start"], b["ref_end"])
+                 if b is not a and 1 <= a["ref_start"] - j <= cq.CTX), None)
+    if not near:
+        pytest.skip("אין בעותק שאלה של כמה מילים ליד שאלה אחרת")
+    a, b, d, j = near
+    res = cq.fix_word({**base, "place": a["id"], "d": d, "old": ref[j], "old_key": a["old_key"]}, via="phone")
+    assert res["saved"]                                                  # נשמר — לא נדחה
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    cq._CACHE.clear()
+    after = cq.build("zilberman", "lesson")["items"]
+    assert not any(x.get("ref_start") is not None and x["ref_start"] <= j < x["ref_end"] for x in after)   # המילה שתוקנה לא נשאלת
+
+
+def test_a_question_with_one_decided_word_keeps_asking_the_other_words():
+    """10.12.2026: שאלה של שתי מילים ששונות בין הנוסחים ("יוחנן הלכה" מול "יונתן הלכתא"), ומילה אחת ממנה תוקנה
+    (למשל מתוך ההקשר של שאלה אחרת). קודם כל השאלה ירדה מהתור, והמילה השנייה לא נשאלה לעולם; עכשיו היא נשאלת לבד."""
+    v = _versions()
+    for k in ("gem3", "milai", "lovable"):
+        v[k][3] = "הלכתא"
+    sc, al, fams = _fake(REF, v, ROWS)
+    stats = {"excluded": 0, "spelling": 0, "long": 0}
+    before = cq._ref_items("daf-yomi", "x", sc, al, ROWS, fams, [], None, {}, dict(stats))
+    assert any(x["ref_start"] <= 2 and 3 < x["ref_end"] for x in before)          # שאלה אחת על שתי המילים
+    corr = {"id": "x", "ref_start": 2, "ref_end": 3, "old": "יוחנן", "new": "יונתן", "decision": "word"}
+    after = cq._ref_items("daf-yomi", "x", sc, al, ROWS, fams, [corr], None, {}, stats)
+    assert not any(x["ref_start"] <= 2 < x["ref_end"] for x in after)              # המילה שתוקנה — לא נשאלת
+    assert any((x["ref_start"], x["ref_end"]) == (3, 4) for x in after)            # השנייה — נשאלת לבד
 
 
 def test_rules_merge_ignores_a_lone_punctuation_mark_and_keeps_single_reading_places():
@@ -614,6 +634,21 @@ def test_answer_after_a_shift_lands_on_the_shown_place_not_on_a_twin_word():
     with pytest.raises(cq.Conflict):
         cq._relocate(ruler, 12, 13, "לשער", {"before": ["אין", "כזה"], "after": []})
     assert cq._relocate(ruler, 0, 1, "בו", {"before": ["משהו", "שלפני"], "after": ["חלל"]}) == (0, 1)   # בקצה הטקסט
+
+
+def test_context_words_changed_by_a_listening_decision_do_not_count_as_a_move():
+    """ביקורת 10.12.2026: שאלה צמודה למקום שמיעה. בטלפון עונים קודם על מקום השמיעה (בנוסח אחר), ואז על השאלה הצמודה —
+    ההקשר שנשלח עם התשובה השנייה עוד מכיל את המילים הישנות של מקום השמיעה. זו לא תזוזה: התשובה חלה במקום."""
+    shown = {"before": ["אלף", "בית"], "after": []}
+    same_len = "אלף דלת גימל הא וו".split()                         # "בית" הוכרעה בשמיעה ל"דלת" (מקום 1)
+    with pytest.raises(cq.Conflict):
+        cq._relocate(same_len, 2, 3, "גימל", shown)                   # בלי לדעת על ההכרעה — נדחה
+    assert cq._relocate(same_len, 2, 3, "גימל", shown, {1}) == (2, 3)
+    longer = "אלף דלת זין גימל הא וו".split()                        # "בית" הוכרעה ל"דלת זין" (מקומות 1–2)
+    assert cq._relocate(longer, 2, 3, "גימל", shown, {1, 2}) == (3, 4)
+    twin = "אלף בית גימל הא גימל וו".split()                          # מילה זהה במקום אחר, הקשר אחר: עדיין לא חלה עליה
+    with pytest.raises(cq.Conflict):
+        cq._relocate(twin, 4, 5, "גימל", {"before": ["דלת", "זין"], "after": []}, {1})
 
 
 @needs_zil

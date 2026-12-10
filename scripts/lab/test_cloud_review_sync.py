@@ -450,6 +450,25 @@ def test_new_place_never_overwrites_a_row_the_user_already_answered():
     assert third[0]["place_key"].startswith("r:10-11~") and third[0]["place_key"] != keys[0]
 
 
+def test_a_stuck_audio_tool_keeps_the_full_audio_that_is_already_in_the_cloud(tmp_path, monkeypatch):
+    """ביקורת 10.12.2026: תוכנת השמע נתקעה, אורך ההקלטה לא ידוע — והשורה של התמלול המלא נכתבה מחדש בלי שמע, ובטלפון
+    נעלמה ההשמעה. עכשיו נשאר השמע שכבר בענן; וכל סבב חדש מנסה שוב את תוכנת השמע."""
+    src = tmp_path / "audio.mp3"
+    src.write_bytes(b"x" * 1000)
+    cloud = crs.MockCloud(str(tmp_path / "cloud"), uid="u-1")
+    q = {"set": "zilberman", "item": "lesson"}
+    base = crs.full_audio_base("u-1", "zilberman", "lesson", str(src))
+    assert crs.full_audio(cloud, q, str(src), None, base, False, 2040.0) == {"path": base, "duration": 2040.0}
+    assert crs.full_audio(cloud, q, str(src), None, "u-1/ישן/full-9", False, 2040.0) == {"path": "u-1/ישן/full-9", "duration": 2040.0}
+    assert crs.full_audio(cloud, q, None, None, None, False, None) is None                      # אין כלום — אין שמע
+    monkeypatch.setattr(crs, "cut_clip", lambda *a, **k: (_ for _ in ()).throw(crs.subprocess.TimeoutExpired("ffmpeg", 1)))
+    assert crs.full_audio(cloud, q, str(src), 600.0, "u-1/ישן/full-9", False, 2040.0)["path"] == "u-1/ישן/full-9"
+    monkeypatch.setattr(crs, "_MEDIA", {"broken": True})
+    monkeypatch.setattr(crs, "pull", lambda *a, **k: {})
+    crs.run_once(cloud, "pull", [], 0, True)
+    assert crs._MEDIA["broken"] is False                                                        # סבב חדש — מנסים שוב
+
+
 def test_a_lock_left_by_a_process_that_is_gone_is_taken(tmp_path, monkeypatch):
     """10.12.2026: סבב שנתקע ונעצר השאיר נעילה, והסבב הבא יצא ("סנכרון אחר כבר רץ"). נעילה של תהליך שלא קיים נלקחת;
     נעילה של תהליך חי — לא."""

@@ -493,6 +493,7 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     # צורה שגויה שכבר שייכת לכלל אחר עם צורה נכונה אחרת: הכלל החדש קובע, והצורה יוצאת מהישן
     # (בלי להתחשב ברמה: שני כללים לאותה צורה, אחד "ודאי" ואחד "אחוזים גבוהים", הם סתירה שקטה — האחרון שנשמר קובע.)
+    losers: list = []
     for other in rules:
         if other.get("removed") or (other.get("to") == target and is_sure(other) == bool(sure)):
             continue                                                # אותו יעד ואותה רמה: מתאחדים (או שני כללים שחיים יחד)
@@ -500,9 +501,18 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
             continue                                                # תנאים אחרים: כלל אחר
         left = [s for s in other.get("from") or [] if s not in sources]
         if len(left) != len(other.get("from") or []):
+            losers.append((other, [s for s in other.get("from") or [] if s not in left]))
             other["from"], other["updated"] = left, now
             if not left:
                 other["removed"] = now
+
+    def record(final_id: str) -> None:
+        # מה עבר, ולאיזה כלל — נשמר על הכלל הישן (10.12.2026: כלל ודאי "מרשל" התרוקן בשקט כשנוצר מהטלפון כלל של
+        # "אחוזים גבוהים" על אותה מילה, ואי אפשר היה לדעת מה קרה לו)
+        for other, moved in losers:
+            other.setdefault("moved", []).append({"forms": moved, "to_rule": final_id, "at": now, "sure": bool(sure)})
+            if other.get("removed"):
+                other["replaced_by"] = final_id
     same = next((r for r in rules if not r.get("removed") and merge_key(r) == merge_key(probe)), None)
     if same:
         added = [s for s in sources if s not in same["from"]]
@@ -510,6 +520,7 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
         same["updated"] = now
         if rule_id:                                                # כדי שביטול מהטלפון, לפי המזהה שלו, ימצא את מה שהוסיף
             same.setdefault("merged", []).append({"id": rule_id, "from": added})
+        record(same["id"])
         _save(folder, rules)
         return same
     rule = {"id": rule_id or uuid.uuid4().hex[:12], "from": sources, "to": target, "prefixes": bool(prefixes),
@@ -523,6 +534,7 @@ def add(folder: str, sources: list[str], target: str, prefixes: bool = True, via
     if topics:
         rule["topics"] = topics
     rules.append(rule)
+    record(rule["id"])
     _save(folder, rules)
     return rule
 
@@ -610,9 +622,14 @@ def _steal(rules: list[dict], mine: dict, now: str) -> None:
             continue                                                # אותם תנאים; הרמה לא משנה (ראו add)
         left = [f for f in other.get("from") or [] if f not in mine["from"]]
         if len(left) != len(other.get("from") or []):
+            # מה עבר, ולאיזה כלל — נשמר על הכלל הישן (10.12.2026: כלל ודאי "מרשל" התרוקן בשקט כשנוצר כלל של "אחוזים
+            # גבוהים" על אותה מילה, ואי אפשר היה לדעת מה קרה לו)
+            moved = [f for f in other.get("from") or [] if f not in left]
+            other.setdefault("moved", []).append({"forms": moved, "to_rule": mine.get("id"), "at": now, "sure": is_sure(mine)})
             other["from"], other["updated"] = left, now
             if not left:
                 other["removed"] = now
+                other["replaced_by"] = mine.get("id")
 
 
 @locked

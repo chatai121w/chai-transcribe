@@ -518,7 +518,25 @@ def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
         if not mask[i] and not dis and any(not (c[4][i] - c[3][i] == 1 and c[1][c[3][i]] == ref[i]) for c in ext):
             stats["spelling"] += 1                       # כתבו אחרת רק בכתיב — לא שאלה
     out = []
-    for s, e in ec._spans(mask, gap=1):
+    spans = []
+    for s0, e0 in ec._spans(mask, gap=1):
+        # מילה שכבר הוכרעה בתוך הרצף (למשל תיקון מילה מתוך ההקשר של שאלה אחרת): הרצף מתפצל סביבה, והמילים שנשארו
+        # נשאלות לבד (10.12.2026). רק מה שעדיין שונה בין הנוסחים — מילה שכולם כתבו זהה לא הופכת לשאלה.
+        if any(decided[s0:e0]) and not all(decided[s0:e0]):
+            stats["excluded"] += 1
+            k = s0
+            while k < e0:
+                while k < e0 and (decided[k] or not mask[k]):
+                    k += 1
+                j = k
+                while j < e0 and not decided[j]:
+                    j += 1
+                if j > k:
+                    spans.append((k, j))
+                k = j
+            continue
+        spans.append((s0, e0))
+    for s, e in spans:
         if any(blocked[s:e]):
             continue
         if any(decided[s:e]):
@@ -921,9 +939,8 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
         new = shown
     session = str(body.get("session") or "")[:40]
     source = (VIA_HE.get(via, VIA_HE["desktop"]) + (" · נשארת כמו שהיא, למרות כלל ההחלפה" if keep else " · תיקון מילה בהקשר"))[:160]
-    # שאלות אחרות בתור, מסוג "מקום בטקסט", של יותר ממילה אחת: מילה מתוכן מתקנים בתשובה על השאלה שלהן
-    other_refs = [(q["ref_start"], q["ref_end"]) for q in build(set_id, item_id)["items"]
-                  if q.get("kind") == "ref" and q.get("ref_end", 0) - q.get("ref_start", 0) > 1]
+    # 10.12.2026 (המשתמש: "למה לא יכול לתקן תוך כדי?"): מילה ששייכת לשאלה אחרת בתור מתקנים גם מכאן. השאלה האחרת
+    # נשארת בתור עם המילים שלא תוקנו (_ref_items מפצל אותה סביב המילה שתוקנה) — קודם התיקון נדחה כדי שהן לא ילכו לאיבוד.
     with _ext_lock():
         spans = _spot_spans(set_id, folder, _routes().read_state(folder)) if folder else {}
         if kind == "ref":
@@ -946,8 +963,6 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
             if len(hits) != 1:                                       # אין, או שיש כמה מילים זהות בסביבה: לא מנחשים איזו
                 raise Conflict("לא הוחל: המילה כבר לא כתובה במקום הזה")
             idx = hits[0]
-        if any(x <= idx < y for x, y in other_refs if not (kind == "ref" and (x, y) == (s, e))):
-            raise Conflict("המילה הזאת היא חלק משאלה אחרת בתור. תקן אותה בתשובה על השאלה ההיא")
         if any(x <= idx < y for sid, (x, y) in spans.items() if not (kind == "listen" and sid == a)):
             raise Conflict("המילה הזאת שייכת למקום אחר, שנשאל בנפרד")
         taken = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None and c["ref_start"] <= idx < c["ref_end"]]
@@ -1348,16 +1363,20 @@ def remove_rule(body: dict, via: str = "desktop") -> dict:
     return {"kind": "rule-off", "saved": True, "rule": rule}
 
 
-def _relocate(ref: list[str], s: int, e: int, old_key: str, ctx: dict | None = None) -> tuple[int, int]:
+def _relocate(ref: list[str], s: int, e: int, old_key: str, ctx: dict | None = None, skip: set | None = None) -> tuple[int, int]:
     """המקום כשהשאלה הוצגה ← המקום עכשיו (הסרגל יכול לזוז כשמקום שמיעה לפניו הוכרע).
     ctx (טז42, 10.12.2026): המילים שהוצגו לפני המקום ואחריו, מנורמלות. כשיש — מקום "זהה" רק אם גם ההקשר תואם:
     אחרי תזוזה, אותה מילה ("לשער") יכולה לשבת במקרה באותו מספר, והתשובה הייתה חלה עליה בשקט."""
     before, after = list((ctx or {}).get("before") or []), list((ctx or {}).get("after") or [])
+    skip = skip or set()
 
     def ctx_ok(st: int, en: int) -> bool:
+        # מילת הקשר שבתוך מקום שמיעה שכבר הוכרע לא נבדקת: ההכרעה עצמה שינתה אותה, וזו לא הוכחה שהמקום זז
+        # (ביקורת 10.12: תשובה על שאלה צמודה למקום שהוכרע באותו סבב נדחתה בלי צורך)
         b = before[len(before) - min(len(before), st):] if before else []
         a = after[:min(len(after), len(ref) - en)] if after else []
-        return ref[st - len(b):st] == b and ref[en:en + len(a)] == a
+        return all(ref[st - len(b) + k] == w or st - len(b) + k in skip for k, w in enumerate(b)) and \
+            all(ref[en + k] == w or en + k in skip for k, w in enumerate(a))
 
     if not old_key or (" ".join(ref[s:e]) == old_key and ctx_ok(s, e)):
         return s, e
@@ -1377,12 +1396,14 @@ def _decide_ref(set_id, item_id, s, e, decision, text, certain, source, session,
     to_words = ec._to_words(sc)
     norm_ctx = {side: to_words(" ".join((ctx or {}).get(side) or [])) for side in ("before", "after")} if ctx else None
     with _ext_lock():                     # אותו מנעול כמו החלטה בדף ההקלטה: בדיקה ושמירה ברצף אחד
-        s, e = _relocate(sc.base_ref, s, e, old_key, norm_ctx)
-        # מקום בתוך מקום שמיעה שכבר הוכרע — לא המקום שנשאל: השמיעה קובעת (ביקורת 09.12). נבדק תמיד, לא רק כשהמקום זז,
-        # וגם ליד מקום שהוכרע "לא נאמר כלום" (אפס מילים) — טז42, 10.12.2026
         folder = listen_folder(set_id, item_id)
         state = _routes().read_state(folder) if folder else {}
-        for sid, (x, y) in (_spot_spans(set_id, folder, state).items() if folder else []):
+        spot_spans = _spot_spans(set_id, folder, state) if folder else {}
+        heard = {k for sid, (x, y) in spot_spans.items() if (state.get("decisions") or {}).get(str(sid)) is not None for k in range(x, y)}
+        s, e = _relocate(sc.base_ref, s, e, old_key, norm_ctx, heard)
+        # מקום בתוך מקום שמיעה שכבר הוכרע — לא המקום שנשאל: השמיעה קובעת (ביקורת 09.12). נבדק תמיד, לא רק כשהמקום זז,
+        # וגם ליד מקום שהוכרע "לא נאמר כלום" (אפס מילים) — טז42, 10.12.2026
+        for sid, (x, y) in spot_spans.items():
             inside = (x < e and s < y) or (x == y and s <= x <= e)
             if inside and (state.get("decisions") or {}).get(str(sid)) is not None:
                 raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")

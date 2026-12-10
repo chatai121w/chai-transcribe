@@ -633,6 +633,12 @@
     try { d = await api(API + "ref/suggest", { set: ITEM.set, item: ITEM.item, ...where }); }
     catch (e) { pop.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
     const c = d.exact;
+    // המחשב יכול להרחיב את הטווח לכל הכרעה קודמת שחופפת לו (תיקון של חלק ממנה). אז "מה שהוצג" הוא הטווח המורחב:
+    // לפי הכרטיס אם הוא בתוכו, ואחרת מה שהחלון מציג בשורה "בסרגל" (ביקורת 10.12: קודם נשלחו מילות הטווח הקצר, ונדחה תמיד)
+    if (seen != null && (d.ref_start !== where.ref_start || d.ref_end !== where.ref_end)) {
+      const wide = li && li.dataset && li.dataset.list ? seenOf(findPlace(li), d.ref_start, d.ref_end) : null;
+      seen = wide != null ? wide : (d.old != null ? d.old : null);
+    }
     POP = { li, d, certain: c ? !!c.certain : false, seen: seen == null ? null : seen };
     const names = g => g.names.length > 3 ? g.names.slice(0, 3).map(esc).join(" · ") + ` ועוד ${g.names.length - 3}` : g.names.map(esc).join(" · ");
     pop.innerHTML = `<div class="ph"><b>תיקון בסרגל</b><span class="muted small">${d.ref_end - d.ref_start > 1 && d.spot_id == null ? `${d.ref_end - d.ref_start} מילים` : ""}

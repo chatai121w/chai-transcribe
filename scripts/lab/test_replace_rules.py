@@ -360,3 +360,18 @@ def test_rules_by_topic_apply_only_to_lessons_of_that_topic(tmp_path):
     a = rr.add(str(other), ["אמר"], "אומר", scope="global", topics=["גמרא"], rule_id="a1")
     b = rr.add(str(other), ["אמר"], "אומר", scope="global", topics=["הלכה"], rule_id="a2")
     assert a["id"] != b["id"]
+
+
+def test_a_rule_that_loses_its_forms_to_a_new_rule_keeps_a_record_of_where_they_went(tmp_path):
+    """10.12.2026: כלל ודאי "מרשל ← מהרש"ל" התרוקן בשקט כשנוצר מהטלפון כלל של "אחוזים גבוהים" על אותה מילה, ולא
+    היה אפשר לדעת מה קרה לו. ההתנהגות (הכלל החדש לוקח את המילה) נשארת; עכשיו נשמר על הכלל הישן מה עבר ולאן."""
+    folder = str(tmp_path)
+    old = rr.add(folder, ["מרשל", "הרשל"], 'מהרש"ל', via="test", sure=True)
+    new = rr.add(folder, ["מרשל"], 'מהרש"ל', via="test", sure=False)
+    rules = {r["id"]: r for r in rr._own(folder, include_removed=True)}
+    was = rules[old["id"]]
+    assert was["from"] == ["הרשל"] and not was.get("removed")
+    assert was["moved"] == [{"forms": ["מרשל"], "to_rule": new["id"], "at": was["updated"], "sure": False}]
+    last = rr.add(folder, ["הרשל"], 'מהרש"ל', via="test", sure=False)
+    was = {r["id"]: r for r in rr._own(folder, include_removed=True)}[old["id"]]
+    assert was["removed"] and was["replaced_by"] == last["id"] and len(was["moved"]) == 2

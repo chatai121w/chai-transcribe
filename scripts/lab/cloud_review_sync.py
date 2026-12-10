@@ -330,13 +330,21 @@ def text_row(text: dict, audio: dict | None = None) -> dict:
     return row
 
 
-def full_audio(cloud, q: dict, src: str | None, duration: float | None, old_path: str | None, dry: bool) -> dict | None:
+def full_audio(cloud, q: dict, src: str | None, duration: float | None, old_path: str | None, dry: bool,
+               old_duration: float | None = None) -> dict | None:
     """מוודא שהשמע המלא של ההקלטה נמצא במאגר (בקטעים), ומחזיר {"path", "duration"} — או None כשאין שמע או שההעלאה נכשלה.
-    מה שכבר הועלה (אותה תיקייה רשומה בשורת הטקסט שבענן) לא עולה שוב."""
-    if not src or not duration:
-        return None
+    מה שכבר הועלה (אותה תיקייה רשומה בשורת הטקסט שבענן) לא עולה שוב.
+    כשאורך ההקלטה לא ידוע או שההעלאה נכשלת (תוכנת השמע תקועה) — נשאר השמע שכבר בענן (ביקורת 10.12: קודם השורה נכתבה
+    מחדש בלי שמע, ובטלפון נעלמה ההשמעה בתמלול המלא)."""
+    kept = {"path": old_path, "duration": old_duration or duration} if old_path and (old_duration or duration) else None
+    if not src:
+        return kept
     base = full_audio_base(cloud.uid, q["set"], q["item"], src)
-    if old_path == base or dry:
+    if old_path == base and (duration or old_duration):
+        return {"path": base, "duration": duration or old_duration}
+    if not duration:
+        return kept
+    if dry:
         return {"path": base, "duration": duration}
     try:
         for k, a, b in full_segments(duration):
@@ -347,7 +355,7 @@ def full_audio(cloud, q: dict, src: str | None, duration: float | None, old_path
         return {"path": base, "duration": duration}
     except (OSError, subprocess.SubprocessError, CloudError) as e:
         log(f"{q['set']}/{q['item']}: השמע המלא לא הועלה — {e}")
-        return None
+        return kept
 
 
 def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> dict:
@@ -846,7 +854,8 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
             continue
         rows = [item_row(q, it, n) for n, it in enumerate(q["items"])]
         existing = {r["place_key"]: r for r in cloud.select("review_items", {
-            "select": "id,place_key,content_hash,clip_path,status,old_key,t0", "set_id": "eq." + q["set"], "item_id": "eq." + q["item"]})}
+            "select": "id,place_key,content_hash,clip_path,clip_t0,clip_t1,status,old_key,t0", "set_id": "eq." + q["set"],
+            "item_id": "eq." + q["item"]})}
         assign_keys(rows, existing)
         src = ec.audio_path(q["set"], q["item"]) if clips else None
         duration = _audio_duration(src) if src else None
@@ -873,7 +882,10 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
                 uploaded += 1
             except (OSError, subprocess.SubprocessError, CloudError) as e:
                 log(f"{q['set']}/{q['item']} {row['place_key']}: הקטע לא הועלה — {e}")
-                row["clip_path"] = None
+                # הקטע הקודם (אם יש) נשאר עד שיהיה אפשר לחתוך חדש — עדיף מקום בלי השמעה בכלל
+                row["clip_path"] = old.get("clip_path") or None
+                if row["clip_path"]:
+                    row["clip_t0"], row["clip_t1"] = old.get("clip_t0"), old.get("clip_t1")
         write, close = plan_push(rows, existing, cloud.uid)
         ops = ops_row(q)                                            # השורה המיוחדת: נוצרת פעם אחת, ומתעדכנת כשהכללים משתנים
         old_ops = existing.get(OPS_KEY)
@@ -881,7 +893,8 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
             write.append({**ops, "owner_id": cloud.uid, "status": "closed", "conflict_note": None})
         try:                                                        # הטקסט המלא: נכתב כשהוא משתנה (תיקון, הכרעה או כלל)
             old_txt = existing.get(TEXT_KEY)
-            txt = text_row(cq.full_text(q["set"], q["item"]), full_audio(cloud, q, src, duration, (old_txt or {}).get("clip_path"), dry))
+            txt = text_row(cq.full_text(q["set"], q["item"]), full_audio(cloud, q, src, duration, (old_txt or {}).get("clip_path"), dry,
+                                                                         (old_txt or {}).get("clip_t1")))
             if old_txt is None or old_txt.get("content_hash") != txt["content_hash"] or old_txt.get("status") != "closed" \
                     or (old_txt.get("clip_path") or None) != (txt.get("clip_path") or None):
                 write.append({**txt, "owner_id": cloud.uid, "status": "closed", "conflict_note": None})
@@ -931,6 +944,7 @@ def _unlock() -> None:
 
 def run_once(cloud, mode: str, targets, limit: int, dry: bool) -> dict:
     out = {}
+    _MEDIA["broken"] = False                                     # כל סבב מנסה שוב את תוכנת השמע (גם בהרצה בלולאה)
     if mode in ("once", "pull"):
         out["pull"] = pull(cloud, dry=dry)
     if mode in ("once", "push"):
