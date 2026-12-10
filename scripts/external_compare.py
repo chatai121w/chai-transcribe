@@ -357,7 +357,9 @@ def _surface_show(base_ref: list[str], rows: list[dict]) -> list[str]:
             or record_holder(sorted(pool, key=lambda r: r["stamp"])))
     if not lead:
         return base_ref
-    key = (lead["name"], lead["stamp"], len(base_ref), tuple(base_ref[:5]))
+    # כל רשימת המילים במפתח (תוקן 10.12.2026): קודם רק האורך וחמש המילים הראשונות, והכרעה שהחליפה מילה במילה
+    # השאירה בתצוגה את המילה הישנה כל עוד השרת רץ
+    key = (lead["name"], lead["stamp"], hash(tuple(base_ref)))
     if key not in _SURFACE:
         pairs = [(w, norm(w)) for w in lead["version"] if norm(w)]
         out = list(base_ref)

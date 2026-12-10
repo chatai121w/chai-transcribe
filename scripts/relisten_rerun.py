@@ -119,7 +119,7 @@ def rules_stamp(old_dir: str):
 
 
 def known_reference_base(old_dir: str, until: float, with_times: bool = False, saved: dict | None = None,
-                         spans: dict | None = None, rules: list | None = None):
+                         spans: dict | None = None, rules: list | None = None, typed: list | None = None):
     """טקסט הייחוס כפי שנבנה מההשוואה הקיימת, בלי תיקוני ייחוס: (מילה, האם ידועה).
 
     with_times=True: מחזיר גם (התחלה, סוף) בשניות לכל מילה, מהזמנים של הנוסח הראשי (למקום שהוכרע —
@@ -128,6 +128,10 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
     spans: מילון שמתמלא {מספר מקום: (התחלה, סוף)} — איפה כל מקום שמיעה יושב ברשימת המילים שהוחזרה.
     rules (09.12.2026): כללי ההחלפה של ההקלטה (ruler_rules). מקום שעוד לא הוכרע, שכל הנוסחים שלו נעשים זהים
         אחרי הכללים, נחשב ידוע — הכלל פתר אותו. המילים עצמן לא משתנות כאן, ולכן מספר המילים והמקומות נשארים.
+    typed (10.12.2026): רשימה שמתמלאת, מילה מול מילה, ב-True למילה שהמשתמש קבע בעצמו בשמיעה: מילה שכתב ושאף
+        מנוע לא כתב בשיעור, או כל מילה של מקום שסומן "ודאי" (בדף השמיעה או בתור הבדיקה). כלל לא נוגע בהן.
+        החלטת המשתמש: "שמיעה קובעת" — מה שכתבתי או סימנתי ודאי גובר על הכלל; בחירה של נוסח של מנוע — הכלל
+        עדיין מתקן את הכתיב (12 מילים בזילברמן, למשל "היה צוללת" ← "היד סולדת", נשארות מתוקנות).
     """
     if rules:
         lab = os.path.join(HERE, "scripts", "lab")
@@ -141,10 +145,13 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
         saved = json.load(io.open(os.path.join(old_dir, "החלטות-שמורות.json"), encoding="utf-8"))
     chosen, refs = saved.get("decisions", {}), saved.get("refs", {})
     bulk = set(((saved.get("meta") or {}).get("bulk") or {}).keys())
+    sure_mark = (saved.get("meta") or {}).get("sure") or {}            # "ודאי" בדף השמיעה
+    quiz = (saved.get("meta") or {}).get("quiz") or {}                 # "ודאי" בתור הבדיקה (הטלפון)
     versions, times = load_versions(old_dir, until)
     main = versions[data["main"]]
     main_times = times.get(data["main"]) or []
     spots = {spot["a"]: spot for spot in data["spots"]}
+    vocab = None
     out, when, i = [], [], 0
     while i < len(main):
         spot = spots.get(i)
@@ -153,11 +160,21 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
             if word:
                 out.append((word, True))
                 when.append(tuple(main_times[i]) if i < len(main_times) else (None, None))
+                if typed is not None:
+                    typed.append(False)
             i += 1
             continue
         key = str(spot["id"])
         value = chosen.get(key)
         known = value not in (None, "unclear") and key not in bulk
+        # מה מוגן מהכללים: מקום שסומן ודאי — כולו; מקום שנכתב בו טקסט משלך — רק המילים שאף מנוע לא כתב בשיעור.
+        # (תוקן 10.12 אחרי בדיקה: עריכה של מילה אחת במשפט ארוך הגנה גם על "תתואה גובר" של המנוע; בטלפון מוצגים
+        # גם נוסחים של מנועים שאינם במקום הזה בדף השמיעה, ולכן המילון הוא של כל השיעור)
+        whole = known and (bool(sure_mark.get(key)) or bool((quiz.get(key) or {}).get("certain")))
+        custom = known and not any(v["text"] == value for v in spot["variants"])
+        if custom and vocab is None:                                     # כל מילה שמנוע כלשהו כתב בשיעור (בתוך מקום ומחוצה לו)
+            vocab = {norm(w) for w in main if norm(w)} | {norm(w) for sp in data["spots"] for v in sp["variants"]
+                                                           for w in str(v["text"]).split() if norm(w)}
         if known and key in refs and not any(v["text"] == value for v in spot["variants"]):
             value, _fixes = split_custom(value, refs[key])
         text = value if known else " ".join(main[spot["a"]:spot["b"]])
@@ -170,6 +187,8 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
         words = [(norm(w), known) for w in str(text).split() if norm(w)]
         if spans is not None:
             spans[spot["id"]] = (len(out), len(out) + len(words))
+        if typed is not None:
+            typed += [whole or (custom and w not in vocab) for w, _ in words]
         out += words
         when += _spot_times(main_times, spot, len(words))
         i = spot["b"]
@@ -211,24 +230,28 @@ def known_reference(old_dir: str, until: float, corrections: list | None = None,
     לא בדק בעצמו. rules=None — לפי הקובץ של התיקייה; [] — בלי כללים.
     """
     rules = ruler_rules(old_dir) if rules is None else rules
-    base = known_reference_base(old_dir, until, rules=rules)
+    typed: list = []
+    base = known_reference_base(old_dir, until, rules=rules, typed=typed)
     if corrections is None:
         import reference_corrections
         corrections = reference_corrections.corrections_for_folder(old_dir)
     if not corrections:
-        return _with_rules(base, [False] * len(base), rules)
+        return _with_rules(base, typed, rules)
     import reference_corrections
     got = reference_corrections.apply([w for w, _ in base], [k for _, k in base], corrections, reference_words)
     # השכנות של כל מילה, לכללים עם תנאי: כפי שהן כתובות לפני תיקוני היד — אותן שכנות שלפיהן נקבע "המקום נפתר",
     # ושלפיהן התור, התמלול המלא וההצעות בודקים את התנאי (תוקן 09.12 אחרי ביקורת: קודם הסרגל בדק אחרי תיקוני היד,
     # ומקום יכול היה להיחשב "נפתר" בלי שהמילה שלו הוחלפה).
     around = [(base[s - 1][0] if s else None, base[e][0] if e < len(base) else None) for s, e in got["origin"]]
-    return _with_rules(list(zip(got["words"], got["known"])), got["verified"], rules, around)
+    # מוגן מהכללים: מה שתוקן ביד, ומילה של מקום שהמשתמש כתב בעצמו או סימן ודאי בשמיעה (typed)
+    mine = [seen or (e > s and all(typed[s:e])) for seen, (s, e) in zip(got["verified"], got["origin"])]
+    return _with_rules(list(zip(got["words"], got["known"])), mine, rules, around)
 
 
 def _with_rules(reference: list[tuple[str, bool]], verified: list[bool], rules: list[dict],
                 around: list | None = None) -> list[tuple[str, bool]]:
-    """שכבת הכללים, מתחת להכרעות הידניות: כל מילה בסרגל שאדם לא בדק בעצמו, והיא אחת הצורות השגויות של כלל,
+    """שכבת הכללים, מתחת להכרעות הידניות: כל מילה בסרגל שאדם לא קבע בעצמו (verified: תיקון יד, או מילה שכתב /
+    סימן ודאי בשמיעה), והיא אחת הצורות השגויות של כלל,
     מוחלפת בצורה הנכונה. מילה אחת במילה אחת — מספר המילים לא משתנה. מחיקת הכלל מחזירה הכול, כי שום קובץ לא נכתב."""
     if not rules:
         return reference

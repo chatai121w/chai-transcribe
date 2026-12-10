@@ -153,6 +153,17 @@ def _spot_spans(set_id: str, folder: str, state: dict | None = None) -> dict:
     return spans
 
 
+def _typed_at(set_id: str, folder: str, state: dict | None = None) -> set[int]:
+    """מקומות ברשימת המילים של הסרגל המקורי שהמשתמש קבע בעצמו בשמיעה: כתב מילים משלו, או סימן "ודאי".
+    כלל החלפה לא נוגע בהם (10.12.2026, "שמיעה קובעת"); בחירה של נוסח של מנוע — הכלל עדיין מתקן כתיב."""
+    if set_id != "zilberman" or not folder:
+        return set()
+    from relisten_rerun import known_reference_base
+    typed: list = []
+    known_reference_base(folder, ec.ZIL_UNTIL, saved=state, typed=typed)
+    return {i for i, t in enumerate(typed) if t}
+
+
 def ruler_words(set_id: str, folder: str, state: dict) -> list[str] | None:
     if set_id != "zilberman":
         return None
@@ -976,6 +987,7 @@ def full_text(set_id: str, item_id: str) -> dict:
     folder = listen_folder(set_id, item_id)
     state = _routes().read_state(folder) if folder else {}
     spans = _spot_spans(set_id, folder, state) if folder else {}
+    typed_at = _typed_at(set_id, folder, state) if folder else set()   # מה שכתבת או סימנת ודאי בשמיעה: הכלל לא נוגע
     decided = state.get("decisions") or {}
     data = (_json(os.path.join(folder, "השוואה.json"), {}) or {}) if folder else {}
     main_text = {sp["id"]: next((v["text"] for v in sp.get("variants") or [] if data.get("main") in (v.get("who") or [])), None)
@@ -1061,7 +1073,7 @@ def full_text(set_id: str, item_id: str) -> dict:
             i = e
             continue
         around = (show[i - 1] if i else None, show[i + 1] if i + 1 < n else None)
-        ruled = replace_rules.apply_word(word, rules, *around) if rules else word
+        ruled = replace_rules.apply_word(word, rules, *around) if rules and i not in typed_at else word
         if i in open_at:
             counts["open"] += 1
             # מקום פתוח שכבר תוקן בו משהו: מילה מילה. מוצגת כמו בטקסט הנכון (אחרי כלל ודאי); המקור נשאר לזיהוי המקום
@@ -1070,7 +1082,7 @@ def full_text(set_id: str, item_id: str) -> dict:
             counts["heard"] += 1
             units.append([word, heard_at[i], "h", "", 1])
         else:
-            if i in heard_at:                                       # הוכרע בשמיעה, וכלל ודאי מחליף אותו בטקסט הנכון: מוצג כמו שם
+            if i in heard_at:                                       # נבחר בשמיעה נוסח של מנוע, וכלל ודאי מתקן את הכתיב: מוצג כמו בטקסט הנכון
                 counts["heard"] += 1
             hint = replace_rules.suggest_word(word, rules, *around) if rules and i not in heard_at else None
             if ruled != word:

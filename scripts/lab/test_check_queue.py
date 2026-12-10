@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import glob
+import io
 import json
 import os
 import shutil
@@ -432,6 +433,49 @@ def test_rule_also_corrects_the_ruler_and_removal_restores_it(zil):
     cq.remove_rule({"set": "zilberman", "item": "lesson", "id": "op-88"})
     assert known_reference(zil, ec.ZIL_UNTIL) == before_ref
     assert ec.ref_version("zilberman", "lesson") > before_version + 1
+
+
+@needs_zil
+def test_listening_decides_typed_or_sure_words_beat_rules_engine_variant_does_not(zil):
+    """10.12.2026, החלטת המשתמש ("שמיעה קובעת"): מילה שכתבת בעצמך בשמיעה (שאף מנוע לא כתב בשיעור), או מקום שסימנת
+    "ודאי" — כלל החלפה לא נוגע בהם, לא בטקסט הנכון ולא בתמלול המלא. כשבחרת נוסח של מנוע כמו שהוא, הכלל עדיין מתקן
+    את הכתיב (כך 12 מילים בזילברמן, כמו "היה צוללת" ← "היד סולדת", נשארות מתוקנות)."""
+    from relisten_rerun import known_reference, reference_words
+    data = json.load(io.open(os.path.join(zil, "השוואה.json"), encoding="utf-8"))
+    spots = {sp["id"]: sp for sp in data["spots"]}
+    q = cq.build("zilberman", "lesson")
+    singles = [x for x in q["items"] if x["kind"] == "listen" and x.get("spot_id") in spots
+               and len(spots[x["spot_id"]]["variants"]) >= 2
+               and all(len(str(v["text"]).split()) == 1 for v in spots[x["spot_id"]]["variants"])]
+    assert len(singles) >= 3
+    a, b, c = singles[:3]
+    pick = lambda x: spots[x["spot_id"]]["variants"][-1]["text"]                    # noqa: E731
+    say = lambda x, text, certain=False: cq.decide({"set": "zilberman", "item": "lesson", "id": x["id"],   # noqa: E731
+                                                    "answer": {"text": text}, "certain": certain}, via="phone")
+    say(a, pick(a))                                                 # נוסח של מנוע, בלי "ודאי"
+    say(b, pick(b), certain=True)                                   # נוסח של מנוע, עם "ודאי"
+    say(c, "מילהשכתבתי")                                            # מילה שכתבת בעצמך
+    wa, wb = reference_words(pick(a))[0], reference_words(pick(b))[0]
+    cq.add_rule({"set": "zilberman", "item": "lesson", "from": [wa, wb, "מילהשכתבתי"], "to": "מתוקנתבכלל", "id": "op-typed"})
+    spans = cq._spot_spans("zilberman", zil, lcr.read_state(zil))
+    ref = known_reference(zil, ec.ZIL_UNTIL)
+    at = {x["id"]: spans[x["spot_id"]][0] for x in (a, b, c)}
+    assert ref[at[a["id"]]][0] == "מתוקנתבכלל"                      # נוסח של מנוע: הכלל מתקן
+    assert ref[at[b["id"]]][0] == wb                                 # "ודאי": הכלל לא נוגע
+    assert ref[at[c["id"]]][0] == "מילהשכתבתי"                      # מה שכתבת: הכלל לא נוגע
+    # התמלול המלא (מה שהטלפון מציג) — אותו דבר
+    decisions.wait_idle("zilberman", "lesson", timeout=120)          # הסרגל נבנה מחדש ברקע אחרי ההכרעות
+    shown, pos = {}, 0
+    for chunk in cq.full_text("zilberman", "lesson")["chunks"]:
+        for u in chunk["u"]:
+            shown[pos] = u if isinstance(u, str) else u[0]
+            pos += 1 if isinstance(u, str) else u[4]
+    assert shown[at[a["id"]]] == "מתוקנתבכלל" and shown[at[c["id"]]] == "מילהשכתבתי"
+    assert reference_words(shown[at[b["id"]]]) == [wb]
+    # בלי הכלל — הכול חוזר; ההכרעות עצמן לא השתנו
+    cq.remove_rule({"set": "zilberman", "item": "lesson", "id": "op-typed"})
+    ref = known_reference(zil, ec.ZIL_UNTIL)
+    assert [ref[at[x["id"]]][0] for x in (a, b, c)] == [wa, wb, "מילהשכתבתי"]
 
 
 @needs_zil

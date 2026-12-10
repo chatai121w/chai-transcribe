@@ -426,6 +426,22 @@ test('כללי החלפה לכל השיעור: נוצרים בדף, מחליפי
   await expect(page.locator('.rulerow')).toHaveCount(1);
 });
 
+test('שמיעה קובעת: מילה שכתבת או סימנת ודאי — הכלל לא נוגע בה; נוסח של מנוע שבחרת — הכלל מתקן כתיב (10.12.2026)', async ({ page }) => {
+  const sp = await ev<{ id: number; at: number }>(page, '({ id: DATA.spots[0].id, at: DATA.spots[0].base[0] })');
+  const wordAt = () => ev<string>(page, `buildFinal().text.split(" ")[${sp.at}]`);
+  await ev(page, 'RULES = [{ id: "t1", from: ["שגויא", "מילהשכתבתי"], to: "מתוקנת", prefixes: true }]');
+  await ev(page, `saved[${sp.id}] = "שגויא"`);                                  // בחרת נוסח של מנוע: הכלל מתקן
+  expect(await wordAt()).toBe('מתוקנת');
+  await ev(page, `meta.sure[${sp.id}] = true`);                                 // אותו נוסח, וסימנת "ודאי": נשאר
+  expect(await wordAt()).toBe('שגויא');
+  await ev(page, `delete meta.sure[${sp.id}]; saved[${sp.id}] = "מילהשכתבתי"`);  // כתבת מילה שאף מנוע לא כתב: נשארת
+  expect(await wordAt()).toBe('מילהשכתבתי');
+  await ev(page, `saved[${sp.id}] = "שגויא"; quizSure = { [${sp.id}]: true }`);  // "ודאי" מתור הבדיקה בטלפון: נשאר
+  expect(await wordAt()).toBe('שגויא');
+  await ev(page, 'quizSure = {}');
+  expect(await wordAt()).toBe('מתוקנת');
+});
+
 test('כלל החלפה עם תנאי "רק אחרי המילה": מחליף רק את המילה שבאה אחריה', async ({ page }) => {
   const w = await ev<string[]>(page, 'DATA.base_words.slice(0, 6)');
   await page.click('#rulesbtn');

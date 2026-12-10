@@ -1389,6 +1389,19 @@ function openRules() {
 }
 
 const isVariantText = (spot, v) => spot.variants.some(x => x.text === v);
+// "ודאי" שסומן בתור הבדיקה (הטלפון). נקרא מהמחשב לקריאה בלבד — לא נשמר מכאן חזרה
+let quizSure = {};
+// 10.12.2026 ("שמיעה קובעת"): מקום שכתבת בו מילים משלך, או שסימנת ודאי — כלל החלפה לא נוגע בו.
+// בחירה של נוסח של מנוע — הכלל עדיין מתקן את הכתיב, כמו בטקסט הנכון במחשב (relisten_rerun.known_reference_base).
+// מקום שסומן ודאי — כולו מוגן (true); מקום שכתבת בו טקסט משלך — רק המילים שאף מנוע לא כתב בשיעור (מילון המנועים);
+// נוסח של מנוע כמו שהוא — לא מוגן (false). אותה הגדרה כמו במחשב.
+let engineVocab = null;
+const typedSpot = (spot, v) => {
+  if (meta.sure[spot.id] || quizSure[spot.id]) return true;
+  if (isVariantText(spot, v)) return false;
+  if (!engineVocab) engineVocab = new Set([...DATA.base_words, ...(DATA.main_words || []), ...DATA.spots.flatMap(sp => sp.variants.flatMap(x => String(x.text).split(/\s+/)))].map(normW).filter(Boolean));
+  return engineVocab;
+};
 /* מה שהוכרע למקום עצמו (בלי ההקשר): נוסח שנבחר כמו שהוא; תיקון שנכתב עם הקשר — מורידים את
    מילות ההקשר שבהתחלה ובסוף, אם הן זהות למה שהוצג. אם המשתמש שינה גם את ההקשר — מחזירים null ואת הטווח המלא. */
 function decidedMid(spot) {
@@ -1419,28 +1432,33 @@ function buildFinal() {
   DATA.spots.forEach(spot => {
     const d = decidedMid(spot); if (!d) return;
     const [b0, b1] = spot.base;
-    if (d.mid !== null) { repl.push([b0, b1, d.mid]); return; }
+    if (d.mid !== null) { repl.push([b0, b1, d.mid, typedSpot(spot, saved[spot.id])]); return; }
     // תיקון שכלל גם את ההקשר: מחליפים את כל הטווח, אבל רק אם ההקשר שהוצג הוא באמת המילים שבבסיס
     const allBefore = (d.full.ref.before || "").split(/\s+/).filter(Boolean), allAfter = (d.full.ref.after || "").split(/\s+/).filter(Boolean);
     const before = allBefore.slice(allBefore.length - d.full.nb), after = allAfter.slice(0, d.full.na);
     const s0 = b0 - before.length, e0 = b1 + after.length;
     const same = s0 >= 0 && before.every((w, i) => normW(words[s0 + i]) === normW(w)) && after.every((w, i) => normW(words[b1 + i]) === normW(w));
-    if (same) repl.push([s0, e0, d.full.text]); else skipped++;
+    const mine = typedSpot(spot, saved[spot.id]);                 // מילות ההקשר הן מילים של מנוע, ולכן כבר במילון
+    if (same) repl.push([s0, e0, d.full.text, mine]); else skipped++;
   });
   // תיקוני מילים שכל המנועים כתבו זהה (תצוגת "שורה מול שורה"): לפי מקום המילה בנוסח הבסיסי
   Object.entries(meta.words).forEach(([bi, m]) => {
     if (!m || m.v !== "fix") return;
     const i = +bi; if (!(i >= 0 && i < words.length)) return;
     if (m.word && normW(words[i]) !== normW(m.word)) { skipped++; return; }      // הטקסט הבסיסי השתנה מאז
-    repl.push([i, i + 1, m.fix || ""]);
+    repl.push([i, i + 1, m.fix || "", true]);
   });
   repl.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const seg = []; let at = 0, overlapped = 0, ruled = 0;
   // כללי ההחלפה של השיעור חלים על כל מילה שלא הכרעת בעצמך; מה שכתבת או בחרת ביד נשאר כמו שהוא.
   // קודם מרכיבים את הטקסט (מילים מהבסיס, וקטעים שנקבעו ביד), ואז כל מילה מהבסיס עוברת בכללים כשהיא רואה את שכנותיה.
-  repl.forEach(([s0, e0, text]) => {
+  repl.forEach(([s0, e0, text, mine]) => {
     if (s0 < at) { overlapped++; return; }
-    words.slice(at, s0).forEach(w => seg.push({ t: w })); if (text) seg.push({ t: String(text), hand: true }); at = e0;
+    words.slice(at, s0).forEach(w => seg.push({ t: w }));
+    if (text && mine === true) seg.push({ t: String(text), hand: true });
+    // נוסח של מנוע, או טקסט שכתבת: מילה מילה. מילה שכתבת בעצמך (אינה באף נוסח) — מוגנת; השאר עוברות בכללים
+    else if (text) String(text).split(/\s+/).filter(Boolean).forEach(w => seg.push({ t: w, hand: mine instanceof Set && !mine.has(normW(w)) }));
+    at = e0;
   });
   words.slice(at).forEach(w => seg.push({ t: w }));
   const firstW = t => String(t).split(/\s+/).filter(Boolean)[0] || null, lastW = t => String(t).split(/\s+/).filter(Boolean).pop() || null;
@@ -1555,6 +1573,7 @@ async function loadFromComputer() {
     Object.entries(st.refs || {}).forEach(([k, v]) => { if (!refs[k]) refs[k] = v; });
     Object.entries(st.times || {}).forEach(([k, v]) => { if (!times[k]) times[k] = v; }); saveTimes();
     ["errtype", "notes", "gold", "bulk", "mismatch", "sure", "no", "words", "closed"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
+    quizSure = {}; Object.entries((st.meta || {}).quiz || {}).forEach(([k, v]) => { if (v && v.certain) quizSure[k] = true; });
     (st.word_marks || []).forEach(m => { const k = `${m.spot}|${m.where}|${m.i}`; if (!wmarks[k]) wmarks[k] = m; });
     try {
       localStorage.setItem(KEY, JSON.stringify(saved)); localStorage.setItem(KEY + ":ref", JSON.stringify(refs));

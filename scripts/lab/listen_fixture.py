@@ -13,7 +13,6 @@ import io
 import json
 import os
 import shutil
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -41,6 +40,16 @@ def words() -> list[str]:
     return out
 
 
+def silent_mp3(path: str, seconds: float) -> None:
+    """קובץ שמע שקט, בלי תוכנה חיצונית (10.12.2026: תוכנת השמע נתקעה במחשב ולא נעצרה, והבדיקות נתקעו איתה).
+    מסגרות של קידוד שמע רגיל בקצב קבוע (44.1 אלף דגימות בשנייה, ערוץ אחד), שכל התוכן שלהן אפסים = שקט.
+    קצב קבוע: הדפדפן יודע לקפוץ לכל נקודה, כמו בקובץ שנוצר קודם."""
+    frame = bytes([0xFF, 0xFB, 0x10, 0xC0]) + bytes(100)                 # 104 בתים, 1152 דגימות כל מסגרת
+    count = -(-int(seconds * 44100) // 1152)
+    with open(path, "wb") as fh:
+        fh.write(frame * count)
+
+
 def build() -> str:
     if os.path.isdir(FOLDER):
         shutil.rmtree(FOLDER)
@@ -54,8 +63,7 @@ def build() -> str:
             json.dump({"wordTimings": timings, "model": "בדיקה", "duration": 120}, fh, ensure_ascii=False)
     with io.open(os.path.join(FOLDER, "מתוקן.txt"), "w", encoding="utf-8") as fh:
         fh.write(" ".join(base))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "122",
-                    "-b:a", "16k", os.path.join(FOLDER, "audio.mp3")], check=True, timeout=120)
+    silent_mp3(os.path.join(FOLDER, "audio.mp3"), 122)
     lc.build(FOLDER, "מנוע-א", "audio.mp3", 1e9)
     return FOLDER
 
