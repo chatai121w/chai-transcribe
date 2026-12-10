@@ -655,7 +655,7 @@ function saveStacks() {
 function remember(entry) { undoStack.push(entry); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; saveStacks(); updateUndo(); }
 function snapDecision(id) {
   return { kind: "decision", id, value: saved[id], ref: refs[id], time: times[id], mm: !!meta.mismatch[id], bulk: !!meta.bulk[id],
-    sure: !!meta.sure[id], no: meta.no[id] ? meta.no[id].slice() : null };
+    sure: !!meta.sure[id], no: meta.no[id] ? meta.no[id].slice() : null, typed: meta.typed[id] ? meta.typed[id].slice() : null };
 }
 function snapMarks(id) { return { kind: "marks", id, marks: JSON.stringify(wmarks) }; }
 function snapWord(idx) { return { kind: "word", idx, value: meta.words[idx] ? JSON.stringify(meta.words[idx]) : null }; }
@@ -670,6 +670,10 @@ function setDecision(spot, value, input, bulk, mismatch, sure) {
   if (bulk && value != null) meta.bulk[spot.id] = true; else delete meta.bulk[spot.id];
   if (mismatch && value === "unclear") meta.mismatch[spot.id] = true; else delete meta.mismatch[spot.id];
   if (sure && value != null && value !== "unclear") meta.sure[spot.id] = true; else delete meta.sure[spot.id];
+  // 10.12.2026 ("מילה שכתבתי גוברת"): המילים שכתבת בעצמך — שלא הופיעו באף נוסח ולא במילות ההקשר שהוצגו — נרשמות
+  // עם ההכרעה, וכלל החלפה לא נוגע בהן (כאן, בטקסט הנכון במחשב ובתמלול המלא בטלפון)
+  const own = typedWords(spot, value);
+  if (own) meta.typed[spot.id] = own; else delete meta.typed[spot.id];
   if (value != null && value !== "unclear" && meta.no[spot.id]) {       // מה שנבחר כנכון כבר אינו "נדחה"
     meta.no[spot.id] = meta.no[spot.id].filter(k => k !== keyOf(value)); if (!meta.no[spot.id].length) delete meta.no[spot.id];
   }
@@ -693,6 +697,7 @@ function applyEntry(e) {
     if (e.bulk) meta.bulk[e.id] = true; else delete meta.bulk[e.id];
     if (e.sure) meta.sure[e.id] = true; else delete meta.sure[e.id];
     if (e.no && e.no.length) meta.no[e.id] = e.no.slice(); else delete meta.no[e.id];
+    if (e.typed) meta.typed[e.id] = e.typed.slice(); else delete meta.typed[e.id];
     saveMeta();
     try { localStorage.setItem(KEY + ":ref", JSON.stringify(refs)); } catch (err) {}
     saveTimes(); persist();
@@ -939,7 +944,7 @@ const ERROR_TYPES = [["asr-word", "שגיאת זיהוי"], ["torah-term", "מו
   ["punctuation", "פיסוק"], ["segmentation", "חלוקה"], ["editorial", "עריכת ניסוח"], ["other", "אחר"]];
 /* sure: "ודאי" למקום; no: נוסחים שנדחו ("לא") בלי לדעת עדיין מה נכון; words: סימון או תיקון של מילה שכל המנועים
    כתבו זהה, לפי מקומה בנוסח הבסיסי (09.12.2026, תצוגת "שורה מול שורה") */
-let meta = { errtype: {}, notes: {}, gold: {}, bulk: {}, mismatch: {}, sure: {}, no: {}, words: {}, closed: {} };
+let meta = { errtype: {}, notes: {}, gold: {}, bulk: {}, mismatch: {}, sure: {}, no: {}, words: {}, closed: {}, typed: {} };
 /* closed (09.12.2026): קטעים שהמשתמש סגר כבדוקים — "מדקה-עד דקה": { from, to, at, spots }. נשמר בקובץ שבמחשב. */
 try { meta = { ...meta, ...JSON.parse(localStorage.getItem(KEY + ":meta") || "{}") }; } catch (e) {}
 function saveMeta() { try { localStorage.setItem(KEY + ":meta", JSON.stringify(meta)); } catch (e) {} }
@@ -1389,19 +1394,31 @@ function openRules() {
 }
 
 const isVariantText = (spot, v) => spot.variants.some(x => x.text === v);
-// "ודאי" שסומן בתור הבדיקה (הטלפון). נקרא מהמחשב לקריאה בלבד — לא נשמר מכאן חזרה
-let quizSure = {};
+// תשובות מתור הבדיקה (הטלפון): הערך שנענה, "ודאי", והמילים שנכתבו. נקרא מהמחשב לקריאה בלבד — לא נשמר מכאן חזרה.
+// חל רק כל עוד ההכרעה כאן זהה לתשובה (כמו במחשב: keep_quiz_answers מוריד את הסימון כשההכרעה משתנה)
+let quizMarks = {};
 // 10.12.2026 ("שמיעה קובעת"): מקום שכתבת בו מילים משלך, או שסימנת ודאי — כלל החלפה לא נוגע בו.
 // בחירה של נוסח של מנוע — הכלל עדיין מתקן את הכתיב, כמו בטקסט הנכון במחשב (relisten_rerun.known_reference_base).
-// מקום שסומן ודאי — כולו מוגן (true); מקום שכתבת בו טקסט משלך — רק המילים שאף מנוע לא כתב בשיעור (מילון המנועים);
-// נוסח של מנוע כמו שהוא — לא מוגן (false). אותה הגדרה כמו במחשב.
+// מה מוגן מהכללים במקום שהוכרע: true — כולו (ודאי); פונקציה — מילה מילה (מה שכתבת); false — כלום (נוסח של מנוע).
+// מה שכתבת: לפי הרישום משעת ההכרעה; הכרעה ישנה בלי רישום — מילה שאף מנוע לא כתב בשיעור. אותה הגדרה כמו במחשב.
 let engineVocab = null;
 const typedSpot = (spot, v) => {
-  if (meta.sure[spot.id] || quizSure[spot.id]) return true;
+  const q = quizMarks[spot.id], qOk = !!q && (q.value == null || q.value === v);
+  if (meta.sure[spot.id] || (qOk && q.certain)) return true;
   if (isVariantText(spot, v)) return false;
+  const rec = meta.typed[spot.id] || (qOk ? q.typed : null);
+  if (rec) { const own = new Set(rec.map(normW)); return w => own.has(normW(w)); }
   if (!engineVocab) engineVocab = new Set([...DATA.base_words, ...(DATA.main_words || []), ...DATA.spots.flatMap(sp => sp.variants.flatMap(x => String(x.text).split(/\s+/)))].map(normW).filter(Boolean));
-  return engineVocab;
+  return w => !engineVocab.has(normW(w));
 };
+/** המילים שכתבת בהכרעה: מילים שאינן באף נוסח של המקום ולא במילות ההקשר שהוצגו. null — נוסח כמו שהוא, או אין הכרעה. */
+function typedWords(spot, value) {
+  if (value == null || value === "unclear" || isVariantText(spot, value)) return null;
+  const ref = refs[spot.id] || {};
+  const shown = new Set([...spot.variants.flatMap(x => String(x.text).split(/\s+/)),
+    ...String(ref.before || "").split(/\s+/), ...String(ref.after || "").split(/\s+/)].map(normW).filter(Boolean));
+  return String(value).replace(/([?.!,:;])(?=[א-ת])/g, "$1 ").split(/\s+/).filter(w => normW(w) && !shown.has(normW(w)));
+}
 /* מה שהוכרע למקום עצמו (בלי ההקשר): נוסח שנבחר כמו שהוא; תיקון שנכתב עם הקשר — מורידים את
    מילות ההקשר שבהתחלה ובסוף, אם הן זהות למה שהוצג. אם המשתמש שינה גם את ההקשר — מחזירים null ואת הטווח המלא. */
 function decidedMid(spot) {
@@ -1438,15 +1455,15 @@ function buildFinal() {
     const before = allBefore.slice(allBefore.length - d.full.nb), after = allAfter.slice(0, d.full.na);
     const s0 = b0 - before.length, e0 = b1 + after.length;
     const same = s0 >= 0 && before.every((w, i) => normW(words[s0 + i]) === normW(w)) && after.every((w, i) => normW(words[b1 + i]) === normW(w));
-    const mine = typedSpot(spot, saved[spot.id]);                 // מילות ההקשר הן מילים של מנוע, ולכן כבר במילון
+    const mine = typedSpot(spot, saved[spot.id]);
     if (same) repl.push([s0, e0, d.full.text, mine]); else skipped++;
   });
   // תיקוני מילים שכל המנועים כתבו זהה (תצוגת "שורה מול שורה"): לפי מקום המילה בנוסח הבסיסי
   Object.entries(meta.words).forEach(([bi, m]) => {
-    if (!m || m.v !== "fix") return;
+    if (!m || (m.v !== "fix" && m.v !== "sure")) return;                   // "ודאי" על מילה: נשארת כמו שהיא, גם מול כלל
     const i = +bi; if (!(i >= 0 && i < words.length)) return;
     if (m.word && normW(words[i]) !== normW(m.word)) { skipped++; return; }      // הטקסט הבסיסי השתנה מאז
-    repl.push([i, i + 1, m.fix || "", true]);
+    repl.push([i, i + 1, m.v === "sure" ? words[i] : (m.fix || ""), true]);
   });
   repl.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
   const seg = []; let at = 0, overlapped = 0, ruled = 0;
@@ -1457,7 +1474,7 @@ function buildFinal() {
     words.slice(at, s0).forEach(w => seg.push({ t: w }));
     if (text && mine === true) seg.push({ t: String(text), hand: true });
     // נוסח של מנוע, או טקסט שכתבת: מילה מילה. מילה שכתבת בעצמך (אינה באף נוסח) — מוגנת; השאר עוברות בכללים
-    else if (text) String(text).split(/\s+/).filter(Boolean).forEach(w => seg.push({ t: w, hand: mine instanceof Set && !mine.has(normW(w)) }));
+    else if (text) String(text).split(/\s+/).filter(Boolean).forEach(w => seg.push({ t: w, hand: typeof mine === "function" && mine(w) }));
     at = e0;
   });
   words.slice(at).forEach(w => seg.push({ t: w }));
@@ -1572,8 +1589,8 @@ async function loadFromComputer() {
     Object.entries(st.decisions || {}).forEach(([k, v]) => { if (saved[k] == null && v != null) { saved[k] = v; added++; } });
     Object.entries(st.refs || {}).forEach(([k, v]) => { if (!refs[k]) refs[k] = v; });
     Object.entries(st.times || {}).forEach(([k, v]) => { if (!times[k]) times[k] = v; }); saveTimes();
-    ["errtype", "notes", "gold", "bulk", "mismatch", "sure", "no", "words", "closed"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
-    quizSure = {}; Object.entries((st.meta || {}).quiz || {}).forEach(([k, v]) => { if (v && v.certain) quizSure[k] = true; });
+    ["errtype", "notes", "gold", "bulk", "mismatch", "sure", "no", "words", "closed", "typed"].forEach(part => Object.entries((st.meta || {})[part] || {}).forEach(([k, v]) => { if (!meta[part]) meta[part] = {}; if (meta[part][k] === undefined) meta[part][k] = v; })); saveMeta();
+    quizMarks = {}; Object.entries((st.meta || {}).quiz || {}).forEach(([k, v]) => { if (v) quizMarks[k] = { value: v.value, certain: !!v.certain, typed: Array.isArray(v.typed) ? v.typed : null }; });
     (st.word_marks || []).forEach(m => { const k = `${m.spot}|${m.where}|${m.i}`; if (!wmarks[k]) wmarks[k] = m; });
     try {
       localStorage.setItem(KEY, JSON.stringify(saved)); localStorage.setItem(KEY + ":ref", JSON.stringify(refs));

@@ -428,18 +428,37 @@ test('כללי החלפה לכל השיעור: נוצרים בדף, מחליפי
 
 test('שמיעה קובעת: מילה שכתבת או סימנת ודאי — הכלל לא נוגע בה; נוסח של מנוע שבחרת — הכלל מתקן כתיב (10.12.2026)', async ({ page }) => {
   const sp = await ev<{ id: number; at: number }>(page, '({ id: DATA.spots[0].id, at: DATA.spots[0].base[0] })');
-  const wordAt = () => ev<string>(page, `buildFinal().text.split(" ")[${sp.at}]`);
-  await ev(page, 'RULES = [{ id: "t1", from: ["שגויא", "מילהשכתבתי"], to: "מתוקנת", prefixes: true }]');
+  const wordAt = (i = sp.at) => ev<string>(page, `buildFinal().text.split(" ")[${i}]`);
+  // מילה שמנוע כתב במקום אחר בשיעור (לא במקום הזה) — הביקורת מצאה שהגדרה לפי מילון השיעור לא הגנה עליה
+  const other = await ev<string>(page, 'DATA.spots.slice(1).flatMap(s => s.variants.map(v => v.text)).find(t => !DATA.spots[0].variants.some(v => normW(v.text) === normW(t)) && !/\s/.test(t))');
+  await ev(page, `RULES = [{ id: "t1", from: ["שגויא", "מילהשכתבתי", ${JSON.stringify(other)}], to: "מתוקנת", prefixes: true }]`);
   await ev(page, `saved[${sp.id}] = "שגויא"`);                                  // בחרת נוסח של מנוע: הכלל מתקן
   expect(await wordAt()).toBe('מתוקנת');
   await ev(page, `meta.sure[${sp.id}] = true`);                                 // אותו נוסח, וסימנת "ודאי": נשאר
   expect(await wordAt()).toBe('שגויא');
-  await ev(page, `delete meta.sure[${sp.id}]; saved[${sp.id}] = "מילהשכתבתי"`);  // כתבת מילה שאף מנוע לא כתב: נשארת
+  await ev(page, `delete meta.sure[${sp.id}]; setDecision(DATA.spots[0], "מילהשכתבתי")`);   // כתבת מילה חדשה: נשארת
   expect(await wordAt()).toBe('מילהשכתבתי');
-  await ev(page, `saved[${sp.id}] = "שגויא"; quizSure = { [${sp.id}]: true }`);  // "ודאי" מתור הבדיקה בטלפון: נשאר
-  expect(await wordAt()).toBe('שגויא');
-  await ev(page, 'quizSure = {}');
+  await ev(page, `setDecision(DATA.spots[0], ${JSON.stringify(other)})`);       // כתבת מילה שמנוע כתב במקום אחר: נשארת
+  expect(await ev(page, `meta.typed[${sp.id}]`)).toEqual([other]);
+  expect(await wordAt()).toBe(other);
+  await ev(page, `delete meta.typed[${sp.id}]`);                                // הכרעה ישנה בלי רישום: לפי מילון השיעור
   expect(await wordAt()).toBe('מתוקנת');
+  await ev(page, `setDecision(DATA.spots[0], "שגויא")`);                        // חזרה לנוסח של מנוע: הרישום יורד
+  expect(await ev(page, `meta.typed[${sp.id}] === undefined`)).toBe(true);
+  // "ודאי" מתור הבדיקה בטלפון: חל רק כל עוד ההכרעה כאן היא התשובה שניתנה שם
+  await ev(page, `quizMarks = { [${sp.id}]: { value: "שגויא", certain: true, typed: null } }`);
+  expect(await wordAt()).toBe('שגויא');
+  await ev(page, `saved[${sp.id}] = DATA.spots[0].variants.find(v => v.text !== "שגויא").text`);
+  expect(await wordAt()).not.toBe('שגויא');
+  await ev(page, `saved[${sp.id}] = "שגויא"; quizMarks = {}`);
+  expect(await wordAt()).toBe('מתוקנת');
+  // "ודאי" על מילה בודדת בתצוגת שורה מול שורה (מילה שכל המנועים כתבו זהה): נשארת גם מול כלל
+  const free = await ev<number>(page, 'DATA.base_words.findIndex((w, i) => i > 0 && !DATA.spots.some(s => i >= s.base[0] && i < s.base[1]))');
+  const fw = await ev<string>(page, `DATA.base_words[${free}]`);
+  await ev(page, `RULES = [{ id: "t2", from: [${JSON.stringify(fw)}], to: "מוחלפת", prefixes: true }]`);
+  expect(await wordAt(free)).toBe('מוחלפת');
+  await ev(page, `meta.words[${free}] = { v: "sure", word: ${JSON.stringify(fw)} }`);
+  expect(await wordAt(free)).toBe(fw);
 });
 
 test('כלל החלפה עם תנאי "רק אחרי המילה": מחליף רק את המילה שבאה אחריה', async ({ page }) => {

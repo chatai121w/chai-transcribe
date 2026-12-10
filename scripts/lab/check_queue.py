@@ -1380,6 +1380,23 @@ def _listen_value(spot: dict, decision: str, text: str) -> tuple[object, dict | 
     return text, {"before": "", "mid": main, "after": ""}     # בלי הקשר: כל מה שנכתב הוא המקום עצמו
 
 
+def _typed_words(set_id: str, item_id: str, spot: dict, text: str) -> list[str] | None:
+    """המילים שכתבת בעצמך בתשובה על מקום שמיעה: מילים שלא הופיעו באף נוסח שהוצג לך במקום הזה — הנוסחים של
+    דף השמיעה, הנוסחים של המנועים הנוספים שבתור (כפי שנכתבו, ואחרי הכללים), ומילות ההקשר. None — בחרת נוסח כמו שהוא.
+    נשמר עם התשובה (meta.quiz[...].typed), וכלל החלפה לא נוגע במילים האלה (10.12.2026, "מילה שכתבתי גוברת")."""
+    from relisten_rerun import reference_words
+    if any(v.get("text") == text for v in spot.get("variants") or []):
+        return None
+    shown = {w for v in spot.get("variants") or [] for w in reference_words(str(v.get("text") or ""))}
+    item = next((q for q in build(set_id, item_id)["items"] if q.get("spot_id") == spot.get("id")), None)
+    if item:
+        for r in item.get("readings") or []:
+            shown.update(reference_words(str(r.get("text") or "")))
+        for w in (item.get("context_before") or []) + (item.get("context_after") or []):
+            shown.update(reference_words(str(w)))
+    return [w for w in reference_words(text) if w not in shown]
+
+
 def _decide_listen(set_id, item_id, spot_id, decision, text, certain, source, session, via, dry) -> dict:
     folder = listen_folder(set_id, item_id)
     if not folder:
@@ -1391,6 +1408,7 @@ def _decide_listen(set_id, item_id, spot_id, decision, text, certain, source, se
         raise KeyError("אין מקום כזה בדף השמיעה")
     spot = {**spot, "_main": data.get("main")}
     key = str(spot_id)
+    own = _typed_words(set_id, item_id, spot, text) if decision in ("pick", "typed") and text else None
     with lcr.STATE_LOCK:
         old = lcr.read_state(folder)
         cur = (old.get("decisions") or {}).get(key)
@@ -1409,7 +1427,8 @@ def _decide_listen(set_id, item_id, spot_id, decision, text, certain, source, se
         new.setdefault("times", {})[key] = int(time.time() * 1000)
         meta = new.setdefault("meta", {})
         meta.setdefault(lcr.QUIZ, {})[key] = {"value": value, "via": via, "certain": certain and decision != "unclear",
-                                              "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+                                              "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                              **({"typed": own} if own is not None else {})}
         if dry:
             return {"dry_run": True, "kind": "listen", "value": value, "ref": ref_win, "saved": False}
         version_before = ec.ref_version(set_id, item_id)

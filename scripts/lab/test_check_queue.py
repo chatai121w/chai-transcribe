@@ -449,20 +449,36 @@ def test_listening_decides_typed_or_sure_words_beat_rules_engine_variant_does_no
                and all(len(str(v["text"]).split()) == 1 for v in spots[x["spot_id"]]["variants"])]
     assert len(singles) >= 3
     a, b, c = singles[:3]
+    d = next(x for x in q["items"] if x["kind"] == "listen" and x.get("spot_id") in spots and x not in (a, b, c))
     pick = lambda x: spots[x["spot_id"]]["variants"][-1]["text"]                    # noqa: E731
     say = lambda x, text, certain=False: cq.decide({"set": "zilberman", "item": "lesson", "id": x["id"],   # noqa: E731
                                                     "answer": {"text": text}, "certain": certain}, via="phone")
     say(a, pick(a))                                                 # נוסח של מנוע, בלי "ודאי"
     say(b, pick(b), certain=True)                                   # נוסח של מנוע, עם "ודאי"
     say(c, "מילהשכתבתי")                                            # מילה שכתבת בעצמך
+    # מילה שכתבת, שמנוע כתב במקום אחר בשיעור (לא באף נוסח שהוצג במקום הזה): נרשמת עם התשובה ומוגנת (אחרי ביקורת:
+    # ההגדרה "מילה שאף מנוע לא כתב בשיעור" לא הגנה בדיוק על הצורות שכללים מחליפים)
+    shown_d = {w for r in d["readings"] for w in reference_words(r.get("text") or "")}
+    other = next(w for sp in data["spots"] if sp["id"] != d["spot_id"] for v in sp["variants"]
+                 for w in reference_words(str(v["text"])) if w not in shown_d and len(w) > 2)
+    say(d, other)
+    assert lcr.read_state(zil)["meta"][lcr.QUIZ][str(d["spot_id"])]["typed"] == [other]
     wa, wb = reference_words(pick(a))[0], reference_words(pick(b))[0]
-    cq.add_rule({"set": "zilberman", "item": "lesson", "from": [wa, wb, "מילהשכתבתי"], "to": "מתוקנתבכלל", "id": "op-typed"})
+    cq.add_rule({"set": "zilberman", "item": "lesson", "from": [wa, wb, "מילהשכתבתי", other], "to": "מתוקנתבכלל", "id": "op-typed"})
     spans = cq._spot_spans("zilberman", zil, lcr.read_state(zil))
     ref = known_reference(zil, ec.ZIL_UNTIL)
-    at = {x["id"]: spans[x["spot_id"]][0] for x in (a, b, c)}
+    at = {x["id"]: spans[x["spot_id"]][0] for x in (a, b, c, d)}
     assert ref[at[a["id"]]][0] == "מתוקנתבכלל"                      # נוסח של מנוע: הכלל מתקן
     assert ref[at[b["id"]]][0] == wb                                 # "ודאי": הכלל לא נוגע
     assert ref[at[c["id"]]][0] == "מילהשכתבתי"                      # מה שכתבת: הכלל לא נוגע
+    assert ref[at[d["id"]]][0] == other                              # גם מילה שמנוע כתב במקום אחר
+    # הכרעה ישנה, בלי רישום של מה שנכתב: לפי מילון השיעור — המילה של מנוע אינה מוגנת (כמו לפני השינוי)
+    from relisten_rerun import known_reference_base
+    legacy = json.loads(json.dumps(lcr.read_state(zil)))
+    legacy["meta"][lcr.QUIZ][str(d["spot_id"])].pop("typed")
+    flags: list = []
+    known_reference_base(zil, ec.ZIL_UNTIL, saved=legacy, typed=flags)
+    assert flags[at[d["id"]]] is False and flags[at[c["id"]]] is True
     # התמלול המלא (מה שהטלפון מציג) — אותו דבר
     decisions.wait_idle("zilberman", "lesson", timeout=120)          # הסרגל נבנה מחדש ברקע אחרי ההכרעות
     shown, pos = {}, 0

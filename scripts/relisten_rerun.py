@@ -128,8 +128,9 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
     spans: מילון שמתמלא {מספר מקום: (התחלה, סוף)} — איפה כל מקום שמיעה יושב ברשימת המילים שהוחזרה.
     rules (09.12.2026): כללי ההחלפה של ההקלטה (ruler_rules). מקום שעוד לא הוכרע, שכל הנוסחים שלו נעשים זהים
         אחרי הכללים, נחשב ידוע — הכלל פתר אותו. המילים עצמן לא משתנות כאן, ולכן מספר המילים והמקומות נשארים.
-    typed (10.12.2026): רשימה שמתמלאת, מילה מול מילה, ב-True למילה שהמשתמש קבע בעצמו בשמיעה: מילה שכתב ושאף
-        מנוע לא כתב בשיעור, או כל מילה של מקום שסומן "ודאי" (בדף השמיעה או בתור הבדיקה). כלל לא נוגע בהן.
+    typed (10.12.2026): רשימה שמתמלאת, מילה מול מילה, ב-True למילה שהמשתמש קבע בעצמו בשמיעה: מילה שכתב בעצמו
+        (נרשם בשעת ההכרעה: meta.typed בדף השמיעה, meta.quiz[...].typed בטלפון; בהכרעה ישנה בלי רישום — מילה שאף מנוע
+        לא כתב בשיעור), או כל מילה של מקום שסומן "ודאי" (בדף השמיעה או בתור הבדיקה). כלל לא נוגע בהן.
         החלטת המשתמש: "שמיעה קובעת" — מה שכתבתי או סימנתי ודאי גובר על הכלל; בחירה של נוסח של מנוע — הכלל
         עדיין מתקן את הכתיב (12 מילים בזילברמן, למשל "היה צוללת" ← "היד סולדת", נשארות מתוקנות).
     """
@@ -147,6 +148,7 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
     bulk = set(((saved.get("meta") or {}).get("bulk") or {}).keys())
     sure_mark = (saved.get("meta") or {}).get("sure") or {}            # "ודאי" בדף השמיעה
     quiz = (saved.get("meta") or {}).get("quiz") or {}                 # "ודאי" בתור הבדיקה (הטלפון)
+    typed_rec = (saved.get("meta") or {}).get("typed") or {}           # מה שכתבת בעצמך בדף השמיעה, כפי שנרשם בשעת ההכרעה
     versions, times = load_versions(old_dir, until)
     main = versions[data["main"]]
     main_times = times.get(data["main"]) or []
@@ -170,9 +172,17 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
         # מה מוגן מהכללים: מקום שסומן ודאי — כולו; מקום שנכתב בו טקסט משלך — רק המילים שאף מנוע לא כתב בשיעור.
         # (תוקן 10.12 אחרי בדיקה: עריכה של מילה אחת במשפט ארוך הגנה גם על "תתואה גובר" של המנוע; בטלפון מוצגים
         # גם נוסחים של מנועים שאינם במקום הזה בדף השמיעה, ולכן המילון הוא של כל השיעור)
-        whole = known and (bool(sure_mark.get(key)) or bool((quiz.get(key) or {}).get("certain")))
+        mark = quiz.get(key) or {}
+        mark_ok = mark.get("value") is None or mark.get("value") == value  # סימון מהטלפון חל רק על התשובה שנתן
+        whole = known and (bool(sure_mark.get(key)) or (mark_ok and bool(mark.get("certain"))))
         custom = known and not any(v["text"] == value for v in spot["variants"])
-        if custom and vocab is None:                                     # כל מילה שמנוע כלשהו כתב בשיעור (בתוך מקום ומחוצה לו)
+        # המילים שכתבת, כפי שנרשמו בשעת ההכרעה: מילים שלא הופיעו באף נוסח שהוצג לך במקום הזה (10.12.2026, אחרי ביקורת:
+        # "חומה" שכתבת במובן של קיר מוגנת, גם כשמנוע כתב "חומה" במקום אחר). הכרעה ישנה בלי רישום — לפי מילון השיעור.
+        rec = typed_rec.get(key)
+        if rec is None and mark_ok:
+            rec = mark.get("typed")
+        own = {norm(w) for w in rec if norm(w)} if custom and isinstance(rec, list) else None
+        if custom and own is None and vocab is None:                                     # כל מילה שמנוע כלשהו כתב בשיעור (בתוך מקום ומחוצה לו)
             vocab = {norm(w) for w in main if norm(w)} | {norm(w) for sp in data["spots"] for v in sp["variants"]
                                                            for w in str(v["text"]).split() if norm(w)}
         if known and key in refs and not any(v["text"] == value for v in spot["variants"]):
@@ -188,7 +198,7 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
         if spans is not None:
             spans[spot["id"]] = (len(out), len(out) + len(words))
         if typed is not None:
-            typed += [whole or (custom and w not in vocab) for w, _ in words]
+            typed += [whole or (custom and (w in own if own is not None else w not in vocab)) for w, _ in words]
         out += words
         when += _spot_times(main_times, spot, len(words))
         i = spot["b"]
