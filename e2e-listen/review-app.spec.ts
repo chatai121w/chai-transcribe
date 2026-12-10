@@ -403,12 +403,17 @@ test('נגיעה בכל מילה בשאלה פותחת תיקון: נשמר, מ�
   await page.getByTestId('rv-ctx-after').nth(0).tap();                       // "המילה לא נאמרה"
   await page.getByTestId('rv-cdel').tap();
   await expect(page.getByTestId('rv-ctx-after').nth(0)).toHaveText(/∅/);
-  // מקום של דף השמיעה: מילה רחוקה (יותר משלוש מהמקום) אי אפשר לתקן לבדה
+  // מקום של דף השמיעה: גם מילה רחוקה (יותר משלוש מהמקום) מתקנים לבדה — עם שתי המילים שלידה, שלפיהן המחשב מוצא אותה
+  // (10.12.2026, המשתמש עם צילום: "למה????" — קודם: "רק ככלל לכל השיעור")
   for (let i = 0; i < 3; i++) { await page.locator('.rv-ans').first().click(); await page.waitForTimeout(350); }
   await expect(page.getByTestId('rv-place')).toHaveText('שלישי');
-  await page.getByTestId('rv-ctx').first().tap();                            // "אחת": חמש מילים לפני
-  await expect(page.getByTestId('rv-cpop')).toContainText('רק ככלל לכל השיעור');
-  await expect(page.getByTestId('rv-cdel')).toHaveCount(0);
+  await page.getByTestId('rv-ctx').nth(1).tap();                             // "שתיים": ארבע מילים לפני
+  await expect(page.getByTestId('rv-cpop')).not.toContainText('רק ככלל לכל השיעור');
+  await page.getByTestId('rv-cinput').fill('שתים');
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
+  expect(await opOf(page)).toMatchObject({ op: 'word', place: 's:5', side: 'before', d: 4, old: 'שתיים', new: 'שתים', near: ['אחת', 'שלוש'] });
+  await expect(page.getByTestId('rv-ctx').nth(1)).toHaveClass(/fixed/);
 });
 
 test('"להחליף כך בכל השיעור": הכלל נוצר מהמילה, פותר מקומות, שומר על אות השימוש, ומבוטל ממסך הכללים', async ({ page }) => {
@@ -1712,4 +1717,31 @@ test('הטלפון שולח עם התשובה את ההקשר שהציג — ש�
   expect(tag).toBeTruthy();
   expect(JSON.parse(tag!.slice(5))).toEqual({ b: ['המכסה', 'על'], a: ['של', 'בשר'] });
   expect(names.length).toBeLessThanOrEqual(8);
+});
+
+// ------------------------------------------------------------------ 10.12.2026, 17:35: התכתבות מתוך האפליקציה (כג1)
+test('הודעה למחשב מתוך האפליקציה: נשלחת עם המסך והשאלה, מוצגת בשיחה, והתשובה מהמחשב מופיעה באותה חלונית', async ({ page }) => {
+  await fakeQueue(page, KEDERA);
+  let replies: object[] = [];
+  await page.route('**/lab/api/chat', r => r.fulfill({ json: { messages: replies } }));
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-place')).toHaveText('גדרה');
+  await page.getByTestId('rv-report').tap();
+  const sheet = page.getByTestId('rv-chat');
+  await expect(sheet).toBeVisible();
+  await expect(page.getByTestId('rv-chat-send')).toBeDisabled();             // הודעה ריקה לא נשלחת
+  await page.getByTestId('rv-chat-input').fill('הקודם לא חזר לשאלה');
+  await page.getByTestId('rv-chat-send').tap();
+  const op = await opOf(page);
+  expect(op).toMatchObject({ op: 'note', text: 'הקודם לא חזר לשאלה', ctx: { screen: 'question', q: 'r:10-11', place: 'גדרה', pos: '1/4' } });
+  await expect(page.getByTestId('rv-msg-out')).toHaveText('הקודם לא חזר לשאלה');
+  await expect(page.getByTestId('rv-chat-input')).toHaveValue('');
+  // התשובה מהמחשב מגיעה לאותה חלונית (נבדקת כל כמה שניות כשהיא פתוחה)
+  replies = [{ id: op.id, from: 'user', text: 'הקודם לא חזר לשאלה', at: op.at }, { id: 'c-1', from: 'claude', text: 'בודק את זה עכשיו', at: '2026-12-10T18:00:00' }];
+  await expect(page.getByTestId('rv-msg-in')).toHaveText('בודק את זה עכשיו', { timeout: 15_000 });
+  await expect(page.getByTestId('rv-msg-out')).toHaveCount(1);               // ההודעה שלי לא מוכפלת כשהיא חוזרת מהמחשב
+  await sheet.getByRole('button', { name: 'סגור' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(page.getByTestId('rv-place')).toHaveText('גדרה');             // נשארים באותה שאלה
 });

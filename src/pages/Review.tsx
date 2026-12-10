@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  ArrowLeft, ArrowRight, Ban, Check, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
+  ArrowLeft, ArrowRight, Ban, Check, MessageCircle, Send, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
   Plus, Repeat, RotateCcw, ListChecks, FileText, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2, Gauge,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -23,8 +23,8 @@ import {
   checkedLine, checkedRanges, flagsOf, severityOf, type Group, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
-  clipBlob, fetchConflicts, fetchDoneMarks, fetchFullText, fetchMockText, fetchMyAnswers, fetchMockItems, fetchMockRecording, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
-  type DoneMark, type OpsRow,
+  clipBlob, fetchChat, fetchMockChat, fetchConflicts, fetchDoneMarks, fetchFullText, fetchMockText, fetchMyAnswers, fetchMockItems, fetchMockRecording, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
+  type ChatMsg, type DoneMark, type OpsRow,
 } from "@/lib/review/source";
 import { contextFixesInPlace, mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
 import { addedWords, audioPiece, baseKey, canConfirm, counts as textCounts, expand as expandText, fixKeyOf, fixRuns, isLooseWord, isSuggestion, looseRun, settled, staleSpots, type LocalFixes, type RawChunk, type TextAudio, type TextUnit } from "@/lib/review/fulltext";
@@ -104,6 +104,12 @@ export default function Review() {
   const [items, setItems] = useState<ReviewItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [notes, setNotes] = useState<ConflictNote[]>([]);
+  /** התכתבות מתוך האפליקציה (10.12.2026): השיחה שהמחשב שלח, ההודעות שנשלחו מכאן ועוד לא חזרו, והטיוטה */
+  const [chat, setChat] = useState<ChatMsg[]>([]);
+  const [chatSent, setChatSent] = useState<ChatMsg[]>([]);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatDraft, setChatDraft] = useState("");
+  const [chatSeen, setChatSeen] = useState<string>(() => { try { return localStorage.getItem("review-chat-seen") || ""; } catch { return ""; } });
   const [cloudState, setCloudState] = useState<"ok" | "notready" | "error">("ok");
   const [online, setOnline] = useState(navigator.onLine);
   const [pending, setPending] = useState(0);
@@ -376,6 +382,7 @@ export default function Review() {
       fetchConflicts().then(n => { setNotes(n); void kvSet(NOTES_KEY, n); }).catch(() => undefined);
       fetchDoneMarks().then(d => { setDoneMarks(d); void kvSet(DONE_KEY, d); }).catch(() => undefined);
       fetchOps().then(o => { setOps(o); void kvSet(OPS_ROWS_KEY, o); }).catch(() => undefined);
+      fetchChat().then(setChat).catch(() => undefined);
       fetchMyAnswers().then(a => { setHistRows(a); void kvSet(ANSWERS_KEY, a); }).catch(() => undefined);
       // קטעים של מקומות שכבר לא בתור — נמחקים מהטלפון
       // נשארים גם הקטעים של מקומות שכבר נענו ("נבדקו"), כדי שאפשר יהיה לשמוע אותם שוב גם בלי חיבור
@@ -1004,6 +1011,63 @@ export default function Review() {
     void flush();
     return id;
   };
+  // ------------------------------------------------------------ התכתבות מתוך האפליקציה (10.12.2026)
+  /** כל השיחה: מה שהמחשב שלח, ואחריו מה שנשלח מכאן ועוד לא חזר ממנו. */
+  const chatAll = useMemo(() => [...chat, ...chatSent.filter(m => !chat.some(c => c.id === m.id))], [chat, chatSent]);
+  const lastReply = [...chat].reverse().find(m => m.from === "claude");
+  const chatNew = !!lastReply && lastReply.id !== chatSeen;
+  const openChat = () => {
+    setChatOpen(true);
+    if (lastReply) { setChatSeen(lastReply.id); try { localStorage.setItem("review-chat-seen", lastReply.id); } catch { /* */ } }
+  };
+  /** שולח הודעה, יחד עם ההקשר: איזה מסך, איזו שאלה, מה מוצג, ומה הפעולה האחרונה — כדי שלא צריך להסביר איפה נמצאים. */
+  const sendChat = async () => {
+    const text = chatDraft.trim().slice(0, 500);
+    if (!text) return;
+    const id = newId(), at = new Date().toISOString();
+    const ctx = { screen, rec: recording, q: cur?.place_key ?? null, place: cur?.place ?? null, tab: screen === "start" ? startTab : null,
+      edit: !!editMode, last: lastOp || null, held: held?.shown ?? null, pos: screen === "question" ? `${prog.pos}/${prog.total}` : null };
+    const payload = { op: "note", id, text, at, ctx };
+    rootRef.current?.setAttribute("data-rv-lastop", JSON.stringify(payload));
+    if (!DRY) {
+      const row = ops.find(o => o.recording === recording) ?? ops[0];
+      if (!row) { say("עוד אי אפשר לשלוח: המחשב צריך להתעדכן קודם", true, 4000); return; }
+      await outbox.add(makeAnswer({ id, item_id: row.id, kind: "typed", names: opNames(payload), label: "הודעה" }));
+      void flush();
+    }
+    setChatSent(l => [...l, { id, from: "user", text, at }]);
+    setChatDraft("");
+  };
+  // כשהחלונית פתוחה: בודקים כל כמה שניות אם הגיעה תשובה
+  useEffect(() => {
+    if (!chatOpen) return;
+    const pull = () => { (MOCK ? fetchMockChat() : fetchChat()).then(setChat).catch(() => undefined); };
+    pull();
+    const t = window.setInterval(pull, 8000);
+    return () => window.clearInterval(t);
+  }, [chatOpen, MOCK]);
+  useEffect(() => {                                                 // תשובה שהגיעה כשהחלונית פתוחה נחשבת שנקראה
+    if (chatOpen && lastReply && lastReply.id !== chatSeen) { setChatSeen(lastReply.id); try { localStorage.setItem("review-chat-seen", lastReply.id); } catch { /* */ } }
+  }, [chatOpen, lastReply, chatSeen]);
+  const chatView = () => !chatOpen ? null : <>
+    <div className="rv-sheet-back" onClick={() => setChatOpen(false)} />
+    <section className="rv-sheet rv-chat" role="dialog" aria-modal="true" aria-label="הודעה למחשב" data-testid="rv-chat">
+      <div className="rv-sheet-in">
+        <div className="grab" aria-hidden="true" />
+        <div className="rv-chatlist" data-testid="rv-chat-list">
+          {chatAll.length === 0 && <p className="rv-note">כתוב מה לא בסדר. המסך והשאלה נשלחים יחד עם ההודעה.</p>}
+          {chatAll.slice(-12).map(m => <p key={m.id} className={`rv-msg ${m.from === "claude" ? "in" : "out"}`} data-testid={m.from === "claude" ? "rv-msg-in" : "rv-msg-out"}>{m.text}</p>)}
+        </div>
+        <div className="rv-chatrow">
+          <textarea dir="rtl" rows={2} placeholder="מה לא בסדר?" aria-label="הודעה" data-testid="rv-chat-input" value={chatDraft}
+            onChange={e => setChatDraft(e.target.value)} />
+          <button className="rv-btn primary" type="button" aria-label="שלח" data-testid="rv-chat-send" disabled={!chatDraft.trim()} onClick={() => void sendChat()}><Send className="i" /></button>
+        </div>
+        <button className="rv-btn" type="button" onClick={() => setChatOpen(false)}>סגור</button>
+      </div>
+    </section>
+  </>;
+
   const recRules = recording ? rulesOf(recording) : [];
   const recItems = useMemo(() => items.filter(i => recording && recordingKey(i) === recording && i.status === "open"), [items, recording]);
   /** כלל חדש: כל אחת מהצורות השגויות היא תמיד המילה הנכונה, בהקלטה הזאת בלבד. */
@@ -1192,7 +1256,9 @@ export default function Review() {
     return true;
   };
   /** האם אפשר לתקן את המילה הזאת לבדה (ולא רק בכלל לכל השיעור). */
-  const canFixAlone = (d: number) => !!cur && (cur.kind === "ref" || d <= LISTEN_NEAR);
+  // 10.12.2026 (המשתמש: "למה????"): כל מילה שמוצגת אפשר לתקן לבד. עם התיקון נשלחות שתי המילים שלידה, והמחשב מוצא לפיהן
+  // את המילה גם כשהיא רחוקה ממקום שמיעה (קודם: רק שלוש הקרובות, והשאר "רק ככלל לכל השיעור")
+  const canFixAlone = (_d: number) => !!cur;
   const saveCtx = async (remove = false) => {
     if (!cur || !ctxPop) return;
     const text = remove ? "" : ctxPop.text.trim();
@@ -1214,7 +1280,7 @@ export default function Review() {
     // כלל של השיעור מציג את המילה אחרת, והמשתמש כתב את מה שכתוב באמת: זו החרגה — "כאן המילה נכונה כמו שהיא"
     if (!remove && !prev && text === ctxPop.word && ctxPop.word !== ctxPop.shown) {
       if (!canFixAlone(ctxPop.d)) { say("המילה הזאת רחוקה מהמקום המודגש, ולכן אי אפשר להחריג אותה מהכלל מכאן", true, 5000); return; }
-      const kept = await sendOp({ op: "word", place: cur.place_key, side: ctxPop.side, d: ctxPop.d, old: ctxPop.word, new: ctxPop.word, old_key: cur.old_key },
+      const kept = await sendOp({ op: "word", place: cur.place_key, side: ctxPop.side, d: ctxPop.d, old: ctxPop.word, new: ctxPop.word, old_key: cur.old_key, near: [ctxPop.prev ?? null, ctxPop.next ?? null] },
         `נשארת כמו שהיא: ${ctxPop.word}`);
       if (!kept) return;
       setWordFixes(m => ({ ...m, [key]: { text: ctxPop.word, opId: kept } }));
@@ -1229,7 +1295,7 @@ export default function Review() {
         if (!(await cancelFix(prev, ctxPop.word))) return;
         await new Promise(r => window.setTimeout(r, 8));              // כדי שהביטול ייווצר לפני התיקון החדש
       }
-      const sent = await sendOp({ op: "word", place: cur.place_key, side: ctxPop.side, d: ctxPop.d, old: ctxPop.word, new: text, old_key: cur.old_key },
+      const sent = await sendOp({ op: "word", place: cur.place_key, side: ctxPop.side, d: ctxPop.d, old: ctxPop.word, new: text, old_key: cur.old_key, near: [ctxPop.prev ?? null, ctxPop.next ?? null] },
         `תיקון מילה: ${ctxPop.word} ← ${text || "(לא נאמרה)"}`);
       if (!sent) return;
       setWordFixes(m => ({ ...m, [key]: { text, opId: sent } }));
@@ -1414,6 +1480,8 @@ export default function Review() {
           <b>{screen === "home" ? "בדיקת תמלולים" : (cur?.item_title || q.byId[q.order[0]]?.item_title || "בדיקת תמלולים")}</b>
           <span>{screen === "home" ? "שאלה אחת בכל פעם · מהחשודה ביותר" : (cur?.set_title || "")}</span>
         </div>
+        <button className={`rv-ib ${chatNew ? "rv-ib-new" : ""}`} type="button" data-testid="rv-report" data-new={chatNew ? "1" : undefined}
+          aria-label={chatNew ? "הודעה למחשב — יש תשובה חדשה" : "הודעה למחשב"} onClick={openChat}><MessageCircle className="i" /></button>
         {screen === "question" && <button className="rv-ib" type="button" data-testid="rv-quick" aria-pressed={editWords}
           aria-label="מצב העבודה: מעבר לשאלה הבאה, ותיקון מילה במילה" onClick={() => setSheet("quick")}><ListChecks className="i" /></button>}
         <button className="rv-ib" type="button" aria-label="הגדרות השמעה ומראה" onClick={() => setSheet(screen === "question" ? "audio" : "look")}>
@@ -2231,6 +2299,7 @@ export default function Review() {
       <main className="rv-main" aria-live="polite">{body()}</main>
       {dock()}
       {sheetView()}
+      {chatView()}
       {wordPopView()}
       {ctxPopView()}
       {rulesView()}

@@ -379,9 +379,14 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
     if dry:
         base["dry_run"] = True
     kind = op.get("op")
+    if kind == "note":                                              # הודעה מהאפליקציה (10.12.2026): נרשמת ביומן השיחה, לא נוגעת בנתונים
+        if not dry:
+            import phone_chat
+            phone_chat.record_note(ans, op)
+        return {"status": "applied", "note": None, "result": {"kind": "note", "saved": not dry}}
     try:
         if kind == "word":
-            res = cq.fix_word({**base, **{k: op.get(k) for k in ("place", "side", "d", "old", "new", "old_key")},
+            res = cq.fix_word({**base, **{k: op.get(k) for k in ("place", "side", "d", "old", "new", "old_key", "near")},
                                "place": base_key(op.get("place"))}, via=VIA)
         elif kind == "word-at":                                     # תיקון מתוך הטקסט המלא: לפי המקום בסרגל
             res = cq.fix_at({**base, **{k: op.get(k) for k in ("s", "e", "old", "new")}, "confirm": bool(op.get("confirm")),

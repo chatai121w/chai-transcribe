@@ -941,6 +941,10 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
     source = (VIA_HE.get(via, VIA_HE["desktop"]) + (" · נשארת כמו שהיא, למרות כלל ההחלפה" if keep else " · תיקון מילה בהקשר"))[:160]
     # 10.12.2026 (המשתמש: "למה לא יכול לתקן תוך כדי?"): מילה ששייכת לשאלה אחרת בתור מתקנים גם מכאן. השאלה האחרת
     # נשארת בתור עם המילים שלא תוקנו (_ref_items מפצל אותה סביב המילה שתוקנה) — קודם התיקון נדחה כדי שהן לא ילכו לאיבוד.
+    near = body.get("near") if isinstance(body.get("near"), list) else []
+    near_words = [(to_words(_clean(w)) if w else []) for w in (near + [None, None])[:2]]
+    near_words = near_words if any(len(w) == 1 for w in near_words) else []
+    far_idx = None
     with _ext_lock():
         spans = _spot_spans(set_id, folder, _routes().read_state(folder)) if folder else {}
         if kind == "ref":
@@ -948,12 +952,24 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
         else:
             if a not in spans:
                 raise Conflict("לא הוחל: המקום כבר הוכרע")
-            if d > LISTEN_NEAR:
-                raise ValueError("במקום כזה אפשר לתקן רק את שלוש המילים הקרובות למקום המודגש, מכל צד")
             s, e = spans[a]
+            # 10.12.2026 (המשתמש, עם צילום: "למה????"): מילה רחוקה ממקום שמיעה מתקנים גם לבד, כשהטלפון שולח את שתי
+            # המילים שלידה (near) והן נמצאות לידה גם בטקסט הנכון — כך אי אפשר לתקן בטעות מילה זהה אחרת. גרסה ישנה
+            # (בלי near) — ההגבלה נשארת: רק שלוש המילים הקרובות.
+            if d > LISTEN_NEAR:
+                if not near_words:
+                    raise ValueError("במקום כזה אפשר לתקן רק את שלוש המילים הקרובות למקום המודגש, מכל צד")
+                guess = s - d if side == "before" else e + d - 1
+                hits = [j for j in sorted(range(guess - 8, guess + 9), key=lambda j: abs(j - guess))
+                        if 0 <= j < len(ref) and not s <= j < e and ref[j] == old[0] and _near_ok(ref, j, near_words)]
+                if len(hits) != 1:
+                    raise Conflict("לא הוחל: המילה לא נמצאה בבירור במקום הזה")
+                far_idx = hits[0]
         guess = s - d if side == "before" else e + d - 1
         exact = 0 <= guess < len(ref) and not s <= guess < e and ref[guess] == old[0]
-        if exact:
+        if far_idx is not None:
+            idx = far_idx
+        elif exact:
             idx = guess
         else:
             # המילה לא במקום המחושב. אם המקום המחושב שייך למקום שמיעה אחר — שם המילה כבר הוכרעה אחרת, ולא מחפשים מילה זהה בסביבה
@@ -1364,6 +1380,16 @@ def remove_rule(body: dict, via: str = "desktop") -> dict:
     return {"kind": "rule-off", "saved": True, "rule": rule}
 
 
+def _near_ok(ref: list[str], j: int, near_words: list[list[str]]) -> bool:
+    """המילים שהוצגו לפני המילה ואחריה נמצאות לידה גם בסרגל (כל אחת שנשלחה כמילה אחת)."""
+    before, after = near_words
+    if len(before) == 1 and not (j > 0 and ref[j - 1] == before[0]):
+        return False
+    if len(after) == 1 and not (j + 1 < len(ref) and ref[j + 1] == after[0]):
+        return False
+    return True
+
+
 def _relocate(ref: list[str], s: int, e: int, old_key: str, ctx: dict | None = None, skip: set | None = None) -> tuple[int, int]:
     """המקום כשהשאלה הוצגה ← המקום עכשיו (הסרגל יכול לזוז כשמקום שמיעה לפניו הוכרע).
     ctx (טז42, 10.12.2026): המילים שהוצגו לפני המקום ואחריו, מנורמלות. כשיש — מקום "זהה" רק אם גם ההקשר תואם:
@@ -1371,24 +1397,30 @@ def _relocate(ref: list[str], s: int, e: int, old_key: str, ctx: dict | None = N
     before, after = list((ctx or {}).get("before") or []), list((ctx or {}).get("after") or [])
     skip = skip or set()
 
-    def ctx_ok(st: int, en: int) -> bool:
-        # מילת הקשר שבתוך מקום שמיעה שכבר הוכרע לא נבדקת: ההכרעה עצמה שינתה אותה, וזו לא הוכחה שהמקום זז
-        # (ביקורת 10.12: תשובה על שאלה צמודה למקום שהוכרע באותו סבב נדחתה בלי צורך)
+    def ctx_ok(st: int, en: int, loose: bool) -> bool:
+        # loose: מילת הקשר שבתוך מקום שמיעה שכבר הוכרע לא נבדקת — ההכרעה עצמה שינתה אותה, וזו לא הוכחה שהמקום זז
         b = before[len(before) - min(len(before), st):] if before else []
         a = after[:min(len(after), len(ref) - en)] if after else []
-        return all(ref[st - len(b) + k] == w or st - len(b) + k in skip for k, w in enumerate(b)) and \
-            all(ref[en + k] == w or en + k in skip for k, w in enumerate(a))
+        return all(ref[st - len(b) + k] == w or (loose and st - len(b) + k in skip) for k, w in enumerate(b)) and \
+            all(ref[en + k] == w or (loose and en + k in skip) for k, w in enumerate(a))
 
-    if not old_key or (" ".join(ref[s:e]) == old_key and ctx_ok(s, e)):
+    if not old_key:
         return s, e
     words = old_key.split()
     n = len(words)
-    hits = [st for d in range(1, 80) for st in (s + d, s - d)
-            if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words and ctx_ok(st, st + n)]
-    # מקום של מילה אחת (למשל שאלה שכלל פתח על מילה שחוזרת הרבה): כשיש בסביבה יותר ממופע אחד של אותה מילה אי אפשר
-    # לדעת לאיזה מהם התכוונה התשובה, ולכן היא לא מוחלת — והשאלה תוצג שוב (תוקן 09.12 אחרי ביקורת: קודם נבחר הקרוב).
-    if len(hits) == 1:                                              # גם לרצף של כמה מילים: רק כשאין ספק לאן הוא זז
-        return hits[0], hits[0] + n
+    if ref[s:e] == words and ctx_ok(s, e, False):
+        return s, e
+    around = [s] + [st for d in range(1, 80) for st in (s + d, s - d)]
+    found = [st for st in around if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words]
+    # קודם התאמה מלאה של ההקשר; רק כשאין כזאת — התאמה שמתעלמת ממילים שהוכרעו בשמיעה (תוקן 10.12 בערב: ההתעלמות לבדה
+    # גרמה לכמה מופעים של "יומו" להיראות מתאימים, והתשובה נדחתה אחרי שהביטול של קודמתה כבר הוחל).
+    # מקום של מילה אחת שחוזרת הרבה: כשיש יותר ממופע מתאים אחד אי אפשר לדעת לאיזה התכוונה התשובה, ולכן היא לא מוחלת
+    for loose in (False, True):
+        hits = [st for st in found if ctx_ok(st, st + n, loose)]
+        if len(hits) == 1:
+            return hits[0], hits[0] + n
+        if len(hits) > 1:
+            break
     raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
 
 

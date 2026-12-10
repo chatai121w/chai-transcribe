@@ -248,3 +248,31 @@ def test_full_text_word_marked_not_said_is_an_empty_fix_shortens_the_text_and_sh
     assert u is not None and not isinstance(u, str)
     assert u[0] == "" and u[1] == old and u[2] == "f" and u[3] == corrs[0]["id"] and u[4] == 1   # מוצגת כמחוקה
     assert full["counts"]["fixed"] == 1 and full["words"] == text["words"]          # הסרגל המקורי לא השתנה
+
+
+@needs_zil
+def test_far_word_in_a_listen_question_is_saved_when_its_neighbours_are_sent(zil):
+    """10.12.2026 (המשתמש, עם צילום: "למה????"): מילה רחוקה ממקום שמיעה נדחתה תמיד ("רק ככלל לכל השיעור"). מגרסה 1.0.27
+    הטלפון שולח את שתי המילים שלידה, והמחשב מתקן אותה כשהן נמצאות לידה גם בטקסט הנכון. שכנות שלא תואמות — לא מוחל."""
+    import check_queue as cq
+    import decisions
+    import reference_corrections as rcorr
+    sc = decisions.base_scorer("zilberman", "lesson")
+    ref, show = sc.base_ref, sc.base_show
+    spans = cq._spot_spans("zilberman", zil, cq._routes().read_state(zil))
+    taken = {k for a, b in spans.values() for k in range(a, b)}
+    q = next(x for x in cq.build("zilberman", "lesson")["items"] if x["kind"] == "listen" and x["ref_end"] + 6 < len(ref)
+             and not any(k in taken for k in range(x["ref_end"], x["ref_end"] + 7))
+             and ref[x["ref_end"] + 4] not in ref[x["ref_end"] - 6:x["ref_end"] + 4] + ref[x["ref_end"] + 5:x["ref_end"] + 14])
+    j = q["ref_end"] + 4                                                       # המילה החמישית אחרי המקום (d=5)
+    body = {"set": "zilberman", "item": "lesson", "place": q["id"], "side": "after", "d": 5, "old": show[j], "new": "רחוקהשתוקנה"}
+    with pytest.raises(ValueError):                                            # גרסה ישנה, בלי השכנות: עדיין נדחה
+        cq.fix_word(body, via="phone")
+    with pytest.raises(cq.Conflict):                                           # שכנות שלא שם: לא מוחל
+        cq.fix_word({**body, "near": ["מילהשאיננה", "וגםזו"]}, via="phone")
+    assert rcorr.corrections("zilberman", "lesson") == []
+    res = cq.fix_word({**body, "near": [show[j - 1], show[j + 1]]}, via="phone")
+    assert res["saved"]
+    corrs = rcorr.corrections("zilberman", "lesson")
+    assert [(c["ref_start"], c["new"]) for c in corrs] == [(j, "רחוקהשתוקנה")]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)

@@ -213,3 +213,20 @@ export async function fetchMockItems(target = "zilberman/lesson", limit = 60): P
     clip_path: null, clip_t0: null, clip_t1: null, status: "open", conflict_note: null, audio_url: audio,
   }));
 }
+
+/** התכתבות מתוך האפליקציה (10.12.2026): השיחה נוסעת בשורה מיוחדת ("@chat") שהמחשב כותב — ההודעות שלי והתשובות. */
+export interface ChatMsg { id: string; from: "user" | "claude"; text: string; at: string }
+export async function fetchChat(): Promise<ChatMsg[]> {
+  const { data, error } = await sb.from("review_items").select("readings").eq("place_key", "@chat").limit(1);
+  if (error) throw cloudError(error, "קריאת ההודעות");
+  type Piece = { text?: string; key?: string; names?: string[]; is_main?: boolean };
+  const pieces = ((data ?? []) as unknown as { readings: Piece[] | null }[])[0]?.readings ?? [];
+  return pieces.map(p => ({ id: p.key || "", from: p.is_main ? "claude" as const : "user" as const, text: p.text || "", at: p.names?.[1] || "" }));
+}
+/** מצב ניסיון: השיחה מהמחשב שבבית (בבדיקות — תשובה מלאכותית). בלי שרת — שיחה ריקה. */
+export async function fetchMockChat(): Promise<ChatMsg[]> {
+  try {
+    const r = await fetch(`${getServerUrl().replace(/\/$/, "")}/lab/api/chat`, { cache: "no-store" });
+    return r.ok ? (((await r.json()) as { messages?: ChatMsg[] }).messages || []) : [];
+  } catch { return []; }
+}

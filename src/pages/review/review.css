@@ -402,3 +402,12 @@
 .rv-hintrule{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 8px;padding:8px 12px;border:2px dashed #b8860b;border-radius:12px;background:var(--goldbg);color:var(--fg);font:inherit;font-size:17px;cursor:pointer}
 .rv-hintrule b{flex:1;text-align:start}
 .rv-ft .ftw.kp{background:rgba(47,122,74,.20);color:#1f5a35;outline:2px solid #e0b100;outline-offset:-1px}
+
+/* ---------- התכתבות מתוך האפליקציה (10.12.2026) ---------- */
+.rv-ib-new{border-color:var(--ok);box-shadow:0 0 0 3px var(--okbg)}
+.rv-chatlist{display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow-y:auto;margin-bottom:8px}
+.rv-msg{margin:0;padding:8px 12px;border-radius:14px;max-width:88%;font-size:15px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
+.rv-msg.out{align-self:flex-start;background:var(--opt);border:1px solid var(--line)}
+.rv-msg.in{align-self:flex-end;background:var(--okbg);border:1px solid var(--ok)}
+.rv-chatrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-bottom:8px}
+.rv-chatrow textarea{width:100%;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:inherit;resize:none}

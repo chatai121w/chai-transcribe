@@ -715,6 +715,21 @@ def test_context_words_changed_by_a_listening_decision_do_not_count_as_a_move():
         cq._relocate(twin, 4, 5, "גימל", {"before": ["דלת", "זין"], "after": []}, {1})
 
 
+def test_an_exact_context_match_wins_over_look_alikes_next_to_heard_places():
+    """10.12.2026, 17:55 — תשובה אמיתית שאבדה: "יומו" שבע פעמים באותו אזור, הסרגל זז בשתי מילים, וליד המופעים האחרים
+    מקומות שהוכרעו בשמיעה. ההתעלמות ממילים שהוכרעו גרמה לכמה מופעים להיראות מתאימים — והתשובה נדחתה. התאמה מלאה
+    של ההקשר קודמת: המופע שלפניו "לא בן" ואחריו "אם הכיסוי" הוא היחיד."""
+    ruler = "הכיסוי היה לא בן יומו אם הכיסוי היה לא בן יומו והקדירה הייתה בן יומו הקדירה".split()
+    shown = {"before": ["לא", "בן"], "after": ["אם", "הכיסוי"]}
+    heard = {3} | set(range(9, 16))                                   # "בן" (מקום שמיעה), וכל המקום הארוך שאחריו
+    assert ruler[4] == ruler[10] == ruler[14] == "יומו"
+    assert cq._relocate(ruler, 6, 7, "יומו", shown, heard) == (4, 5)   # השאלה הוצגה כשהמילה הייתה במקום 6
+    assert cq._relocate(ruler, 4, 5, "יומו", shown, heard) == (4, 5)
+    # בלי התאמה מלאה, ושני מופעים שמתאימים רק בהתעלמות — לא מנחשים
+    with pytest.raises(cq.Conflict):
+        cq._relocate(ruler, 6, 7, "יומו", {"before": ["משהו", "אחר"], "after": []}, set(range(0, 16)))
+
+
 @needs_zil
 def test_the_shown_context_reaches_the_relocation_and_a_wrong_one_is_refused(zil):
     """טז42: ההקשר שנשלח עם התשובה (מהדף במחשב, או מהשורה בענן) עובר ניקוי ומגיע לאיתור המקום."""
