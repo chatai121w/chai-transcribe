@@ -153,12 +153,30 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
     main = versions[data["main"]]
     main_times = times.get(data["main"]) or []
     spots = {spot["a"]: spot for spot in data["spots"]}
+    line_marks = _line_marks(data, saved)                              # "שורה מול שורה": {מילה בנוסח הראשי: הסימון}
     vocab = None
     out, when, i = [], [], 0
     while i < len(main):
         spot = spots.get(i)
         if spot is None:
             word = norm(main[i])
+            mark = line_marks.get(i)
+            if word and mark is not None and (not mark.get("word") or norm(mark["word"]) == word):
+                # 10.12.2026 (יח8): תיקון / "ודאי" על מילה שכל המנועים כתבו זהה, מתצוגת "שורה מול שורה" בדף השמיעה —
+                # עד היום נכנס רק לטקסט הסופי של הדף. "ודאי" — המילה נשארת, ומוגנת מכללים; תיקון — המילים שנכתבו.
+                new = [word] if mark.get("v") == "sure" else [norm(w) for w in str(mark.get("fix") or "").split() if norm(w)]
+                start, end = (main_times[i] if i < len(main_times) else (None, None))
+                for k, w in enumerate(new):
+                    out.append((w, True))
+                    if start is None or end is None or len(new) == 1:
+                        when.append((start, end))
+                    else:
+                        step = (end - start) / len(new)
+                        when.append((start + k * step, start + (k + 1) * step))
+                    if typed is not None:
+                        typed.append(True)
+                i += 1
+                continue
             if word:
                 out.append((word, True))
                 when.append(tuple(main_times[i]) if i < len(main_times) else (None, None))
@@ -203,6 +221,35 @@ def known_reference_base(old_dir: str, until: float, with_times: bool = False, s
         when += _spot_times(main_times, spot, len(words))
         i = spot["b"]
     return (out, when) if with_times else out
+
+
+def _line_marks(data: dict, saved: dict) -> dict:
+    """הסימונים של תצוגת "שורה מול שורה" (meta.words: תיקון או "ודאי"), לפי מספר המילה בנוסח הראשי.
+    בדף הם נשמרים לפי מספר המילה בנוסח הבסיסי; המיפוי זהה ל-BASE_MAIN שבדף (scripts/listen_compare_page.html).
+    "נכון" ו"לא" בלי תיקון לא משנים כלום — כמו בטקסט הסופי של הדף."""
+    marks = (saved.get("meta") or {}).get("words") or {}
+    base_words = data.get("base_words") or []
+    if not marks or not base_words:
+        return {}
+    to_main, bi, last = [-1] * len(base_words), 0, None
+    for sp in sorted(data["spots"], key=lambda s: (s["base"][0], s["id"])):
+        while bi < sp["base"][0] and bi < len(base_words):
+            to_main[bi] = sp["a"] - (sp["base"][0] - bi)
+            bi += 1
+        bi = max(bi, sp["base"][1])
+        last = sp
+    while bi < len(base_words):
+        to_main[bi] = last["b"] + (bi - last["base"][1]) if last else bi
+        bi += 1
+    out = {}
+    for key, m in marks.items():
+        try:
+            b = int(key)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(m, dict) and m.get("v") in ("fix", "sure") and 0 <= b < len(base_words) and to_main[b] >= 0:
+            out[to_main[b]] = m
+    return out
 
 
 def _spot_times(main_times: list, spot: dict, count: int) -> list[tuple]:

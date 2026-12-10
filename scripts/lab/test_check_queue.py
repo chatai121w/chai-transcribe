@@ -655,6 +655,50 @@ def test_a_listen_question_without_a_place_on_the_ruler_has_no_ruler_numbers(zil
 
 
 @needs_zil
+def test_line_view_word_marks_reach_the_ruler_on_the_computer(zil):
+    """יח8 (10.12.2026): תיקון או "ודאי" על מילה שכל המנועים כתבו זהה, מתצוגת "שורה מול שורה" בדף השמיעה, נכנסו עד
+    היום רק לטקסט הסופי של הדף — לא לטקסט הנכון במחשב, לציונים ולטלפון. עכשיו גם לשם, על אותה מילה בדיוק."""
+    from relisten_rerun import known_reference, known_reference_base, reference_words
+    data = json.load(io.open(os.path.join(zil, "השוואה.json"), encoding="utf-8"))
+    state = lcr.read_state(zil)
+    inside = {k for sp in data["spots"] for k in range(sp["base"][0], sp["base"][1])}
+    b = next(i for i in range(len(data["base_words"]) // 2, len(data["base_words"]))
+             if i not in inside and len(reference_words(data["base_words"][i])) == 1 and len(reference_words(data["base_words"][i])[0]) > 2)
+    word = reference_words(data["base_words"][b])[0]
+
+    def ruler(mark, with_typed=False):
+        st = json.loads(json.dumps(state))
+        st.setdefault("meta", {})["words"] = {str(b): mark} if mark else {}
+        flags: list = []
+        got = known_reference_base(zil, ec.ZIL_UNTIL, saved=st, typed=flags)
+        return ([w for w, _ in got], flags) if with_typed else [w for w, _ in got]
+
+    plain, plain_flags = ruler(None, True)
+    fixed = ruler({"v": "fix", "word": data["base_words"][b], "fix": "מילהשתוקנה"})
+    diff = [k for k, (x, y) in enumerate(zip(plain, fixed)) if x != y]
+    assert len(fixed) == len(plain) and len(diff) == 1 and plain[diff[0]] == word and fixed[diff[0]] == "מילהשתוקנה"
+    p = diff[0]
+    gone = ruler({"v": "fix", "word": data["base_words"][b], "fix": ""})                  # מחיקה
+    assert len(gone) == len(plain) - 1 and gone[:p] == plain[:p] and gone[p:] == plain[p + 1:]
+    two = ruler({"v": "fix", "word": data["base_words"][b], "fix": "שתי מילים"})
+    assert len(two) == len(plain) + 1 and two[p:p + 2] == ["שתי", "מילים"]
+    sure, sure_flags = ruler({"v": "sure", "word": data["base_words"][b]}, True)
+    assert sure == plain and sure_flags[p] and not plain_flags[p]
+    assert ruler({"v": "fix", "word": "מילהאחרת", "fix": "x"}) == plain                  # הטקסט השתנה מאז הסימון — לא חל
+    assert ruler({"v": "yes", "word": data["base_words"][b]}) == plain == ruler({"v": "no", "word": data["base_words"][b]})
+    st = json.loads(json.dumps(state))
+    st.setdefault("meta", {})["words"] = {str(b): {"v": "fix", "word": data["base_words"][b], "fix": "שתי מילים"}}
+    words_t, times_t = known_reference_base(zil, ec.ZIL_UNTIL, saved=st, with_times=True)
+    assert len(words_t) == len(times_t)
+    # "ודאי" על המילה מגן עליה מכלל ודאי — בטקסט הנכון, כמו בטקסט הסופי של הדף
+    st = json.loads(json.dumps(state))
+    st.setdefault("meta", {})["words"] = {str(b): {"v": "sure", "word": data["base_words"][b]}}
+    json.dump(st, io.open(os.path.join(zil, "החלטות-שמורות.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    rule = [{"id": "t", "from": [word], "to": "אחרת", "prefixes": False}]
+    assert [w for w, _ in known_reference(zil, ec.ZIL_UNTIL, corrections=[], rules=rule)][p] == word
+
+
+@needs_zil
 def test_open_place_that_left_the_queue_is_fixed_and_confirmed_word_by_word(zil, monkeypatch):
     """09.12.2026 — נמצא בשיעור האמיתי: מקום שמיעה פתוח שתוקנה בו מילה אחת יוצא מהתור, ושאר המילים שלו נשארות
     "לא הוכרעו" בלי דרך לסיים. מהטקסט המלא מתקנים או מאשרים כל מילה שלו; המילים נעשות ידועות. מקום פתוח שעוד בתור
