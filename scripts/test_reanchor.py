@@ -61,6 +61,27 @@ def test_does_not_land_on_a_newer_decision():
     assert plan["left"][0]["id"] == "old1" and "הכרעה אחרת" in plan["left"][0]["why"]
 
 
+def test_a_correction_on_a_repeated_word_moves_with_its_neighbours():
+    """ממצא הביקורת מ-10.12: "את המרשל המרשל אומר". הסרגל התארך במילה; התיקון על "המרשל" השני נשאר "תקין" במקרה
+    (במקומו הרשום יושב עכשיו "המרשל" הראשון), חל על המילה הלא נכונה, וחסם את התיקון השכן. עכשיו הוא זז עם שכניו."""
+    base = W("א1 א2 את המרשל המרשל אומר א7 א8 א9 א10")
+    longer = ["חדש"] + base                                             # הסרגל התארך במילה אחת בתחילתו
+    corrs = [corr("a", 0, "א1"), corr("run", 2, "את המרשל", "את המהרש\"ל"), corr("rep", 4, "המרשל", "המהרש\"ל"),
+             corr("b", 5, "אומר"), corr("c", 8, "א9")]
+    plan = rcorr.reanchor_plan(longer, corrs, W)
+    assert sorted((m["id"], m["from"], m["to"]) for m in plan["moves"]) == sorted([
+        ("a", [0, 1], [1, 2]), ("run", [2, 4], [3, 5]), ("rep", [4, 5], [5, 6]), ("b", [5, 6], [6, 7]), ("c", [8, 9], [9, 10])])
+    assert plan["left"] == []
+    assert [m.get("rider") for m in plan["moves"] if m["id"] == "rep"] == [True]
+    # תיקון "תקין" שהמילה שלו לא חוזרת — לא זז, גם כשהשכנים זזים
+    plan = rcorr.reanchor_plan(longer, [corr("a", 0, "א1"), corr("ok", 5, "המרשל"), corr("c", 8, "א9")], W)
+    assert "ok" not in [m["id"] for m in plan["moves"]]
+    # שכנים בהזזות שונות: לא זז
+    two = ["חדש"] + base[:6] + ["עוד"] + base[6:]
+    plan = rcorr.reanchor_plan(two, [corr("a", 0, "א1"), corr("rep", 4, "המרשל"), corr("c", 8, "א9"), corr("d", 9, "א10")], W)
+    assert "rep" not in [m["id"] for m in plan["moves"]]
+
+
 def test_words_that_are_gone_stay_reported():
     plan = rcorr.reanchor_plan(BASE, [corr("g", 4, "מילהשאיננה")], W)
     assert plan["moves"] == [] and plan["left"][0]["why"] == "המילים הישנות לא נמצאות בסביבה"

@@ -316,6 +316,9 @@ def reanchor_plan(base_words: list[str], corrs: list[dict], to_words, window: in
       2. אותה הזזה מתאימה לפחות לשני תיקונים סמוכים (ברצף התיקונים הלא-תואמים). תיקון בודד לא זז אף פעם:
          המילה שלו יכולה להיות כתובה במקרה גם ליד, במקום שהמשתמש לא בדק;
       3. המקום החדש לא חופף לתיקון אחר (תקין, או אחד שכבר הוזז) — אחרת הוא נשאר "לא תואם" ומדווח כ"נדרס".
+    "נוסע": תיקון שנראה תקין רק במקרה — המילה שלו חוזרת פעמיים ("המרשל המרשל"), ואחרי שהסרגל זז יושבת במקומו הרשום
+    ההופעה האחרת שלה. הוא זז יחד עם שכניו כשהתיקון הלא-תואם הקרוב לפניו והקרוב אחריו זזים באותה הזזה, והמילים שלו
+    כתובות גם במקום החדש. בלי זה (נמצא בביקורת 10.12) הוא נשאר על המילה הלא נכונה, וחסם את המקום של השכן שלו.
     מחזיר {"moves": [{id, old, from, to, delta}], "left": [{id, old, at, why}]} — בלי לכתוב דבר.
     """
     got = apply(base_words, None, corrs, to_words)
@@ -345,8 +348,31 @@ def reanchor_plan(base_words: list[str], corrs: list[dict], to_words, window: in
         for pos in range(len(idx) - 1, -1, -1):
             chosen[idx[pos]] = d
             d = best[pos][d][1]
-    taken = [(int(c["ref_start"]), int(c["ref_end"])) for c in got["applied"]]
+    # נוסעים: תיקונים "תקינים" שבאמת שייכים להזזה של השכנים שלהם (ראו למעלה)
+    riders = []
+    starts = [(int(c["ref_start"]), k) for k, c in enumerate(stale) if k in chosen]
+    for c in got["applied"]:
+        if c.get("spot") is not None:
+            continue
+        s, e, old = int(c["ref_start"]), int(c["ref_end"]), to_words(c.get("old") or "")
+        before = [k for st, k in starts if st < s]
+        after = [k for st, k in starts if st >= e]
+        if not before or not after:
+            continue
+        d = chosen[before[-1]]
+        if d != chosen[after[0]] or not old or not (0 <= s + d and e + d <= n) or base_words[s + d:e + d] != old:
+            continue
+        riders.append((c, d))
+    rider_ids = {id(c) for c, _ in riders}
+    taken = [(int(c["ref_start"]), int(c["ref_end"])) for c in got["applied"] if id(c) not in rider_ids]
     moves, left = [], []
+    for c, d in riders:
+        s, e = int(c["ref_start"]), int(c["ref_end"])
+        if any(a < e + d and s + d < b for a, b in taken):
+            taken.append((s, e))                                    # אין לאן לזוז: נשאר במקומו, כמו קודם
+            continue
+        taken.append((s + d, e + d))
+        moves.append({"id": c.get("id"), "old": c.get("old"), "from": [s, e], "to": [s + d, e + d], "delta": d, "rider": True})
     for k, c in enumerate(stale):
         s, e = int(c["ref_start"]), int(c["ref_end"])
         info = {"id": c.get("id"), "old": c.get("old"), "at": [s, e]}
@@ -364,6 +390,7 @@ def reanchor_plan(base_words: list[str], corrs: list[dict], to_words, window: in
             continue
         taken.append((ns, ne))
         moves.append({"id": c.get("id"), "old": c.get("old"), "from": [s, e], "to": [ns, ne], "delta": d})
+    moves.sort(key=lambda m: m["from"][0])
     return {"moves": moves, "left": left}
 
 
