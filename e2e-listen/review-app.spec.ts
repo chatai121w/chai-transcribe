@@ -809,10 +809,7 @@ test('התמלול המלא: כל הטקסט עם כל התיקונים; לחי�
   await longPress(page, '[data-testid="rv-ftw"][data-s="7"]');
   await expect(page.getByTestId('rv-tpop')).toHaveCount(0);
   await expect(page.locator('.rv-toast')).toContainText('עוד לא הוכרע');
-  // "רק תיקונים": קטע בלי תיקונים יורד
-  await page.getByTestId('rv-ft-only').tap();
-  await expect(page.getByTestId('rv-ft')).not.toContainText('בלי תיקונים');
-  await expect(page.getByTestId('rv-ft')).toContainText('הקדירה');
+  // "רק תיקונים" — בבדיקה הנפרדת שלו (ההתנהגות הישנה שנבדקה כאן הוחלפה ביז22; הוסר 10.12.2026)
 });
 
 test('התמלול המלא במחשב: לחיצה רגילה בעכבר על מילה פותחת את התיקון', async ({ browser }) => {

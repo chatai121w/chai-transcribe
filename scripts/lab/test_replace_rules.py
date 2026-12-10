@@ -26,9 +26,7 @@ def test_prefix_letters_are_kept():
     assert rr.apply_word("שהקדרה", [KEDERA]) == "שהקדירה"
     assert rr.apply_word("הזיה", [ZEA]) == "הזיעה"
     assert rr.apply_word("ההזייה", [ZEA]) == "ההזיעה"
-    off = dict(KEDERA, prefixes=False)
-    assert rr.apply_word("הגדרה", [off]) == "הגדרה"               # בלי תחיליות: רק המילה עצמה
-    assert rr.apply_word("גדרה", [off]) == "קדירה"
+    # בלי אותיות שימוש — בקובץ הדוגמאות המשותף ("בלי אותיות שימוש: רק המילה כפי שנכתבה")
 
 
 def test_explicit_form_wins_over_prefix_split():
@@ -87,19 +85,14 @@ def test_rule_is_saved_as_typed_and_first_letter_is_cut_only_on_request():
     assert rr.normalize_pair(["רשי"], 'רש"י') == ([], 'רש"י')                               # הבדל של גרשיים בלבד אינו כלל
 
 
-def test_a_word_already_right_is_never_touched_and_applying_twice_changes_nothing():
-    """"שנה ← משנה": "שנה" מתוקנת, אבל "משנה" ו"המשנה" נשארות. החלה שנייה של אותם כללים לא משנה דבר."""
+def test_already_right_words_with_prefixes_a_target_that_looks_like_a_prefix_and_a_loop():
+    """מה שאין בקובץ הדוגמאות המשותף (scripts/lab/rule_cases.json — שם: שרשרת, "משנה" שנשארת, והחלה שנייה בכל דוגמה):
+    "בשנה" ← "במשנה"; צורה עם אות שימוש בשרשרת ("ותטוא"); יעד שנראה כמו אות שימוש ("האסיר ← הסיר"); ומעגל שלא נתקע.
+    (10.12.2026, ניקוי כפילויות: החלקים שבדקו שוב את מה שבקובץ המשותף הוסרו.)"""
     rule = {"id": "s", "from": ["שנה"], "to": "משנה", "prefixes": True}
-    assert rr.apply_word("שנה", [rule]) == "משנה"
-    assert rr.apply_word("משנה", [rule]) == "משנה" and rr.apply_word("המשנה", [rule]) == "המשנה"
     assert rr.apply_word("בשנה", [rule]) == "במשנה"
-    text = "שנה אחת, המשנה אומרת ובשנה השנייה"
-    once = rr.apply_text(text, [rule, KEDERA])[0]
-    assert rr.apply_text(once, [rule, KEDERA]) == (once, 0)
-    # כלל חדש שממשיך כלל ישן (המשתמש תיקן את עצמו): שתי הצורות מגיעות ליעד הסופי, גם בהחלה חוזרת
     chain = [{"id": "1", "from": ["תטוא"], "to": "תתוא", "prefixes": True}, {"id": "2", "from": ["תתוא", "תתואר"], "to": "תתואה", "prefixes": True}]
-    assert [rr.apply_word(w, chain) for w in ("תטוא", "תתוא", "תתואר", "תתואה", "ותטוא")] == ["תתואה", "תתואה", "תתואה", "תתואה", "ותתואה"]
-    assert rr.apply_text(rr.apply_text("תטוא תתוא", chain)[0], chain) == ("תתואה תתואה", 0)
+    assert [rr.apply_word(w, chain) for w in ("תתואר", "ותטוא")] == ["תתואה", "ותתואה"]
     hasir = {"id": "h", "from": ["אסיר"], "to": "הסיר", "prefixes": True}
     assert [rr.apply_word(w, [hasir]) for w in ("אסיר", "האסיר", "שהאסיר", "באסיר", "הסיר")] == ["הסיר", "הסיר", "שהסיר", "בהסיר", "הסיר"]
     loop = [{"id": "1", "from": ["אאא"], "to": "בבב", "prefixes": False}, {"id": "2", "from": ["בבב"], "to": "אאא", "prefixes": False}]

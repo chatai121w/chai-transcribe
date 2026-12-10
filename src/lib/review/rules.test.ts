@@ -22,14 +22,11 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
     expect(applyWord("גדר", [KEDERA])).toBe("גדר");
   });
 
-  it("אותיות שימוש נשמרות; בלי האפשרות הזאת מוחלפת רק המילה עצמה", () => {
+  it("אותיות שימוש נשמרות (בלי אותיות שימוש — בדוגמאות המשותפות)", () => {
     expect(applyWord("הגדרה", [KEDERA])).toBe("הקדירה");
     expect(applyWord("ובגדירה", [KEDERA])).toBe("ובקדירה");
     expect(applyWord("הזיה", [ZEA])).toBe("הזיעה");
     expect(applyWord("ההזייה", [ZEA])).toBe("ההזיעה");
-    const off = { ...KEDERA, prefixes: false };
-    expect(applyWord("הגדרה", [off])).toBe("הגדרה");
-    expect(applyWord("גדרה", [off])).toBe("קדירה");
   });
 
   it("צורה שנכתבה במפורש קודמת לפירוק אות השימוש", () => {
@@ -117,19 +114,13 @@ describe("כללי החלפה לכל ההקלטה (09.12.2026) — אותה הת
     expect(names.every(n => typeof n === "string")).toBe(true);
   });
 
-  it("מילה שכבר נכונה לא משתנה, והחלה שנייה לא משנה כלום", () => {
+  // 10.12.2026, ניקוי כפילויות: השרשרת, "משנה" שנשארת והחלה שנייה — בקובץ הדוגמאות המשותף (rule_cases.json). כאן רק מה שאין שם
+  it("מה שאין בדוגמאות המשותפות: בשנה ← במשנה, אות שימוש בשרשרת, יעד שנראה כמו אות שימוש, ומעגל", () => {
     const rule: Rule = { id: "s", from: ["שנה"], to: "משנה", prefixes: true };
-    expect(applyWord("שנה", [rule])).toBe("משנה");
-    expect(applyWord("משנה", [rule])).toBe("משנה");
-    expect(applyWord("המשנה", [rule])).toBe("המשנה");
     expect(applyWord("בשנה", [rule])).toBe("במשנה");
     expect(isTarget("משנה", [rule])).toBe(true);
-    const once = applyText("שנה אחת, המשנה אומרת ובשנה השנייה", [rule, KEDERA]).text;
-    expect(applyText(once, [rule, KEDERA])).toEqual({ text: once, count: 0 });
-    // כלל חדש שממשיך כלל ישן: שתי הצורות מגיעות ליעד הסופי, גם בהחלה חוזרת — כמו במחשב
     const chain: Rule[] = [{ id: "1", from: ["תטוא"], to: "תתוא", prefixes: true }, { id: "2", from: ["תתוא", "תתואר"], to: "תתואה", prefixes: true }];
-    expect(["תטוא", "תתוא", "תתואר", "תתואה", "ותטוא"].map(w => applyWord(w, chain))).toEqual(["תתואה", "תתואה", "תתואה", "תתואה", "ותתואה"]);
-    expect(applyText(applyText("תטוא תתוא", chain).text, chain)).toEqual({ text: "תתואה תתואה", count: 0 });
+    expect(["תתואר", "ותטוא"].map(w => applyWord(w, chain))).toEqual(["תתואה", "ותתואה"]);
     const hasir: Rule = { id: "h", from: ["אסיר"], to: "הסיר", prefixes: true };
     expect(["אסיר", "האסיר", "שהאסיר", "באסיר", "הסיר"].map(w => applyWord(w, [hasir]))).toEqual(["הסיר", "הסיר", "שהסיר", "בהסיר", "הסיר"]);
     const loop: Rule[] = [{ id: "1", from: ["אאא"], to: "בבב", prefixes: false }, { id: "2", from: ["בבב"], to: "אאא", prefixes: false }];
