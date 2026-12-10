@@ -414,6 +414,25 @@ def test_new_place_never_overwrites_a_row_the_user_already_answered():
     assert third[0]["place_key"].startswith("r:10-11~") and third[0]["place_key"] != keys[0]
 
 
+def test_answer_goes_to_the_words_the_user_saw_even_if_the_row_got_another_place():
+    """טז25/טז31 (10.12.2026): הסרגל זז במילה, והשורה בענן שהטלפון הציג עליה "פתוח" קיבלה את התוכן של "אחר".
+    התשובה נשלחה עם המילים שהמשתמש ראה ("פתוח") — והן קובעות לאן היא הולכת, ולא המילים שבשורה עכשיו."""
+    import check_queue as cq
+    item = {"set_id": "zilberman", "item_id": "lesson", "place_key": "r:40-41", "old_key": "אחר"}
+    ans = {"id": "a" * 8, "kind": "pick", "chosen_text": "פתוחה", "old_key": "פתוח"}
+    body = crs.answer_to_request(ans, item)[1]
+    assert body["old_key"] == "פתוח" and body["id"] == "r:40-41"
+    # ובסרגל: "פתוח" זזה ממקום 40 ל-39, ו"אחר" במקום 40 — המקום שהתשובה חלה עליו הוא של "פתוח"
+    ruler = [f"מילה{i}" for i in range(39)] + ["פתוח", "אחר"] + [f"עוד{i}" for i in range(20)]
+    assert cq._relocate(ruler, 40, 41, body["old_key"]) == (39, 40)
+    # מילה שמופיעה יותר מפעם אחת בסביבה: לא מנחשים — התשובה לא מוחלת, והמקום יישאל שוב
+    twice = ruler[:30] + ["פתוח"] + ruler[31:]
+    with pytest.raises(cq.Conflict):
+        cq._relocate(twice, 40, 41, "פתוח")
+    # תשובה בלי מילים (גרסה ישנה של האפליקציה): מילות השורה, כמו קודם
+    assert crs.answer_to_request({**ans, "old_key": None}, item)[1]["old_key"] == "אחר"
+
+
 def test_answer_on_a_suffixed_row_goes_to_the_plain_place():
     item = {"set_id": "zilberman", "item_id": "lesson", "place_key": "r:10-11~ab12cd", "old_key": "יומו"}
     op, body = crs.answer_to_request({"id": "x" * 8, "kind": "pick", "chosen_text": "יומו"}, item)

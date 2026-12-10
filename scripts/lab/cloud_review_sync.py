@@ -211,7 +211,10 @@ def answer_to_request(ans: dict, item: dict) -> tuple[str, dict]:
         raise ValueError("סוג תשובה לא מוכר")
     names = ans.get("names") if isinstance(ans.get("names"), list) else []
     return "decide", {**base, "id": base_key(item["place_key"]), "answer": answer, "certain": bool(ans.get("certain")),
-                      "old_key": item.get("old_key") or ans.get("old_key") or "", "names": [str(n) for n in names[:8]]}
+                      # המילים שהמשתמש ראה (נשמרו עם התשובה) קובעות; השורה בענן יכולה לקבל בינתיים מקום אחר כשהסרגל זז
+                      # (טז25/טז31, 10.12.2026: קודם נלקחו מילות השורה, והתשובה חלה בשקט על המילה שליד). בלי מילים
+                      # בתשובה (גרסה ישנה) — מילות השורה, כמו קודם
+                      "old_key": ans.get("old_key") or item.get("old_key") or "", "names": [str(n) for n in names[:8]]}
 
 
 def _same(a, b) -> bool:
