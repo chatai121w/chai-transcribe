@@ -236,6 +236,42 @@ def test_end_to_end_with_mock_cloud(zil, tmp_path):
 
 
 @needs_zil
+def test_pull_after_a_crash_between_applying_and_marking_in_the_cloud(zil, tmp_path):
+    """טז41 (10.12.2026): התשובה הוחלה במחשב, והסבב נקטע לפני שסומנה בענן. קודם בסבב הבא "לא ברור" חזר כ"התנגשות"
+    עם הערה מטעה ובלי אפשרות ביטול. עכשיו: מזהים ביומן שהתשובה כבר הוחלה — "הוחלה", לא שונה דבר, והביטול עובד."""
+    import reference_corrections as rcorr
+    cloud = crs.MockCloud(str(tmp_path / "cloud"), uid="u-1")
+    crs.push(cloud, [("zilberman", "lesson")], limit=0)
+    items = [i for i in cloud.select("review_items", {}) if i["place_key"] not in (crs.OPS_KEY, crs.TEXT_KEY)]
+    a = next(i for i in items if i["kind"] == "ref")
+    cloud.upsert("review_answers", [{"id": "6f1c2d3e-aaaa-bbbb-cccc-000000000001", "item_id": a["id"], "user_id": "u-1",
+                                     "kind": "unclear", "status": "pending", "applied_at": None,
+                                     "created_at": "2026-12-10T15:00:00"}], "id")
+    real_patch, calls = cloud.patch, []
+
+    def crash(*args, **kwargs):                                  # הסימון בענן נכשל, כמו מחשב שנכבה באמצע הסבב
+        calls.append(1)
+        raise crs.CloudError("החיבור נפל")
+
+    cloud.patch = crash
+    with pytest.raises(crs.CloudError):
+        crs.pull(cloud)
+    cloud.patch = real_patch
+    assert calls and len(rcorr.corrections("zilberman", "lesson")) == 1      # הוחל במחשב, לא סומן בענן
+    out = crs.pull(cloud)
+    assert out["applied"] == 1 and out["conflict"] == 0
+    ans = cloud.select("review_answers", {})[0]
+    assert ans["status"] == "applied" and "נשארה ההכרעה הראשונה" not in (ans.get("conflict_note") or "")
+    assert ans["apply_result"].get("undo") and len(rcorr.corrections("zilberman", "lesson")) == 1
+    # הביטול מהטלפון עובד, כי יש אסימון ביטול
+    cloud.upsert("review_answers", [{"id": "6f1c2d3e-aaaa-bbbb-cccc-000000000002", "item_id": a["id"], "user_id": "u-1",
+                                     "kind": "undo", "undo_of": ans["id"], "status": "pending", "applied_at": None,
+                                     "created_at": "2026-12-10T15:00:09"}], "id")
+    assert crs.pull(cloud)["applied"] == 1
+    assert rcorr.corrections("zilberman", "lesson") == []
+
+
+@needs_zil
 def test_pull_dry_run_writes_nothing(zil, tmp_path):
     import reference_corrections as rcorr
     cloud = crs.MockCloud(str(tmp_path / "cloud"), uid="u-1")

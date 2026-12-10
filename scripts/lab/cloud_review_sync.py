@@ -222,7 +222,7 @@ class Skip(Exception):
 def answer_to_request(ans: dict, item: dict) -> tuple[str, dict]:
     """תשובה מהענן ← (פעולה, גוף בקשה) לאותן פונקציות שהבדיקה המקומית קוראת (check_queue.decide / undo).
     הפעולה: "decide" או "undo"."""
-    base = {"set": item["set_id"], "item": item["item_id"], "session": "cloud-" + str(ans.get("id") or "")[:8]}
+    base = {"set": item["set_id"], "item": item["item_id"], "session": cloud_session(ans)}
     kind = ans.get("kind")
     if kind == "undo":
         target = ans.get("_target") or {}
@@ -356,7 +356,7 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
         import check_queue as cq                                   # noqa: F811
     _register_via(cq)
     op = parse_op(ans) or {}
-    base = {"set": item["set_id"], "item": item["item_id"], "session": "cloud-" + str(ans.get("id") or "")[:8]}
+    base = {"set": item["set_id"], "item": item["item_id"], "session": cloud_session(ans)}
     if dry:
         base["dry_run"] = True
     kind = op.get("op")
@@ -630,6 +630,37 @@ class MockCloud:
 
 
 # ====================================================================== משיכה
+def cloud_session(ans: dict) -> str:
+    """המזהה שנרשם ביומן ההכרעות עם כל פעולה שבאה מתשובה בענן: המזהה המלא של התשובה (טז41, 10.12.2026 —
+    קודם 8 תווים בלבד). לפיו המשיכה יודעת שתשובה כבר הוחלה."""
+    return ("cloud-" + str(ans.get("id") or "").replace("-", ""))[:40]
+
+
+def _already_applied(ans: dict, item: dict, logs: dict) -> dict | None:
+    """טז41 (10.12.2026): תשובה שהוחלה במחשב, וסבב הסנכרון נקטע לפני שסומנה בענן, חזרה בסבב הבא כ"כבר הוכרע" —
+    ו"לא ברור", תיקון מילה וביטול סומנו בטעות "התנגשות", בלי אפשרות ביטול מהטלפון. עכשיו בודקים קודם ביומן ההכרעות
+    המקומי: אם יש בו פעולה של התשובה הזאת — היא מסומנת "הוחלה", עם אסימון הביטול שלה, ולא מוחלת שוב."""
+    import decisions
+    key = (item.get("set_id"), item.get("item_id"))
+    if key not in logs:
+        try:
+            logs[key] = decisions.read_log(*key)
+        except Exception:  # noqa: BLE001 — בלי יומן: ההחלה הרגילה (כמו קודם)
+            logs[key] = []
+    full, old = cloud_session(ans), "cloud-" + str(ans.get("id") or "")[:8]
+    row = next((r for r in reversed(logs[key]) if r.get("session") in (full, old)), None)
+    if row is None:
+        return None
+    tok = None
+    if row.get("action") == "decide" and row.get("added"):
+        tok = {"kind": "ref", "entry_id": row["added"][0].get("id"), "seq": row.get("seq")}
+    elif row.get("action") == "listen" and (row.get("span") or {}).get("spot") is not None:
+        tok = {"kind": "listen", "spot": row["span"]["spot"], "seq": row.get("seq"),
+               "value": row.get("new") if row.get("decision") != "unclear" else "unclear"}
+    return {"status": "applied", "note": "כבר הוחלה במחשב בסבב קודם (הסימון בענן לא נשמר אז) — לא שונה דבר",
+            "result": {"same": True, "replayed": True, **({"undo": tok} if tok else {})}}
+
+
 def pull(cloud, dry: bool = False, cq=None) -> dict:
     """תשובות שעוד לא הוחלו ← המאגרים המקומיים. מחזיר ספירה לפי תוצאה."""
     if cq is None:
@@ -641,10 +672,12 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
     touched = set()
     settled: set = set()                                     # מקומות שתשובה הכריעה אותם בריצה הזאת
     by_id = {}
+    logs: dict = {}                                          # יומן ההכרעות של כל הקלטה, פעם אחת בריצה (טז41)
     for ans in answers:
         item = ans.get("item")
         if not item:
             continue
+        done = _already_applied(ans, item, logs)
         if ans.get("kind") == "undo" and ans.get("undo_of"):
             target = by_id.get(ans["undo_of"])
             if target is None:
@@ -652,7 +685,9 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
                 target = got[0] if got else {}
             ans = {**ans, "_target": target}
         special = item.get("place_key") == OPS_KEY
-        if special:
+        if done is not None:
+            out = done
+        elif special:
             def lookup(answer_id: str, _by=by_id) -> dict:
                 if answer_id in _by:
                     return _by[answer_id]
@@ -661,6 +696,8 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
             out = apply_op(ans, item, dry=dry, cq=cq, lookup=lookup)
         else:
             out = apply_answer(ans, item, dry=dry, cq=cq)
+        if done is None:
+            logs.pop((item.get("set_id"), item.get("item_id")), None)   # נכתבו שורות חדשות ליומן: לקרוא שוב בפעם הבאה
         counts[out["status"]] = counts.get(out["status"], 0) + 1
         log(f"תשובה {str(ans['id'])[:8]} · {item['set_id']}/{item['item_id']} {item['place_key']} · {ans.get('kind')} → "
             f"{ {'applied': 'הוחלה', 'conflict': 'התנגשות', 'error': 'שגיאה'}.get(out['status'], out['status']) }"
