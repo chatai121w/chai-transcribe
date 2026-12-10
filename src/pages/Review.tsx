@@ -720,7 +720,7 @@ export default function Review() {
         const shown = part.map(x => x.text).join(" ");
         // רק למילה שעוד לא הוכרעה: מילה שכבר תוקנה ביד מוצגת בתיקון שלה, ו"ודאי" עליה מסמן את התיקון הקיים כוודאי
         const changed = part.every(x => x.kind === "o") && shown.split(/\s+/).map(core).join(" ") !== old.split(/\s+/).map(core).join(" ");
-        const sent = await sendOp(changed ? { op: "word-at", s, e, old, new: shown } : { op: "word-at", s, e, old, new: old, confirm: true, ...(certain ? { certain: true } : {}) },
+        const sent = await sendOp(changed ? { op: "word-at", s, e, old, new: shown, ...(certain ? { certain: true } : {}) } : { op: "word-at", s, e, old, new: old, confirm: true, ...(certain ? { certain: true } : {}) },
           changed ? `תיקון בטקסט: ${old} ← ${shown}` : `${certain ? "ודאי" : "אישור"}: ${old}`);
         if (!sent) break;
         setLastFix(part[0].s);

@@ -878,6 +878,11 @@ def test_full_text_shows_every_correction_and_fix_at_changes_one_word(zil):
     cq.fix_at({**body, "new": "תיקוןשני"}, via="phone")                             # תיקון שני על אותו מקום מחליף
     corrs = rcorr.corrections("zilberman", "lesson")
     assert len(corrs) == 1 and corrs[0]["new"] == "תיקוןשני" and "הטקסט המלא" in corrs[0]["source"]
+    # 10.12.2026 — "ודאי" על מילה שהכלל מציג אחרת שולח תיקון (לא אישור). תיקון מתוך הטקסט המלא נשמר תמיד ודאי,
+    # עם הדגל ובלעדיו — כך הוודאות לא הולכת לאיבוד (החשש שעלה בבדיקת הסתירות)
+    assert corrs[0]["certain"] is True
+    cq.fix_at({**body, "new": "תיקוןשלישי", "certain": True}, via="phone")
+    assert rcorr.corrections("zilberman", "lesson")[0]["certain"] is True
     cq.fix_at({**body, "new": old}, via="phone")                                   # חזרה למקור: התיקון מבוטל
     assert rcorr.corrections("zilberman", "lesson") == []
     with pytest.raises(ValueError):

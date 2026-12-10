@@ -91,7 +91,9 @@ export type Group = "" | "alone" | "sample";
 export const flagsOf = (it: Pick<ReviewItem, "readings">) => it.readings.find(r => r.flags)?.flags ?? {};
 export const inGroup = (it: Pick<ReviewItem, "readings">, group: Group): boolean => !group || !!flagsOf(it)[group];
 
-/** `range` (09.12.2026): עבודה בשלבים — רק המקומות שמתחילים בין הדקות האלה. `significantOnly`: בלי קלים ולא-מהותיים. */
+/** `range` (09.12.2026): עבודה בשלבים — רק המקומות שמתחילים בין הדקות האלה. `significantOnly`: בלי קלים ולא-מהותיים.
+ *  המדגם האקראי (10.12.2026, החלטת המשתמש: "שיהיה אקראי כולל הכול"): הסינון "רק משמעותיים" לא חל עליו,
+ *  אחרת המקומות הקלים שבמדגם מוסתרים והמדגם כבר אינו אקראי. */
 export function selectItems(items: ReviewItem[], recording: string | null, tier: Tier | "" = "", range: MinuteRange = null,
   significantOnly = false, group: Group = ""): ReviewItem[] {
   return items
@@ -99,7 +101,7 @@ export function selectItems(items: ReviewItem[], recording: string | null, tier:
     .filter(it => !recording || recordingKey(it) === recording)
     .filter(it => !tier || it.tier === tier)
     .filter(it => inMinuteRange(it, range))
-    .filter(it => !significantOnly || isSignificant(it))
+    .filter(it => !significantOnly || group === "sample" || isSignificant(it))
     .filter(it => inGroup(it, group))
     .sort(byPriority);
 }

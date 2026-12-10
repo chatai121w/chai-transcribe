@@ -83,6 +83,12 @@ describe("התור", () => {
     expect(selectItems(marked, null, "", null, false, "alone").map(i => i.id)).toEqual(["al", "both"]);
     expect(selectItems(marked, null, "", null, false, "sample").map(i => i.id)).toEqual(["sm", "both"]);
     expect(selectItems(marked, null, "", null, false, "").length).toBe(4);
+    // 10.12.2026 — "שיהיה אקראי כולל הכול": במדגם האקראי "רק משמעותיים" לא מסתיר מקומות קלים; בשאר הקבוצות כן
+    const both = (rank: number, flags: object) => [{ ...rd(rank)[0], flags }];
+    const mixed = [item("light", 0, { readings: both(0, { sample: true, alone: true }) }), item("heavy", 1, { readings: both(4, { sample: true, alone: true }) })];
+    expect(selectItems(mixed, null, "", null, true, "sample").map(i => i.id)).toEqual(["light", "heavy"]);
+    expect(selectItems(mixed, null, "", null, true, "alone").map(i => i.id)).toEqual(["heavy"]);
+    expect(selectItems(mixed, null, "", null, true, "").map(i => i.id)).toEqual(["heavy"]);
     const recs = recordings(items);
     expect(recs.find(r => r.key === "zilberman/lesson")).toMatchObject({ total: 2, counts: { a: 1, b: 1, c: 0 } });
   });
