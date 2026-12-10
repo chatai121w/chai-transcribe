@@ -401,6 +401,70 @@ def test_fix_word_never_guesses_between_identical_neighbours_and_keeps_the_rest_
     assert not any(x.get("ref_start") is not None and x["ref_start"] <= j < x["ref_end"] for x in after)   # המילה שתוקנה לא נשאלת
 
 
+@needs_zil
+def test_an_answer_on_a_question_whose_word_was_already_fixed_saves_only_the_rest(zil):
+    """10.12.2026 (המשתמש: "לקבל את התיקון ולהראות אותו מיד... ואת השאר להשאיר כשאלה"): מילה מתוך שאלה של שתי מילים
+    תוקנה מההקשר של שאלה אחרת. הטלפון מציג אותה מתוקנת בשאלה, והתשובה עליה נשמרת רק על המילים שנשארו.
+    תשובה שסותרת את התיקון, או "לא ברור" — נדחות כמו קודם."""
+    sc = decisions.base_scorer("zilberman", "lesson")
+    q = next(x for x in cq.build("zilberman", "lesson")["items"]
+             if x["kind"] == "ref" and x["ref_end"] - x["ref_start"] == 2 and not x.get("partial") and not x.get("by_rule"))
+    a, b = q["ref_start"], q["ref_end"]
+    rcorr.decide("zilberman", "lesson", rcorr.make_entry(b - 1, b, sc.base_show[b - 1], "מתוקנתמההקשר", "word", "בדיקה", certain=True))
+    body = {"set": "zilberman", "item": "lesson", "id": q["id"], "old_key": q["old_key"]}
+    with pytest.raises(cq.Conflict):                                           # סותרת את התיקון
+        cq.decide({**body, "answer": {"typed": "ראשונהחדשה מילהאחרת"}}, via="phone")
+    with pytest.raises(cq.Conflict):                                           # "לא ברור" על המקום כולו
+        cq.decide({**body, "answer": {"unclear": True}}, via="phone")
+    res = cq.decide({**body, "answer": {"typed": "ראשונהחדשה מתוקנתמההקשר"}}, via="phone")
+    assert res["saved"] and res["undo"]["entry_id"]
+    corrs = sorted(rcorr.corrections("zilberman", "lesson"), key=lambda c: c["ref_start"])
+    assert [(c["ref_start"], c["ref_end"], c["new"]) for c in corrs] == [(a, b - 1, "ראשונהחדשה"), (b - 1, b, "מתוקנתמההקשר")]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+
+
+@needs_zil
+def test_a_context_word_inside_a_listen_place_is_saved_and_the_rest_of_the_place_is_still_asked(zil):
+    """10.12.2026: בין 16:44 ל-16:55 נדחו 9 תיקונים מהטלפון ("שח", "תתאי", "המרשל"...) ב"המילה שייכת למקום אחר,
+    שנשאל בנפרד" — מילת הקשר שנמצאת בתוך מקום שמיעה. עכשיו היא נשמרת: במקום פתוח שאר המילים נשאלות בנפרד,
+    ובמקום שהוכרע התיקון החדש גובר. מילה שלא נמצאה במקומה המדויק עדיין נדחית (אי אפשר לדעת איזו התכוונת)."""
+    sc = decisions.base_scorer("zilberman", "lesson")
+    ref = sc.base_ref
+    state = lcr.read_state(zil)
+    spans = cq._spot_spans("zilberman", zil, state)
+    open_spans = {sid: ab for sid, ab in spans.items() if (state.get("decisions") or {}).get(str(sid)) is None and ab[1] - ab[0] >= 2}
+    found = None
+    for q in cq.build("zilberman", "lesson")["items"]:
+        if q["kind"] != "ref" or q.get("partial") or q.get("by_rule"):
+            continue
+        for d in range(1, cq.CTX + 1):
+            j = q["ref_end"] + d - 1
+            hit = next((sid for sid, (x, y) in open_spans.items() if x <= j < y), None)
+            if hit is not None and j < len(ref):
+                found = (q, d, j, hit)
+                break
+        if found:
+            break
+    if not found:
+        pytest.skip("אין בעותק שאלה שמילת הקשר שלה בתוך מקום שמיעה פתוח")
+    q, d, j, sid = found
+    res = cq.fix_word({"set": "zilberman", "item": "lesson", "place": q["id"], "side": "after", "d": d, "old": sc.base_show[j],
+                       "new": "מתוקנתבמקוםשמיעה", "old_key": q["old_key"]}, via="phone")
+    assert res["saved"]
+    corrs = [c for c in rcorr.corrections("zilberman", "lesson") if c["ref_start"] == j]
+    assert len(corrs) == 1 and corrs[0]["new"] == "מתוקנתבמקוםשמיעה"
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    cq._CACHE.clear()
+    after = cq.build("zilberman", "lesson")["items"]
+    assert not any(x["kind"] == "listen" and x.get("spot_id") == sid for x in after)          # המקום כולו כבר לא נשאל
+    x, y = spans[sid]
+    assert any(x2.get("partial") == sid for x2 in after) or all(k == j for k in range(x, y))  # שאר המילים שלו — כן
+    # מילה שלא נמצאה בדיוק במקומה, ושהמקום המחושב שלה בתוך מקום שמיעה — עדיין נדחית
+    with pytest.raises(cq.Conflict):
+        cq.fix_word({"set": "zilberman", "item": "lesson", "place": q["id"], "side": "after", "d": d, "old": "מילהשלאשם",
+                     "new": "x", "old_key": q["old_key"]}, via="phone")
+
+
 def test_a_question_with_one_decided_word_keeps_asking_the_other_words():
     """10.12.2026: שאלה של שתי מילים ששונות בין הנוסחים ("יוחנן הלכה" מול "יונתן הלכתא"), ומילה אחת ממנה תוקנה
     (למשל מתוך ההקשר של שאלה אחרת). קודם כל השאלה ירדה מהתור, והמילה השנייה לא נשאלה לעולם; עכשיו היא נשאלת לבד."""

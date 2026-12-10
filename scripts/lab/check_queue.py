@@ -963,8 +963,9 @@ def fix_word(body: dict, via: str = "desktop") -> dict:
             if len(hits) != 1:                                       # אין, או שיש כמה מילים זהות בסביבה: לא מנחשים איזו
                 raise Conflict("לא הוחל: המילה כבר לא כתובה במקום הזה")
             idx = hits[0]
-        if any(x <= idx < y for sid, (x, y) in spans.items() if not (kind == "listen" and sid == a)):
-            raise Conflict("המילה הזאת שייכת למקום אחר, שנשאל בנפרד")
+        # 10.12.2026 (המשתמש: "לקבל את התיקון... ואת השאר להשאיר כשאלה"): מילה שנמצאה בדיוק במקומה, בתוך מקום שמיעה אחר,
+        # נשמרת. מקום פתוח — שאר המילים שלו נשאלות בנפרד (PARTIAL_PLACES); מקום שהוכרע — התיקון החדש גובר (כמו מהתמלול
+        # המלא). קודם נדחה ב"שייכת למקום אחר, שנשאל בנפרד", ו-9 תיקונים מהטלפון אבדו ב-16:44–16:55.
         taken = [c for c in rcorr.corrections(set_id, item_id) if c.get("spot") is None and c["ref_start"] <= idx < c["ref_end"]]
         if taken:
             c = taken[0]
@@ -1409,13 +1410,19 @@ def _decide_ref(set_id, item_id, s, e, decision, text, certain, source, session,
                 raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
         taken = [c for c in rcorr.corrections(set_id, item_id)
                  if c.get("spot") is None and c["ref_start"] < e and s < c["ref_end"]]
-        if taken:
-            c = taken[0]
-            raise Conflict("המקום הזה כבר הוכרע במכשיר אחר", {"old": c.get("old"), "new": c.get("new"),
-                                                               "decision_he": rcorr.DECISIONS.get(c.get("decision"), ""),
-                                                               "source": c.get("source"), "at": c.get("decided_at")})
         req = {"decision": decision, "ref_start": s, "ref_end": e, "new": text, "certain": certain, "source": source,
                "session": session, "via": via}
+        if taken:
+            rest = _rest_of(sc, s, e, decision, text, taken)
+            if rest is None:
+                c = taken[0]
+                raise Conflict("המקום הזה כבר הוכרע במכשיר אחר", {"old": c.get("old"), "new": c.get("new"),
+                                                                   "decision_he": rcorr.DECISIONS.get(c.get("decision"), ""),
+                                                                   "source": c.get("source"), "at": c.get("decided_at")})
+            # 10.12.2026 (המשתמש: "לקבל את התיקון... ואת השאר להשאיר כשאלה"): מילה מהשאלה כבר תוקנה מתוך ההקשר של שאלה
+            # אחרת, והתשובה מסכימה איתה — נשמרות רק המילים שנשארו
+            s, e, text = rest
+            req.update({"ref_start": s, "ref_end": e, "new": text})
         if dry:
             view = decisions.fast_view(sc, set_id, item_id)
             _store, entry, _rm = ec.build_entry(sc, view, req)
@@ -1425,6 +1432,29 @@ def _decide_ref(set_id, item_id, s, e, decision, text, certain, source, session,
     return {"kind": "ref", "saved": True, "entry": entry, "version": res.get("version"),
             "undo": {"kind": "ref", "entry_id": entry.get("id"), "seq": (res.get("log") or {}).get("seq")},
             "rescoring": True}
+
+
+def _rest_of(sc, s: int, e: int, decision: str, text: str, taken: list[dict]) -> tuple[int, int, str] | None:
+    """תשובה על שאלה שמילה ממנה כבר תוקנה בינתיים (מתוך ההקשר של שאלה אחרת): (התחלה, סוף, טקסט) של המילים שנשארו —
+    רק כשזה חד-משמעי: אותו מספר מילים, כל תיקון קיים בתוך המקום ומסכים עם התשובה, ונשאר רצף אחד. אחרת None (ונדחה כמו קודם)."""
+    if decision not in ("pick", "typed", "word"):
+        return None
+    to_words = ec._to_words(sc)
+    tokens = str(text or "").split()
+    words = to_words(text or "")
+    if len(tokens) != e - s or len(words) != e - s:
+        return None
+    covered = set()
+    for c in taken:
+        a, b = int(c["ref_start"]), int(c["ref_end"])
+        if a < s or b > e or c.get("excluded") or to_words(c.get("new") or "") != words[a - s:b - s]:
+            return None
+        covered.update(range(a, b))
+    left = [k for k in range(s, e) if k not in covered]
+    if not left or left != list(range(left[0], left[-1] + 1)):
+        return None
+    a, b = left[0], left[-1] + 1
+    return a, b, " ".join(tokens[a - s:b - s])
 
 
 def _listen_value(spot: dict, decision: str, text: str) -> tuple[object, dict | None]:
