@@ -11,7 +11,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  ArrowLeft, ArrowRight, Ban, Check, MessageCircle, Send, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
+  ArrowLeft, ArrowRight, Ban, Check, MessageCircle, Mic, Send, Square, X, CheckCircle2, ChevronRight, Clock, CloudOff, Cloud, Headphones, List, LogIn, Pause, Pencil, Play,
   Plus, Repeat, RotateCcw, ListChecks, FileText, SkipForward, SlidersHorizontal, Palette, Undo2, Volume2, AlertTriangle, Loader2, Gauge,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
@@ -23,7 +23,7 @@ import {
   checkedLine, checkedRanges, flagsOf, severityOf, type Group, skipCurrent, undoLast, visibleReadings, type MinuteRange, type QueueState,
 } from "@/lib/review/queue";
 import {
-  clipBlob, fetchChat, fetchMockChat, fetchConflicts, fetchDoneMarks, fetchFullText, fetchMockText, fetchMyAnswers, fetchMockItems, fetchMockRecording, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
+  clipBlob, fetchChat, fetchMockChat, uploadVoice, fetchConflicts, fetchDoneMarks, fetchFullText, fetchMockText, fetchMyAnswers, fetchMockItems, fetchMockRecording, fetchOpenItems, fetchOps, mockAllowed, NotReady, prefetchClips, sendAnswer,
   type ChatMsg, type DoneMark, type OpsRow,
 } from "@/lib/review/source";
 import { contextFixesInPlace, mergeFixes, piecesText, type Piece } from "@/lib/review/wordfix";
@@ -32,6 +32,7 @@ import { answerText, buildMinutes, liveAnswers, statusText, type AnswerRow, type
 import { activeRules, appliesTo, applyText, applyToItems, autoPrefix, hasCondition, isSure, core, coversRule, edges, isRealWord, normalizePair, opNames, resolvedBy, ruleLine, sharedPrefix, staleEdits, type Rule } from "@/lib/review/rules";
 import { clipPrune, kvGet, kvSet } from "@/lib/review/storage";
 import { reviewPlatform, type MediaAction } from "@/lib/review/platform";
+import { canRecord, clock, describeAt, markOf, stampShot, startVoice, type ShotMark, type VoiceRec } from "@/lib/review/chatmedia";
 import type { AnswerOp, ConflictNote, Reading, ReviewItem, Tier } from "@/lib/review/types";
 import "./review/review.css";
 
@@ -109,6 +110,13 @@ export default function Review() {
   const [chatSent, setChatSent] = useState<ChatMsg[]>([]);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatDraft, setChatDraft] = useState("");
+  // 10.12.2026: עם ההודעה נוסעים גם צילום של המסך (נלקח ברגע שפותחים את הבועה), נקודה שסומנה עליו, והקלטה קולית
+  const [chatShot, setChatShot] = useState<string | null>(null);
+  const [chatMark, setChatMark] = useState<ShotMark | null>(null);
+  const [voice, setVoice] = useState<{ blob: Blob; secs: number } | null>(null);
+  const [recSecs, setRecSecs] = useState<number | null>(null);      // null = לא מקליטים עכשיו
+  const [chatBusy, setChatBusy] = useState(false);
+  const recRef = useRef<{ rec: VoiceRec; started: number; timer: number } | null>(null);
   const [chatSeen, setChatSeen] = useState<string>(() => { try { return localStorage.getItem("review-chat-seen") || ""; } catch { return ""; } });
   const [cloudState, setCloudState] = useState<"ok" | "notready" | "error">("ok");
   const [online, setOnline] = useState(navigator.onLine);
@@ -163,6 +171,8 @@ export default function Review() {
   /** 09.12.2026 — תיקון מילה במילה בתוך נוסח: המילים שתוקנו ביד גוברות כשמאשרים את הנוסח, ושאר המילים מאושרות כמו שהן. */
   const editWords = prefs.editWords;
   const [optFixes, setOptFixes] = useState<Record<string, string>>({});
+  // המילים שעליהן נקבעו התיקונים (10.12.2026): במקום שכבר נענה, המילים הן של התשובה שנשמרה ולא של השאלה המקורית
+  const [optBase, setOptBase] = useState<Record<string, string[]>>({});
   const [rulesOpen, setRulesOpen] = useState(false);
   const [ruleDraft, setRuleDraft] = useState<{ from: string; to: string; prefixes: boolean; strip?: boolean; after?: string; perm?: boolean; byTopic?: boolean;
     /** "רק לפני המילה"; רמת הכלל (true — שואל); ומזהה הכלל שעורכים עכשיו. */
@@ -917,12 +927,22 @@ export default function Review() {
     return [`@ctx:${JSON.stringify({ b: before, a: after })}`];
   };
   /** `certain`: "ודאי" מהחלונית של המילה — תשובה אחת ודאית, בלי לשנות את המתג "ודאי" שבתחתית. */
-  const answer = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean) => {
+  /** stay: נשארים בשאלה גם כשהמעבר האוטומטי פועל (תיקון של מילה אחת בתשובה קיימת). pieces: מילות התשובה, עם סימון של אלה שהמשתמש קבע. */
+  type AnswerMore = { stay?: boolean; pieces?: Piece[] };
+  const answer = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean, more?: AnswerMore) => {
     if (!cur || busy.current) return;
     busy.current = true;
-    try { await answerNow(kind, text, reading, idx, certain); } finally { busy.current = false; }
+    try { await answerNow(kind, text, reading, idx, certain, more); } finally { busy.current = false; }
   };
-  const answerNow = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean) => {
+  /** אחרי כל תשובה: המילים שנקבעו נשארות קבועות על התשובה החדשה (כדי שיגברו גם על נוסח אחר שייבחר); תשובה בלי מילים קבועות מנקה אותן. */
+  const rebaseFixes = (itemId: string, pieces?: Piece[]) => {
+    const words: string[] = [], fx: Record<string, string> = {};
+    for (const p of pieces ?? []) for (const w of p.text.split(/\s+/).filter(Boolean)) { if (p.fixed) fx[`${itemId}|p|${words.length}`] = w; words.push(w); }
+    const has = Object.keys(fx).length > 0;
+    setOptFixes(m => { const c: Record<string, string> = {}; for (const [k, v] of Object.entries(m)) if (!k.startsWith(`${itemId}|p|`)) c[k] = v; return { ...c, ...fx }; });
+    setOptBase(m => { const c = { ...m }; if (has) c[itemId] = words; else delete c[itemId]; return c; });
+  };
+  const answerNow = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean, more?: AnswerMore) => {
     if (!cur) return;
     setWordPop(null);                                                // תגובה מיד בנגיעה, לפני כל המתנה
     setHit(idx ?? null);
@@ -953,8 +973,9 @@ export default function Review() {
     setSessionLog(l => [...l, { id: op.id, item_id: cur.id, kind, chosen_text: op.chosen_text, typed_text: op.typed_text, certain: op.certain, undo_of: null,
       answered_at: op.answered_at, status: "local", item: cur }]);
     if (editMode) setEditMode(m => (m ? { ...m, answers: { ...m.answers, [cur.id]: { answerId: op.id, shown: shownText } } } : m));
+    rebaseFixes(cur.id, kind === "unclear" ? undefined : more?.pieces);
     const after = answerCurrent(q, op.id);
-    if (prefs.advance) window.setTimeout(() => goNext(after), 140);
+    if (prefs.advance && !more?.stay) window.setTimeout(() => goNext(after), 140);
     else {
       // המתג כבוי: נשמר, ונשארים בשאלה. "לשאלה הבאה" מעביר; תשובה אחרת מחליפה; "בטל" מבטל
       setTyping(false);
@@ -987,8 +1008,8 @@ export default function Review() {
     if (!cur) return;
     const r = placeReading();
     if ((!r || r.text !== cur.place) && Object.keys(placeFixes()).length) {       // המקום אינו אחד הנוסחים: שומרים אותו עם המילים שנקבעו
-      const text = piecesText(mergeFixes(placeWords(), placeFixes(), placeWords()));
-      void answer(text ? "typed" : "pick", text, undefined, undefined, certain || undefined);
+      const pieces = mergeFixes(placeWords(), placeFixes(), placeWords()), text = piecesText(pieces);
+      void answer(text ? "typed" : "pick", text, undefined, undefined, certain || undefined, { pieces });
       return;
     }
     if (r) chooseReading(r, cur.readings.indexOf(r), certain || undefined);
@@ -1016,27 +1037,85 @@ export default function Review() {
   const chatAll = useMemo(() => [...chat, ...chatSent.filter(m => !chat.some(c => c.id === m.id))], [chat, chatSent]);
   const lastReply = [...chat].reverse().find(m => m.from === "claude");
   const chatNew = !!lastReply && lastReply.id !== chatSeen;
-  const openChat = () => {
+  /** פותח את הבועה. קודם מצלם את המסך כמו שהוא עכשיו (לפני שהחלונית מכסה אותו), כדי שאפשר יהיה לסמן עליו נקודה. */
+  const openChat = async () => {
+    let shot: string | null = null;
+    try {
+      const cap = plat.capture ?? (MOCK ? (window as unknown as { __rvTestCapture?: () => Promise<string | null> }).__rvTestCapture : undefined);
+      shot = cap ? await cap() : null;
+    } catch { shot = null; }
+    setChatShot(shot);
+    setChatMark(null);
     setChatOpen(true);
     if (lastReply) { setChatSeen(lastReply.id); try { localStorage.setItem("review-chat-seen", lastReply.id); } catch { /* */ } }
   };
-  /** שולח הודעה, יחד עם ההקשר: איזה מסך, איזו שאלה, מה מוצג, ומה הפעולה האחרונה — כדי שלא צריך להסביר איפה נמצאים. */
+  const stopTimer = () => { const r = recRef.current; if (r) window.clearInterval(r.timer); recRef.current = null; setRecSecs(null); };
+  /** מסיים הקלטה ושומר אותה ליד ההודעה (עוד לא נשלחת). */
+  const stopVoice = async () => {
+    const r = recRef.current;
+    if (!r) return;
+    const secs = Math.max(1, Math.round((Date.now() - r.started) / 1000));
+    stopTimer();
+    const blob = await r.rec.stop();
+    if (blob && blob.size) setVoice({ blob, secs }); else say("ההקלטה יצאה ריקה", true, 3000);
+  };
+  const VOICE_MAX = 180;
+  const startRec = async () => {
+    if (recRef.current) return;
+    if (!canRecord()) { say("אי אפשר להקליט במכשיר הזה", true, 3500); return; }
+    playerRef.current?.stop();                                      // שהשיעור לא ייכנס להקלטה
+    try {
+      const rec = await startVoice();
+      const started = Date.now();
+      setVoice(null);
+      setRecSecs(0);
+      const timer = window.setInterval(() => {
+        const n = Math.round((Date.now() - started) / 1000);
+        setRecSecs(n);
+        if (n >= VOICE_MAX) void stopVoice();
+      }, 500);
+      recRef.current = { rec, started, timer };
+    } catch { say("אין גישה למיקרופון. צריך לאשר אותה בהגדרות הטלפון", true, 4500); }
+  };
+  const closeChat = () => {
+    const r = recRef.current;
+    if (r) { r.rec.cancel(); stopTimer(); }
+    setChatOpen(false);
+  };
+  useEffect(() => () => { const r = recRef.current; if (r) { window.clearInterval(r.timer); r.rec.cancel(); } }, []);
+  /** שולח הודעה, יחד עם ההקשר: איזה מסך, איזו שאלה, מה מוצג, ומה הפעולה האחרונה — כדי שלא צריך להסביר איפה נמצאים.
+      עם ההודעה נוסעים גם הצילום (עם הנקודה שסומנה) וההקלטה הקולית, אם יש. */
   const sendChat = async () => {
     const text = chatDraft.trim().slice(0, 500);
-    if (!text) return;
-    const id = newId(), at = new Date().toISOString();
-    const ctx = { screen, rec: recording, q: cur?.place_key ?? null, place: cur?.place ?? null, tab: screen === "start" ? startTab : null,
-      edit: !!editMode, last: lastOp || null, held: held?.shown ?? null, pos: screen === "question" ? `${prog.pos}/${prog.total}` : null };
-    const payload = { op: "note", id, text, at, ctx };
-    rootRef.current?.setAttribute("data-rv-lastop", JSON.stringify(payload));
-    if (!DRY) {
+    if ((!text && !voice && !chatMark) || chatBusy) return;
+    setChatBusy(true);
+    try {
+      const id = newId(), at = new Date().toISOString();
+      const ctx = { screen, rec: recording, q: cur?.place_key ?? null, place: cur?.place ?? null, tab: screen === "start" ? startTab : null,
+        edit: !!editMode, last: lastOp || null, held: held?.shown ?? null, pos: screen === "question" ? `${prog.pos}/${prog.total}` : null };
+      const img = chatShot ? await stampShot(chatShot, chatMark) : null;
       const row = ops.find(o => o.recording === recording) ?? ops[0];
-      if (!row) { say("עוד אי אפשר לשלוח: המחשב צריך להתעדכן קודם", true, 4000); return; }
-      await outbox.add(makeAnswer({ id, item_id: row.id, kind: "typed", names: opNames(payload), label: "הודעה" }));
-      void flush();
-    }
-    setChatSent(l => [...l, { id, from: "user", text, at }]);
-    setChatDraft("");
+      if (!DRY && !row) { say("עוד אי אפשר לשלוח: המחשב צריך להתעדכן קודם", true, 4000); return; }
+      let voiceInfo: { path: string | null; secs: number; bytes: number } | null = null;
+      if (voice) {
+        let path: string | null = null;
+        if (!DRY) {
+          try { path = await uploadVoice(id, voice.blob); }
+          catch { say("ההקלטה לא נשלחה — אין חיבור. ההודעה נשארת כאן, נסה שוב", true, 5000); return; }
+        }
+        voiceInfo = { path, secs: voice.secs, bytes: voice.blob.size };
+      }
+      const payload = { op: "note", id, text, at, ctx, ...(chatMark ? { mark: chatMark } : {}), ...(voiceInfo ? { voice: voiceInfo } : {}), ...(img ? { img } : {}) };
+      rootRef.current?.setAttribute("data-rv-lastop", JSON.stringify({ ...payload, ...(img ? { img: img.slice(0, 40), imgLen: img.length } : {}) }));
+      if (!DRY && row) {
+        await outbox.add(makeAnswer({ id, item_id: row.id, kind: "typed", names: opNames(payload), label: "הודעה" }));
+        void flush();
+      }
+      setChatSent(l => [...l, { id, from: "user", text: text || (voice ? "הודעה קולית" : "סימון על התמונה"), at, voice: voice?.secs, img: !!img, mark: !!chatMark }]);
+      setChatDraft("");
+      setVoice(null);
+      setChatMark(null);
+    } finally { setChatBusy(false); }
   };
   // כשהחלונית פתוחה: בודקים כל כמה שניות אם הגיעה תשובה
   useEffect(() => {
@@ -1050,20 +1129,41 @@ export default function Review() {
     if (chatOpen && lastReply && lastReply.id !== chatSeen) { setChatSeen(lastReply.id); try { localStorage.setItem("review-chat-seen", lastReply.id); } catch { /* */ } }
   }, [chatOpen, lastReply, chatSeen]);
   const chatView = () => !chatOpen ? null : <>
-    <div className="rv-sheet-back" onClick={() => setChatOpen(false)} />
+    <div className="rv-sheet-back" onClick={closeChat} />
     <section className="rv-sheet rv-chat" role="dialog" aria-modal="true" aria-label="הודעה למחשב" data-testid="rv-chat">
       <div className="rv-sheet-in">
         <div className="grab" aria-hidden="true" />
         <div className="rv-chatlist" data-testid="rv-chat-list">
-          {chatAll.length === 0 && <p className="rv-note">כתוב מה לא בסדר. המסך והשאלה נשלחים יחד עם ההודעה.</p>}
-          {chatAll.slice(-12).map(m => <p key={m.id} className={`rv-msg ${m.from === "claude" ? "in" : "out"}`} data-testid={m.from === "claude" ? "rv-msg-in" : "rv-msg-out"}>{m.text}</p>)}
+          {chatAll.length === 0 && <p className="rv-note">כתוב או הקלט מה לא בסדר. המסך והשאלה נשלחים יחד עם ההודעה.</p>}
+          {chatAll.slice(-12).map(m => <p key={m.id} className={`rv-msg ${m.from === "claude" ? "in" : "out"}`} data-testid={m.from === "claude" ? "rv-msg-in" : "rv-msg-out"}>{m.text}
+            {(m.voice || m.img) && <span className="rv-msg-tags">{m.voice ? ` · הקלטה ${clock(m.voice)}` : ""}{m.img ? (m.mark ? " · תמונה עם סימון" : " · תמונה") : ""}</span>}</p>)}
         </div>
+        {chatShot && <div className="rv-shot" data-testid="rv-shot">
+          <div className="rv-shot-box">
+            <img src={chatShot} alt="צילום המסך. נגיעה מסמנת נקודה" data-testid="rv-shot-img" draggable={false}
+              onClick={e => { const m = markOf(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect()); setChatMark({ ...m, el: describeAt(m.x, m.y) }); }} />
+            {chatMark && <span className="rv-shot-mark" data-testid="rv-shot-mark" style={{ left: `${chatMark.x * 100}%`, top: `${chatMark.y * 100}%` }} aria-hidden="true" />}
+          </div>
+          <div className="rv-shot-side">
+            <span className="rv-note" data-testid="rv-shot-note">{chatMark ? "הנקודה סומנה. נגיעה אחרת מזיזה אותה." : "געו בתמונה כדי לסמן את הנקודה."}</span>
+            {chatMark && <button className="rv-btn small" type="button" data-testid="rv-shot-clear" onClick={() => setChatMark(null)}>בלי סימון</button>}
+            <button className="rv-btn small" type="button" data-testid="rv-shot-drop" onClick={() => { setChatShot(null); setChatMark(null); }}>בלי תמונה</button>
+          </div>
+        </div>}
+        {voice && <div className="rv-voice" data-testid="rv-voice">
+          <Mic className="i" aria-hidden="true" /><span>הקלטה {clock(voice.secs)}</span>
+          <button className="rv-ib" type="button" aria-label="מחק את ההקלטה" data-testid="rv-voice-drop" onClick={() => setVoice(null)}><X className="i" /></button>
+        </div>}
         <div className="rv-chatrow">
           <textarea dir="rtl" rows={2} placeholder="מה לא בסדר?" aria-label="הודעה" data-testid="rv-chat-input" value={chatDraft}
             onChange={e => setChatDraft(e.target.value)} />
-          <button className="rv-btn primary" type="button" aria-label="שלח" data-testid="rv-chat-send" disabled={!chatDraft.trim()} onClick={() => void sendChat()}><Send className="i" /></button>
+          <button className={`rv-btn ${recSecs !== null ? "rec" : ""}`} type="button" data-testid="rv-chat-mic" data-rec={recSecs !== null ? "1" : undefined}
+            aria-label={recSecs !== null ? "סיים הקלטה" : "הקלט הודעה קולית"} onClick={() => void (recSecs !== null ? stopVoice() : startRec())}>
+            {recSecs !== null ? <><Square className="i" /><span data-testid="rv-chat-rectime">{clock(recSecs)}</span></> : <Mic className="i" />}</button>
+          <button className="rv-btn primary" type="button" aria-label="שלח" data-testid="rv-chat-send"
+            disabled={(!chatDraft.trim() && !voice && !chatMark) || chatBusy || recSecs !== null} onClick={() => void sendChat()}><Send className="i" /></button>
         </div>
-        <button className="rv-btn" type="button" onClick={() => setChatOpen(false)}>סגור</button>
+        <button className="rv-btn" type="button" onClick={closeChat}>סגור</button>
       </div>
     </section>
   </>;
@@ -1194,7 +1294,19 @@ export default function Review() {
   /** 09.12.2026 (16:10) — מילים נקבעות רק במקום המודגש שלמעלה. המפתח: השאלה ומספר המילה במקום. */
   const optKey = (wi: number) => `${cur?.id}|p|${wi}`;
   const readingWords = (r: Reading) => (r.text || "").split(/\s+/).filter(Boolean);
-  const placeWords = () => (cur?.place || "").split(/\s+/).filter(Boolean);
+  const wordsOf = (t: string) => t.split(/\s+/).filter(Boolean);
+  /** התשובה שבתוקף על השאלה שמוצגת: זו שנשמרה עכשיו ומחכה במקום, או זו שעורכים. */
+  const curPrior = (): { answerId: string; shown: string } | undefined => !cur ? undefined
+    : held && held.itemId === cur.id ? { answerId: held.opId, shown: held.shown } : editMode ? editMode.answers[cur.id] : undefined;
+  /** הטקסט של התשובה שבתוקף, אם היא טקסט ("לא ברור" ו"המילים לא נאמרו" אינם טקסט שאפשר לתקן בו מילה). */
+  const answeredText = (): string | null => { const p = curPrior(); return p && p.shown !== "לא ברור" && !p.shown.startsWith("(") ? p.shown : null; };
+  /** המילים של המקום המודגש כפי שהוא מוצג: התשובה שבתוקף אם יש, אחרת המקום של השאלה. frozen = יש עליהן מילים שנקבעו. */
+  const placeBase = (): { words: string[]; frozen: boolean } => {
+    const at = answeredText(), fr = cur ? optBase[cur.id] : undefined;
+    if (fr && (at === null || fr.join(" ") === wordsOf(at).join(" "))) return { words: fr, frozen: true };
+    return { words: wordsOf(at ?? cur?.place ?? ""), frozen: false };
+  };
+  const placeWords = () => placeBase().words;
   /** המילים שהמשתמש קבע במקום המודגש של השאלה הזאת: מספר המילה ← מה שנקבע ("" = לא נאמרה; אותה מילה = אושרה). */
   const placeFixes = (): Record<number, string> => {
     // מילה שתוקנה מתוך ההקשר של שאלה אחרת באותה הקלטה, ושייכת למקום הזה — מוצגת כאן מתוקנת מיד (10.12.2026)
@@ -1203,8 +1315,10 @@ export default function Review() {
       return it && itemId !== cur.id && recordingKey(it) === recordingKey(cur) && (side === "before" || side === "after")
         ? [{ placeKey: it.place_key, side, d: Number(d), text: f.text }] : [];
     }) : [];
-    const out: Record<number, string> = cur ? contextFixesInPlace(cur.place_key, others) : {};
-    placeWords().forEach((_, wi) => { const f = optFixes[optKey(wi)]; if (f !== undefined) out[wi] = f; });
+    const base = placeBase(), onPlace = !!cur && base.words.join(" ") === wordsOf(cur.place || "").join(" ");
+    const out: Record<number, string> = cur && onPlace ? contextFixesInPlace(cur.place_key, others) : {};
+    // על תשובה קיימת: מילים שנקבעו נספרות רק אם הן נקבעו על אותה תשובה בדיוק (אחרת המספרים שלהן כבר לא מתאימים)
+    if (base.frozen || answeredText() === null) base.words.forEach((_, wi) => { const f = optFixes[optKey(wi)]; if (f !== undefined) out[wi] = f; });
     return out;
   };
   /** הנוסח כפי שיישמר: המילים שנקבעו למעלה גוברות, ושאר המילים הן של הנוסח שנבחר (גם של מתמלל אחר). */
@@ -1216,9 +1330,14 @@ export default function Review() {
   /** אישור של נוסח: אם נקבעו מילים למעלה, נשמר הנוסח עם המילים שנקבעו. */
   const chooseReading = (r: Reading, ri: number, certain?: boolean) => {
     const f = fixedReading(r);
-    if (f.changed && f.text) void answer("typed", f.text, r, ri, certain);
+    if (f.changed && f.text) void answer("typed", f.text, r, ri, certain, { pieces: f.pieces });
     else if (f.changed) void answer("pick", "", undefined, undefined, certain);      // כל המילים נמחקו: "המילים לא נאמרו"
-    else void answer("pick", r.text, r, ri, certain);
+    else void answer("pick", r.text, r, ri, certain, { pieces: f.pieces });
+  };
+  /** שומר מיד את התשובה הקיימת עם המילים שנקבעו בה, ונשאר בשאלה. */
+  const saveFixed = (base: string[], fixes: Record<number, string>) => {
+    const pieces = mergeFixes(base, fixes, base), text = piecesText(pieces);
+    void answer(text ? "typed" : "pick", text, undefined, undefined, undefined, { stay: true, pieces });
   };
   const openOpt = (wi: number, word: string) => {
     const fixed = optFixes[optKey(wi)];
@@ -1264,12 +1383,18 @@ export default function Review() {
     const text = remove ? "" : ctxPop.text.trim();
     if (ctxPop.opt) {                                                  // מילה מהמקום המודגש: נקבעת כאן, ונכנסת לכל נוסח שייבחר
       if (!remove && !text) { say("כתוב את המילה הנכונה, או לחץ \"המילה לא נאמרה\"", true); return; }
-      const k = optKey(ctxPop.opt.wi);
+      const wi = ctxPop.opt.wi, k = optKey(wi), itemId = cur.id;
+      const base = placeWords(), fixes = { ...placeFixes(), [wi]: text }, answered = answeredText() !== null;
       setOptFixes(m => ({ ...m, [k]: text }));                        // גם מילה שנשמרה כמו שהיא נקבעת (אושרה)
+      setOptBase(m => (m[itemId] ? m : { ...m, [itemId]: base }));
       if (ctxPop.all && text && text !== ctxPop.word) await createRule([ctxPop.word], text, true, ctxPop.strip, ctxPop.afterOn && ctxPop.prev ? [ctxPop.prev] : undefined, !!ctxPop.perm, ctxRuleExtra());
-      else say(text === ctxPop.word ? `נקבע: "${text}" נכונה כמו שהיא. היא תגבר על כל נוסח שתבחר`
+      else say(answered ? `נשמר: ${ctxPop.word} ← ${text || "(לא נאמרה)"}. המילה תישאר גם אם תבחר נוסח אחר מלמטה`
+        : text === ctxPop.word ? `נקבע: "${text}" נכונה כמו שהיא. היא תגבר על כל נוסח שתבחר`
         : `נקבע: ${ctxPop.word} ← ${text || "(לא נאמרה)"}. עכשיו אשר למעלה, או בחר נוסח מלמטה`, false, 3800);
       setCtxPop(null);
+      // 10.12.2026 (המשתמש: "ברגע שאני משנה ידנית כל מילה בטקסט הזה, הוא מקבל את זה... והשאלה לא עוברת"):
+      // על תשובה קיימת התיקון נשמר מיד, ונשארים בשאלה. המילה נשארת קבועה גם על נוסח אחר שייבחר אחר כך.
+      if (answered) saveFixed(base, fixes);
       return;
     }
     const key = fixKey(ctxPop.side, ctxPop.d);
@@ -1309,10 +1434,13 @@ export default function Review() {
   const undoCtx = async () => {
     if (!ctxPop) return;
     if (ctxPop.opt) {
-      const k = optKey(ctxPop.opt.wi);
+      const wi = ctxPop.opt.wi, k = optKey(wi);
+      const base = placeWords(), fixes = { ...placeFixes() }, answered = answeredText() !== null;
+      delete fixes[wi];
       setOptFixes(m => { const c = { ...m }; delete c[k]; return c; });
       setCtxPop(null);
       say("המילה כבר לא קבועה");
+      if (answered) saveFixed(base, fixes);
       return;
     }
     const key = fixKey(ctxPop.side, ctxPop.d);
@@ -1481,7 +1609,7 @@ export default function Review() {
           <span>{screen === "home" ? "שאלה אחת בכל פעם · מהחשודה ביותר" : (cur?.set_title || "")}</span>
         </div>
         <button className={`rv-ib ${chatNew ? "rv-ib-new" : ""}`} type="button" data-testid="rv-report" data-new={chatNew ? "1" : undefined}
-          aria-label={chatNew ? "הודעה למחשב — יש תשובה חדשה" : "הודעה למחשב"} onClick={openChat}><MessageCircle className="i" /></button>
+          aria-label={chatNew ? "הודעה למחשב — יש תשובה חדשה" : "הודעה למחשב"} onClick={() => void openChat()}><MessageCircle className="i" /></button>
         {screen === "question" && <button className="rv-ib" type="button" data-testid="rv-quick" aria-pressed={editWords}
           aria-label="מצב העבודה: מעבר לשאלה הבאה, ותיקון מילה במילה" onClick={() => setSheet("quick")}><ListChecks className="i" /></button>}
         <button className="rv-ib" type="button" aria-label="הגדרות השמעה ומראה" onClick={() => setSheet(screen === "question" ? "audio" : "look")}>
@@ -1804,9 +1932,9 @@ export default function Review() {
     // מצב עריכה ("נבדקו"): המקום המודגש מציג את התשובה שכבר ניתנה, בירוק עם מסגרת צהובה. "הבא" משאיר אותה; נוסח אחר מחליף
     // 10.12.2026 (המשתמש: "אני בוחר משהו, הוא עושה משהו אחר"): גם תשובה שנשמרה עכשיו ומחכה במקום מוצגת על המקום המודגש.
     // קודם, מיד אחרי הבחירה, המקום חזר להציג את הטקסט הגולמי של המנוע — ונראה כאילו נשמר משהו אחר.
-    const prior = held && held.itemId === cur.id ? { answerId: held.opId, shown: held.shown }
-      : editMode ? editMode.answers[cur.id] : undefined;
-    const placeEdit = (editWords || hasFixes) && pWords.length > 0 && !prior;
+    const prior = curPrior();
+    // על תשובה קיימת אפשר תמיד לגעת במילה בודדת ולתקן אותה (10.12.2026, 18:16: "למה הוא לא נותן?")
+    const placeEdit = pWords.length > 0 && (prior ? answeredText() !== null : (editWords || hasFixes));
     const pFixedText = hasFixes ? piecesText(mergeFixes(pWords, pFixes, pWords)) : "";
     const room = marginsInClip({ t0: cur.t0, t1: cur.t1, clip_t0: cur.clip_t0, clip_t1: cur.clip_t1, hasClip: !cur.audio_url });
     return (
@@ -1849,7 +1977,7 @@ export default function Review() {
                 <button type="button" aria-label="הגדל את הטקסט" data-testid="rv-zoom-in" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
               </span>
             </div>
-            {hasFixes && <div className="rv-pfix" data-testid="rv-pfix">
+            {hasFixes && (!prior || prior.shown !== pFixedText) && <div className="rv-pfix" data-testid="rv-pfix">
               <span className="txt">עם מה שקבעת: <b>{pFixedText || "(כלום — המילים לא נאמרו)"}</b></span>
               <button type="button" className="ok" data-testid="rv-pfix-ok" aria-label="אשר את המקום עם מה שקבעת" title="אשר" onClick={() => popYes(false)}><Check className="i" /></button>
             </div>}
@@ -2205,6 +2333,9 @@ export default function Review() {
           <div className="rv-row" style={{ marginTop: 10 }}>
             {alone && <button className="rv-btn" type="button" data-testid="rv-cdel" onClick={() => void saveCtx(true)}><Ban className="i" />המילה לא נאמרה</button>}
             {fixed && <button className="rv-btn" type="button" data-testid="rv-cundo" onClick={() => void undoCtx()}><Undo2 className="i" />בטל את התיקון</button>}
+            {/* על תשובה קיימת נגיעה במקום המודגש פותחת את החלונית הזאת (ולא את החלונית של כל המקום), ולכן המחיקה של התשובה נמצאת גם כאן */}
+            {ctxPop.opt && editMode && !held && editMode.answers[cur.id] && <button className="rv-btn" type="button" data-testid="rv-delete"
+              onClick={() => { setCtxPop(null); void deletePrior(); }}><Undo2 className="i" />מחק את התשובה</button>}
             <button className="rv-btn" type="button" onClick={() => setCtxPop(null)}>סגור</button>
           </div>
         </div>

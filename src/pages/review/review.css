@@ -409,5 +409,16 @@
 .rv-msg{margin:0;padding:8px 12px;border-radius:14px;max-width:88%;font-size:15px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
 .rv-msg.out{align-self:flex-start;background:var(--opt);border:1px solid var(--line)}
 .rv-msg.in{align-self:flex-end;background:var(--okbg);border:1px solid var(--ok)}
-.rv-chatrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end;margin-bottom:8px}
+.rv-chatrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:end;margin-bottom:8px}
+.rv-chatrow .rv-btn.rec{background:#e11d48;border-color:#e11d48;color:#fff;gap:6px;font-variant-numeric:tabular-nums}
+.rv-msg-tags{opacity:.7;font-size:13px}
+.rv-shot{display:flex;gap:10px;align-items:flex-start;margin-bottom:8px}
+.rv-shot-box{position:relative;flex:none;line-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.rv-shot-box img{display:block;height:30vh;width:auto;max-width:46vw;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.rv-shot-mark{position:absolute;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;border:3px solid #e11d48;box-shadow:0 0 0 2px #fff, inset 0 0 0 2px #fff;pointer-events:none}
+.rv-shot-side{display:flex;flex-direction:column;gap:6px;align-items:flex-start;min-width:0}
+.rv-shot-side .rv-note{margin:0}
+.rv-btn.small{padding:6px 10px;font-size:14px;min-height:0}
+.rv-voice{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 10px;border-radius:12px;background:var(--opt);border:1px solid var(--line)}
+.rv-voice span{flex:1}
 .rv-chatrow textarea{width:100%;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:inherit;resize:none}

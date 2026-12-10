@@ -583,6 +583,11 @@ class Cloud:
                                  headers=self._h({"Content-Type": content_type, "x-upsert": "true",
                                                   "Cache-Control": "max-age=31536000"})), "העלאת קטע")
 
+    def download(self, path: str) -> bytes:
+        """קובץ ממאגר הקבצים הפרטי (הקלטה קולית שנשלחה עם הודעה מהאפליקציה)."""
+        return self._check(self.rq.get(self.c["url"] + f"/storage/v1/object/{BUCKET}/" + quote(path), headers=self._h(), timeout=120),
+                           "הורדת קובץ").content
+
 
 class MockCloud:
     """ענן מדומה בתיקייה מקומית — לבדיקות, ולעבודה לפני שהמיגרציה אושרה. אותו ממשק כמו Cloud."""
@@ -651,6 +656,10 @@ class MockCloud:
         os.makedirs(os.path.dirname(out), exist_ok=True)
         with open(out, "wb") as fh:
             fh.write(data)
+
+    def download(self, path: str) -> bytes:
+        with open(os.path.join(self.dir, "clips", path.replace("/", os.sep)), "rb") as fh:
+            return fh.read()
 
 
 # ====================================================================== משיכה
@@ -730,8 +739,13 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
         if dry:
             continue
         stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
+        slim = None
+        if special and (out.get("result") or {}).get("kind") == "note":      # הודעה עם צילום: התמונה נשמרה במחשב, ובענן היא נמחקת
+            import phone_chat
+            slim = phone_chat.slim_names(ans)
         cloud.patch("review_answers", [ans["id"]], {"status": out["status"], "applied_at": stamp,
-                                                     "apply_result": out["result"], "conflict_note": out.get("note")})
+                                                     "apply_result": out["result"], "conflict_note": out.get("note"),
+                                                     **({"names": slim} if slim else {})})
         if ans.get("kind") != "undo" and not special:                 # השורה המיוחדת נשארת סגורה תמיד
             item_status = {"applied": "applied", "conflict": "conflict"}.get(out["status"])
             if item_status:

@@ -45,6 +45,8 @@ export interface ReviewPlatform {
   };
   /** כפתור החזרה של הטלפון. המטפל מחזיר true אם טיפל (סגר חלונית / חזר מסך). */
   onBack?(fn: () => boolean): () => void;
+  /** צילום של המסך כמו שהוא עכשיו, כתמונה (באפליקציה). בלעדיו — הודעה למחשב נשלחת בלי תמונה. */
+  capture?(): Promise<string | null>;
   /** מספר התשובות שממתינות לשליחה השתנה. */
   onPending?(n: number): void;
 }

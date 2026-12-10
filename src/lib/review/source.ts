@@ -215,13 +215,24 @@ export async function fetchMockItems(target = "zilberman/lesson", limit = 60): P
 }
 
 /** התכתבות מתוך האפליקציה (10.12.2026): השיחה נוסעת בשורה מיוחדת ("@chat") שהמחשב כותב — ההודעות שלי והתשובות. */
-export interface ChatMsg { id: string; from: "user" | "claude"; text: string; at: string }
+export interface ChatMsg { id: string; from: "user" | "claude"; text: string; at: string; voice?: number; img?: boolean; mark?: boolean }
+/** הקלטה קולית שנוסעת עם הודעה למחשב (10.12.2026): נשמרת במאגר הקבצים הפרטי, בתיקייה של המשתמש. מחזיר את הנתיב. */
+export async function uploadVoice(id: string, blob: Blob): Promise<string> {
+  const uid = (await sb.auth.getSession()).data.session?.user.id;
+  if (!uid) throw new Error("לא מחובר");
+  const type = (blob.type || "audio/webm").split(";")[0];
+  const path = `${uid}/chat/${id}.${type.includes("ogg") ? "ogg" : "webm"}`;
+  const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: true });
+  if (error) throw new Error(error.message || "שליחת ההקלטה נכשלה");
+  return path;
+}
 export async function fetchChat(): Promise<ChatMsg[]> {
   const { data, error } = await sb.from("review_items").select("readings").eq("place_key", "@chat").limit(1);
   if (error) throw cloudError(error, "קריאת ההודעות");
-  type Piece = { text?: string; key?: string; names?: string[]; is_main?: boolean };
+  type Piece = { text?: string; key?: string; names?: string[]; is_main?: boolean; count?: number; families?: string[] };
   const pieces = ((data ?? []) as unknown as { readings: Piece[] | null }[])[0]?.readings ?? [];
-  return pieces.map(p => ({ id: p.key || "", from: p.is_main ? "claude" as const : "user" as const, text: p.text || "", at: p.names?.[1] || "" }));
+  return pieces.map(p => ({ id: p.key || "", from: p.is_main ? "claude" as const : "user" as const, text: p.text || "", at: p.names?.[1] || "",
+    voice: p.count || undefined, img: p.families?.includes("img") || undefined, mark: p.families?.includes("mark") || undefined }));
 }
 /** מצב ניסיון: השיחה מהמחשב שבבית (בבדיקות — תשובה מלאכותית). בלי שרת — שיחה ריקה. */
 export async function fetchMockChat(): Promise<ChatMsg[]> {

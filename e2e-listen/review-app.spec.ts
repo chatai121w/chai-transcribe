@@ -707,7 +707,7 @@ test('הלשונית "נבדקו": לפי דקות ההקלטה — מה בוצ�
   await page.getByTestId('rv-editbar').getByRole('button', { name: 'חזרה לרשימה' }).tap();
   await expect(tabDone).toContainText('נבדקו (2)');
   await expect(min(1)).toHaveAttribute('data-state', 'open');                 // הדקה חזרה ל"נשאר"
-  // מחיקה מפורשת של תשובה: בחלונית של המקום המודגש
+  // מחיקה מפורשת של תשובה: בחלונית שנפתחת בנגיעה במקום המודגש (מ-10.12.2026 זו החלונית של המילה שנגעו בה)
   await min(0).tap();
   await rows.nth(0).tap();
   await place.tap();
@@ -1763,4 +1763,112 @@ test('אחרי בחירה, המקום המודגש מציג את מה שבחרת
   await expect(place).not.toHaveAttribute('data-answered', '1');
   await page.getByTestId('rv-prev').tap();                                  // "הקודם": חוזרים, והתשובה מוצגת על המקום
   await expect(place).toHaveText('מלה0');
+});
+
+test('מקום שכבר נענה: נגיעה במילה אחת מתקנת רק אותה, נשמר מיד, נשארים בשאלה, והמילה נשארת גם בנוסח אחר שנבחר (10.12.2026, 18:16)', async ({ page }) => {
+  // המשתמש (צילום, "לחיים"): "למה הוא לא נותן? ברגע שאני משנה ידנית כל מילה בטקסט הזה, הוא מקבל את זה, ואת אותה מילה הוא משנה
+  // גם בתצוגה של התמלולים... והשאלה לא עוברת... כל תמלול שאני רוצה אני יכול לבחור, וחוץ מהמילה הזאת שכבר סימנתי, כל שאר המילים יתקבלו מהתמלול"
+  const long = { id: 'r:50-55', kind: 'ref', tier: 'b', why: '', old_key: 'x', t0: 50, t1: 55, before: ['לפני'], place: 'ויש מחמירים בכיסוי דאפילו בשביל', after: ['אחרי'],
+    readings: two('ויש מחמירים בכיסוי דאפילו בשביל', 'ויש מחמירים בכסוי דאף על פי'), severity: BIG };
+  await fakeQueue(page, [long, place('r:60-61', 60, 'אמר', 'אומר', 'הוא', 'כך')]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await page.locator('.rv-ans').nth(0).locator('.n').tap();                   // עונים: הנוסח הראשון (המעבר האוטומטי פועל, כמו אצל המשתמש)
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'pick', chosen: 'ויש מחמירים בכיסוי דאפילו בשביל' });
+  await page.waitForTimeout(350);
+  // חוזרים לתשובה דרך "נבדקו" — מצב "עריכת תשובות", כמו בצילום
+  await page.getByRole('button', { name: 'לכל ההקלטות' }).click();
+  await page.locator('.rv-rec').first().click();
+  await page.getByTestId('rv-tab-done').tap();
+  await page.locator('[data-testid="rv-min"][data-min="0"]').tap();
+  await page.getByTestId('rv-hrow').nth(0).tap();
+  await expect(page.getByTestId('rv-editbar')).toBeVisible();
+  const mark = page.getByTestId('rv-place'), second = page.locator('.rv-ans').nth(1);
+  await expect(mark).toHaveAttribute('data-answered', '1');
+  await expect(mark).toHaveText('ויש מחמירים בכיסוי דאפילו בשביל');
+  await expect(page.getByTestId('rv-pw')).toHaveCount(5);                      // בלי שום מתג: בתשובה קיימת כל מילה לבדה
+  await page.getByTestId('rv-pw').nth(2).tap();                               // "בכיסוי"
+  await page.getByTestId('rv-cinput').fill('בבישול');
+  await page.getByTestId('rv-csave').tap();
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש מחמירים בבישול דאפילו בשביל' });   // נשמר מיד
+  await page.waitForTimeout(500);
+  await expect(page.getByTestId('rv-editdone')).toHaveCount(0);                // השאלה לא עוברת, גם כשהמעבר האוטומטי פועל
+  await expect(mark).toHaveText('ויש מחמירים בבישול דאפילו בשביל');           // והמקום מציג את התיקון
+  await expect(page.getByTestId('rv-pw').nth(2)).toHaveClass(/fixed/);
+  await expect(page.getByTestId('rv-pfix')).toHaveCount(0);                    // כבר נשמר: אין מה לאשר שוב
+  await expect(second).toContainText('ויש מחמירים בבישול דאף על פי');          // המילה מוצגת גם בנוסח של המתמלל האחר
+  await second.locator('.n').tap();                                           // בוחרים את הנוסח האחר: המילה שנקבעה נשארת, השאר שלו
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש מחמירים בבישול דאף על פי' });
+});
+
+test('כפתור ההודעות: פתיחה מצלמת את המסך, נגיעה בתמונה מסמנת את הנקודה, ואפשר להקליט הודעה קולית (10.12.2026)', async ({ page }) => {
+  // המשתמש: "דרך הכפתור של הבועה אני אוכל גם להקליט, וגם כשאני פותח את הבועה באותו עמוד, זה אוטומטית מצלם את התמונה
+  // ויהיה סימון שאני יכול לסמן מה הנקודה"
+  await page.addInitScript(() => {
+    const w = window as unknown as { __rvTestCapture: () => Promise<string>; __shots?: number };
+    // בטלפון זה צילום אמיתי של המסך (החלק של המכשיר); כאן תמונה מלאכותית באותו יחס כמו המסך
+    w.__rvTestCapture = async () => {
+      const c = document.createElement('canvas'); c.width = 180; c.height = Math.round(180 * innerHeight / innerWidth);
+      const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      w.__shots = (w.__shots || 0) + 1;
+      return c.toDataURL('image/jpeg', 0.8);
+    };
+    // מיקרופון מלאכותי: צליל רציף
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true, value: async () => {
+      const ac = new AudioContext(), osc = ac.createOscillator(), out = ac.createMediaStreamDestination();
+      osc.connect(out); osc.start();
+      return out.stream;
+    } });
+  });
+  await fakeQueue(page, KEDERA);
+  await page.route('**/lab/api/chat', r => r.fulfill({ json: { messages: [] } }));
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const place = page.getByTestId('rv-place');
+  await expect(place).toHaveText('גדרה');
+  const box = (await place.boundingBox())!, view = page.viewportSize()!;
+  const fx = (box.x + box.width / 2) / view.width, fy = (box.y + box.height / 2) / view.height;      // איפה המקום המודגש על המסך
+  await page.getByTestId('rv-report').tap();
+  const img = page.getByTestId('rv-shot-img'), send = page.getByTestId('rv-chat-send');
+  await expect(img).toBeVisible();                                            // הצילום נלקח לבד, בפתיחה
+  expect(await page.evaluate(() => (window as unknown as { __shots?: number }).__shots)).toBe(1);
+  await expect(send).toBeDisabled();
+  await expect(page.getByTestId('rv-shot-mark')).toHaveCount(0);
+  // מסמנים על הצילום את המקום המודגש
+  const ib = (await img.boundingBox())!;
+  await img.tap({ position: { x: ib.width * fx, y: ib.height * fy } });
+  await expect(page.getByTestId('rv-shot-mark')).toBeVisible();
+  await expect(page.getByTestId('rv-shot-note')).toContainText('הנקודה סומנה');
+  await expect(send).toBeEnabled();                                           // סימון לבדו מספיק כדי לשלוח
+  // מקליטים
+  const mic = page.getByTestId('rv-chat-mic');
+  await mic.tap();
+  await expect(mic).toHaveAttribute('data-rec', '1');
+  await expect(send).toBeDisabled();                                          // לא שולחים באמצע הקלטה
+  await page.waitForTimeout(1300);
+  await mic.tap();
+  await expect(page.getByTestId('rv-voice')).toContainText('הקלטה 0:0');
+  await send.tap();
+  const op = await opOf(page);
+  expect(op).toMatchObject({ op: 'note', text: '', ctx: { screen: 'question', q: 'r:10-11', place: 'גדרה' }, mark: { el: { id: 'rv-place', text: 'גדרה' } }, voice: { path: null } });
+  expect(Math.abs(op.mark.x - fx)).toBeLessThan(0.03);
+  expect(Math.abs(op.mark.y - fy)).toBeLessThan(0.03);
+  expect(op.voice.secs).toBeGreaterThanOrEqual(1);
+  expect(op.voice.bytes).toBeGreaterThan(0);
+  expect(String(op.img)).toMatch(/^data:image\/jpeg;base64,/);
+  expect(op.imgLen).toBeGreaterThan(200);
+  await expect(page.getByTestId('rv-msg-out')).toContainText('הודעה קולית');
+  await expect(page.getByTestId('rv-msg-out')).toContainText('תמונה עם סימון');
+  await expect(page.getByTestId('rv-voice')).toHaveCount(0);                   // נשלח: ההקלטה והסימון התנקו
+  await expect(page.getByTestId('rv-shot-mark')).toHaveCount(0);
+  // הודעה בלי תמונה: "בלי תמונה" מוריד אותה, והטקסט נשלח לבדו
+  await page.getByTestId('rv-shot-drop').tap();
+  await expect(page.getByTestId('rv-shot')).toHaveCount(0);
+  await page.getByTestId('rv-chat-input').fill('רק טקסט');
+  await send.tap();
+  const second = await opOf(page);
+  expect(second.text).toBe('רק טקסט');
+  expect(second.img).toBeUndefined();
+  expect(second.mark).toBeUndefined();
+  expect(second.voice).toBeUndefined();
 });

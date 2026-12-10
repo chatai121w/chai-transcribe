@@ -19,6 +19,8 @@ import phone_chat  # noqa: E402
 @pytest.fixture
 def chat(tmp_path, monkeypatch):
     monkeypatch.setattr(phone_chat, "LOG", str(tmp_path / "phone-chat.jsonl"))
+    monkeypatch.setattr(phone_chat, "MEDIA", str(tmp_path / "media"))
+    monkeypatch.setattr(phone_chat, "ROOT", str(tmp_path))
     cloud = crs.MockCloud(str(tmp_path / "cloud"), uid="u-1")
     cloud.upsert("review_items", [{"id": "ops-1", "owner_id": "u-1", "set_id": "zilberman", "item_id": "lesson", "place_key": crs.OPS_KEY,
                                    "status": "closed", "readings": []}], "owner_id,set_id,item_id,place_key")
@@ -79,3 +81,69 @@ def test_only_the_last_messages_travel_and_empty_or_long_text_is_handled(chat):
     long = phone_chat.record_note({"id": "L"}, {"op": "note", "id": "L", "text": "א" * 5000})
     assert len(long["text"]) == phone_chat.MAX_TEXT
     assert len(phone_chat.chat_row(phone_chat.thread())["readings"]) == phone_chat.KEEP
+
+
+# ------------------------------------------------------------------ 10.12.2026: צילום עם סימון, והקלטה קולית
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 40
+
+
+def media_note(mid: str, text: str = "", **more) -> dict:
+    import base64
+    ans = note(mid, text)
+    payload = json.loads(ans["names"][1])
+    if more.pop("img", False):
+        payload["img"] = "data:image/jpeg;base64," + base64.b64encode(JPEG).decode()
+    payload.update(more)
+    ans["names"] = [crs.OPS_MARK, json.dumps(payload, ensure_ascii=False)]
+    return ans
+
+
+def test_a_note_carries_a_marked_screenshot_and_a_voice_recording_that_is_transcribed(chat, tmp_path, monkeypatch):
+    """בקשת המשתמש: "שאוכל גם להקליט... זה אוטומטית מצלם את התמונה ויהיה סימון שאני יכול לסמן מה הנקודה".
+    הצילום נשמר כקובץ ונמחק מהענן; הסימון נרשם עם מה שנמצא מתחתיו; ההקלטה יורדת, מתומללת, והתמלול חוזר לטלפון."""
+    chat.upload("u-1/chat/v-1.webm", b"voice-bytes")
+    heard = []
+    monkeypatch.setattr(phone_chat, "transcribe", lambda path: heard.append(open(path, "rb").read()) or "המילה הזאת לא נכונה")
+    chat.upsert("review_answers", [media_note("v-1", "", img=True, mark={"x": 0.25, "y": 0.5, "el": {"id": "rv-pw", "text": "לחיים."}},
+                                              voice={"path": "u-1/chat/v-1.webm", "secs": 7, "bytes": 11})], "id")
+    fresh = phone_chat.poll_once(chat)
+    assert len(fresh) == 1 and heard == [b"voice-bytes"]
+    msg = fresh[0]
+    assert msg["voice"]["text"] == "המילה הזאת לא נכונה" and msg["voice"]["secs"] == 7
+    assert msg["mark"] == {"x": 0.25, "y": 0.5, "el": "rv-pw", "text": "לחיים."}
+    assert open(os.path.join(str(tmp_path), msg["img"]), "rb").read() == JPEG
+    line = phone_chat.line_of(msg)
+    assert "המילה הזאת לא נכונה" in line and "rv-pw" in line and "לחיים." in line and msg["img"] in line
+    saved = chat.select("review_answers", {})[0]
+    assert "base64" not in saved["names"][1] and json.loads(saved["names"][1])["img_saved"] is True      # התמונה לא נשארת בענן
+    row = next(r for r in chat.select("review_items", {}) if r["place_key"] == phone_chat.CHAT_KEY)["readings"][0]
+    assert row["text"] == "הקלטה: המילה הזאת לא נכונה" and row["count"] == 7 and row["families"] == ["img", "mark"]
+    assert phone_chat.poll_once(chat) == [] and len(heard) == 1                # לא מתומלל פעמיים
+
+
+def test_a_busy_transcription_server_does_not_lose_the_recording(chat, monkeypatch):
+    """השרת עסוק: ההודעה נרשמת מיד בלי תמלול, והתמלול מגיע בסיבוב הבא — בלי שהמתנה תיספר כניסיון שנכשל."""
+    chat.upload("u-1/chat/v-2.webm", b"x")
+    answers = [None, None, "עכשיו שמעתי"]
+    monkeypatch.setattr(phone_chat, "transcribe", lambda path: answers.pop(0))
+    chat.upsert("review_answers", [media_note("v-2", "תסתכל", voice={"path": "u-1/chat/v-2.webm", "secs": 3})], "id")
+    first = phone_chat.poll_once(chat)
+    assert first[0]["voice"]["text"] is None and "עוד לא תומללה" in phone_chat.line_of(first[0])
+    assert phone_chat.shown_text(first[0]) == "תסתכל\nהקלטה (מתמלל...)"
+    assert phone_chat.poll_once(chat) == []
+    later = phone_chat.poll_once(chat)
+    assert [m["voice"]["text"] for m in later] == ["עכשיו שמעתי"] and later[0]["voice"]["tries"] == 0
+    assert phone_chat.shown_text(later[0]) == "תסתכל\nהקלטה: עכשיו שמעתי"
+
+
+def test_only_the_users_own_chat_folder_is_read_and_a_broken_image_is_ignored(chat, monkeypatch):
+    monkeypatch.setattr(phone_chat, "transcribe", lambda path: (_ for _ in ()).throw(AssertionError("לא אמור לתמלל קובץ זר")))
+    for path in ("u-2/chat/x.webm", "u-1/chat/../../x.webm", "u-1/clips/x.webm"):
+        mid = "bad-" + str(abs(hash(path)))
+        assert phone_chat.record_note({"id": mid}, {"op": "note", "id": mid, "text": "", "voice": {"path": path, "secs": 2}})
+    assert phone_chat.fill_media(chat) == []
+    assert all(m["voice"]["tries"] == phone_chat.VOICE_TRIES and m["voice"]["text"] is None for m in phone_chat.thread())
+    only_mark = phone_chat.record_note({"id": "m-1"}, {"op": "note", "id": "m-1", "text": "", "img": "data:image/jpeg;base64,!!!", "mark": {"x": 2, "y": -1}})
+    assert only_mark and "img" not in only_mark and only_mark["mark"]["x"] == 1.0 and only_mark["mark"]["y"] == 0.0
+    assert phone_chat.shown_text(only_mark) == "סימון על התמונה"
+    assert phone_chat.record_note({"id": "e-2"}, {"op": "note", "id": "e-2", "text": "", "img": "x"}) is None      # בלי טקסט, סימון או הקלטה
