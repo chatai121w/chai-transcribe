@@ -382,7 +382,10 @@ def apply_op(ans: dict, item: dict, dry: bool = False, cq=None, lookup=None) -> 
     if kind == "note":                                              # הודעה מהאפליקציה (10.12.2026): נרשמת ביומן השיחה, לא נוגעת בנתונים
         if not dry:
             import phone_chat
-            phone_chat.record_note(ans, op)
+            try:
+                phone_chat.record_note(ans, op)
+            except (OSError, ValueError, AttributeError) as e:      # כונן מלא / יומן פגום: ההודעה נשארת ממתינה, ושאר התשובות ממשיכות
+                return {"status": "skipped", "note": f"ההודעה לא נרשמה: {str(e)[:120]}", "result": None}
         return {"status": "applied", "note": None, "result": {"kind": "note", "saved": not dry}}
     try:
         if kind == "word":
@@ -702,6 +705,7 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
     answers = cloud.select("review_answers", {"select": "*,item:review_items(*)", "applied_at": "is.null",
                                               "status": "eq.pending", "order": "created_at.asc"})
     counts = {"applied": 0, "conflict": 0, "error": 0, "skipped": 0}
+    noted = False                                            # נקלטה הודעה מהטלפון: השיחה בטלפון מתעדכנת בסוף הסבב
     touched = set()
     settled: set = set()                                     # מקומות שתשובה הכריעה אותם בריצה הזאת
     by_id = {}
@@ -736,13 +740,14 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
             f"{ {'applied': 'הוחלה', 'conflict': 'התנגשות', 'error': 'שגיאה'}.get(out['status'], out['status']) }"
             + (f" · {out['note']}" if out.get("note") else "") + (" (ניסיון — לא נשמר)" if dry else ""))
         by_id[ans["id"]] = {**ans, "status": out["status"], "apply_result": out["result"]}
-        if dry:
+        if dry or (special and out["status"] == "skipped" and out.get("result") is None):
             continue
         stamp = time.strftime("%Y-%m-%dT%H:%M:%S%z")
         slim = None
         if special and (out.get("result") or {}).get("kind") == "note":      # הודעה עם צילום: התמונה נשמרה במחשב, ובענן היא נמחקת
             import phone_chat
             slim = phone_chat.slim_names(ans)
+            noted = True
         cloud.patch("review_answers", [ans["id"]], {"status": out["status"], "applied_at": stamp,
                                                      "apply_result": out["result"], "conflict_note": out.get("note"),
                                                      **({"names": slim} if slim else {})})
@@ -758,6 +763,12 @@ def pull(cloud, dry: bool = False, cq=None) -> dict:
                 cloud.patch("review_items", [item["id"]], {"status": "open"})
         if out["status"] == "applied" and not (out.get("result") or {}).get("skipped") and not (out.get("result") or {}).get("same"):
             touched.add((item["set_id"], item["item_id"]))
+    if noted:
+        try:
+            import phone_chat
+            phone_chat.publish(cloud)
+        except Exception as e:  # noqa: BLE001 — עדכון השיחה לא מפיל את הסבב
+            log(f"עדכון השיחה בטלפון נכשל: {str(e)[:120]}")
     if touched:
         import decisions
         for set_id, item_id in touched:                             # הספירה מחדש ברקע — לחכות שתסתיים לפני שהתהליך נגמר

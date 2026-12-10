@@ -147,3 +147,48 @@ def test_only_the_users_own_chat_folder_is_read_and_a_broken_image_is_ignored(ch
     assert only_mark and "img" not in only_mark and only_mark["mark"]["x"] == 1.0 and only_mark["mark"]["y"] == 0.0
     assert phone_chat.shown_text(only_mark) == "סימון על התמונה"
     assert phone_chat.record_note({"id": "e-2"}, {"op": "note", "id": "e-2", "text": "", "img": "x"}) is None      # בלי טקסט, סימון או הקלטה
+
+
+# ------------------------------------------------------------------ ביקורת 10.12.2026 (ערב)
+def test_a_note_the_regular_sync_recorded_is_still_shown_by_the_watcher_and_published(chat):
+    """הסנכרון הקבוע קלט את ההודעה לפני המעקב: המעקב עדיין מציג אותה (פעם אחת), והשיחה בטלפון מתעדכנת כבר בסנכרון."""
+    chat.upsert("review_answers", [note("s-1", "דרך הסנכרון")], "id")
+    ans = chat.select("review_answers", {})[0]
+    out = crs.apply_op(ans, {"set_id": "zilberman", "item_id": "lesson", "place_key": crs.OPS_KEY})
+    assert out["status"] == "applied"
+    chat.patch("review_answers", ["s-1"], {"status": "applied", "applied_at": "x"})
+    shown = phone_chat.poll_once(chat)
+    assert [m["text"] for m in shown] == ["דרך הסנכרון"]
+    assert phone_chat.poll_once(chat) == []                                   # רק פעם אחת
+
+
+def test_a_duplicate_record_keeps_the_first_copy_and_updates_reach_it(chat, monkeypatch):
+    phone_chat._append({"id": "d-1", "from": "user", "text": "א", "at": "", "voice": {"path": "u-1/chat/d-1.webm", "secs": 2, "text": None, "tries": 0}})
+    phone_chat._append({"id": "d-1", "from": "user", "text": "א", "at": "", "voice": {"path": "u-1/chat/d-1.webm", "secs": 2, "text": None, "tries": 0}})
+    chat.upload("u-1/chat/d-1.webm", b"x")
+    calls = []
+    monkeypatch.setattr(phone_chat, "transcribe", lambda path: calls.append(path) or "שמעתי")
+    phone_chat.fill_media(chat)
+    phone_chat.fill_media(chat)
+    assert len(calls) == 1                                                    # לא מתמלל שוב ושוב
+    assert [m["voice"]["text"] for m in phone_chat.thread()] == ["שמעתי"]
+
+
+def test_a_busy_server_is_not_counted_as_a_failed_try(chat, monkeypatch):
+    import urllib.error
+    monkeypatch.setattr(phone_chat, "_health", lambda: {"transcribe_active": False, "model_loading": False})
+    def busy(*a, **k):
+        raise urllib.error.HTTPError("http://x", 503, "busy", {}, None)
+    monkeypatch.setattr(phone_chat.urllib.request, "urlopen", busy)
+    tmp = os.path.join(phone_chat.MEDIA, "b.webm")
+    os.makedirs(phone_chat.MEDIA, exist_ok=True)
+    open(tmp, "wb").write(b"x")
+    assert phone_chat.transcribe(tmp) is None
+
+
+def test_a_note_that_cannot_be_written_does_not_block_the_other_answers(chat, monkeypatch):
+    def full(*a, **k):
+        raise OSError("אין מקום בכונן")
+    monkeypatch.setattr(phone_chat, "record_note", full)
+    out = crs.apply_op(note("f-1", "x"), {"set_id": "zilberman", "item_id": "lesson", "place_key": crs.OPS_KEY})
+    assert out["status"] == "skipped" and out["result"] is None and "אין מקום" in out["note"]

@@ -222,7 +222,9 @@ export async function uploadVoice(id: string, blob: Blob): Promise<string> {
   if (!uid) throw new Error("לא מחובר");
   const type = (blob.type || "audio/webm").split(";")[0];
   const path = `${uid}/chat/${id}.${type.includes("ogg") ? "ogg" : "webm"}`;
-  const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: true });
+  const up = sb.storage.from(BUCKET).upload(path, blob, { contentType: type, upsert: true });
+  const late = new Promise<never>((_, no) => window.setTimeout(() => no(new Error("השליחה לוקחת יותר מדי זמן")), 45_000));
+  const { error } = await Promise.race([up, late]);
   if (error) throw new Error(error.message || "שליחת ההקלטה נכשלה");
   return path;
 }

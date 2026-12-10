@@ -715,6 +715,18 @@ def test_context_words_changed_by_a_listening_decision_do_not_count_as_a_move():
         cq._relocate(twin, 4, 5, "גימל", {"before": ["דלת", "זין"], "after": []}, {1})
 
 
+def test_the_original_place_is_not_silently_swapped_for_an_identical_word_elsewhere():
+    """ביקורת 10.12.2026: הסרגל לא זז, אבל מילת הקשר לפני השאלה הוכרעה בשמיעה ("בן" ← "בר"). מופע אחר של "יומו" מתאים
+    "במלואו" להקשר שהוצג — אסור להעביר אליו את התשובה בשקט. דוחים (והמשתמש יישאל שוב), ולא שומרים על המילה הלא נכונה."""
+    ruler = "הכיסוי היה לא בר יומו אם הכיסוי היה לא בן יומו אם הכיסוי".split()
+    shown = {"before": ["לא", "בן"], "after": ["אם", "הכיסוי"]}
+    with pytest.raises(cq.Conflict):
+        cq._relocate(ruler, 4, 5, "יומו", shown, {3})
+    # בלי המופע השני — המקום המקורי נשאר (ההכרעה בשמיעה היא שהזיזה את ההקשר)
+    alone = "הכיסוי היה לא בר יומו אם הכיסוי היה לא בן מחר אם הכיסוי".split()
+    assert cq._relocate(alone, 4, 5, "יומו", shown, {3}) == (4, 5)
+
+
 def test_an_exact_context_match_wins_over_look_alikes_next_to_heard_places():
     """10.12.2026, 17:55 — תשובה אמיתית שאבדה: "יומו" שבע פעמים באותו אזור, הסרגל זז בשתי מילים, וליד המופעים האחרים
     מקומות שהוכרעו בשמיעה. ההתעלמות ממילים שהוכרעו גרמה לכמה מופעים להיראות מתאימים — והתשובה נדחתה. התאמה מלאה

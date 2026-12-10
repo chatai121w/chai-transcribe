@@ -26,6 +26,7 @@ import os
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -47,7 +48,7 @@ def _read() -> list[dict]:
     if not os.path.exists(LOG):
         return []
     out, by = [], {}
-    with io.open(LOG, encoding="utf-8") as fh:
+    with io.open(LOG, encoding="utf-8", errors="replace") as fh:
         for line in fh:
             line = line.strip()
             if not line:
@@ -56,11 +57,15 @@ def _read() -> list[dict]:
                 rec = json.loads(line)
             except ValueError:
                 continue
+            if not isinstance(rec, dict):
+                continue
             if isinstance(rec.get("update"), dict):
                 msg = by.get(rec.get("id"))
                 if msg is not None:
                     for k, v in rec["update"].items():
                         msg[k] = {**msg[k], **v} if isinstance(v, dict) and isinstance(msg.get(k), dict) else v
+                continue
+            if rec.get("id") in by:                   # אותה הודעה נרשמה פעמיים (שני תהליכים באותו רגע): נשאר העותק הראשון
                 continue
             out.append(rec)
             by[rec.get("id")] = rec
@@ -178,6 +183,8 @@ def transcribe(path: str) -> str | None:
     boundary = uuid.uuid4().hex
     body = io.BytesIO()
     body.write(f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nhe\r\n".encode())
+    # לא מחכים בתור של השרת (עבודה אחרת על כרטיס המסך): "עסוק" חוזר מיד, וננסה שוב בסיבוב הבא — בלי לעצור את המעקב
+    body.write(f"--{boundary}\r\nContent-Disposition: form-data; name=\"queue_wait\"\r\n\r\n0\r\n".encode())
     body.write(f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{os.path.basename(path)}\"\r\n"
                f"Content-Type: audio/webm\r\n\r\n".encode())
     with open(path, "rb") as fh:
@@ -185,8 +192,13 @@ def transcribe(path: str) -> str | None:
     body.write(f"\r\n--{boundary}--\r\n".encode())
     req = urllib.request.Request(SERVER + "/transcribe", data=body.getvalue(),
                                  headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-    with urllib.request.urlopen(req, timeout=600) as r:
-        return str(json.loads(r.read().decode("utf-8")).get("text") or "").strip()
+    try:
+        with urllib.request.urlopen(req, timeout=240) as r:
+            return str(json.loads(r.read().decode("utf-8")).get("text") or "").strip()
+    except urllib.error.HTTPError as e:
+        if e.code in (409, 423, 429, 503):        # השרת עסוק עכשיו — לא נספר כניסיון שנכשל
+            return None
+        raise
 
 
 def fill_media(cloud) -> list[str]:
@@ -288,8 +300,25 @@ def poll_once(cloud) -> list[dict]:
                                                      "conflict_note": None, **({"names": slim} if slim else {})})
     heard = fill_media(cloud)
     publish(cloud)
-    by = {m.get("id"): m for m in _read()}
-    return [by[i] for i in dict.fromkeys(fresh + heard) if i in by]
+    # כל הודעה מהטלפון שעוד לא הוצגה — גם כזאת שהסנכרון הקבוע (כל 10 דקות) קלט לפני המעקב (ביקורת 10.12.2026)
+    msgs = _read()
+    unseen = [m.get("id") for m in msgs if m.get("from") == "user" and not m.get("shown")]
+    by = {m.get("id"): m for m in msgs}
+    out = [by[i] for i in dict.fromkeys(unseen + fresh + heard) if i in by]
+    for m in out:
+        if not m.get("shown"):
+            _append({"id": m["id"], "update": {"shown": True}})
+    return out
+
+
+def mark_all_shown() -> int:
+    """מסמן שכל ההודעות שכבר ביומן הוצגו (פעם אחת, כשמפעילים את הגרסה הזאת — כדי שהמעקב לא ידפיס שוב את כל ההיסטוריה)."""
+    n = 0
+    for m in _read():
+        if m.get("from") == "user" and not m.get("shown"):
+            _append({"id": m["id"], "update": {"shown": True}})
+            n += 1
+    return n
 
 
 def line_of(msg: dict) -> str:

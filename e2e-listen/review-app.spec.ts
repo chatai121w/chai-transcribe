@@ -1765,7 +1765,7 @@ test('אחרי בחירה, המקום המודגש מציג את מה שבחרת
   await expect(place).toHaveText('מלה0');
 });
 
-test('מקום שכבר נענה: נגיעה במילה אחת מתקנת רק אותה, נשמר מיד, נשארים בשאלה, והמילה נשארת גם בנוסח אחר שנבחר (10.12.2026, 18:16)', async ({ page }) => {
+test('מקום שכבר נענה: לחיצה ארוכה על מילה אחת מתקנת רק אותה, נשמר מיד, נשארים בשאלה, והמילה נשארת גם בנוסח אחר שנבחר (10.12.2026, 18:16)', async ({ page }) => {
   // המשתמש (צילום, "לחיים"): "למה הוא לא נותן? ברגע שאני משנה ידנית כל מילה בטקסט הזה, הוא מקבל את זה, ואת אותה מילה הוא משנה
   // גם בתצוגה של התמלולים... והשאלה לא עוברת... כל תמלול שאני רוצה אני יכול לבחור, וחוץ מהמילה הזאת שכבר סימנתי, כל שאר המילים יתקבלו מהתמלול"
   const long = { id: 'r:50-55', kind: 'ref', tier: 'b', why: '', old_key: 'x', t0: 50, t1: 55, before: ['לפני'], place: 'ויש מחמירים בכיסוי דאפילו בשביל', after: ['אחרי'],
@@ -1786,19 +1786,35 @@ test('מקום שכבר נענה: נגיעה במילה אחת מתקנת רק �
   const mark = page.getByTestId('rv-place'), second = page.locator('.rv-ans').nth(1);
   await expect(mark).toHaveAttribute('data-answered', '1');
   await expect(mark).toHaveText('ויש מחמירים בכיסוי דאפילו בשביל');
-  await expect(page.getByTestId('rv-pw')).toHaveCount(5);                      // בלי שום מתג: בתשובה קיימת כל מילה לבדה
-  await page.getByTestId('rv-pw').nth(2).tap();                               // "בכיסוי"
+  await expect(page.getByTestId('rv-lw')).toHaveCount(5);                      // בלי שום מתג: בתשובה קיימת כל מילה לבדה
+  // 19:45, המשתמש: "אם לוחץ לחיצה ארוכה נפתח האפשרות עריכה, ואם קצרה זה פותח את החלונות של כל מקום"
+  await page.getByTestId('rv-lw').nth(2).tap();                               // נגיעה קצרה: החלונית של כל המקום
+  await expect(page.getByTestId('rv-wpop')).toBeVisible();
+  await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
+  await expect(page.getByTestId('rv-delete')).toBeVisible();                   // ובה גם "מחק את התשובה"
+  await page.getByTestId('rv-wpop').getByRole('button', { name: 'סגור' }).tap();
+  await longPress(page, '[data-testid="rv-lw"] >> nth=2');                    // לחיצה ארוכה על "בכיסוי": עריכה של המילה הזאת
+  await expect(page.getByTestId('rv-cpop')).toBeVisible();
+  await expect(page.getByTestId('rv-wpop')).toHaveCount(0);                    // ורק היא — החלונית של כל המקום לא נפתחת מעליה
   await page.getByTestId('rv-cinput').fill('בבישול');
   await page.getByTestId('rv-csave').tap();
   expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש מחמירים בבישול דאפילו בשביל' });   // נשמר מיד
   await page.waitForTimeout(500);
   await expect(page.getByTestId('rv-editdone')).toHaveCount(0);                // השאלה לא עוברת, גם כשהמעבר האוטומטי פועל
   await expect(mark).toHaveText('ויש מחמירים בבישול דאפילו בשביל');           // והמקום מציג את התיקון
-  await expect(page.getByTestId('rv-pw').nth(2)).toHaveClass(/fixed/);
+  await expect(page.getByTestId('rv-lw').nth(2)).toHaveClass(/fixed/);
   await expect(page.getByTestId('rv-pfix')).toHaveCount(0);                    // כבר נשמר: אין מה לאשר שוב
   await expect(second).toContainText('ויש מחמירים בבישול דאף על פי');          // המילה מוצגת גם בנוסח של המתמלל האחר
-  await second.locator('.n').tap();                                           // בוחרים את הנוסח האחר: המילה שנקבעה נשארת, השאר שלו
-  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש מחמירים בבישול דאף על פי' });
+  // נמצא במכשיר המדומה (20:29): מוחקים עוד מילה בתשובה — והמילה הקבועה חייבת להישאר על המילה שלה בכל הנוסחים
+  const first = page.locator('.rv-ans').nth(0);
+  await longPress(page, '[data-testid="rv-lw"] >> nth=1');                    // "מחמירים"
+  await page.getByTestId('rv-cpop').getByRole('button', { name: 'המילה לא נאמרה' }).tap();
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש בבישול דאפילו בשביל' });
+  await expect(first).toContainText('ויש בבישול דאפילו בשביל');               // ולא "ויש בבישול בכיסוי דאפילו בשביל"
+  await expect(second).toContainText('ויש בבישול דאף על פי');
+  await expect(page.getByTestId('rv-editdone')).toHaveCount(0);                // עדיין באותה שאלה
+  await second.locator('.n').tap();                                           // בוחרים את הנוסח האחר: המילים שנקבעו נשארות, השאר שלו
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש בבישול דאף על פי' });
 });
 
 test('כפתור ההודעות: פתיחה מצלמת את המסך, נגיעה בתמונה מסמנת את הנקודה, ואפשר להקליט הודעה קולית (10.12.2026)', async ({ page }) => {
@@ -1850,7 +1866,7 @@ test('כפתור ההודעות: פתיחה מצלמת את המסך, נגיעה
   await expect(page.getByTestId('rv-voice')).toContainText('הקלטה 0:0');
   await send.tap();
   const op = await opOf(page);
-  expect(op).toMatchObject({ op: 'note', text: '', ctx: { screen: 'question', q: 'r:10-11', place: 'גדרה' }, mark: { el: { id: 'rv-place', text: 'גדרה' } }, voice: { path: null } });
+  expect(op).toMatchObject({ op: 'note', text: '', ctx: { screen: 'question', q: 'r:10-11', place: 'גדרה' }, mark: { el: { id: 'rv-lw', text: 'גדרה' } }, voice: { path: null } });   // המילה עצמה שמתחת לנקודה
   expect(Math.abs(op.mark.x - fx)).toBeLessThan(0.03);
   expect(Math.abs(op.mark.y - fy)).toBeLessThan(0.03);
   expect(op.voice.secs).toBeGreaterThanOrEqual(1);
@@ -1871,4 +1887,212 @@ test('כפתור ההודעות: פתיחה מצלמת את המסך, נגיעה
   expect(second.img).toBeUndefined();
   expect(second.mark).toBeUndefined();
   expect(second.voice).toBeUndefined();
+});
+
+test('שאלה פתוחה: נגיעה קצרה במקום המודגש פותחת את החלונית של כל המקום, ולחיצה ארוכה על מילה פותחת את העריכה שלה (10.12.2026, 19:45)', async ({ page }) => {
+  // המשתמש: "צריך שאם לוחץ לחיצה ארוכה בפלאפון נפתח האפשרות עריכה, ואם קצרה זה פותח את החלונות של כל מקום"
+  const long = { id: 'r:50-55', kind: 'ref', tier: 'b', why: '', old_key: 'x', t0: 50, t1: 55, before: ['לפני'], place: 'ויש מחמירים בכיסוי דאפילו בשביל', after: ['אחרי'],
+    readings: two('ויש מחמירים בכיסוי דאפילו בשביל', 'ויש מחמירים בכסוי דאף על פי'), severity: BIG };
+  await fakeQueue(page, [long, place('r:60-61', 60, 'אמר', 'אומר', 'הוא', 'כך')]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-lw')).toHaveCount(5);
+  await expect(page.getByTestId('rv-pw')).toHaveCount(0);                      // המתג "תיקון מילה במילה" כבוי
+  await page.getByTestId('rv-lw').nth(1).tap();                               // קצרה
+  await expect(page.getByTestId('rv-wpop')).toBeVisible();
+  await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
+  await page.getByTestId('rv-wpop').getByRole('button', { name: 'סגור' }).tap();
+  await longPress(page, '[data-testid="rv-lw"] >> nth=2');                    // ארוכה על "בכיסוי"
+  await expect(page.getByTestId('rv-cpop')).toBeVisible();
+  await expect(page.getByTestId('rv-wpop')).toHaveCount(0);
+  await page.getByTestId('rv-cinput').fill('בבישול');
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.getByTestId('rv-pfix')).toContainText('ויש מחמירים בבישול דאפילו בשביל');   // שאלה פתוחה: נקבע, ומחכה לאישור או לבחירת נוסח
+  await expect(page.locator('.rv-ans').nth(1)).toContainText('ויש מחמירים בבישול דאף על פי');
+  await page.getByTestId('rv-pfix-ok').tap();
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש מחמירים בבישול דאפילו בשביל' });
+});
+
+test('כפתור ההודעות — ביקורת 10.12: נגיעה כפולה במיקרופון, כפתור החזרה, מקלדת המחשב, הודעה ארוכה, וסימון לפי מה שצולם', async ({ page }) => {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __rvTestCapture: () => Promise<string>; __mics?: number; __live?: number };
+    w.__rvTestCapture = async () => {
+      const c = document.createElement('canvas'); c.width = 180; c.height = Math.round(180 * innerHeight / innerWidth);
+      const g = c.getContext('2d')!; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', 0.8);
+    };
+    // מיקרופון מלאכותי שנפתח לאט (כמו בטלפון), וסופר כמה מיקרופונים פתוחים עכשיו
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { configurable: true, value: async () => {
+      w.__mics = (w.__mics || 0) + 1;
+      await new Promise(r => setTimeout(r, 600));
+      const ac = new AudioContext(), osc = ac.createOscillator(), out = ac.createMediaStreamDestination();
+      osc.connect(out); osc.start();
+      w.__live = (w.__live || 0) + 1;
+      out.stream.getTracks().forEach(t => { const stop = t.stop.bind(t); t.stop = () => { w.__live = (w.__live || 1) - 1; stop(); }; });
+      return out.stream;
+    } });
+  });
+  await fakeQueue(page, KEDERA);
+  await page.route('**/lab/api/chat', r => r.fulfill({ json: { messages: [] } }));
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const place = page.getByTestId('rv-place');
+  await expect(place).toHaveText('גדרה');
+  const live = () => page.evaluate(() => (window as unknown as { __live?: number }).__live || 0);
+  const mics = () => page.evaluate(() => (window as unknown as { __mics?: number }).__mics || 0);
+  // (1) נגיעה כפולה במיקרופון לפני שהוא נפתח: מיקרופון אחד בלבד, ואחרי "סיים" — אף אחד לא נשאר פתוח
+  await page.getByTestId('rv-report').tap();
+  const mic = page.getByTestId('rv-chat-mic'), send = page.getByTestId('rv-chat-send');
+  await mic.tap();
+  await mic.dispatchEvent('click');                                           // נגיעה שנייה בזמן שהמיקרופון נפתח
+  await expect(mic).toHaveAttribute('data-rec', '1');
+  expect(await mics()).toBe(1);
+  await page.waitForTimeout(1200);
+  // (2) נגיעה כפולה על "סיים": ההקלטה נשמרת ולא נמחקת, ולא מתחילה הקלטה חדשה
+  await mic.tap();
+  await mic.dispatchEvent('click');
+  await expect(page.getByTestId('rv-voice')).toBeVisible();
+  await expect(mic).not.toHaveAttribute('data-rec', '1');
+  await expect(mic).toBeDisabled();                                           // יש כבר הקלטה: קודם מוחקים אותה
+  expect(await mics()).toBe(1);
+  await expect.poll(live).toBe(0);
+  await expect(send).toBeEnabled();
+  // (3) סגירה באמצע פתיחת המיקרופון: ההקלטה לא מתחילה מאחורי החלונית הסגורה
+  await page.getByTestId('rv-voice-drop').tap();
+  await mic.tap();
+  await page.getByTestId('rv-chat').getByRole('button', { name: 'סגור' }).click();
+  await page.waitForTimeout(900);
+  await expect.poll(live).toBe(0);
+  // (4) מקלדת המחשב: כשהחלונית פתוחה, הקלדה לא מבטלת תשובה ולא בוחרת נוסח מאחוריה; Escape סוגר
+  await page.getByTestId('rv-report').tap();
+  // במחשב (עכבר) המיקוד עובר לתיבה; במסך מגע לא — כדי שהמקלדת לא תקפוץ מעל הצילום
+  const fine = await page.evaluate(() => matchMedia('(pointer: fine)').matches);
+  if (fine) await expect(page.getByTestId('rv-chat-input')).toBeFocused(); else await expect(page.getByTestId('rv-chat-input')).not.toBeFocused();
+  await page.getByTestId('rv-chat-input').evaluate(el => (el as HTMLElement).blur());
+  const before = await page.getByTestId('review-app').getAttribute('data-rv-last');
+  await page.keyboard.press('1');
+  await page.keyboard.press('u');                                            // "u" / "ו" = ביטול התשובה האחרונה
+  await page.keyboard.press('Space');
+  expect(await page.getByTestId('review-app').getAttribute('data-rv-last')).toBe(before);
+  await expect(place).toHaveText('גדרה');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('rv-chat')).toHaveCount(0);
+  // (5) הודעה ארוכה: התיבה לא מקבלת יותר מ-500 תווים, ויש מונה
+  await page.getByTestId('rv-report').tap();
+  await page.getByTestId('rv-chat-input').fill('א'.repeat(700));
+  await expect(page.getByTestId('rv-chat-input')).toHaveValue('א'.repeat(500));
+  await expect(page.getByTestId('rv-chat-count')).toHaveText('500/500');
+  await page.getByTestId('rv-chat-input').fill('');
+  // (6) הסימון מתאר את מה שהיה על המסך ברגע הצילום, גם כשהדף השתנה אחר כך (המקלדת כיווצה את הדף)
+  await page.getByTestId('rv-chat').getByRole('button', { name: 'סגור' }).click();
+  const size = page.viewportSize()!;
+  const pb = (await place.boundingBox())!;
+  const fx = (pb.x + pb.width / 2) / size.width, fy = (pb.y + pb.height / 2) / size.height;
+  await page.getByTestId('rv-report').tap();
+  await page.setViewportSize({ width: size.width, height: Math.round(size.height / 2) });   // "המקלדת נפתחה"
+  const img = page.getByTestId('rv-shot-img');
+  const ib = (await img.boundingBox())!;
+  await img.tap({ position: { x: ib.width * fx, y: ib.height * fy } });
+  await page.getByTestId('rv-chat-input').fill('כאן');
+  await send.tap();
+  expect((await opOf(page)).mark.el).toEqual({ id: 'rv-lw', text: 'גדרה' });
+  await page.setViewportSize(size);
+});
+
+// ------------------------------------------------------------------ ביקורת 10.12.2026 (ערב): הקודם, אישור, בטל, ודאי, נגיעה קצרה, עכבר
+const LONG = { id: 'r:50-55', kind: 'ref', tier: 'b', why: '', old_key: 'x', t0: 50, t1: 55, before: ['לפני'], place: 'ויש מחמירים בכיסוי דאפילו בשביל', after: ['אחרי'],
+  readings: two('ויש מחמירים בכיסוי דאפילו בשביל', 'ויש מחמירים בכסוי דאף על פי'), severity: BIG };
+
+test('"הקודם" פעמיים ואז "הבא": שאלה שכבר נענתה לא חוזרת כשאלה פתוחה, והספירה לא יורדת', async ({ page }) => {
+  // המשתמש (18:16): "...או שאני עושה דלג, כל פעם זה חוזר על עצמו"
+  await fakeQueue(page, STANDARD);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const place = page.getByTestId('rv-place'), prog = page.locator('.rv-prog b');
+  await page.locator('.rv-ans').nth(1).tap();                                 // שאלה 0 ← "מלה0"
+  await expect(place).toHaveText('מילה1');
+  await page.locator('.rv-ans').nth(1).tap();                                 // שאלה 1 ← "מלה1"
+  await expect(place).toHaveText('מילה2');
+  const counted = await prog.innerText();
+  await page.getByTestId('rv-prev').tap();
+  await expect(place).toHaveText('מלה1');                                     // שאלה 1, עם התשובה
+  await page.getByTestId('rv-prev').tap();
+  await expect(place).toHaveText('מלה0');                                     // שאלה 0, עם התשובה
+  const sent = await page.getByTestId('review-app').getAttribute('data-rv-last');
+  await page.getByTestId('rv-bar-next').tap();
+  await expect(place).not.toHaveText('מילה1');                                // שאלה 1 לא חוזרת כפתוחה
+  await expect(place).toHaveText('מילה2');
+  await expect(prog).toHaveText(counted);
+  expect(await page.getByTestId('review-app').getAttribute('data-rv-last')).toBe(sent);   // לא נשלחה תשובה נוספת
+  // "הקודם" אחרי תשובה שנשמרה ומחכה במקום (המעבר האוטומטי כבוי): אותו דבר
+  await toggle(page, 'rv-advance');
+  await page.locator('.rv-ans').nth(1).tap();                                 // שאלה 2 ← "מלה2", נשארים בה
+  await expect(place).toHaveText('מלה2');
+  await page.getByTestId('rv-prev').tap();
+  await expect(place).toHaveText('מלה1');
+  await page.getByTestId('rv-bar-next').tap();                                // "הבא" — משאיר את "מלה1"
+  await expect(place).not.toHaveText('מילה2');                                // שאלה 2 לא חוזרת כפתוחה
+});
+
+test('"אישור" על מקום שכבר נענה שומר את מה שמוצג — לא את הטקסט של המנוע; ובלי שינוי רק עובר הלאה', async ({ page }) => {
+  await fakeQueue(page, [LONG, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await toggle(page, 'rv-advance');
+  const place = page.getByTestId('rv-place');
+  await page.locator('.rv-ans').nth(1).locator('.n').tap();                   // הנוסח השני
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'pick', chosen: 'ויש מחמירים בכסוי דאף על פי' });
+  await longPress(page, '[data-testid="rv-lw"] >> nth=2');                    // "בכסוי" ← "בבישול"
+  await page.getByTestId('rv-cinput').fill('בבישול');
+  await page.getByTestId('rv-csave').tap();
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש מחמירים בבישול דאף על פי' });
+  const before = await page.getByTestId('review-app').getAttribute('data-rv-last');
+  await page.getByTestId('rv-approve').tap();                                 // "מה שמוצג נכון"
+  expect(await page.getByTestId('review-app').getAttribute('data-rv-last')).toBe(before);   // לא נשמר נוסח 1 של המנוע
+  await expect(place).toHaveText('מילה0');                                    // עבר לשאלה הבאה
+});
+
+test('"בטל" אחרי תיקון מילה בתשובה קיימת מחזיר את התשובה שהייתה — לא מוחק את המקום; ו"ודאי" נשאר', async ({ page }) => {
+  await fakeQueue(page, [LONG, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await toggle(page, 'rv-advance');
+  const place = page.getByTestId('rv-place');
+  await page.getByTestId('rv-lw').nth(0).tap();                               // החלונית של כל המקום
+  await page.getByTestId('rv-wpop').getByRole('button', { name: 'ודאי' }).tap();
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'pick', chosen: 'ויש מחמירים בכיסוי דאפילו בשביל', certain: true });
+  await longPress(page, '[data-testid="rv-lw"] >> nth=2');
+  await page.getByTestId('rv-cinput').fill('בבישול');
+  await page.getByTestId('rv-csave').tap();
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש מחמירים בבישול דאפילו בשביל', certain: true });   // "ודאי" לא נמחק
+  await page.getByRole('button', { name: 'בטל', exact: true }).tap();
+  expect(await lastAnswer(page)).toMatchObject({ typed: 'ויש מחמירים בכיסוי דאפילו בשביל', certain: true });   // חזרה התשובה הקודמת
+  await expect(place).toHaveText('ויש מחמירים בכיסוי דאפילו בשביל');
+  await expect(place).toHaveAttribute('data-answered', '1');                  // המקום עדיין נענה
+});
+
+test('נגיעה קצרה פותחת תמיד את החלונית של כל המקום — גם אחרי שנקבעה מילה; בעכבר: לחיצה רגילה = כל המקום, לחיצה ימנית = המילה', async ({ page }) => {
+  await fakeQueue(page, [LONG, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await longPress(page, '[data-testid="rv-lw"] >> nth=2');
+  await page.getByTestId('rv-cinput').fill('בבישול');
+  await page.getByTestId('rv-csave').tap();
+  await expect(page.getByTestId('rv-pfix')).toBeVisible();
+  await page.getByTestId('rv-lw').nth(1).tap();                               // קצרה — אחרי שנקבעה מילה
+  await expect(page.getByTestId('rv-wpop')).toBeVisible();
+  await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
+  await page.getByTestId('rv-wpop').getByRole('button', { name: 'סגור' }).tap();
+  // עכבר (האתר במחשב): לחיצה ארוכה של עכבר לא פותחת עריכת מילה
+  const w = (await page.getByTestId('rv-lw').nth(1).boundingBox())!;
+  await page.mouse.move(w.x + w.width / 2, w.y + w.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(700);
+  await page.mouse.up();
+  await expect(page.getByTestId('rv-wpop')).toBeVisible();
+  await expect(page.getByTestId('rv-cpop')).toHaveCount(0);
+  await page.getByTestId('rv-wpop').getByRole('button', { name: 'סגור' }).tap();
+  await page.getByTestId('rv-lw').nth(1).click({ button: 'right' });          // לחיצה ימנית = עריכת המילה
+  await expect(page.getByTestId('rv-cpop')).toBeVisible();
+  await expect(page.getByTestId('rv-wpop')).toHaveCount(0);
 });

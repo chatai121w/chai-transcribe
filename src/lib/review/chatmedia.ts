@@ -14,13 +14,36 @@ export function markOf(clientX: number, clientY: number, box: { left: number; to
   return { x: clamp01(box.width ? (clientX - box.left) / box.width : 0), y: clamp01(box.height ? (clientY - box.top) / box.height : 0) };
 }
 
-/** מה נמצא בדף מתחת לנקודה שסומנה (בלי חלונית ההודעות עצמה): שם הרכיב והטקסט שלו. */
-export function describeAt(x: number, y: number, skip = ".rv-chat, .rv-sheet-back"): ShotMark["el"] {
-  if (typeof document === "undefined" || typeof document.elementsFromPoint !== "function") return null;
-  const els = document.elementsFromPoint(x * window.innerWidth, y * window.innerHeight).filter(el => !el.closest(skip));
-  const hit = els.find(el => el.getAttribute("data-testid")) ?? els[0];
-  if (!hit) return null;
-  return { id: hit.getAttribute("data-testid") || hit.tagName.toLowerCase(), text: (hit.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80) };
+/** רכיב שנראה על המסך ברגע הצילום: שם, טקסט, והמלבן שלו כחלק מגודל המסך (0 עד 1). */
+export interface ShotTarget { id: string; text: string; x0: number; y0: number; x1: number; y1: number }
+
+/**
+ * הרכיבים שעל המסך ברגע הצילום (10.12.2026, נמצא בביקורת): את "מה נמצא מתחת לנקודה" מחפשים כאן, ולא בדף החי ברגע
+ * הנגיעה — כי אחרי הצילום המקלדת יכולה לכווץ את הדף, או שהמסך שמתחת כבר השתנה.
+ */
+export function snapshotTargets(skip = ".rv-chat, .rv-sheet-back", max = 600): ShotTarget[] {
+  if (typeof document === "undefined") return [];
+  const W = window.innerWidth || 1, H = window.innerHeight || 1, out: ShotTarget[] = [];
+  for (const el of Array.from(document.querySelectorAll("[data-testid]"))) {
+    if (out.length >= max) break;
+    if (el.closest(skip)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1 || r.bottom <= 0 || r.right <= 0 || r.top >= H || r.left >= W) continue;
+    out.push({ id: el.getAttribute("data-testid") || "", text: (el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 80),
+      x0: r.left / W, y0: r.top / H, x1: r.right / W, y1: r.bottom / H });
+  }
+  return out;
+}
+
+/** מה היה מתחת לנקודה ברגע הצילום: הרכיב הקטן ביותר שמכיל אותה (ובשוויון — הפנימי, שבא אחר כך בדף). */
+export function describeFrom(targets: ShotTarget[], x: number, y: number): ShotMark["el"] {
+  let best: ShotTarget | null = null, bestArea = Infinity;
+  for (const t of targets) {
+    if (x < t.x0 || x > t.x1 || y < t.y0 || y > t.y1) continue;
+    const a = (t.x1 - t.x0) * (t.y1 - t.y0);
+    if (a <= bestArea) { best = t; bestArea = a; }
+  }
+  return best ? { id: best.id, text: best.text } : null;
 }
 
 /** הצילום כפי שנשלח: מוקטן, ועם עיגול אדום על הנקודה שסומנה. מחזיר null אם אי אפשר לקרוא את התמונה. */
@@ -53,15 +76,19 @@ export async function stampShot(src: string, mark: { x: number; y: number } | nu
 /** הקלטה קולית שרצה עכשיו. stop מחזיר את ההקלטה; cancel זורק אותה. בשני המקרים המיקרופון משתחרר. */
 export interface VoiceRec { stop(): Promise<Blob | null>; cancel(): void }
 
+/** סוגי הקבצים שמאגר הקבצים בענן מקבל (audio/webm, audio/ogg). דפדפן שמקליט רק בסוג אחר — לא מקליטים בו. */
+const VOICE_TYPES = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/ogg"];
+const voiceType = () => (typeof MediaRecorder === "undefined" ? undefined : VOICE_TYPES.find(m => MediaRecorder.isTypeSupported(m)));
+
 export function canRecord(): boolean {
-  return typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== "undefined";
+  return typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia && !!voiceType();
 }
 
 export async function startVoice(): Promise<VoiceRec> {
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   const release = () => stream.getTracks().forEach(t => t.stop());
   try {
-    const mime = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"].find(m => MediaRecorder.isTypeSupported(m)) || "";
+    const mime = voiceType() || "";
     const rec = new MediaRecorder(stream, { ...(mime ? { mimeType: mime } : {}), audioBitsPerSecond: 32000 });
     const chunks: Blob[] = [];
     rec.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };

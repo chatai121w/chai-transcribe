@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contextFixesInPlace, mergeFixes, piecesText, refSpan } from "./wordfix";
+import { contextFixesInPlace, mergeFixes, moveFixes, piecesText, refSpan } from "./wordfix";
 
 const w = (s: string) => s.split(" ").filter(Boolean);
 const merged = (place: string, fixes: Record<number, string>, target: string) => piecesText(mergeFixes(w(place), fixes, w(target)));
@@ -61,5 +61,46 @@ describe("מילה שתוקנה מההקשר של שאלה אחרת (10.12.2026)
     expect(contextFixesInPlace("r:32-34", [{ placeKey: "r:32-34", side: "after", d: 1, text: "z" }])).toEqual({});
     expect(refSpan("r:7-9~x")).toEqual([7, 9]);
     expect(refSpan("s:3")).toBeNull();
+  });
+});
+
+
+describe("מילים שנקבעו נשארות על המילה הנכונה גם אחרי שבוחרים נוסח ומתקנים עוד (10.12.2026, נמצא במכשיר המדומה)", () => {
+  const P = "ויש מחמירים בכיסוי דאפילו בשביל", R2 = "ויש מחמירים בכסוי דאף על פי";
+  it("העיגון החדש נותן בדיוק אותו טקסט שנשמר", () => {
+    const cases: [string, Record<number, string>, string][] = [
+      [P, { 2: "בבישול" }, R2], [P, { 1: "", 2: "בבישול" }, R2], [P, { 0: "ויש", 4: "" }, R2], [P, { 2: "שתי מילים" }, R2],
+      ["אחת שתיים שלוש", { 1: "שניים" }, "אחת שלוש"],                 // הנוסח לא כתב שם כלום: המילה נכנסת
+      ["אחת שתיים, שלוש", { 1: "שניים" }, "אחת שתים, שלוש"],          // הפיסוק של המילה שהוחלפה נשמר
+    ];
+    for (const [place, fixes, target] of cases) {
+      const m = moveFixes(w(place), fixes, w(target));
+      expect(piecesText(mergeFixes(m.base, m.fixes, m.base))).toBe(merged(place, fixes, target));
+    }
+  });
+  it("המקרה שנמצא: קובעים מילה, בוחרים נוסח אחר, מוחקים שם מילה — ובנוסח הראשון המילה הקבועה עדיין מחליפה את המילה שלה", () => {
+    const chosen = moveFixes(w(P), { 2: "בבישול" }, w(R2));           // נבחר הנוסח השני, עם המילה שנקבעה
+    expect(chosen.base).toEqual(w(R2));                               // העיגון הוא על המילים של הנוסח עצמו, לפני התיקון
+    expect(chosen.fixes).toEqual({ 2: "בבישול" });
+    const fixes = { ...chosen.fixes, 1: "" };                         // "מחמירים" לא נאמרה
+    expect(piecesText(mergeFixes(chosen.base, fixes, chosen.base))).toBe("ויש בבישול דאף על פי");
+    expect(piecesText(mergeFixes(chosen.base, fixes, w(P)))).toBe("ויש בבישול דאפילו בשביל");   // ולא "ויש בבישול בכיסוי דאפילו בשביל"
+    expect(piecesText(mergeFixes(chosen.base, fixes, w(R2)))).toBe("ויש בבישול דאף על פי");
+  });
+  it("מילה שסומנה 'לא נאמרה' זוכרת איזו מילה היא מחקה גם אחרי מעבר לנוסח אחר", () => {
+    const m = moveFixes(w(P), { 1: "" }, w(R2));
+    expect(m.fixes).toEqual({ 1: "" });
+    expect(piecesText(mergeFixes(m.base, m.fixes, w(P)))).toBe("ויש בכיסוי דאפילו בשביל");
+  });
+  it("בלי מילים שנקבעו — הנוסח כמו שהוא, בלי עיגון", () => {
+    expect(moveFixes(w(P), {}, w(R2))).toEqual({ base: w(R2), fixes: {} });
+  });
+});
+
+describe("מילה שנכנסה למקום שבו הנוסח לא כתב כלום (ביקורת 10.12.2026)", () => {
+  it("ביטול התיקון מוריד אותה — ולא משאיר אותה בתשובה", () => {
+    const m = moveFixes(w("ויש מחמירים בכיסוי"), { 2: "בבישול" }, w("ויש מחמירים"));
+    expect(piecesText(mergeFixes(m.base, m.fixes, m.base))).toBe("ויש מחמירים בבישול");
+    expect(piecesText(mergeFixes(m.base, {}, m.base))).toBe("ויש מחמירים");
   });
 });

@@ -147,7 +147,8 @@
 .rv-sev.r3{border-color:#b7791f;color:#8a5a12;background:rgba(183,121,31,.12)}
 .rv-sev.r1,.rv-sev.r0{opacity:.75}
 /* המילה המודגשת נפתחת בנגיעה (09.12.2026) */
-.rv-sent mark.tap{cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rv-sent mark.tap{cursor:pointer;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.rv-sent mark .lw.fixed{color:var(--ok);background:var(--okbg);border-radius:6px;padding:0 3px}
 .rv-sent mark.tap:active{filter:brightness(.92)}
 .rv-sent mark .pw{border-bottom:2px dotted currentColor;padding:1px 1px;cursor:pointer}
 .rv-sent mark .pw.fixed{color:var(--ok);background:var(--okbg);border-radius:6px;padding:0 3px;border-bottom-style:solid}
@@ -412,6 +413,9 @@
 .rv-chatrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:end;margin-bottom:8px}
 .rv-chatrow .rv-btn.rec{background:#e11d48;border-color:#e11d48;color:#fff;gap:6px;font-variant-numeric:tabular-nums}
 .rv-msg-tags{opacity:.7;font-size:13px}
+.rv-chat .i.spin{animation:rvSpin 1s linear infinite}
+@keyframes rvSpin{to{transform:rotate(360deg)}}
+.rv-chatrow .rv-btn:disabled{opacity:.45}
 .rv-shot{display:flex;gap:10px;align-items:flex-start;margin-bottom:8px}
 .rv-shot-box{position:relative;flex:none;line-height:0;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .rv-shot-box img{display:block;height:30vh;width:auto;max-width:46vw;touch-action:manipulation;user-select:none;-webkit-user-select:none}

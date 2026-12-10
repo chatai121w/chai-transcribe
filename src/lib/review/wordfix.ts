@@ -33,39 +33,58 @@ function matches(a: string[], b: string[]): [number, number][] {
   return out;
 }
 
-/**
- * place: מילות המקום המודגש. fixes: מספר המילה במקום ← מה שהמשתמש קבע ("" = לא נאמרה; אותה מילה = אושרה כמו שהיא).
- * target: מילות הנוסח שנבחר. מחזיר את מילות התוצאה, עם סימון של המילים שהמשתמש קבע.
- */
-export function mergeFixes(place: string[], fixes: Record<number, string>, target: string[]): Piece[] {
+/** מילה אחת בתוצאה: base = המילה של הנוסח שנבחר (או מילה שנכנסה כי הנוסח לא כתב שם כלום); fix = מה שהמשתמש קבע עליה ("" = לא נאמרה). */
+interface Slot { base: string; fix?: string }
+
+function slots(place: string[], fixes: Record<number, string>, target: string[]): Slot[] {
   const fixedAt = Object.keys(fixes).map(Number).filter(i => i >= 0 && i < place.length).sort((x, y) => x - y);
-  if (!fixedAt.length) return target.map(text => ({ text, fixed: false }));
+  if (!fixedAt.length) return target.map(base => ({ base }));
   const pairs = matches(place.map(core), target.map(core));
-  const out: Piece[] = [];
+  const out: Slot[] = [];
   const gap = (a0: number, a1: number, b0: number, b1: number) => {
     const na = a1 - a0, nb = b1 - b0;
     const mine = fixedAt.filter(i => i >= a0 && i < a1);
     if (!nb) {                                                       // המתמלל לא כתב כאן כלום: המילים שנקבעו נכנסות
-      for (const i of mine) if (fixes[i]) out.push({ text: fixes[i], fixed: true });
+      for (const i of mine) if (fixes[i]) out.push({ base: "", fix: fixes[i] });     // אין מתחתיה מילה של הנוסח: ביטול התיקון מוריד אותה
       return;
     }
     const slot: Record<number, string[]> = {};
     for (const i of mine) { const pos = b0 + Math.min(nb - 1, Math.floor(((i - a0) * nb) / na)); (slot[pos] ??= []).push(fixes[i]); }
     for (let j = b0; j < b1; j++) {
-      if (!slot[j]) { out.push({ text: target[j], fixed: false }); continue; }
+      if (!slot[j]) { out.push({ base: target[j] }); continue; }
       const words = slot[j].filter(Boolean);
-      if (words.length) out.push({ text: withPunct(words.join(" "), target[j]), fixed: true });
+      out.push({ base: target[j], fix: words.length ? withPunct(words.join(" "), target[j]) : "" });
     }
   };
   let ai = 0, bj = 0;
   for (const [i, j] of pairs) {
     gap(ai, i, bj, j);
-    if (fixes[i] === undefined) out.push({ text: target[j], fixed: false });
-    else if (fixes[i]) out.push({ text: withPunct(fixes[i], target[j]), fixed: true });
+    if (fixes[i] === undefined) out.push({ base: target[j] });
+    else out.push({ base: target[j], fix: fixes[i] ? withPunct(fixes[i], target[j]) : "" });
     ai = i + 1; bj = j + 1;
   }
   gap(ai, place.length, bj, target.length);
   return out;
+}
+
+/**
+ * place: מילות המקום המודגש. fixes: מספר המילה במקום ← מה שהמשתמש קבע ("" = לא נאמרה; אותה מילה = אושרה כמו שהיא).
+ * target: מילות הנוסח שנבחר. מחזיר את מילות התוצאה, עם סימון של המילים שהמשתמש קבע.
+ */
+export function mergeFixes(place: string[], fixes: Record<number, string>, target: string[]): Piece[] {
+  return slots(place, fixes, target).filter(x => x.fix !== "").map(x => ({ text: x.fix ?? x.base, fixed: x.fix !== undefined }));
+}
+
+/**
+ * 10.12.2026 — אותן מילים שנקבעו, מעוגנות על הנוסח שנבחר: המילים של הנוסח עצמו (לפני התיקון), ומספר המילה בו ← מה שנקבע.
+ * כך המילים נשארות קבועות גם כשבוחרים אחר כך נוסח אחר, וגם מילה שסומנה "לא נאמרה" זוכרת איזו מילה היא מחקה.
+ * (נמצא בבדיקה במכשיר המדומה: כשהתיקון נשמר בתוך הטקסט עצמו, המילה הקבועה נפלה על המילה הלא נכונה בנוסחים האחרים.)
+ * תמיד מתקיים: mergeFixes(base, fixes, base) נותן אותו טקסט כמו mergeFixes(place, fixesבמקור, target).
+ */
+export function moveFixes(place: string[], fixes: Record<number, string>, target: string[]): { base: string[]; fixes: Record<number, string> } {
+  const base: string[] = [], out: Record<number, string> = {};
+  for (const x of slots(place, fixes, target)) { if (x.fix !== undefined) out[base.length] = x.fix; base.push(x.base); }
+  return { base, fixes: out };
 }
 
 export const piecesText = (pieces: Piece[]): string => pieces.map(p => p.text).filter(Boolean).join(" ");
