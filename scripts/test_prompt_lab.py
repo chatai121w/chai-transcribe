@@ -86,7 +86,7 @@ def test_counting_reads_the_frozen_copy_and_never_the_live_folder(frozen_zil):
     with_decisions = sum(k for _, k in rr.known_reference(frozen_zil, lab.UNTIL))
     assert sum(k for _, k in lab.reference()) == with_decisions == ec.board("zilberman", "lesson")["words"]
     json.dump({**saved, "decisions": {}}, io.open(copy, "w", encoding="utf-8"), ensure_ascii=False)
-    lab._REF, lab._REF_STAMP = None, None                  # הסרגל שבזיכרון של המעבדה מתרענן רק לפי תיקונים וכללים
+    # בלי איפוס ביד (טז29, 10.12.2026): המעבדה חייבת לראות בעצמה שההכרעות השתנו, גם כשאף תיקון לא זז
     without = sum(k for _, k in lab.reference())
     assert without == sum(k for _, k in rr.known_reference(frozen_zil, lab.UNTIL)) == ec.board("zilberman", "lesson")["words"]
     bulk = set(((saved.get("meta") or {}).get("bulk") or {}).keys())

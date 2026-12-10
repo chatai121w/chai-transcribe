@@ -86,12 +86,11 @@ class SpendingRefused(RuntimeError):
 def reference() -> list[tuple[str, bool]]:
     """טקסט הייחוס של ההכרעות בשמיעה — אותו אחד ש---known-only משתמש בו.
 
-    כולל תיקוני ייחוס (reference_corrections), שמולבשים בתוך known_reference. הזיכרון מתרענן כשקובץ
-    התיקונים משתנה, כדי שלא ייספר מול סרגל ישן.
+    כולל תיקוני ייחוס (reference_corrections), שמולבשים בתוך known_reference. הזיכרון מתרענן כשאחד הקבצים
+    שהסרגל נבנה מהם משתנה (ruler_stamp), כדי שלא ייספר מול סרגל ישן.
     """
     global _REF, _REF_STAMP
-    import reference_corrections
-    stamp = (reference_corrections.stamp_for_folder(OLD_DIR), rr.rules_stamp(OLD_DIR))
+    stamp = ruler_stamp()
     with _REF_LOCK:
         if _REF is None or stamp != _REF_STAMP:
             _REF = rr.known_reference(OLD_DIR, UNTIL)
@@ -280,9 +279,18 @@ _RESCORE: dict = {}
 
 
 def ruler_stamp():
-    """חותמת הסרגל הנוכחי: משתנה בכל פעם שקובץ תיקוני הסרגל משתנה."""
+    """חותמת הסרגל הנוכחי: תיקוני הסרגל, כללי ההחלפה, וכל קבצי התיקייה שהסרגל נבנה מהם — ההכרעות בשמיעה,
+    ההשוואה והנוסחים (טז29, תוקן 10.12.2026: הכרעה בשמיעה שלא הזיזה אף תיקון לא שינתה את החותמת, והמעבדה
+    המשיכה לספור מול הסרגל הישן עד הפעלה מחדש של השרת)."""
     import reference_corrections
-    return (reference_corrections.stamp_for_folder(OLD_DIR), rr.rules_stamp(OLD_DIR))      # גם כלל החלפה משנה את הסרגל
+    files = []
+    for p in sorted(glob.glob(os.path.join(OLD_DIR, "*.json"))):
+        try:
+            st = os.stat(p)
+        except OSError:
+            continue
+        files.append((os.path.basename(p), st.st_mtime_ns, st.st_size))
+    return (reference_corrections.stamp_for_folder(OLD_DIR), rr.rules_stamp(OLD_DIR), tuple(files))
 
 
 def _current_score(folder: str) -> dict:
