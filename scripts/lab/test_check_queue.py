@@ -494,6 +494,114 @@ def test_listening_decides_typed_or_sure_words_beat_rules_engine_variant_does_no
     assert [ref[at[x["id"]]][0] for x in (a, b, c)] == [wa, wb, "מילהשכתבתי"]
 
 
+def _shift_ruler(zil):
+    """מזיז את הסרגל: מקום שמיעה שעוד לא הוכרע מוכרע בנוסח באורך אחר מהנוסח הראשי. מחזיר (הסוף שלו, ההזזה)."""
+    q = cq.build("zilberman", "lesson")
+    b = next(x for x in q["items"] if x["kind"] == "listen" and len({len(r["key"].split()) for r in x["readings"]}) > 1)
+    main_len = len(next(r for r in b["readings"] if r["is_main"])["key"].split())
+    pick = next(r for r in b["readings"] if len(r["key"].split()) != main_len)
+    cq.decide({"set": "zilberman", "item": "lesson", "id": b["id"], "answer": {"text": pick["text"]}}, via="phone")
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    return b["ref_end"], len(pick["key"].split()) - main_len
+
+
+@needs_zil
+def test_recording_page_decision_on_a_shifted_ruler_is_refused(zil):
+    """טז22 (10.12.2026): דף ההקלטה שולח עם ההחלטה את המילים שהכרטיס הציג. אם הסרגל זז מאז שהדף נטען, במספר
+    הזה יש מילה אחרת — וההחלטה הייתה נשמרת עליה בשקט. עכשיו היא נדחית ושום דבר לא נכתב; עם המילים הנכונות — נשמרת."""
+    sc0 = decisions.base_scorer("zilberman", "lesson")
+    # בלי דחיות בטעות: בכל מקום בשיעור, המילה שהכרטיס מציג (כתיב התצוגה) היא בדיוק המילה של הסרגל
+    to_words = ec._to_words(sc0)
+    assert all(to_words(w) == [r] for w, r in zip(sc0.base_show, sc0.base_ref))
+    end, delta = _shift_ruler(zil)
+    assert delta != 0
+    sc1 = decisions.base_scorer("zilberman", "lesson")
+    pos = next(i for i in range(end + 10, len(sc0.base_ref) - 5)
+               if sc0.base_ref[i] != sc1.base_ref[i] and sc0.base_known[i] and sc1.base_known[i])
+    seen_then = sc0.base_show[pos]                                   # מה שהכרטיס הציג לפני ההזזה
+    before = rcorr.corrections("zilberman", "lesson")
+    body = {"decision": "word", "ref_start": pos, "ref_end": pos + 1, "new": "תיקוןשלי"}
+    with pytest.raises(ValueError, match="זז"):
+        decisions.decide("zilberman", "lesson", {**body, "seen": seen_then})
+    assert rcorr.corrections("zilberman", "lesson") == before            # שום דבר לא נכתב
+    res = decisions.decide("zilberman", "lesson", {**body, "seen": sc1.base_show[pos]})   # אחרי רענון: נשמר
+    assert res["entry"]["old"] == sc1.base_show[pos]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+
+
+@needs_zil
+def test_undo_and_redo_after_the_ruler_moved_are_refused(zil):
+    """טז23 (10.12.2026): ביטול / ביצוע שוב מחזירים תיקון כפי שנרשם ביומן. אם הסרגל זז בינתיים, התיקון היה חוזר
+    למספר הישן — "לא תואם", או על מילה אחרת. עכשיו נדחה, והתיקונים לא משתנים. בלי תזוזה — עובד כרגיל."""
+    sc0 = decisions.base_scorer("zilberman", "lesson")
+    q = cq.build("zilberman", "lesson")
+    first = min(x["ref_start"] for x in q["items"] if x["kind"] == "listen")
+    pos = next(i for i in range(len(sc0.base_ref) - 1, first, -1) if sc0.base_known[i] and sc0.base_ref[i] != sc0.base_ref[i - 1])
+    body = {"decision": "word", "ref_start": pos, "ref_end": pos + 1, "new": "תיקוןלביטול", "seen": sc0.base_show[pos]}
+    decisions.decide("zilberman", "lesson", body)
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    decisions.undo("zilberman", "lesson")                             # בלי תזוזה: ביטול רגיל
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    assert rcorr.corrections("zilberman", "lesson") == []
+    end, delta = _shift_ruler(zil)
+    assert delta != 0 and end <= pos
+    with pytest.raises(ValueError, match="זז"):
+        decisions.redo("zilberman", "lesson")
+    assert rcorr.corrections("zilberman", "lesson") == []                # לא חזר למספר הישן
+
+
+@needs_zil
+def test_queue_is_built_from_one_consistent_snapshot_even_if_the_ruler_moves_mid_build(zil, monkeypatch):
+    """טז26 (10.12.2026): הכרעה בשמיעה נשמרה בדיוק באמצע בניית התור (הטלפון ענה בזמן שהסנכרון בנה). קודם הסרגל
+    מהזיכרון התערבב עם תיקונים שכבר זזו, ויצאו 227 שאלות במקום 23, עם מילים שלא תואמות לסרגל. עכשיו הבנייה
+    רואה שהנתונים השתנו ובונה שוב — כל שאלה תואמת לסרגל, והתור זהה לבנייה נקייה."""
+    q0 = cq.build("zilberman", "lesson")                             # הסרגל נשמר בזיכרון
+    target = next(x for x in q0["items"] if x["kind"] == "listen" and len({len(r["key"].split()) for r in x["readings"]}) > 1)
+    main_len = len(next(r for r in target["readings"] if r["is_main"])["key"].split())
+    pick = next(r for r in target["readings"] if len(r["key"].split()) != main_len)
+    real, fired = ec._alignments, []
+
+    def alignments_while_someone_answers(set_id, item_id, *a, **k):
+        # היישור הישן מהזיכרון, ובדיוק אז נשמרת הכרעה (מחוץ לנעילה — כמו הטלפון שעונה דרך השרת בזמן הבנייה)
+        got = real(set_id, item_id, *a, **k)
+        if not fired:
+            fired.append(1)
+            cq.decide({"set": "zilberman", "item": "lesson", "id": target["id"], "answer": {"text": pick["text"]}}, via="phone")
+        return got
+
+    monkeypatch.setattr(ec, "_alignments", alignments_while_someone_answers)
+    cq._CACHE.clear()
+    mixed = cq.build("zilberman", "lesson")
+    monkeypatch.setattr(ec, "_alignments", real)
+    assert fired
+    ruler = ec.Scorer("zilberman", "lesson").base_ref
+    for q in mixed["items"]:
+        if q["kind"] == "ref":
+            assert " ".join(ruler[q["ref_start"]:q["ref_end"]]) == q["old_key"], q["id"]
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    cq._CACHE.clear()
+    clean = cq.build("zilberman", "lesson")
+    assert sorted(q["id"] for q in mixed["items"]) == sorted(q["id"] for q in clean["items"])
+    assert not mixed.get("unstable")
+
+
+@needs_zil
+def test_a_decision_that_lost_its_place_is_counted_apart_and_not_as_decided(zil):
+    """טז26 חלק ב (10.12.2026): תיקון שלא חל (המילים שלו כבר לא במקום) נספר כ"איבד את מקומו", ולא כמקום שהוכרע.
+    המקום עצמו לא משתחרר לשאלה, כדי שרשת הביטחון תוכל להחזיר את ההכרעה של המשתמש למקומה."""
+    q0 = cq.build("zilberman", "lesson")
+    target = next(x for x in q0["items"] if x["kind"] == "ref" and not x.get("partial") and not x.get("by_rule"))
+    excluded = q0["stats"]["excluded"]
+    assert q0.get("stale") == 0
+    rcorr.decide("zilberman", "lesson", rcorr.make_entry(target["ref_start"], target["ref_end"], "מילהשלאכתובהכאן", "משהו",
+                                                         "word", "בדיקה"))
+    assert any(c.get("stale") for c in decisions.fast_view(decisions.base_scorer("zilberman", "lesson"), "zilberman", "lesson")["corrections"])
+    cq._CACHE.clear()
+    q1 = cq.build("zilberman", "lesson")
+    assert not any(x["id"] == target["id"] for x in q1["items"])
+    assert q1["stats"]["stale"] == 1 and q1["stale"] == 1 and q1["stats"]["excluded"] == excluded
+
+
 @needs_zil
 def test_open_place_that_left_the_queue_is_fixed_and_confirmed_word_by_word(zil, monkeypatch):
     """09.12.2026 — נמצא בשיעור האמיתי: מקום שמיעה פתוח שתוקנה בו מילה אחת יוצא מהתור, ושאר המילים שלו נשארות

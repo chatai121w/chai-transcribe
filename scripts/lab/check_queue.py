@@ -197,20 +197,35 @@ def build(set_id: str, item_id: str) -> dict:
     if set_id not in SUPPORTED:
         return {"set": set_id, "item": item_id, "items": [], "counts": {"a": 0, "b": 0, "c": 0}, "total": 0,
                 "note": "תור הבדיקה עובד בשיעור זילברמן, בשיעורי הגמרא הנקיים וב-11 השיעורים."}
-    stamp = _stamp(set_id, item_id)
-    with _CACHE_LOCK:
-        hit = _CACHE.get((set_id, item_id))
-        if hit and hit[0] == stamp:
-            return hit[1]
+    folder = listen_folder(set_id, item_id)
+    # טז26 (10.12.2026): צילום עקבי. התיקונים וההכרעות נקראים בתוך הנעילה המשותפת (שבתוכה השמירה מזיזה את התיקונים),
+    # ובסוף נבדק שהחותמת לא השתנתה. קודם הסרגל מהזיכרון התערבב עם קבצים שנכתבו רגע אחריו, ויצאו 227 שאלות במקום 23.
+    out = None
+    for _attempt in range(3):
+        with rcorr.RULER_LOCK:
+            stamp = _stamp(set_id, item_id)
+            corrs = rcorr.corrections(set_id, item_id)
+            state = _routes().read_state(folder) if folder else {}
+        with _CACHE_LOCK:
+            hit = _CACHE.get((set_id, item_id))
+            if hit and hit[0] == stamp:
+                return hit[1]
+        out = _build_once(set_id, item_id, folder, corrs, state)
+        if _stamp(set_id, item_id) == stamp:
+            with _CACHE_LOCK:
+                _CACHE[(set_id, item_id)] = (stamp, out)
+            return out
+    out["unstable"] = True                                          # הנתונים השתנו שוב ושוב בזמן הבנייה: לא נשמר בזיכרון
+    return out
+
+
+def _build_once(set_id: str, item_id: str, folder: str | None, corrs: list[dict], state: dict) -> dict:
     t0 = time.time()
     al = ec._alignments(set_id, item_id)
     sc = al["sc"]
     rows = {r["name"]: r for r in ec.all_rows(sc)}
     fams = {name: family_of(rows.get(name) or {"name": name}) for name in rows}
-    corrs = rcorr.corrections(set_id, item_id)
-    folder = listen_folder(set_id, item_id)
-    state = _routes().read_state(folder) if folder else {}
-    stats = {"excluded": 0, "spelling": 0, "long": 0, "rule": 0}
+    stats = {"excluded": 0, "spelling": 0, "long": 0, "rule": 0, "stale": 0}
     items: list[dict] = []
     if sc.mode in ("known", "gold"):
         items += _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
@@ -246,10 +261,8 @@ def build(set_id: str, item_id: str) -> dict:
     out = {"set": set_id, "item": item_id, "title": ec.SETS[set_id]["title"], "item_title": item_title,
            "items": items, "counts": counts,
            "total": len(items), "stats": stats, "rules": rules, "topics": replace_rules.topics_of(folder) if folder else [],
-           "tier_he": TIER_HE, "built_in": round(time.time() - t0, 2),
+           "tier_he": TIER_HE, "built_in": round(time.time() - t0, 2), "stale": stats["stale"],
            "families": sorted({family_he(f) for f in fams.values() if f}), "timed": any(q["t0"] is not None for q in items)}
-    with _CACHE_LOCK:
-        _CACHE[(set_id, item_id)] = (stamp, out)
     return out
 
 
@@ -469,9 +482,16 @@ def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
         for k in range(s, e):
             blocked[k] = True
     decided = [False] * n
-    for c in corrs:
-        if c.get("spot") is None:
-            for k in range(max(0, int(c["ref_start"])), min(n, int(c["ref_end"]))):
+    lost = [False] * n                  # תיקון שלא חל (המילים שלו כבר לא שם): המקום עדיין לא נשאל, אבל נספר בנפרד
+    own = [c for c in corrs if c.get("spot") is None]
+    # רק בסרגל שזז (זילברמן): בשיעורים עם טקסט נכון קבוע תיקון לא יכול לאבד את מקומו
+    stale_ids = {(x.get("id") if isinstance(x, dict) else x)
+                 for x in rcorr.apply(ref, sc.base_known, own, ec._to_words(sc))["stale"]} if sc.mode == "known" else set()
+    for c in own:
+        for k in range(max(0, int(c["ref_start"])), min(n, int(c["ref_end"]))):
+            if c.get("id") in stale_ids:
+                lost[k] = True
+            else:
                 decided[k] = True
     cands = [c for c in al["cands"] if c[0] in rows]
     ext = [c for c in cands if fams.get(c[0])]
@@ -502,6 +522,9 @@ def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
             continue
         if any(decided[s:e]):
             stats["excluded"] += 1
+            continue
+        if any(lost[s:e]):              # לא משחררים לשאלה: רשת הביטחון עוד יכולה להחזיר את ההכרעה למקומה
+            stats["stale"] = stats.get("stale", 0) + 1
             continue
         if e - s > MAX_SPAN:
             stats["long"] += 1

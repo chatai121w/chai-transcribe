@@ -764,6 +764,9 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
         except Exception as e:  # noqa: BLE001 — הקלטה אחת לא עוצרת את השאר
             log(f"{set_id}/{item_id}: אי אפשר לבנות את התור — {e}")
             continue
+        if q.get("unstable"):                                     # טז26: הנתונים השתנו שוב ושוב בזמן הבנייה — לא מעלים תור מעורבב
+            log(f"{set_id}/{item_id}: הנתונים השתנו בזמן בניית התור — ההעלאה נדחית לסבב הבא")
+            continue
         rows = [item_row(q, it, n) for n, it in enumerate(q["items"])]
         existing = {r["place_key"]: r for r in cloud.select("review_items", {
             "select": "id,place_key,content_hash,clip_path,status,old_key,t0", "set_id": "eq." + q["set"], "item_id": "eq." + q["item"]})}

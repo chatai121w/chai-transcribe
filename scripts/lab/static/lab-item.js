@@ -610,11 +610,18 @@
     SEL.drag = false;
     const lo = Math.min(SEL.a, SEL.b), hi = Math.max(SEL.a, SEL.b);
     const anchor = SEL.li.querySelector(`[data-w="${lo}"]`) || SEL.el;
-    openPop(SEL.li, anchor, { ref_start: lo, ref_end: hi + 1 });
+    openPop(SEL.li, anchor, { ref_start: lo, ref_end: hi + 1 }, undefined, seenOf(findPlace(SEL.li), lo, hi + 1));
   }
   document.addEventListener("mouseup", () => { if (SEL && SEL.drag) finishSel(); });
 
-  async function openPop(li, anchor, where, prefill) {
+  /** המילים שהכרטיס הציג במקום (טז22, 10.12.2026): נשלחות עם ההחלטה, והמחשב דוחה אותה אם הסרגל זז מאז. */
+  function seenOf(p, s, e) {
+    if (!p || p.spot_id != null) return null;
+    if (p.ctx_start != null && Array.isArray(p.ctx_words) && s >= p.ctx_start && e <= p.ctx_start + p.ctx_words.length)
+      return p.ctx_words.slice(s - p.ctx_start, e - p.ctx_start).join(" ");
+    return s === p.ref_start && e === p.ref_end && p.truth != null ? p.truth : null;
+  }
+  async function openPop(li, anchor, where, prefill, seen) {
     const el0 = document.getElementById("pop"); if (el0) el0.remove();
     setCurrent(li);
     const pop = document.createElement("div");
@@ -626,7 +633,7 @@
     try { d = await api(API + "ref/suggest", { set: ITEM.set, item: ITEM.item, ...where }); }
     catch (e) { pop.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
     const c = d.exact;
-    POP = { li, d, certain: c ? !!c.certain : false };
+    POP = { li, d, certain: c ? !!c.certain : false, seen: seen == null ? null : seen };
     const names = g => g.names.length > 3 ? g.names.slice(0, 3).map(esc).join(" · ") + ` ועוד ${g.names.length - 3}` : g.names.map(esc).join(" · ");
     pop.innerHTML = `<div class="ph"><b>תיקון בסרגל</b><span class="muted small">${d.ref_end - d.ref_start > 1 && d.spot_id == null ? `${d.ref_end - d.ref_start} מילים` : ""}
         ${d.t0 != null ? fmtTime(d.t0) : ""}</span>
@@ -672,7 +679,7 @@
   }
   function popSave(decision, text) {
     if (!POP) return;
-    const { li, d } = POP;
+    const { li, d, seen } = POP;
     stopClip();
     const after = AUTO && li && decision !== "undo" ? followingKeys(li) : null, fromKey = li ? liKey(li) : null;
     if (decision === "undo") {
@@ -680,7 +687,7 @@
     } else {
       const place = { ref_start: d.ref_start, ref_end: d.ref_end, spot_id: d.spot_id, truth: d.old };
       mutate(API + "ref/decide", { decision, new: text, ref_start: d.ref_start, ref_end: d.ref_end, spot_id: d.spot_id, certain: POP.certain,
-        source: "תיקון מילה בכרטיס" + (LAST_SOURCE ? " (השוואה חיצונית: " + LAST_SOURCE + ")" : "") },
+        ...(seen != null ? { seen } : {}), source: "תיקון מילה בכרטיס" + (LAST_SOURCE ? " (השוואה חיצונית: " + LAST_SOURCE + ")" : "") },
         decideFn(place, decision, text, POP.certain), "decide", { span: { ref_start: d.ref_start, ref_end: d.ref_end, spot: d.spot_id } });
     }
     closePop();
@@ -1053,7 +1060,7 @@
       const li = rw.closest("li.pc"), row = rw.closest(".rrow"), p = findPlace(li);
       if (p.ref_start == null) return;
       const text = row.dataset.side === "pick" ? p.readings[+row.dataset.g].text : row.dataset.side === "theirs" ? p.theirs_text : p.ours_text;
-      openPop(li, rw, p.spot_id != null ? { spot_id: p.spot_id } : { ref_start: p.ref_start, ref_end: p.ref_end }, text);
+      openPop(li, rw, p.spot_id != null ? { spot_id: p.spot_id } : { ref_start: p.ref_start, ref_end: p.ref_end }, text, seenOf(p, p.ref_start, p.ref_end));
       return;
     }
     const b = ev.target.closest("[data-act]");
@@ -1094,7 +1101,8 @@
                                     : "השוואה חיצונית: " + (LAST_SOURCE || "שירות חיצוני");
     const certain = !!PENDING_CERT[placeKey(p)];
     const after = AUTO ? followingKeys(li) : null, fromKey = liKey(li);
-    mutate(API + "ref/decide", { decision, new: text, ref_start: p.ref_start, ref_end: p.ref_end, spot_id: p.spot_id, certain, source },
+    const seen = seenOf(p, p.ref_start, p.ref_end);
+    mutate(API + "ref/decide", { decision, new: text, ref_start: p.ref_start, ref_end: p.ref_end, spot_id: p.spot_id, certain, source, ...(seen != null ? { seen } : {}) },
       decideFn(p, decision, text, certain), "decide", { span: { ref_start: p.ref_start, ref_end: p.ref_end, spot: p.spot_id } });
     if (after) goNext(after, fromKey);
   }

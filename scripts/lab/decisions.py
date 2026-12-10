@@ -308,6 +308,8 @@ def decide(set_id: str, item_id: str, body: dict) -> dict:
     if decision not in set(rcorr.DECISIONS) | {"undo"}:
         raise ValueError("החלטה לא מוכרת")
     sc = base_scorer(set_id, item_id)
+    if decision != "undo":
+        _check_seen(sc, body)
     view = fast_view(sc, set_id, item_id)
     store, entry, remove_id = ec.build_entry(sc, view, body)
     span = _span(entry) if entry else _view_span(view, remove_id)
@@ -327,9 +329,61 @@ def decide(set_id: str, item_id: str, body: dict) -> dict:
         "new": entry.get("new") if entry else None, "certain": bool(entry and entry.get("certain")),
         "source": (entry or {}).get("source") or str(body.get("source") or "")[:160],
         "via": str(body.get("via") or "")[:20], "session": session, "version_before": view["version"], "version_after": res["version"],
-        "added": [entry] if entry else [], "removed": removed})
+        "added": [entry] if entry else [], "removed": removed, "ctx": _ctx_of(sc, ([entry] if entry else []) + list(removed))})
     return {**res, "entry": entry, "removed": removed, "store_item": store, "version_before": view["version"],
             "rescoring": True, "log": _brief(row), "stack": stack_info(set_id, item_id)}
+
+
+SHIFTED = "לא נשמר: הטקסט הנכון זז מאז שהדף נטען (הכרעה בשמיעה או בטלפון). רענן את הדף ונסה שוב"
+SHIFTED_REPLAY = "אי אפשר לבטל או לבצע שוב: הטקסט הנכון זז מאז ההחלטה. החלט שוב על המקום"
+
+
+def _known_ruler(sc) -> bool:
+    return getattr(sc, "mode", "") == "known" and bool(getattr(sc, "base_ref", None))
+
+
+def _check_seen(sc, body: dict) -> None:
+    """טז22 (10.12.2026): הכרעה מדף ההקלטה נשלחת עם המילים שהיו בכרטיס (seen). אם הסרגל זז מאז שהדף נטען
+    (הכרעה בשמיעה או בטלפון לפני המקום), במספר הזה יש היום מילה אחרת — וההכרעה הייתה נשמרת עליה בשקט.
+    עכשיו היא נדחית, ושום דבר לא נכתב. בלי seen (תור הבדיקה, הסנכרון, קריאות ישנות) — כמו קודם; לתור יש בדיקה משלו."""
+    seen = body.get("seen")
+    if not isinstance(seen, str) or body.get("spot_id") is not None or not _known_ruler(sc):
+        return
+    try:
+        s, e = int(body.get("ref_start")), int(body.get("ref_end"))
+    except (TypeError, ValueError):
+        return
+    if not (0 <= s <= e <= len(sc.base_ref)) or ec._to_words(sc)(seen) != sc.base_ref[s:e]:
+        raise ValueError(SHIFTED)
+
+
+def _ctx_of(sc, corrs: list) -> dict:
+    """לכל תיקון ביומן: שלוש מילים לפני ושלוש אחרי בסרגל — כדי שביטול / ביצוע שוב יזהו גם מילה שחוזרת על עצמה."""
+    if not _known_ruler(sc):
+        return {}
+    ref, out = sc.base_ref, {}
+    for c in corrs:
+        if c and c.get("spot") is None and c.get("id") and isinstance(c.get("ref_start"), int):
+            s, e = c["ref_start"], c["ref_end"]
+            out[c["id"]] = {"b": ref[max(0, s - 3):s], "a": ref[e:e + 3]}
+    return out
+
+
+def _check_replay(sc, back: list, ctx: dict) -> None:
+    """טז23 (10.12.2026): ביטול / ביצוע שוב מחזירים תיקון כפי שנרשם ביומן ביום ההחלטה. אם הסרגל זז מאז, במספר
+    הישן יש מילים אחרות — התיקון היה חוזר "לא תואם" או, במילה שחוזרת, חל בשקט על המופע הלא נכון. עכשיו נדחה."""
+    if not _known_ruler(sc):
+        return
+    ref, to_words = sc.base_ref, ec._to_words(sc)
+    for c in back:
+        if c.get("spot") is not None or not isinstance(c.get("ref_start"), int):
+            continue
+        s, e = c["ref_start"], c["ref_end"]
+        if not (0 <= s <= e <= len(ref)) or to_words(c.get("old") or "") != ref[s:e]:
+            raise ValueError(SHIFTED_REPLAY)
+        around = ctx.get(c.get("id")) or {}
+        if around and (ref[max(0, s - len(around["b"])):s] != around["b"] or ref[e:e + len(around["a"])] != around["a"]):
+            raise ValueError(SHIFTED_REPLAY)
 
 
 def certain(set_id: str, item_id: str, cid: str, value: bool, session: str = "") -> dict:
@@ -362,6 +416,7 @@ def _replay(set_id: str, item_id: str, target: dict, direction: str, session: st
     else:
         added, removed = target.get("added") or [], target.get("removed") or []
         drop, back = (added, removed) if direction == "undo" else (removed, added)
+        _check_replay(sc, back, target.get("ctx") or {})
         before_state = _state_of(set_id, store)
         rcorr.apply_change(set_id, store, [c["id"] for c in drop], back)
         _schedule(set_id, item_id, store, before_state, view["version"], session[:40])
