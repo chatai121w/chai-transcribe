@@ -267,7 +267,8 @@
     if (navigator.vibrate && touched) { try { navigator.vibrate(12); } catch (e) { /* */ } }
     if (PLAYER) PLAYER.pause();
     const body = { set: SID, item: IID, id: q.id, answer: ans, certain: !!pref.certain && !ans.unclear, session: SESSION,
-      dry_run: DRY, old_key: q.old_key || "", names: reading ? reading.names.slice(0, 8) : [] };
+      dry_run: DRY, old_key: q.old_key || "", names: reading ? reading.names.slice(0, 8) : [],
+      ctx: { before: (q.before || []).slice(-2), after: (q.after || []).slice(0, 2) } };   // טז42: ההקשר שהוצג
     const op = { op: "decide", key: "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), body, label: q.place || "", qid: q.id, at: Date.now() };
     setPending(pending().concat([op]));
     ANSWERED.add(q.id); DONE++;

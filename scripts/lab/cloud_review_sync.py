@@ -135,16 +135,45 @@ def full_segments(duration: float, seg: float = SEG_LEN, pad: float = SEG_PAD) -
     return out
 
 
+_MEDIA = {"broken": False}
+
+
+def _run_media(cmd: list[str], timeout: float, out_file: str | None = None) -> int:
+    """מפעיל את תוכנת השמע בלי צינורות פלט, ובלי לחכות לה אחרי הזמן הקצוב (10.12.2026): התוכנה נתקעה במחשב בתהליך
+    שאי אפשר לעצור, ו-subprocess.run חיכה לו לנצח — וכל הסנכרון נתקע (גם התשובות מהטלפון לא נקלטו). אחרי תקיעה
+    אחת לא מפעילים אותה שוב באותו סבב: קטעי השמע מחכים לסבב הבא, וכל השאר ממשיך."""
+    if _MEDIA["broken"]:
+        raise subprocess.TimeoutExpired(cmd, 0)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    sink = open(out_file, "wb") if out_file else subprocess.DEVNULL
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=sink, stderr=subprocess.DEVNULL, creationflags=flags)
+        try:
+            return proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _MEDIA["broken"] = True
+            try:
+                proc.kill()
+            except OSError:
+                pass
+            log("תוכנת השמע לא הגיבה — קטעי השמע נדחים לסבב הבא")
+            raise
+    finally:
+        if out_file:
+            sink.close()
+
+
 def cut_clip(src: str, a: float, b: float, out: str) -> str:
     """חיתוך קטע לאופוס מונו (מילים מדוברות — 24 קילוביט לשנייה מספיקים). מחזיר את הנתיב; קיים — לא חותך שוב."""
     if os.path.exists(out) and os.path.getsize(out) > 0:
         return out
     os.makedirs(os.path.dirname(out), exist_ok=True)
     tmp = out + ".part.ogg"
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.2f}", "-t", f"{b - a:.2f}", "-i", src,
+    cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{a:.2f}", "-t", f"{b - a:.2f}", "-i", src,
            "-vn", "-ac", "1", "-ar", "48000", "-c:a", "libopus", "-b:a", BITRATE, "-application", "voip", tmp]
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.run(cmd, check=True, capture_output=True, timeout=120, creationflags=flags)
+    code = _run_media(cmd, 120)
+    if code != 0:
+        raise subprocess.CalledProcessError(code, cmd)
     os.replace(tmp, out)
     return out
 
@@ -214,7 +243,10 @@ def answer_to_request(ans: dict, item: dict) -> tuple[str, dict]:
                       # המילים שהמשתמש ראה (נשמרו עם התשובה) קובעות; השורה בענן יכולה לקבל בינתיים מקום אחר כשהסרגל זז
                       # (טז25/טז31, 10.12.2026: קודם נלקחו מילות השורה, והתשובה חלה בשקט על המילה שליד). בלי מילים
                       # בתשובה (גרסה ישנה) — מילות השורה, כמו קודם
-                      "old_key": ans.get("old_key") or item.get("old_key") or "", "names": [str(n) for n in names[:8]]}
+                      "old_key": ans.get("old_key") or item.get("old_key") or "", "names": [str(n) for n in names[:8]],
+                      # ההקשר שהוצג בשאלה (שמור בשורה): המקום מזוהה גם לפיו — טז42 — רק כשהמילים של התשובה הן של השורה
+                      **({"ctx": {"before": list(item.get("context_before") or [])[-2:], "after": list(item.get("context_after") or [])[:2]}}
+                         if not ans.get("old_key") or ans.get("old_key") == item.get("old_key") else {})}
 
 
 def _same(a, b) -> bool:
@@ -670,13 +702,21 @@ def targets_from(args_all: bool, explicit: list[str] | None) -> list[tuple[str, 
 
 
 def _audio_duration(path: str) -> float | None:
+    import tempfile
+    fd, tmp = tempfile.mkstemp(suffix=".txt")
+    os.close(fd)
     try:
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path],
-                             capture_output=True, text=True, timeout=30, creationflags=flags).stdout.strip()
+        _run_media(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", path], 30, tmp)
+        with open(tmp, encoding="utf-8", errors="replace") as fh:
+            out = fh.read().strip()
         return float(out) if out else None
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 ANSWERED = ("answered", "applied", "conflict")                     # שורה שיש עליה תשובה של המשתמש
@@ -823,10 +863,22 @@ def push(cloud, targets: list[tuple[str, str]], limit: int = 0, dry: bool = Fals
 
 
 # ====================================================================== הרצה
+def _holder_alive(path: str) -> bool:
+    """האם התהליך שכתב את הנעילה עדיין קיים. כשאי אפשר לדעת — מניחים שכן (כמו קודם)."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            pid = int(fh.read().strip() or 0)
+        import psutil
+        return pid > 0 and psutil.pid_exists(pid)
+    except (OSError, ValueError, ImportError):
+        return True
+
+
 def _lock() -> bool:
-    """הרצה אחת בכל פעם. נעילה ישנה (יותר מחצי שעה) — נחשבת תקועה ונלקחת."""
+    """הרצה אחת בכל פעם. נעילה ישנה (יותר מחצי שעה), או של תהליך שכבר לא קיים (10.12.2026: סבב שנתקע ונעצר
+    השאיר נעילה, והסבב הבא יצא בלי לעבוד) — נלקחת."""
     os.makedirs(os.path.dirname(LOCK_PATH), exist_ok=True)
-    if os.path.exists(LOCK_PATH) and time.time() - os.path.getmtime(LOCK_PATH) < 1800:
+    if os.path.exists(LOCK_PATH) and time.time() - os.path.getmtime(LOCK_PATH) < 1800 and _holder_alive(LOCK_PATH):
         return False
     with open(LOCK_PATH, "w") as fh:
         fh.write(str(os.getpid()))

@@ -356,7 +356,7 @@ def _suggest_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, ru
     ref, show, n = sc.base_ref, sc.base_show, len(sc.base_ref)
     busy = [not k for k in (sc.base_known or [True] * n)]
     for s, e in _spot_spans(set_id, folder, state).values():   # מקום שמיעה: פתוח — ההצעה מוצגת בתוך השאלה שלו;
-        for k in range(s, min(e, n)):                           # הוכרע — המשתמש כבר שמע והחליט, ולא שואלים שוב
+        for k in (range(max(0, s - 1), min(n, s + 1)) if s == e else range(s, min(e, n))):   # הוכרע — לא שואלים שוב
             busy[k] = True
     for c in corrs:
         if c.get("spot") is None:
@@ -479,7 +479,8 @@ def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
     ref, show, n = sc.base_ref, sc.base_show, len(sc.base_ref)
     blocked = [not k for k in (sc.base_known or [True] * n)]
     for s, e in _spot_spans(set_id, folder, state).values():   # מקום שמיעה: שייך לרמה ב, או שכבר נשמע
-        for k in range(s, e):
+        # מקום שהוכרע "לא נאמר כלום" תופס אפס מילים: חוסמים את שתי השכנות, אחרת המילה שנמחקה נשאלת שוב דרכן (טז42)
+        for k in (range(max(0, s - 1), min(n, s + 1)) if s == e else range(s, e)):
             blocked[k] = True
     decided = [False] * n
     lost = [False] * n                  # תיקון שלא חל (המילים שלו כבר לא שם): המקום עדיין לא נשאל, אבל נספר בנפרד
@@ -732,7 +733,7 @@ def _listen_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, sta
         score = disagree - 0.001 * min(len(groups[0]["key"].split()), 99)     # שווים — הקצר קודם (קל לשמוע)
         out.append({"id": f"s:{sid}", "kind": "listen", "tier": "b", "score": round(score, 3),
                     "why": f"עוד לא הוכרע בשמיעה · {disagree} מתוך {total} נוסחים כתבו אחרת מהנפוץ",
-                    "spot_id": sid, "ref_start": span[0] if span else spot.get("a"), "ref_end": span[1] if span else spot.get("b"),
+                    "spot_id": sid, "ref_start": span[0] if span else None, "ref_end": span[1] if span else None,   # טז42: לא מספור הנוסח הראשי
                     "t0": spot.get("start"), "t1": spot.get("end"),
                     "before": (spot.get("before") or "").split()[-CTX:], "place": main_v["text"] if main_v else "",
                     "after": (spot.get("after") or "").split()[:CTX],
@@ -862,8 +863,11 @@ def decide(body: dict, via: str = "desktop") -> dict:
     else:
         raise ValueError("חסרה תשובה")
     if kind == "ref":
+        ctx = body.get("ctx") if isinstance(body.get("ctx"), dict) else {}
+        shown_ctx = {side: [_clean(w) for w in (ctx.get(side) or [])[:3] if _clean(w)] if isinstance(ctx.get(side), list) else []
+                     for side in ("before", "after")}
         return _decide_ref(set_id, item_id, a, b, decision, text, certain, source, session, via, dry,
-                           str(body.get("old_key") or ""))
+                           str(body.get("old_key") or ""), shown_ctx)
     return _decide_listen(set_id, item_id, a, decision, text, certain, source, session, via, dry)
 
 
@@ -1344,13 +1348,23 @@ def remove_rule(body: dict, via: str = "desktop") -> dict:
     return {"kind": "rule-off", "saved": True, "rule": rule}
 
 
-def _relocate(ref: list[str], s: int, e: int, old_key: str) -> tuple[int, int]:
-    """המקום כשהשאלה הוצגה ← המקום עכשיו (הסרגל יכול לזוז כשמקום שמיעה לפניו הוכרע)."""
-    if not old_key or " ".join(ref[s:e]) == old_key:
+def _relocate(ref: list[str], s: int, e: int, old_key: str, ctx: dict | None = None) -> tuple[int, int]:
+    """המקום כשהשאלה הוצגה ← המקום עכשיו (הסרגל יכול לזוז כשמקום שמיעה לפניו הוכרע).
+    ctx (טז42, 10.12.2026): המילים שהוצגו לפני המקום ואחריו, מנורמלות. כשיש — מקום "זהה" רק אם גם ההקשר תואם:
+    אחרי תזוזה, אותה מילה ("לשער") יכולה לשבת במקרה באותו מספר, והתשובה הייתה חלה עליה בשקט."""
+    before, after = list((ctx or {}).get("before") or []), list((ctx or {}).get("after") or [])
+
+    def ctx_ok(st: int, en: int) -> bool:
+        b = before[len(before) - min(len(before), st):] if before else []
+        a = after[:min(len(after), len(ref) - en)] if after else []
+        return ref[st - len(b):st] == b and ref[en:en + len(a)] == a
+
+    if not old_key or (" ".join(ref[s:e]) == old_key and ctx_ok(s, e)):
         return s, e
     words = old_key.split()
     n = len(words)
-    hits = [st for d in range(1, 80) for st in (s + d, s - d) if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words]
+    hits = [st for d in range(1, 80) for st in (s + d, s - d)
+            if 0 <= st and st + n <= len(ref) and ref[st:st + n] == words and ctx_ok(st, st + n)]
     # מקום של מילה אחת (למשל שאלה שכלל פתח על מילה שחוזרת הרבה): כשיש בסביבה יותר ממופע אחד של אותה מילה אי אפשר
     # לדעת לאיזה מהם התכוונה התשובה, ולכן היא לא מוחלת — והשאלה תוצג שוב (תוקן 09.12 אחרי ביקורת: קודם נבחר הקרוב).
     if len(hits) == 1:                                              # גם לרצף של כמה מילים: רק כשאין ספק לאן הוא זז
@@ -1358,18 +1372,20 @@ def _relocate(ref: list[str], s: int, e: int, old_key: str) -> tuple[int, int]:
     raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
 
 
-def _decide_ref(set_id, item_id, s, e, decision, text, certain, source, session, via, dry, old_key) -> dict:
+def _decide_ref(set_id, item_id, s, e, decision, text, certain, source, session, via, dry, old_key, ctx=None) -> dict:
     sc = decisions.base_scorer(set_id, item_id)
+    to_words = ec._to_words(sc)
+    norm_ctx = {side: to_words(" ".join((ctx or {}).get(side) or [])) for side in ("before", "after")} if ctx else None
     with _ext_lock():                     # אותו מנעול כמו החלטה בדף ההקלטה: בדיקה ושמירה ברצף אחד
-        shown_at = (s, e)
-        s, e = _relocate(sc.base_ref, s, e, old_key)
-        if (s, e) != shown_at:
-            # המקום זז. אם הוא "נמצא" בתוך מקום שמיעה שכבר הוכרע — אלה אותן מילים במקום אחר, ולא המקום שנשאל (ביקורת 09.12)
-            folder = listen_folder(set_id, item_id)
-            state = _routes().read_state(folder) if folder else {}
-            for sid, (x, y) in (_spot_spans(set_id, folder, state).items() if folder else []):
-                if x < e and s < y and (state.get("decisions") or {}).get(str(sid)) is not None:
-                    raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
+        s, e = _relocate(sc.base_ref, s, e, old_key, norm_ctx)
+        # מקום בתוך מקום שמיעה שכבר הוכרע — לא המקום שנשאל: השמיעה קובעת (ביקורת 09.12). נבדק תמיד, לא רק כשהמקום זז,
+        # וגם ליד מקום שהוכרע "לא נאמר כלום" (אפס מילים) — טז42, 10.12.2026
+        folder = listen_folder(set_id, item_id)
+        state = _routes().read_state(folder) if folder else {}
+        for sid, (x, y) in (_spot_spans(set_id, folder, state).items() if folder else []):
+            inside = (x < e and s < y) or (x == y and s <= x <= e)
+            if inside and (state.get("decisions") or {}).get(str(sid)) is not None:
+                raise Conflict("לא הוחל: המקום השתנה מאז שהוצג")
         taken = [c for c in rcorr.corrections(set_id, item_id)
                  if c.get("spot") is None and c["ref_start"] < e and s < c["ref_end"]]
         if taken:
@@ -1415,7 +1431,7 @@ def _typed_words(set_id: str, item_id: str, spot: dict, text: str) -> list[str] 
     if item:
         for r in item.get("readings") or []:
             shown.update(reference_words(str(r.get("text") or "")))
-        for w in (item.get("context_before") or []) + (item.get("context_after") or []):
+        for w in list(item.get("before") or []) + list(item.get("after") or []):
             shown.update(reference_words(str(w)))
     return [w for w in reference_words(text) if w not in shown]
 

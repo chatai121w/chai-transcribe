@@ -414,6 +414,38 @@ def test_new_place_never_overwrites_a_row_the_user_already_answered():
     assert third[0]["place_key"].startswith("r:10-11~") and third[0]["place_key"] != keys[0]
 
 
+def test_a_lock_left_by_a_process_that_is_gone_is_taken(tmp_path, monkeypatch):
+    """10.12.2026: סבב שנתקע ונעצר השאיר נעילה, והסבב הבא יצא ("סנכרון אחר כבר רץ"). נעילה של תהליך שלא קיים נלקחת;
+    נעילה של תהליך חי — לא."""
+    lock = tmp_path / "sync.lock"
+    monkeypatch.setattr(crs, "LOCK_PATH", str(lock))
+    lock.write_text("999999999")                                   # תהליך שלא קיים
+    assert crs._lock() and lock.read_text() == str(os.getpid())
+    assert not crs._lock()                                         # התהליך הזה חי: הנעילה שלו לא נלקחת
+    crs._unlock()
+    assert not lock.exists()
+
+
+def test_a_stuck_audio_tool_does_not_freeze_the_sync(monkeypatch):
+    """10.12.2026: תוכנת השמע נתקעה במחשב, והסנכרון נתקע איתה מ-14:44 (התשובות מהטלפון לא נקלטו). עכשיו: אחרי הזמן
+    הקצוב ממשיכים, ובאותו סבב לא מפעילים אותה שוב — וגם מדידת האורך מחזירה "לא ידוע" במקום להיתקע."""
+    import subprocess
+    import time
+    monkeypatch.setattr(crs, "_MEDIA", {"broken": False})
+    slow = [sys.executable, "-c", "import time; time.sleep(60)"]
+    t0 = time.time()
+    with pytest.raises(subprocess.TimeoutExpired):
+        crs._run_media(slow, 1)
+    assert time.time() - t0 < 10 and crs._MEDIA["broken"]
+    t1 = time.time()
+    with pytest.raises(subprocess.TimeoutExpired):
+        crs._run_media([sys.executable, "-c", "print(1)"], 30)       # באותו סבב: לא מנסים שוב
+    assert time.time() - t1 < 1
+    assert crs._audio_duration("לא-קיים.mp3") is None
+    monkeypatch.setattr(crs, "_MEDIA", {"broken": False})
+    assert crs._run_media([sys.executable, "-c", "print(1)"], 30) == 0       # תוכנה שעובדת: כרגיל
+
+
 def test_answer_goes_to_the_words_the_user_saw_even_if_the_row_got_another_place():
     """טז25/טז31 (10.12.2026): הסרגל זז במילה, והשורה בענן שהטלפון הציג עליה "פתוח" קיבלה את התוכן של "אחר".
     התשובה נשלחה עם המילים שהמשתמש ראה ("פתוח") — והן קובעות לאן היא הולכת, ולא המילים שבשורה עכשיו."""

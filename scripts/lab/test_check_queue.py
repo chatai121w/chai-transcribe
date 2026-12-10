@@ -602,6 +602,58 @@ def test_a_decision_that_lost_its_place_is_counted_apart_and_not_as_decided(zil)
     assert q1["stats"]["stale"] == 1 and q1["stale"] == 1 and q1["stats"]["excluded"] == excluded
 
 
+def test_answer_after_a_shift_lands_on_the_shown_place_not_on_a_twin_word():
+    """טז42 מקרה ב (10.12.2026): אחרי שהסרגל התקצר, במספר הישן של השאלה יושבת במקרה אותה מילה ("לשער" השנייה).
+    בלי ההקשר — התשובה הייתה חלה עליה בשקט. עם ההקשר שהוצג — המקום הנכון נמצא; כשההקשר לא נמצא — לא מוחלים."""
+    ruler = "בו חלל מגוב המטע מהשולחון יצטרך לשער נגד כל הכיסוי אם צריך לשער כנגד כל הכיסוי".split()
+    assert ruler[6] == ruler[12] == "לשער"
+    shown = {"before": ["מהשולחון", "יצטרך"], "after": ["נגד", "כל"]}
+    assert cq._relocate(ruler, 12, 13, "לשער") == (12, 13)                  # בלי הקשר: כמו קודם (המילה הלא נכונה)
+    assert cq._relocate(ruler, 12, 13, "לשער", shown) == (6, 7)              # עם ההקשר: המקום שהמשתמש שמע
+    assert cq._relocate(ruler, 6, 7, "לשער", shown) == (6, 7)                # לא זז: נשאר
+    with pytest.raises(cq.Conflict):
+        cq._relocate(ruler, 12, 13, "לשער", {"before": ["אין", "כזה"], "after": []})
+    assert cq._relocate(ruler, 0, 1, "בו", {"before": ["משהו", "שלפני"], "after": ["חלל"]}) == (0, 1)   # בקצה הטקסט
+
+
+@needs_zil
+def test_the_shown_context_reaches_the_relocation_and_a_wrong_one_is_refused(zil):
+    """טז42: ההקשר שנשלח עם התשובה (מהדף במחשב, או מהשורה בענן) עובר ניקוי ומגיע לאיתור המקום."""
+    q = next(x for x in cq.build("zilberman", "lesson")["items"] if x["kind"] == "ref" and x.get("before") and x.get("after"))
+    body = {"set": "zilberman", "item": "lesson", "id": q["id"], "answer": {"text": q["place"]}, "old_key": q["old_key"], "dry_run": True}
+    assert cq.decide({**body, "ctx": {"before": q["before"][-2:], "after": q["after"][:2]}})["dry_run"]
+    with pytest.raises(cq.Conflict):
+        cq.decide({**body, "ctx": {"before": ["מילהשלאשם", "בכלל"], "after": []}})
+    assert cq.decide(body)["dry_run"]                                        # בלי הקשר (גרסה ישנה): כמו קודם
+    item = {"set_id": "zilberman", "item_id": "lesson", "place_key": q["id"], "old_key": q["old_key"],
+            "context_before": q["before"], "context_after": q["after"]}
+    sent = crs_answer = __import__("cloud_review_sync").answer_to_request({"id": "b" * 8, "kind": "pick", "chosen_text": q["place"],
+                                                                           "old_key": q["old_key"]}, item)[1]
+    assert sent["ctx"] == {"before": q["before"][-2:], "after": q["after"][:2]} and crs_answer is sent
+
+
+@needs_zil
+def test_a_place_decided_as_nothing_said_blocks_its_neighbours(zil):
+    """טז42 מקרה א: מקום שמיעה שהוכרע "לא נאמר כלום" תופס אפס מילים בסרגל. קודם המילה שנמחקה נשאלה שוב דרך המילה
+    השכנה ("מקופל, אז" מול "מקופל,"), ובחירה בנוסח המוביל הייתה מחזירה אותה. עכשיו השכנות לא נשאלות."""
+    state = lcr.read_state(zil)
+    spans = cq._spot_spans("zilberman", zil, state)
+    empty = [a for sid, (a, b) in spans.items() if a == b and (state.get("decisions") or {}).get(str(sid)) not in (None, "unclear")]
+    assert empty                                                     # בשיעור יש מקום כזה (49)
+    for q in cq.build("zilberman", "lesson")["items"]:
+        if q["kind"] == "ref" and q.get("ref_start") is not None:
+            assert not any(q["ref_start"] <= a <= q["ref_end"] for a in empty), q["id"]
+
+
+@needs_zil
+def test_a_listen_question_without_a_place_on_the_ruler_has_no_ruler_numbers(zil, monkeypatch):
+    """טז42 מקרה ג: שאלת שמיעה שאין לה מקום בסרגל קיבלה מספרים של הנוסח הראשי — מערכת מספור אחרת."""
+    monkeypatch.setattr(cq, "_spot_spans", lambda *a, **k: {})
+    cq._CACHE.clear()
+    listen = [q for q in cq.build("zilberman", "lesson")["items"] if q["kind"] == "listen"]
+    assert listen and all(q["ref_start"] is None and q["ref_end"] is None for q in listen)
+
+
 @needs_zil
 def test_open_place_that_left_the_queue_is_fixed_and_confirmed_word_by_word(zil, monkeypatch):
     """09.12.2026 — נמצא בשיעור האמיתי: מקום שמיעה פתוח שתוקנה בו מילה אחת יוצא מהתור, ושאר המילים שלו נשארות
