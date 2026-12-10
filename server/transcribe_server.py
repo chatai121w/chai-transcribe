@@ -517,10 +517,22 @@ def _check_ffmpeg() -> bool:
     if _ffmpeg_available is not None:
         return _ffmpeg_available
     import subprocess
+    # בלי צינורות פלט, ובלי לחכות לתהליך אחרי שנגמר הזמן (10.12.2026): התוכנה נתקעה במחשב בתהליך שאי אפשר לעצור,
+    # ו-subprocess.run חיכה לו לנצח אחרי הזמן הקצוב — כל בקשות השרת נתקעו אחרי בדיקת המצב הראשונה
     try:
-        subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5)
-        _ffmpeg_available = True
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+        proc = subprocess.Popen(["ffmpeg", "-nostdin", "-version"], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (FileNotFoundError, OSError):
+        _ffmpeg_available = False
+        return False
+    try:
+        proc.wait(timeout=5)
+        _ffmpeg_available = proc.returncode == 0
+    except subprocess.TimeoutExpired:
+        try:
+            proc.kill()
+        except OSError:
+            pass
         _ffmpeg_available = False
     return _ffmpeg_available
 
