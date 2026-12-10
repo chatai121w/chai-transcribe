@@ -1802,7 +1802,10 @@ export default function Review() {
     // 09.12.2026: כשהמתג "תיקון מילה במילה" פועל, גם במקום המודגש שלמעלה כל מילה נוגעים בה לבדה ומתקנים רק אותה
     const pWords = placeWords(), pFixes = placeFixes(), hasFixes = Object.keys(pFixes).length > 0;
     // מצב עריכה ("נבדקו"): המקום המודגש מציג את התשובה שכבר ניתנה, בירוק עם מסגרת צהובה. "הבא" משאיר אותה; נוסח אחר מחליף
-    const prior = editMode && !held ? editMode.answers[cur.id] : undefined;
+    // 10.12.2026 (המשתמש: "אני בוחר משהו, הוא עושה משהו אחר"): גם תשובה שנשמרה עכשיו ומחכה במקום מוצגת על המקום המודגש.
+    // קודם, מיד אחרי הבחירה, המקום חזר להציג את הטקסט הגולמי של המנוע — ונראה כאילו נשמר משהו אחר.
+    const prior = held && held.itemId === cur.id ? { answerId: held.opId, shown: held.shown }
+      : editMode ? editMode.answers[cur.id] : undefined;
     const placeEdit = (editWords || hasFixes) && pWords.length > 0 && !prior;
     const pFixedText = hasFixes ? piecesText(mergeFixes(pWords, pFixes, pWords)) : "";
     const room = marginsInClip({ t0: cur.t0, t1: cur.t1, clip_t0: cur.clip_t0, clip_t1: cur.clip_t1, hasClip: !cur.audio_url });

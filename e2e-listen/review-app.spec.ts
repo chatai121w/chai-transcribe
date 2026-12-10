@@ -1745,3 +1745,22 @@ test('הודעה למחשב מתוך האפליקציה: נשלחת עם המס�
   await expect(sheet).toHaveCount(0);
   await expect(page.getByTestId('rv-place')).toHaveText('גדרה');             // נשארים באותה שאלה
 });
+
+test('אחרי בחירה, המקום המודגש מציג את מה שבחרת — ולא את הטקסט הגולמי של המנוע (10.12.2026, 18:00)', async ({ page }) => {
+  // המשתמש: "אני בוחר משהו, הוא עושה משהו אחר" — התשובה נשמרה נכון, אבל המקום המודגש חזר להציג את הטקסט של המנוע
+  await fakeQueue(page, STANDARD);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await toggle(page, 'rv-advance');                                         // נשארים בשאלה אחרי תשובה
+  const place = page.getByTestId('rv-place');
+  await expect(place).toHaveText('מילה0');
+  await page.locator('.rv-ans', { hasText: 'מלה0' }).first().tap();
+  await expect(page.getByTestId('rv-held')).toContainText('מלה0');
+  await expect(place).toHaveText('מלה0');                                   // המקום מציג את הבחירה
+  await expect(place).toHaveAttribute('data-answered', '1');
+  await page.getByTestId('rv-bar-next').tap();                              // ובשאלה הבאה — שוב הטקסט שלה
+  await expect(place).toHaveText('מילה1');
+  await expect(place).not.toHaveAttribute('data-answered', '1');
+  await page.getByTestId('rv-prev').tap();                                  // "הקודם": חוזרים, והתשובה מוצגת על המקום
+  await expect(place).toHaveText('מלה0');
+});
