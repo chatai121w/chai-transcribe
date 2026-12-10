@@ -96,27 +96,23 @@ def test_counting_reads_the_frozen_copy_and_never_the_live_folder(frozen_zil):
 
 @needs_data
 def test_record_scores_exactly_like_the_board():
-    """שתי דרכי חישוב, אותה תשובה: מעבדת ההנחיות, והלוח של ההשוואה החיצונית שבונה את השורות בעצמו."""
+    """שלוש דרכי חישוב, אותה תשובה: מעבדת ההנחיות, הספירה הישירה (המסלול של --known-only: load_versions +
+    words_norm + score_known), והלוח של ההשוואה החיצונית שבונה את השורות בעצמו."""
+    from listen_compare import load_versions
     rows = {r["name"]: r for r in ec.board("zilberman", "lesson")["rows"]}
     known = sum(k for _, k in lab.reference())
     assert known > 0
-    for path in (RECORD_TXT, AGAIN_TXT):
+    on_board = [os.path.join(lab.OLD_DIR, os.path.basename(RECORD_TXT)), AGAIN_TXT]
+    others = [os.path.join(lab.OLD_DIR, name + ".txt") for name in ("מאומן-ועוד-אופוס", "מילאי")]
+    for path in on_board + others:
+        name = os.path.splitext(os.path.basename(path))[0]
         s = lab.score_text(read(path))
         assert s["known"] == known and s["errors"] + s["correct"] == known and 0 <= s["errors"] <= known
         assert s["percent"] == round(100.0 * s["correct"] / known, 2)
-        row = rows[os.path.splitext(os.path.basename(path))[0]]
-        assert (row["correct"], row["words"]) == (s["correct"], s["known"])
-
-
-@needs_data
-def test_parity_with_known_only_path():
-    """אותו מספר כמו המסלול של --known-only (load_versions + words_norm + score_known)."""
-    from listen_compare import load_versions
-    versions = load_versions(lab.OLD_DIR, lab.UNTIL)[0]
-    for name in ("מאומן-ועוד-פייבל", "מאומן-ועוד-אופוס", "מילאי"):
-        expected = rr.score_known(lab.reference(), rr.words_norm(versions[name]))
-        s = lab.score_text(read(os.path.join(lab.OLD_DIR, name + ".txt")))
-        assert (s["errors"], s["known"]) == expected
+        version = load_versions(os.path.dirname(path), lab.UNTIL)[0][name]
+        assert rr.score_known(lab.reference(), rr.words_norm(version)) == (s["errors"], s["known"])
+        if path in on_board:
+            assert (rows[name]["correct"], rows[name]["words"]) == (s["correct"], s["known"])
 
 
 @needs_data
