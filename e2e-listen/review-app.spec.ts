@@ -2096,3 +2096,23 @@ test('נגיעה קצרה פותחת תמיד את החלונית של כל המ
   await expect(page.getByTestId('rv-cpop')).toBeVisible();
   await expect(page.getByTestId('rv-wpop')).toHaveCount(0);
 });
+
+test('שאלה פתוחה שתוקנה בה מילה: "הבא" שומר אותה עם המילה שתוקנה ועובר הלאה — גם כשהמעבר האוטומטי כבוי (11.12.2026)', async ({ page }) => {
+  // המשתמש: "כן, לשמור עם המילה שתיקנתי"
+  await fakeQueue(page, [LONG, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await toggle(page, 'rv-advance');                                           // המעבר האוטומטי כבוי
+  const place = page.getByTestId('rv-place');
+  await longPress(page, '[data-testid="rv-lw"] >> nth=2');
+  await page.getByTestId('rv-cinput').fill('בבישול');
+  await page.getByTestId('rv-csave').tap();
+  await page.getByTestId('rv-bar-next').tap();
+  expect(await lastAnswer(page)).toMatchObject({ kind: 'typed', typed: 'ויש מחמירים בבישול דאפילו בשביל' });
+  await expect(place).toHaveText('מילה0');                                    // עבר לשאלה הבאה
+  // שאלה בלי תיקון: "הבא" לא שומר כלום — רק עובר
+  const before = await page.getByTestId('review-app').getAttribute('data-rv-last');
+  await page.getByTestId('rv-bar-next').tap();
+  await expect(place).toHaveText('מילה1');
+  expect(await page.getByTestId('review-app').getAttribute('data-rv-last')).toBe(before);
+});

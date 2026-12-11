@@ -971,7 +971,8 @@ export default function Review() {
   /** `certain`: "ודאי" מהחלונית של המילה — תשובה אחת ודאית, בלי לשנות את המתג "ודאי" שבתחתית. */
   /** stay: נשארים בשאלה גם כשהמעבר האוטומטי פועל (תיקון של מילה אחת בתשובה קיימת).
       anchor: המילים של התשובה לפני התיקון, והמילים שנקבעו בה — כדי שיישארו קבועות גם על נוסח אחר שייבחר אחר כך. */
-  type AnswerMore = { stay?: boolean; anchor?: { base: string[]; fixes: Record<number, string> } };
+  // next: עוברים לשאלה הבאה גם כשהמעבר האוטומטי כבוי ("הבא" ששומר את המילים שתוקנו)
+  type AnswerMore = { stay?: boolean; next?: boolean; anchor?: { base: string[]; fixes: Record<number, string> } };
   const answer = async (kind: "pick" | "typed" | "unclear", text: string | null, reading?: Reading, idx?: number, certain?: boolean, more?: AnswerMore) => {
     if (!cur || busy.current) return;
     busy.current = true;
@@ -1018,7 +1019,7 @@ export default function Review() {
       setAnsFix(m => { const c = { ...m }; if (anchor) c[itemId] = { opId: op.id, ...anchor }; else delete c[itemId]; return c; });
     }
     const after = answerCurrent(q, op.id);
-    if (prefs.advance && !more?.stay) window.setTimeout(() => goNext(after), 140);
+    if ((prefs.advance || more?.next) && !more?.stay) window.setTimeout(() => goNext(after), 140);
     else {
       // המתג כבוי: נשמר, ונשארים בשאלה. "לשאלה הבאה" מעביר; תשובה אחרת מחליפה; "בטל" מבטל
       setTyping(false);
@@ -1047,7 +1048,7 @@ export default function Review() {
   // ---- החלונית של המילה המודגשת
   const placeReading = () => cur?.readings.find(r => r.text === cur.place) ?? cur?.readings.find(r => r.is_ref || r.is_main);
   const openWordPop = () => { if (cur) setWordPop({ no: false, text: cur.place || "" }); };
-  const popYes = (certain: boolean) => {
+  const popYes = (certain: boolean, next?: boolean) => {
     if (!cur) return;
     // מקום שכבר נענה (נמצא בביקורת): "אישור" / "כן" / "ודאי" = מה שמוצג במקום המודגש נכון — ולא הטקסט של המנוע
     const p = curPrior();
@@ -1063,11 +1064,11 @@ export default function Review() {
     const r = placeReading();
     if ((!r || r.text !== cur.place) && Object.keys(placeFixes()).length) {       // המקום אינו אחד הנוסחים: שומרים אותו עם המילים שנקבעו
       const base = placeWords(), fixes = placeFixes(), text = piecesText(mergeFixes(base, fixes, base));
-      void answer(text ? "typed" : "pick", text, undefined, undefined, certain || undefined, { anchor: { base, fixes } });
+      void answer(text ? "typed" : "pick", text, undefined, undefined, certain || undefined, { anchor: { base, fixes }, next });
       return;
     }
-    if (r) chooseReading(r, cur.readings.indexOf(r), certain || undefined);
-    else void answer("pick", cur.place, undefined, undefined, certain || undefined);
+    if (r) chooseReading(r, cur.readings.indexOf(r), certain || undefined, next);
+    else void answer("pick", cur.place, undefined, undefined, certain || undefined, { next });
   };
   const popNo = () => {
     if (!cur) return;
@@ -1433,13 +1434,13 @@ export default function Review() {
     return { text, changed: text !== words.join(" "), pieces };
   };
   /** אישור של נוסח: אם נקבעו מילים למעלה, נשמר הנוסח עם המילים שנקבעו. */
-  const chooseReading = (r: Reading, ri: number, certain?: boolean) => {
+  const chooseReading = (r: Reading, ri: number, certain?: boolean, next?: boolean) => {
     const f = fixedReading(r), b = placeBase();
     // המילים שנקבעו עוברות לנוסח שנבחר, ונשארות קבועות עליו
     const anchor = Object.keys(b.fixes).length ? moveFixes(b.words, b.fixes, readingWords(r)) : undefined;
-    if (f.changed && f.text) void answer("typed", f.text, r, ri, certain, { anchor });
-    else if (f.changed) void answer("pick", "", undefined, undefined, certain);      // כל המילים נמחקו: "המילים לא נאמרו"
-    else void answer("pick", r.text, r, ri, certain, { anchor });
+    if (f.changed && f.text) void answer("typed", f.text, r, ri, certain, { anchor, next });
+    else if (f.changed) void answer("pick", "", undefined, undefined, certain, { next });      // כל המילים נמחקו: "המילים לא נאמרו"
+    else void answer("pick", r.text, r, ri, certain, { anchor, next });
   };
   /** שומר מיד את התשובה הקיימת עם המילים שנקבעו בה, ונשאר בשאלה. */
   const saveFixed = (base: string[], fixes: Record<number, string>) => {
@@ -1580,7 +1581,12 @@ export default function Review() {
     void answer("typed", text);
   };
 
-  const skip = () => { if (held) goNext(held.state); else goNext(editMode ? passCurrent(q) : skipCurrent(q)); };
+  const skip = () => {
+    if (held) { goNext(held.state); return; }
+    // 11.12.2026 (המשתמש: "כן, לשמור עם המילה שתיקנתי"): בשאלה פתוחה שתוקנה בה מילה, "הבא" שומר את המקום עם המילים שתוקנו ועובר הלאה
+    if (cur && !curPrior() && Object.keys(placeFixes()).length) { popYes(false, true); return; }
+    goNext(editMode ? passCurrent(q) : skipCurrent(q));
+  };
   /** "הקודם" (10.12.2026): חזרה לשאלה שעברת עליה. אם ענית עליה — התשובה מוצגת כמו תשובה שמחכה במקום:
    *  "הבא" משאיר אותה, תשובה אחרת מחליפה אותה, "בטל" מבטל אותה. */
   /** לאן "הקודם" יכול לחזור. base: התור כולל התשובה שנשמרה עכשיו על השאלה הנוכחית ומחכה במקום (נמצא בביקורת: בלי זה
