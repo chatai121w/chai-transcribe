@@ -43,7 +43,7 @@ DECISIONS = {"theirs": "הם צדקו", "ours": "אנחנו צדקנו", "both_w
              "word": "תיקון מילה"}
 
 # תיקיות שהסרגל שלהן נבנה מהן (לבוני סרגל שמקבלים תיקייה ולא שם מבחן)
-FOLDER_KEYS = {"zilberman": ("zilberman", "lesson")}
+FOLDER_KEYS = {"zilberman": ("zilberman", "lesson"), "shapira-chanukah": ("shapira", "lesson")}
 
 _SAFE = re.compile(r"^[\w֐-׿\-. ]{1,120}$")
 

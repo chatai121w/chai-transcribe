@@ -91,6 +91,14 @@ SETS = {
         "unit": "מילים ידועות", "overlap": False,
         "overlap_why": "לא ידוע שהשיעור פורסם במאגר שמנועים מתאמנים עליו.",
     },
+    "shapira": {
+        "title": "שיעור רבי משה שפירא · חנוכה",
+        "about": "שיעור של רבי משה שפירא לחנוכה, 22 דקות. אין לו טקסט נכון מלא: נספרות רק מילים ידועות — מילים "
+                 "שכל המנועים כתבו זהה, ומקומות שהוכרעו בשמיעה. בדיוק כמו שיעור זילברמן.",
+        "method": "אותה ספירה כמו בשיעור זילברמן: שגיאות מול טקסט הייחוס, רק במילים הידועות.",
+        "unit": "מילים ידועות", "overlap": False,
+        "overlap_why": "לא ידוע שהשיעור פורסם במאגר שמנועים מתאמנים עליו.",
+    },
     "clean-gemara": {
         "title": "5 שיעורי גמרא נקיים",
         "about": "שיעורי גמרא שהועלו אחרי 03.12.2026, ולכן לא יכלו להיות באימון של אף מנוע. הציון לפי ההכרעות "
@@ -237,6 +245,39 @@ def _clean_gemara_folders() -> list[str]:
 GEMARA_3MIN = ["unseen_166834", "unseen_264795", "unseen_132612"]
 ZIL_OLD, ZIL_NEW = os.path.join(BP, "zilberman"), os.path.join(BP, "zilberman-0612")
 ZIL_UNTIL = 2040.0
+# שיעורים שהטקסט הנכון שלהם נבנה מהכרעות בשמיעה, בתיקייה אחת (12.12.2026: נוסף שיעור שפירא לחנוכה, בדיוק כמו זילברמן).
+# folder — דף השמיעה שההכרעות שלו בונות את הסרגל; more — תיקיות נוספות עם נוסחים לספירה בלבד; until — רק מילים
+# שמתחילות לפני השנייה הזאת; audio — ההקלטה בתוך folder; lab — תיקיית מעבדת ההנחיות (prompt-lab), אם יש.
+# התיקיות נקראות רק דרך lesson_folder / lesson_more: בזילברמן הן ZIL_OLD ו-ZIL_NEW בשעת הקריאה, כי הבדיקות מפנות
+# את ZIL_OLD לעותק זמני — וכך שום בדיקה לא כותבת לתיקייה האמיתית.
+KNOWN_LESSONS = {
+    "zilberman": {"folder": None, "more": None, "until": ZIL_UNTIL, "audio": "זילברמן-34-דקות.mp3",
+                  "lab": "zilberman", "title": "שיעור זילברמן · 34 דקות"},
+    "shapira": {"folder": os.path.join(BP, "shapira-chanukah"), "more": [], "until": 1400.0,
+                "audio": "שפירא-חנוכה-22-דקות.mp3", "lab": None, "title": "רבי משה שפירא · חנוכה · 22 דקות"},
+}
+
+
+def lesson_folder(set_id: str) -> str:
+    """תיקיית השמיעה של שיעור מהרשימה."""
+    return ZIL_OLD if set_id == "zilberman" else KNOWN_LESSONS[set_id]["folder"]
+
+
+def lesson_more(set_id: str) -> list[str]:
+    """תיקיות נוספות עם נוסחים של אותו שיעור (לספירה בלבד)."""
+    return [ZIL_NEW] if set_id == "zilberman" else list(KNOWN_LESSONS[set_id]["more"] or [])
+
+
+def lesson_of_folder(folder: str) -> str | None:
+    """איזה שיעור מהרשימה שייך לתיקיית השמיעה הזאת, או None."""
+    norm_ = lambda p: os.path.normcase(os.path.abspath(p))                # noqa: E731
+    return next((sid for sid in KNOWN_LESSONS if norm_(lesson_folder(sid)) == norm_(folder)), None)
+
+
+def lesson_until(folder: str) -> float:
+    """עד איזו שנייה נספר הסרגל של תיקיית שמיעה (ZIL_UNTIL כשהתיקייה אינה של שיעור מהרשימה — כמו עד היום)."""
+    sid = lesson_of_folder(folder)
+    return KNOWN_LESSONS[sid]["until"] if sid else ZIL_UNTIL
 
 
 GROUP_HE = {"general": "כללי", "israeli": "מגיד ישראלי"}
@@ -271,8 +312,8 @@ def list_items(set_id: str) -> list[dict]:
         out += [{"id": c["name"], "title": f"קטע {i} מתוך 30 · {c.get('seconds', '')} שניות · {c['name']}"}
                 for i, c in enumerate(clips, 1)]
         return out
-    if set_id == "zilberman":
-        return [{"id": "lesson", "title": "שיעור זילברמן · 34 דקות"}]
+    if set_id in KNOWN_LESSONS:
+        return [{"id": "lesson", "title": KNOWN_LESSONS[set_id]["title"]}]
     if set_id == "clean-gemara":
         return [{"id": f, "title": _clean_title(f)} for f in _clean_gemara_folders()]
     raise KeyError(set_id)
@@ -335,8 +376,8 @@ def audio_path(set_id: str, item_id: str) -> str | None:
         clip = next(c for c in clips if c["name"] == item_id)
         p = os.path.join(rc.AUDIO_DIR, clip["audio"])
         return p if os.path.exists(p) else None
-    if set_id == "zilberman":
-        p = os.path.join(ZIL_OLD, "זילברמן-34-דקות.mp3")
+    if set_id in KNOWN_LESSONS:
+        p = os.path.join(lesson_folder(set_id), KNOWN_LESSONS[set_id]["audio"])
         return p if os.path.exists(p) else None
     if set_id == "clean-gemara":
         p = os.path.join(BP, item_id, "audio.mp3")
@@ -569,15 +610,23 @@ class Scorer:
         correct = sum(count_masked(r, rc.normalise(t), k) for (_, r), t, k in zip(self.clips, parts, self.clip_known))
         return {"correct": correct, "words": sum(self.known), "split": True, "parts": parts}
 
-    # ---------- זילברמן: known_reference + score_known
+    # ---------- זילברמן (ושיעורים כמותו — KNOWN_LESSONS): known_reference + score_known
     def _init_zilberman(self):
+        self._init_known_lesson()
+
+    def _init_shapira(self):
+        self._init_known_lesson()
+
+    def _init_known_lesson(self):
         from relisten_rerun import known_reference, known_reference_base, reference_words, score_known, words_norm
         from listen_compare import load_versions
+        lesson = KNOWN_LESSONS[self.set_id]
+        LESSON, UNTIL = lesson_folder(self.set_id), lesson["until"]
         self._known_fn, self._words_norm = score_known, words_norm
         corrs = self.corr_for(self.item_id)
         # אותו בונה סרגל שמעבדת ההנחיות ו---known-only משתמשים בו; התיקונים מולבשים בתוכו
-        self.reference = known_reference(ZIL_OLD, ZIL_UNTIL, corrections=corrs)
-        base, self.times = known_reference_base(ZIL_OLD, ZIL_UNTIL, with_times=True)
+        self.reference = known_reference(LESSON, UNTIL, corrections=corrs)
+        base, self.times = known_reference_base(LESSON, UNTIL, with_times=True)
         self.base_ref, self.base_known = [w for w, _ in base], [k for _, k in base]
         self.base_show = self.base_ref           # מוחלף למטה בכתיב של הנוסח המוביל, כשהמילה זהה לספירה
         self.stale += rcorr.apply(self.base_ref, self.base_known, corrs, reference_words)["stale"]
@@ -585,14 +634,14 @@ class Scorer:
         self.ref = [w for w, _ in self.reference]
         self.known = [k for _, k in self.reference]
         self.mode = "known"
-        saved = _json(os.path.join(ZIL_OLD, "החלטות-שמורות.json"))
-        data = _json(os.path.join(ZIL_OLD, "השוואה.json"))
+        saved = _json(os.path.join(LESSON, "החלטות-שמורות.json")) or {}
+        data = _json(os.path.join(LESSON, "השוואה.json"))
         bulk = set(((saved.get("meta") or {}).get("bulk") or {}).keys())
         decided = sum(1 for k, v in (saved.get("decisions") or {}).items() if v not in (None, "unclear") and k not in bulk)
         self.decided = {"decided": decided, "total": len(data["spots"])}
         rows, seen = [], set()
-        for folder in (ZIL_NEW, ZIL_OLD):
-            words, _ = load_versions(folder, ZIL_UNTIL)
+        for folder in [*lesson_more(self.set_id), LESSON]:
+            words, _ = load_versions(folder, UNTIL)
             for name, version in words.items():
                 if name in seen or name.endswith("-4-קטעים") or name.endswith(".raw"):
                     continue
@@ -606,7 +655,7 @@ class Scorer:
                 rows[-1]["version"] = version
         # הרצות של מעבדת ההנחיות (תיקון בקלוד) — בלי כפילות של נוסח שכבר בטבלה
         seen_words = {tuple(words_norm(r["version"])) for r in rows}
-        for out in sorted(glob.glob(os.path.join(BP, "prompt-lab", "zilberman", "*", "output.txt"))):
+        for out in (sorted(glob.glob(os.path.join(BP, "prompt-lab", lesson["lab"], "*", "output.txt"))) if lesson["lab"] else []):
             version = [w for w in io.open(out, encoding="utf-8").read().split() if self._norm(w)]
             normed = tuple(words_norm(version))
             if normed in seen_words:
@@ -882,7 +931,7 @@ def examples_for(sc: Scorer, text: str, segments, ours_row: dict, k: int = 10) -
         ext_n, ours_n = sc._words_norm(ext_surface), sc._words_norm(ours_row["version"])
         ex = word_examples(sc.base_ref, ext_n, ours_n, "difflib", sc.base_known, k, show=show, times=sc.times)
         ex["summary"] = word_summary(sc.ref, ext_n, ours_n, "difflib", sc.known)
-        ex["summary"]["until"] = ZIL_UNTIL
+        ex["summary"]["until"] = KNOWN_LESSONS.get(sc.set_id, {}).get("until", ZIL_UNTIL)
         return ex
     # מקומות שהוכרעו
     texts = sc.ext_spot_texts(text, sc.base_truths)
@@ -1066,13 +1115,13 @@ def ref_version(set_id: str, item_id: str) -> int:
 
 def rules_revision(set_id: str) -> int:
     """09.12.2026: גם כלל החלפה של ההקלטה משנה את הסרגל (בזילברמן), ולכן הוא חלק ממספר הגרסה של הסרגל."""
-    if set_id != "zilberman":
+    if set_id not in KNOWN_LESSONS:
         return 0
     lab = os.path.join(HERE, "scripts", "lab")
     if lab not in sys.path:
         sys.path.insert(0, lab)
     import replace_rules
-    return replace_rules.revision(ZIL_OLD)
+    return replace_rules.revision(lesson_folder(set_id))
 
 
 def board(set_id: str, item_id: str, corrections: dict | None = None) -> dict:
@@ -1417,9 +1466,11 @@ _ALIGN: dict = {}           # (מבחן, הקלטה) ← (חותמת הנתונ�
 def _data_stamp(set_id: str, item_id: str) -> tuple:
     """חותמת זולה של הנתונים שהנוסחים נבנים מהם: אם קובץ נוסף או השתנה — היישור מחושב מחדש."""
     pats = [os.path.join(STORE, set_id, item_id, "*.json")]
-    if set_id == "zilberman":
-        pats += [os.path.join(ZIL_OLD, "*"), os.path.join(ZIL_NEW, "*"),
-                 os.path.join(BP, "prompt-lab", "zilberman", "*", "output.txt")]
+    if set_id in KNOWN_LESSONS:
+        lesson = KNOWN_LESSONS[set_id]
+        pats += [os.path.join(f, "*") for f in [lesson_folder(set_id), *lesson_more(set_id)]]
+        if lesson["lab"]:
+            pats.append(os.path.join(BP, "prompt-lab", lesson["lab"], "*", "output.txt"))
     elif set_id == "clean-gemara":
         pats += [os.path.join(BP, item_id, "*")]
     elif set_id == "plain-30":

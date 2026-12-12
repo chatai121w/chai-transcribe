@@ -222,7 +222,7 @@ def heal_ruler(folder: str, key=None, words: list[str] | None = None) -> dict | 
 def _ruler_words(folder: str, state: dict) -> list[str]:
     import external_compare as ec
     from relisten_rerun import known_reference_base
-    return [w for w, _ in known_reference_base(folder, ec.ZIL_UNTIL, saved=state)]
+    return [w for w, _ in known_reference_base(folder, ec.lesson_until(folder), saved=state)]
 
 
 def merge_states(base: dict, extra: dict) -> dict:
@@ -353,8 +353,9 @@ def _queue_target(folder: str):
         _replace_rules()
         import check_queue as cq
         same = lambda a, b: os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))   # noqa: E731
-        if same(folder, cq.ec.ZIL_OLD):
-            return "zilberman", "lesson", cq
+        for set_id in cq.ec.KNOWN_LESSONS:                            # זילברמן, ושיעורים כמותו (שפירא לחנוכה)
+            if same(folder, cq.ec.lesson_folder(set_id)):
+                return set_id, "lesson", cq
         if same(os.path.dirname(folder), cq.ec.BP) and cq.listen_folder("clean-gemara", os.path.basename(folder)):
             item = os.path.basename(folder)
             if cq.ec.resolve_item("clean-gemara", item) == item:

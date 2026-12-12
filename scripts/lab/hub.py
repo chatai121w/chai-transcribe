@@ -34,9 +34,9 @@ LISTEN_PAGE = "השוואה-בשמיעה.html"
 LISTEN_STATE = "החלטות-שמורות.json"
 
 # מבחן במאגר ← המבחן בדף ההקלטה (external_compare). "גמרא, 3 דקות" הוא שלוש הקלטות מתוך 27 השיעורים שלא נראו.
-EC_OF_SET = {"daf-yomi": "daf-yomi", "plain-30": "plain-30", "zilberman": "zilberman", "clean-gemara": "clean-gemara",
+EC_OF_SET = {"daf-yomi": "daf-yomi", "plain-30": "plain-30", "zilberman": "zilberman", "shapira": "shapira", "clean-gemara": "clean-gemara",
              "daf-yomi-unseen": "gemara-3min"}
-LIVE_SETS = {"zilberman": "lesson"}       # הסרגל משתנה עם כל החלטה — השיא מחושב חי, לא מהמאגר
+LIVE_SETS = {"zilberman": "lesson", "shapira": "lesson"}       # הסרגל משתנה עם כל החלטה — השיא מחושב חי, לא מהמאגר
 
 KIND_HE = {"ours": "המנוע שלנו", "correction": "תיקון", "prompt-lab": "מעבדת ההנחיות",
            "external-before": "שירות חיצוני", "external-submitted": "הגשה חיצונית"}
@@ -367,6 +367,8 @@ def item_of_folder(name: str) -> tuple[str, str] | None:
         return ("clean-gemara", name)
     if name.startswith("zilberman"):
         return ("zilberman", "lesson")
+    if name == "shapira-chanukah":                    # שיעור שפירא לחנוכה (12.12.2026), כמו זילברמן
+        return ("shapira", "lesson")
     return None
 
 
@@ -393,6 +395,8 @@ def listen_progress(folder: str) -> dict:
             pass
     elif (data.get("editor") or {}).get("title"):
         title = data["editor"]["title"]
+    elif name == "shapira-chanukah":
+        title = "שיעור רבי משה שפירא · חנוכה"
     elif name.startswith("zilberman"):            # שם התיקייה באנגלית — כותרת בעברית לתצוגה
         tail = name[len("zilberman"):].strip("-_")
         title = "שיעור זילברמן" + (f" · השוואה מ-{tail[:2]}.{tail[2:]}" if len(tail) == 4 and tail.isdigit() else "")

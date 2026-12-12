@@ -119,7 +119,7 @@
 
   /* =================================================================== תור בדיקה (09.12.2026)
      המקומות לפי חשד — אותו תור שהבדיקה בטלפון עוברת עליו (/lab/quiz/). ההכרעות נשמרות באותם קבצים. */
-  const QUEUE_SETS = ["zilberman", "clean-gemara", "daf-yomi"];
+  const QUEUE_SETS = ["zilberman", "shapira", "clean-gemara", "daf-yomi"];
   const TIER_HE = { a: "חשד חזק", b: "עוד לא הוכרע בשמיעה", c: "חשד חלש" };
   async function loadQueueTab() {
     const box = document.getElementById("p-queue");
@@ -498,7 +498,7 @@
     if (!s) return "";
     const spots = s.unit === "spots", u = spots ? "מקומות" : "מילים";
     const nc = spots ? "מקומות שעדיין לא הוכרעו בשמיעה, או שסומנו לא ברור"
-      : ITEM.set === "zilberman" ? "מקומות שעדיין לא הוכרעו בשמיעה, מקומות שסומנו לא ברור" : "מקומות שסומנו לא ברור";
+      : (ITEM.set === "zilberman" || ITEM.set === "shapira") ? "מקומות שעדיין לא הוכרעו בשמיעה, מקומות שסומנו לא ברור" : "מקומות שסומנו לא ברור";
     const cell = (n, t, cls) => `<div class="sm ${cls}"><b>${num(n)}</b><span>${t}</span></div>`;
     return `<div class="sumbox"><h3>${I("scale")}מה נספר ומה לא</h3>
       <div class="sums">${cell(s.both_right, "שניהם נכונים", "")}${cell(s.only_them, "רק הם נכונים", "ok")}${cell(s.only_us, "רק אנחנו נכונים", "ok")}

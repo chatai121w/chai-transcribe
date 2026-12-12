@@ -932,7 +932,7 @@ document.addEventListener("keydown", e => { if (e.key === "Escape") document.get
 (() => {
   const web = location.protocol.startsWith("http");
   const f = web ? decodeURIComponent(location.pathname).replace(/\/+$/, "").split("/").pop() : (DATA.folder || "");
-  const ext = /^clean-gemara-/.test(f) ? `clean-gemara/${encodeURIComponent(f)}` : /^zilberman/.test(f) ? "zilberman/lesson" : "";
+  const ext = /^clean-gemara-/.test(f) ? `clean-gemara/${encodeURIComponent(f)}` : /^zilberman/.test(f) ? "zilberman/lesson" : f === "shapira-chanukah" ? "shapira/lesson" : "";
   const base = web ? "" : "http://127.0.0.1:3000";
   const a = document.getElementById("extbtn");
   if (ext && a) { a.href = `${base}/lab/item/${ext}/#add`; a.hidden = false; }

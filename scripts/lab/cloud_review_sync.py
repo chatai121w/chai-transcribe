@@ -20,7 +20,7 @@ supabase/migrations/20261208200000_cloud_review.sql). הקובץ הזה הוא �
   שום סוד לא נכתב בקוד, ולא מודפס ביומן.
 
 שימוש:
-  python scripts/lab/cloud_review_sync.py once            # משיכה ואז העלאה (זילברמן כברירת מחדל)
+  python scripts/lab/cloud_review_sync.py once            # משיכה ואז העלאה (זילברמן ושפירא כברירת מחדל)
   python scripts/lab/cloud_review_sync.py once --all      # כל ההקלטות שיש להן תור בדיקה
   python scripts/lab/cloud_review_sync.py push --target zilberman/lesson --limit 40
   python scripts/lab/cloud_review_sync.py pull --dry-run  # מה היה קורה, בלי לכתוב כלום
@@ -57,7 +57,7 @@ VIA_HE = "נענה בטלפון (ענן)"
 MARGIN = 6.0            # שניות לפני ואחרי המקום בקטע (09.12.2026: היה 1.5, ו"עוד לפני / עוד אחרי" בטלפון נעצר מיד)
 MAX_CLIP = 40.0         # קטע ארוך מזה נחתך (מקום ארוך במיוחד)
 BITRATE = "24k"
-DEFAULT_TARGETS = [("zilberman", "lesson")]
+DEFAULT_TARGETS = [("zilberman", "lesson"), ("shapira", "lesson")]      # שפירא לחנוכה: נוסף 12.12.2026
 ITEM_COLUMNS = ("set_id", "item_id", "set_title", "item_title", "place_key", "kind", "spot_id", "ref_start", "ref_end",
                 "old_key", "tier", "priority", "score", "why", "context_before", "place", "context_after", "readings",
                 "t0", "t1", "clip_path", "clip_t0", "clip_t1", "status", "content_hash", "source_version", "owner_id")

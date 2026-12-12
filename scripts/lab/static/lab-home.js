@@ -10,7 +10,7 @@
 
   function setCard(s) {
     if (s.error) return `<div class="lab-card dash"><h3>${Lab.icon("chart")}${esc(s.title)}</h3><div class="lab-err">${esc(s.error)}</div></div>`;
-    const href = s.set === "zilberman" ? "/lab/item/zilberman/lesson/" : `/lab/sets/${enc(s.page_set || s.set)}/`;
+    const href = (s.set === "zilberman" || s.set === "shapira") ? `/lab/item/${s.set}/lesson/` : `/lab/sets/${enc(s.page_set || s.set)}/`;
     const src = s.source === "live" ? `מול הסרגל הנוכחי (גרסה ${num(s.ruler_version)})` : "מהמאגר";
     return `<a class="lab-card dash clickable" href="${href}">
       <div class="lab-card-h"><h3>${Lab.icon("trophy")}${esc(s.title)}</h3></div>

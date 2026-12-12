@@ -40,7 +40,7 @@ import external_compare as ec  # noqa: E402
 import reference_corrections as rcorr  # noqa: E402
 import replace_rules  # noqa: E402
 
-SUPPORTED = ("zilberman", "clean-gemara", "daf-yomi")
+SUPPORTED = ("zilberman", "shapira", "clean-gemara", "daf-yomi")      # shapira: נוסף 12.12.2026, בדיוק כמו זילברמן
 MAX_SPAN = 6              # מקום ארוך מזה הוא בדרך כלל קטע שנוסח אחד דילג עליו — לא שאלה
 CTX = 12                  # מילות הקשר לכל צד שנשלחות לשאלה
 MAX_TEXT = 400
@@ -123,8 +123,8 @@ def gold_times(item_id: str, base_ref: list[str]) -> list | None:
 # ====================================================================== תיקיית השמיעה של הקלטה
 def listen_folder(set_id: str, item_id: str) -> str | None:
     """התיקייה שההכרעות בשמיעה שלה בונות את הסרגל (רק לזה יש משמעות לסרגל)."""
-    if set_id == "zilberman":
-        return ec.ZIL_OLD
+    if set_id in ec.KNOWN_LESSONS:                    # זילברמן, ושיעורים כמותו (שפירא לחנוכה)
+        return ec.lesson_folder(set_id)
     if set_id == "clean-gemara":
         return os.path.join(ec.BP, item_id)
     return None
@@ -144,31 +144,31 @@ def _json(path, default=None):
 
 
 def _spot_spans(set_id: str, folder: str, state: dict | None = None) -> dict:
-    """{מספר מקום: (התחלה, סוף)} ברשימת המילים של הסרגל המקורי. רק בזילברמן — שם המקום הוא חלק מהסרגל."""
-    if set_id != "zilberman":
+    """{מספר מקום: (התחלה, סוף)} ברשימת המילים של הסרגל המקורי. רק בזילברמן ובשיעורים כמותו — שם המקום הוא חלק מהסרגל."""
+    if set_id not in ec.KNOWN_LESSONS:
         return {}
     from relisten_rerun import known_reference_base
     spans: dict = {}
-    known_reference_base(folder, ec.ZIL_UNTIL, saved=state, spans=spans)
+    known_reference_base(folder, ec.KNOWN_LESSONS[set_id]["until"], saved=state, spans=spans)
     return spans
 
 
 def _typed_at(set_id: str, folder: str, state: dict | None = None) -> set[int]:
     """מקומות ברשימת המילים של הסרגל המקורי שהמשתמש קבע בעצמו בשמיעה: כתב מילים משלו, או סימן "ודאי".
     כלל החלפה לא נוגע בהם (10.12.2026, "שמיעה קובעת"); בחירה של נוסח של מנוע — הכלל עדיין מתקן כתיב."""
-    if set_id != "zilberman" or not folder:
+    if set_id not in ec.KNOWN_LESSONS or not folder:
         return set()
     from relisten_rerun import known_reference_base
     typed: list = []
-    known_reference_base(folder, ec.ZIL_UNTIL, saved=state, typed=typed)
+    known_reference_base(folder, ec.KNOWN_LESSONS[set_id]["until"], saved=state, typed=typed)
     return {i for i, t in enumerate(typed) if t}
 
 
 def ruler_words(set_id: str, folder: str, state: dict) -> list[str] | None:
-    if set_id != "zilberman":
+    if set_id not in ec.KNOWN_LESSONS:
         return None
     from relisten_rerun import known_reference_base
-    return [w for w, _ in known_reference_base(folder, ec.ZIL_UNTIL, saved=state)]
+    return [w for w, _ in known_reference_base(folder, ec.KNOWN_LESSONS[set_id]["until"], saved=state)]
 
 
 # ====================================================================== בניית התור
@@ -196,7 +196,7 @@ def build(set_id: str, item_id: str) -> dict:
     item_id = ec.resolve_item(set_id, item_id)
     if set_id not in SUPPORTED:
         return {"set": set_id, "item": item_id, "items": [], "counts": {"a": 0, "b": 0, "c": 0}, "total": 0,
-                "note": "תור הבדיקה עובד בשיעור זילברמן, בשיעורי הגמרא הנקיים וב-11 השיעורים."}
+                "note": "תור הבדיקה עובד בשיעור זילברמן, בשיעור שפירא לחנוכה, בשיעורי הגמרא הנקיים וב-11 השיעורים."}
     folder = listen_folder(set_id, item_id)
     # טז26 (10.12.2026): צילום עקבי. התיקונים וההכרעות נקראים בתוך הנעילה המשותפת (שבתוכה השמירה מזיזה את התיקונים),
     # ובסוף נבדק שהחותמת לא השתנתה. קודם הסרגל מהזיכרון התערבב עם קבצים שנכתבו רגע אחריו, ויצאו 227 שאלות במקום 23.
@@ -1054,9 +1054,9 @@ def full_text(set_id: str, item_id: str) -> dict:
     to_key = lambda t: " ".join(ec._to_words(sc)(str(t or "")))        # noqa: E731
     rules = replace_rules.load(folder) if folder else []
     solved_now = None                                               # אילו מילים ידועות כשמחשבים עם הכללים (מקום פתוח שכלל פתר)
-    if folder and rules and set_id == "zilberman":
+    if folder and rules and set_id in ec.KNOWN_LESSONS:
         from relisten_rerun import known_reference_base, ruler_rules
-        solved_now = [k for _, k in known_reference_base(folder, ec.ZIL_UNTIL, saved=state, rules=ruler_rules(folder))]
+        solved_now = [k for _, k in known_reference_base(folder, ec.KNOWN_LESSONS[set_id]["until"], saved=state, rules=ruler_rules(folder))]
     open_at, heard_at, open_from, open_sid = set(), {}, {}, {}
     for sid, (a, b) in spans.items():
         value = decided.get(str(sid))

@@ -19,8 +19,8 @@ import os
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PRIVATE = os.path.join(HERE, "benchmark_private")
-# תיקיית השמיעה של שיעור זילברמן (ההכרעות, כללי ההחלפה, המדגם) וכל תיקוני הייחוס
-PROTECTED = (os.path.join(PRIVATE, "zilberman"), os.path.join(PRIVATE, "references"))
+# תיקיות השמיעה של שיעור זילברמן ושל שיעור שפירא לחנוכה (ההכרעות, כללי ההחלפה, המדגם) וכל תיקוני הייחוס
+PROTECTED = (os.path.join(PRIVATE, "zilberman"), os.path.join(PRIVATE, "shapira-chanukah"), os.path.join(PRIVATE, "references"))
 
 
 def _inside(path, roots) -> bool:
