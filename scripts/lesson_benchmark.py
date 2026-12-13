@@ -80,6 +80,35 @@ def make_qwen_transcriber(model_path: str, dtype_name: str, batch_size: int):
     return transcribe
 
 
+def trained_model_folder(model_id: str) -> str:
+    """התיקייה של מנוע מאומן (lora:שם), כמו שהשרת מוצא אותה: מרשימת המנועים המאומנים."""
+    listing = os.path.join(HERE, "server", "lora_runs", "trained_models.json")
+    for item in json.load(io.open(listing, encoding="utf-8")):
+        if item.get("model_id") == model_id and os.path.isfile(os.path.join(item.get("ct2_path", ""), "model.bin")):
+            return item["ct2_path"]
+    raise SystemExit(f"לא נמצאה תיקייה למנוע {model_id}")
+
+
+def make_raw_transcriber(model_id: str, compute_type: str):
+    """המנוע לבד, נקי, מחוץ לשרת (13.12.2026): כל ההגדרות בברירת המחדל של המנוע.
+
+    בלי גלאי דיבור, בלי מילים מועדפות, בלי השלמת חורים ובלי ניקוי — רק
+    WhisperModel(מנוע, device="cuda") ו-transcribe(שמע, language="he"), כמו בבדיקת שיעור שפירא.
+    זה קו הבסיס שכל תוספת בשרת צריכה לעבור. compute_type "default" = הדיוק שהמנוע נשמר בו.
+    """
+    from faster_whisper import WhisperModel
+
+    path = trained_model_folder(model_id) if model_id.startswith("lora:") else model_id
+    model = WhisperModel(path, device="cuda", compute_type=compute_type)
+
+    def transcribe(audio_path: str, _fields: dict) -> dict:
+        segments, _info = model.transcribe(audio_path, language="he")
+        text = " ".join(segment.text.strip() for segment in segments)
+        return {"text": text, "model": model_id, "repair": None}
+
+    return transcribe
+
+
 def gpu_state() -> str:
     try:
         out = subprocess.run(
@@ -177,8 +206,9 @@ def main() -> int:
                         help="לכל שיעור: שמות החכמים השכיחים בדף שלו כרשימת מילים מועדפות (scripts/daf_hints.py)")
     parser.add_argument("--daf-terms", type=int, default=0,
                         help="ניסוי 08.12.2026: שמות החכמים ועוד מילים אופייניות לדף, עד המספר הזה (scripts/daf_hints.py)")
-    parser.add_argument("--engine", choices=("server", "qwen"), default="server",
-                        help="server: דרך שרת התמלול (ברירת מחדל). qwen: מנוע ניסיוני שנטען ישירות")
+    parser.add_argument("--engine", choices=("server", "qwen", "raw"), default="server",
+                        help="server: דרך שרת התמלול (ברירת מחדל). qwen: מנוע ניסיוני שנטען ישירות. "
+                             "raw: המנוע לבד, נקי, מחוץ לשרת, בהגדרות הבסיס שלו (--compute-type default)")
     parser.add_argument("--batch", type=int, default=4, help="גודל מנה למנוע הניסיוני")
     args = parser.parse_args()
 
@@ -207,6 +237,9 @@ def main() -> int:
         fields["engine"] = "qwen"
         fields["batch"] = str(args.batch)
         transcribe = make_qwen_transcriber(args.model, args.compute_type, args.batch)
+    elif args.engine == "raw":
+        fields["engine"] = "raw"
+        transcribe = make_raw_transcriber(args.model, args.compute_type)
     else:
         from server_transcribe_check import transcribe  # אותה פנייה לשרת כמו במבחן הקצר
 
