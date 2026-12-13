@@ -1299,3 +1299,13 @@ def test_word_alternatives_for_context_words_come_from_what_each_engine_wrote_th
     alts = cq._ctx_alts([same, other, third], {}, ref, 2, 3)
     assert alts == {"b": {"1": [["בב", 2], ["ב", 1]]}}                        # רק המילה שמישהו כתב אחרת; הנפוץ ראשון
     assert cq._word_alts([same], {}, ref, 1) is None                          # כולם כמו הטקסט הנכון — אין מה להציג
+
+
+def test_word_alternatives_skip_a_whole_sentence_written_in_place_of_one_word():
+    """13.12.2026 (נמצא בשיעור שפירא): מנוע שדילג וכתב משפט שלם מול מילה אחת — לא מוצג כחלופה."""
+    ref = "א ב ג".split()
+    same = ("מנוע1", ref[:], ref[:], [0, 1, 2], [1, 2, 3])
+    long = ("מנוע2", ["א", "ד", "ה", "ו", "ז", "ג"], ["א", "ד", "ה", "ו", "ז", "ג"], [0, 1, 5], [1, 5, 6])
+    short = ("מנוע3", ["א", "בב", "ג"], ["א", "בב", "ג"], [0, 1, 2], [1, 2, 3])
+    assert cq._word_alts([same, long, short], {}, ref, 1) == [["ב", 1], ["בב", 1]]
+    assert cq._word_alts([same, long], {}, ref, 1) is None

@@ -468,7 +468,9 @@ def _word_alts(cands, fams, ref: list[str], i: int) -> list | None:
     if not (0 <= i < len(ref)) or not cands:
         return None
     groups = _group({c[0]: _reading(c, i, i + 1) for c in cands}, fams)
-    if all(g["key"] == ref[i] or spelling_key(g["key"]) == spelling_key(ref[i]) for g in groups):
+    # נוסח של יותר משלוש מילים במקום מילה אחת הוא כמעט תמיד יישור שהשתבש (מנוע שדילג וכתב משפט שלם) — לא מציגים
+    groups = [g for g in groups if len(g["key"].split()) <= 3 and len(g["text"]) <= 40]
+    if not groups or all(g["key"] == ref[i] or spelling_key(g["key"]) == spelling_key(ref[i]) for g in groups):
         return None
     return [[g["text"], len(g["names"])] for g in groups][:6]
 
@@ -780,6 +782,8 @@ def _listen_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, sta
                     "after": (spot.get("after") or "").split()[:CTX],
                     "fixed": ctx_fixes(corrs, span[0], span[1], (spot.get("before") or "").split()[-CTX:],
                                        (spot.get("after") or "").split()[:CTX], ec._to_words(sc), LISTEN_NEAR) if span else [],
+                    # 13.12.2026: גם בשאלת שמיעה — מה המנועים כתבו במקום כל מילת הקשר (כשיש טקסט נכון ומקום בו)
+                    "ctx_alts": _ctx_alts(cands, fams, sc.base_ref, span[0], span[1]) if sc.mode == "known" and span and cands else {},
                     "readings": _public_readings(groups, None, None, main_key), "expect": None})
     return out
 
