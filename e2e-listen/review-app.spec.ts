@@ -93,7 +93,7 @@ test('בתוך הקטע: כל השאלות מהדקות שנבחרו, ובסוף
   await page.getByRole('button', { name: 'התחל' }).click();
   await expect(page.getByTestId('rv-range-chip')).toHaveText('דקות 0–10');
   for (let i = 0; i < part; i++) {
-    const when = await page.locator('.rv-when span').first().innerText();  // "2:26–2:27"
+    const when = await page.locator('.rv-when .rv-time').first().innerText();  // "2:26–2:27"
     const minute = Number(when.trim().match(/(\d+):/)?.[1]);
     expect(minute).toBeLessThan(10);
     await page.locator('.rv-ans').first().click();                         // מצב ניסיון: לא נשמר
@@ -102,7 +102,7 @@ test('בתוך הקטע: כל השאלות מהדקות שנבחרו, ובסוף
   await expect(page.locator('.rv-done .rv-h1')).toHaveText('סיימת את דקות 0–10');
   await page.getByTestId('rv-next-range').click();
   await expect(page.getByTestId('rv-range-chip')).toHaveText('דקות 10–20');
-  const m = Number((await page.locator('.rv-when span').first().innerText()).trim().match(/(\d+):/)?.[1]);
+  const m = Number((await page.locator('.rv-when .rv-time').first().innerText()).trim().match(/(\d+):/)?.[1]);
   expect(m).toBeGreaterThanOrEqual(10);
   expect(m).toBeLessThan(20);
 });
@@ -1623,7 +1623,7 @@ test('השורה התחתונה: שבעה כפתורים קטנים בשורה �
   const buttons = bar.locator('button');
   await expect(buttons).toHaveCount(7);
   expect(await buttons.evaluateAll(bs => bs.map(b => b.getAttribute('aria-label') || (b.textContent || '').trim())))
-    .toEqual(['הקודם', 'ודאי — שמעתי ואין ספק', 'הקלד', 'אישור', 'לא ברור', 'בטל', 'הבא']);
+    .toEqual(['בטל', 'ודאי — שמעתי ואין ספק', 'הקלד', 'אישור', 'לא ברור', 'הקודם', 'הבא']);   // 13.12: "הקודם" צמוד ל"הבא"
   await expect(bar.getByText('דלג')).toHaveCount(0);
   // שורה אחת: כל הכפתורים באותו גובה, ואף אחד לא חורג מהרוחב שלו (גם במסך של 390)
   const boxes = await buttons.evaluateAll(bs => bs.map(b => { const r = b.getBoundingClientRect(); return { top: Math.round(r.top), over: b.scrollWidth > b.clientWidth + 1 }; }));
@@ -2115,4 +2115,84 @@ test('שאלה פתוחה שתוקנה בה מילה: "הבא" שומר אותה
   await page.getByTestId('rv-bar-next').tap();
   await expect(place).toHaveText('מילה1');
   expect(await page.getByTestId('review-app').getAttribute('data-rv-last')).toBe(before);
+});
+
+// ------------------------------------------------------------------ 13.12.2026: חלונית המילה — נוסחי המנועים, סמן, כמה מילים; "הקודם"
+test('חלונית המילה: מה המנועים כתבו במקום המילה, נגיעה שומרת מיד; הסמן לא מסמן את כל המילה; "נקה"; אפשר כמה מילים', async ({ page }) => {
+  // המשתמש: "שלוחץ יפתח מיד דיאלוג עם מילים שכך תומללו במנועים (רק המילה הזאת)", "שלא יתפוס את כל המילה... יוצג הסמן"
+  const withAlts = { ...KEDERA[0], ctx_alts: { b: { '1': [['על', 3], ['אל', 2]] } } };
+  await fakeQueue(page, [withAlts, ...KEDERA.slice(1)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(page.getByTestId('rv-place')).toHaveText('גדרה');
+  // מילת הקשר שהמנועים כתבו אחרת: הנוסחים מוצגים מיד
+  await page.locator('[data-testid="rv-ctx"][data-d="1"]').tap();
+  const pop = page.getByTestId('rv-cpop');
+  await expect(pop).toContainText('אפשר כמה מילים');
+  await expect(page.getByTestId('rv-calt')).toHaveText(['על3', 'אל2']);
+  // הסמן: נגיעה בשדה לא מסמנת את כל המילה
+  const input = page.getByTestId('rv-cinput');
+  await input.click();                                                         // באמצע השדה (בצד שמאל יושב "נקה")
+  const sel = await input.evaluate((el: HTMLInputElement) => [el.selectionStart, el.selectionEnd]);
+  expect(sel[0]).toBe(sel[1]);
+  await page.getByTestId('rv-cclear').tap();                                  // "נקה"
+  await expect(input).toHaveValue('');
+  await page.getByTestId('rv-calt').nth(1).tap();                             // נגיעה בנוסח: נשמר מיד
+  expect(await opOf(page)).toMatchObject({ op: 'word', side: 'before', d: 1, old: 'על', new: 'אל' });
+  await expect(pop).toHaveCount(0);
+  // מילת הקשר שכל המנועים כתבו כמוה: אין שורת נוסחים
+  await page.locator('[data-testid="rv-ctx"][data-d="2"]').tap();
+  await expect(page.getByTestId('rv-calts')).toHaveCount(0);
+  // כמה מילים במקום מילה אחת נשלחות כמו שהן
+  await page.getByTestId('rv-cinput').fill('המכסה הגדול');
+  await page.getByTestId('rv-csave').tap();
+  expect(await opOf(page)).toMatchObject({ op: 'word', d: 2, old: 'המכסה', new: 'המכסה הגדול' });
+});
+
+test('חלונית המילה במקום המודגש: מה כל מנוע כתב במקום המילה הזאת בלבד — נגיעה קובעת אותה', async ({ page }) => {
+  await fakeQueue(page, [LONG, ...STANDARD.slice(0, 2)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await longPress(page, '[data-testid="rv-lw"] >> nth=2');                    // "בכיסוי"
+  await expect(page.getByTestId('rv-calt')).toHaveText(['בכיסוי3', 'בכסוי2']);
+  await page.getByTestId('rv-calt').nth(1).tap();
+  await expect(page.getByTestId('rv-pfix')).toContainText('ויש מחמירים בכסוי דאפילו בשביל');
+  await longPress(page, '[data-testid="rv-lw"] >> nth=3');                    // "דאפילו" מול "דאף על פי" — כמה מילים
+  await expect(page.getByTestId('rv-calts')).toBeVisible();
+});
+
+test('"הקודם" צמוד ל"הבא", ובשאלה הראשונה של הסבב הוא חוזר לתשובה האחרונה שנתת בהקלטה (13.12.2026)', async ({ page }) => {
+  // המשתמש: "למה הקודם לא עובד", "שהקודם יהיה ליד הבא"
+  await fakeQueue(page, STANDARD);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const place = page.getByTestId('rv-place');
+  const nextBox = (await page.getByTestId('rv-bar-next').boundingBox())!, prevBox = (await page.getByTestId('rv-prev').boundingBox())!;
+  expect(prevBox.x).toBeGreaterThan(nextBox.x);                               // מימין ל"הבא" (בעברית)
+  expect(prevBox.x - (nextBox.x + nextBox.width)).toBeLessThan(12);           // צמוד אליו
+  await page.locator('.rv-ans').nth(1).tap();                                 // עונים על שאלה 0
+  await expect(place).toHaveText('מילה1');
+  await page.locator('.rv-ans').nth(1).tap();                                 // ועל שאלה 1
+  await expect(place).toHaveText('מילה2');
+  await page.getByRole('button', { name: 'לכל ההקלטות' }).click();             // סבב חדש באותה הקלטה
+  await page.locator('.rv-rec').first().click();
+  await page.getByRole('button', { name: 'התחל' }).click();
+  await expect(place).toHaveText('מילה0');                                    // במצב ניסיון התשובות לא נשמרות, והשאלה הראשונה חוזרת
+  await expect(page.getByTestId('rv-prev')).toBeEnabled();                    // אין שאלה קודמת בסבב — ובכל זאת "הקודם" פעיל
+  await page.getByTestId('rv-prev').tap();
+  await expect(page.getByTestId('rv-editbar')).toBeVisible();                 // התשובה האחרונה שנתת בהקלטה, לעריכה
+  await expect(place).toHaveText('מלה1');
+});
+
+test('הזמן וגודל הטקסט בתוך שורת הסימונים, ולא בשורה משלהם (13.12.2026)', async ({ page }) => {
+  // המשתמש: "רוצה שהחלק הזה יעבור לשורה שסימנתי, זה פשוט תופס שורה... אפילו תקטין אותם, העיקר שיכנסו בפנים"
+  await fakeQueue(page, [{ ...STANDARD[0], why: 'עוד לא הוכרע בשמיעה · 6 מתוך 7 נוסחים כתבו אחרת' }, ...STANDARD.slice(1, 3)]);
+  await openRecording(page);
+  await page.getByRole('button', { name: 'התחל' }).click();
+  const row = page.locator('.rv-why');
+  await expect(row.getByTestId('rv-when')).toBeVisible();
+  await expect(row.getByTestId('rv-zoom-in')).toBeVisible();
+  await expect(page.locator('.rv-sent .rv-when')).toHaveCount(0);              // כבר לא מתחת למשפט
+  const tops = await row.locator(':scope > *').evaluateAll(els => els.map(e => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)));
+  expect(Math.max(...tops) - Math.min(...tops)).toBeLessThan(8);              // הכול בשורה אחת (במסך של 390)
 });

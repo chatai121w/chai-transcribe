@@ -1288,3 +1288,14 @@ def test_full_text_shows_every_correction_and_fix_at_changes_one_word(zil):
             break
         i += 1 if isinstance(u, str) else u[4]
     decisions.wait_idle("zilberman", "lesson", timeout=120)
+
+
+def test_word_alternatives_for_context_words_come_from_what_each_engine_wrote_there():
+    """13.12.2026 (המשתמש: "יפתח מיד דיאלוג עם מילים שכך תומללו במנועים, רק המילה הזאת")."""
+    ref = "א ב ג ד ה".split()
+    same = ("מנוע1", ref[:], ref[:], [0, 1, 2, 3, 4], [1, 2, 3, 4, 5])
+    other = ("מנוע2", ["א", "בב", "ג", "ד", "ה"], ["א", "בב", "ג", "ד", "ה"], [0, 1, 2, 3, 4], [1, 2, 3, 4, 5])
+    third = ("מנוע3", ["א", "בב", "ג", "ד", "ה"], ["א", "בב", "ג", "ד", "ה"], [0, 1, 2, 3, 4], [1, 2, 3, 4, 5])
+    alts = cq._ctx_alts([same, other, third], {}, ref, 2, 3)
+    assert alts == {"b": {"1": [["בב", 2], ["ב", 1]]}}                        # רק המילה שמישהו כתב אחרת; הנפוץ ראשון
+    assert cq._word_alts([same], {}, ref, 1) is None                          # כולם כמו הטקסט הנכון — אין מה להציג

@@ -413,6 +413,13 @@
 .rv-chatrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:8px;align-items:end;margin-bottom:8px}
 .rv-chatrow .rv-btn.rec{background:#e11d48;border-color:#e11d48;color:#fff;gap:6px;font-variant-numeric:tabular-nums}
 .rv-msg-tags{opacity:.7;font-size:13px}
+.rv-alts{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 10px}
+.rv-alt{font:inherit;font-size:17px;padding:6px 12px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:inherit;display:inline-flex;gap:6px;align-items:baseline}
+.rv-alt small{opacity:.6;font-size:12px}
+.rv-alt.same{border-style:dashed}
+.rv-cfield{position:relative;flex:1;min-width:0;display:flex}
+.rv-cfield input{flex:1;min-width:0;padding-left:38px}
+.rv-cclear{position:absolute;left:6px;top:50%;transform:translateY(-50%);border:0;background:transparent;color:inherit;opacity:.6;padding:4px;line-height:0}
 .rv-chat .i.spin{animation:rvSpin 1s linear infinite}
 @keyframes rvSpin{to{transform:rotate(360deg)}}
 .rv-chatrow .rv-btn:disabled{opacity:.45}
@@ -426,3 +433,9 @@
 .rv-voice{display:flex;align-items:center;gap:8px;margin-bottom:8px;padding:6px 10px;border-radius:12px;background:var(--opt);border:1px solid var(--line)}
 .rv-voice span{flex:1}
 .rv-chatrow textarea{width:100%;font:inherit;font-size:16px;padding:10px 12px;border-radius:12px;border:2px solid var(--line);background:var(--card);color:inherit;resize:none}
+
+/* 13.12.2026: הזמן וגודל הטקסט בתוך שורת הסימונים, בצד שמאל, קטנים */
+.rv-why .rv-when{margin:0 auto 0 0;display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);flex:none;white-space:nowrap}
+.rv-why .rv-zoom{gap:3px}
+.rv-why .rv-zoom button{min-width:26px;height:22px;padding:0 4px;font-size:11px}
+.rv-why .rv-tier{padding:2px 8px;font-size:11px}

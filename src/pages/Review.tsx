@@ -1486,9 +1486,9 @@ export default function Review() {
   // 10.12.2026 (המשתמש: "למה????"): כל מילה שמוצגת אפשר לתקן לבד. עם התיקון נשלחות שתי המילים שלידה, והמחשב מוצא לפיהן
   // את המילה גם כשהיא רחוקה ממקום שמיעה (קודם: רק שלוש הקרובות, והשאר "רק ככלל לכל השיעור")
   const canFixAlone = (_d: number) => !!cur;
-  const saveCtx = async (remove = false) => {
+  const saveCtx = async (remove = false, given?: string) => {
     if (!cur || !ctxPop) return;
-    const text = remove ? "" : ctxPop.text.trim();
+    const text = remove ? "" : (given ?? ctxPop.text).trim();
     if (ctxPop.opt) {                                                  // מילה מהמקום המודגש: נקבעת כאן, ונכנסת לכל נוסח שייבחר
       if (!remove && !text) { say("כתוב את המילה הנכונה, או לחץ \"המילה לא נאמרה\"", true); return; }
       const wi = ctxPop.opt.wi, k = optKey(wi), b = placeBase();
@@ -1599,11 +1599,25 @@ export default function Review() {
     const ids = (at >= 0 ? trail.slice(0, at) : trail).filter(id => id !== cur?.id && ok(id));
     return { base, ids };
   };
+  /** בשאלה הראשונה של הסבב (13.12.2026, המשתמש: "למה הקודם לא עובד"): התשובה האחרונה שנתת בהקלטה הזאת, גם מסבב קודם. */
+  const lastAnswered = () => {
+    const done = history.filter(a => !a.moved && a.item && a.item.id !== cur?.id).sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : 0));
+    return done[done.length - 1];
+  };
   const goBack = () => {
     if (busy.current) return;
     const { base, ids } = backIds();
     const id = ids[ids.length - 1];
-    if (!id) { say("אין שאלה קודמת בסבב הזה"); return; }
+    if (!id) {
+      const last = lastAnswered();
+      if (!last) { say("עוד לא ענית על שום שאלה בהקלטה הזאת"); return; }
+      const minuteOf = (a: HistoryAnswer) => Math.floor((a.item.t0 ?? 0) / 60), minute = minuteOf(last);
+      const list = history.filter(a => !a.moved && a.item && minuteOf(a) === minute).sort((x, y) => (x.item.t0 ?? 0) - (y.item.t0 ?? 0));
+      playerRef.current?.stop();
+      startEdit(list, minute, Math.max(0, list.indexOf(last)));
+      say("חזרה לתשובה האחרונה שנתת בהקלטה הזאת", false, 2600);
+      return;
+    }
     const { state, resume, answerId } = backTo(base, id);
     if (cur) { const leaving = cur.id; setTrail(t => (t.includes(leaving) ? t : [...t, leaving].slice(-200))); }
     playerRef.current?.stop();
@@ -2090,6 +2104,15 @@ export default function Review() {
             <span className={`rv-tier ${cur.tier}`}>{TIER_LETTER[cur.tier]} · {TIER_NAME[cur.tier]}</span>
             {(() => { const m = /(\d+) מתוך (\d+)/.exec(cur.why || ""); return (m || cur.why) ? <button type="button" className="rv-whyb" data-testid="rv-ratio"
               aria-label={cur.why || ""} onClick={() => say(cur.why || "", false, 5000)}>{m ? `${m[1]}/${m[2]}` : "?"}</button> : null; })()}
+            {/* 13.12.2026 (המשתמש: "רוצה שהחלק הזה יעבור לשורה שסימנתי, זה פשוט תופס שורה... אפילו תקטין"): הזמן וגודל הטקסט
+                עברו לשורת הסימונים, קטנים, ולא תופסים שורה משלהם */}
+            <span className="rv-when" data-testid="rv-when">
+              <span className="rv-time"><Clock className="i" style={{ width: 12, height: 12, verticalAlign: -2 }} /> {mmss(cur.t0)}{cur.t1 != null ? "–" + mmss(cur.t1) : ""}</span>
+              <span className="rv-zoom">
+                <button type="button" aria-label="הקטן את הטקסט" data-testid="rv-zoom-out" disabled={prefs.size <= 14} onClick={() => setPrefs({ size: clamp(prefs.size - 2, 14, 34) })}>א−</button>
+                <button type="button" aria-label="הגדל את הטקסט" data-testid="rv-zoom-in" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
+              </span>
+            </span>
           </div>
           <div className="rv-card rv-sent">
             {/* 09.12.2026: נגיעה במילה המודגשת פותחת את האפשרויות (כן, ודאי, לא, נוסחים, כתיבה) — כמו לחיצה על מילה במחשב.
@@ -2109,14 +2132,6 @@ export default function Review() {
             {aWords.map((w, k) => { const d = k + 1; const fx = fixOf("after", d); return (
               <span key={`a${k}`} className={`ctx w ${fx ? "fixed" : ""}`} role="button" tabIndex={0} data-testid="rv-ctx-after" data-d={d}
                 onClick={() => openCtx("after", d, aOrig[k] ?? w, w, k ? aOrig[k - 1] : (cur.orig?.place ?? cur.place).split(/\s+/).filter(Boolean).pop(), aOrig[k + 1])}>{" "}{fx ? (fx.text || "∅") : w}</span>); })}
-            <div className="rv-when">
-              <span><Clock className="i" style={{ width: 14, height: 14, verticalAlign: -2 }} /> {mmss(cur.t0)}{cur.t1 != null ? "–" + mmss(cur.t1) : ""}</span>
-              {/* 09.12.2026: פלוס ומינוס קטנים לגודל הטקסט של המשפט, בלי שורה נוספת */}
-              <span className="rv-zoom">
-                <button type="button" aria-label="הקטן את הטקסט" data-testid="rv-zoom-out" disabled={prefs.size <= 14} onClick={() => setPrefs({ size: clamp(prefs.size - 2, 14, 34) })}>א−</button>
-                <button type="button" aria-label="הגדל את הטקסט" data-testid="rv-zoom-in" disabled={prefs.size >= 34} onClick={() => setPrefs({ size: clamp(prefs.size + 2, 14, 34) })}>א+</button>
-              </span>
-            </div>
             {hasFixes && (!prior || prior.shown !== pFixedText) && <div className="rv-pfix" data-testid="rv-pfix">
               <span className="txt">עם מה שקבעת: <b>{pFixedText || "(כלום — המילים לא נאמרו)"}</b></span>
               <button type="button" className="ok" data-testid="rv-pfix-ok" aria-label="אשר את המקום עם מה שקבעת" title="אשר" onClick={() => popYes(false)}><Check className="i" /></button>
@@ -2272,8 +2287,7 @@ export default function Review() {
       <footer className="rv-dock">
         {/* 10.12.2026 (המשתמש): סמלים קטנים, הכול בשורה אחת; "אישור" שומר את מה שמוצג במקום המודגש; חצים לקודם ולבא; בלי "דלג" */}
         <div className="rv-dock-in rv-bar" data-testid="rv-bar">
-          <button type="button" data-testid="rv-prev" aria-label="הקודם" disabled={!backIds().ids.length}
-            onClick={goBack}><ArrowRight className="i" /><span>הקודם</span></button>
+          <button type="button" data-testid="rv-undo" disabled={!q.history.length && !held} onClick={() => void undo()}><Undo2 className="i" /><span>בטל</span></button>
           <button type="button" className="cert" aria-pressed={prefs.certain} aria-label="ודאי — שמעתי ואין ספק"
             onClick={() => { setPrefs({ certain: !prefs.certain }); say(prefs.certain ? "ודאי כבוי" : "ודאי: התשובות יסומנו \"שמעתי ואין ספק\"", false, 1800); }}>
             <CheckCircle2 className="i" /><span>ודאי</span></button>
@@ -2281,7 +2295,8 @@ export default function Review() {
           <button type="button" data-testid="rv-approve" aria-label="אישור" title="אישור: מה שמוצג במקום המודגש נכון" onClick={() => popYes(false)}>
             <Check className="i" /><span>אישור</span></button>
           <button type="button" onClick={() => void answer("unclear", null)}><Ban className="i" /><span>לא ברור</span></button>
-          <button type="button" disabled={!q.history.length && !held} onClick={() => void undo()}><Undo2 className="i" /><span>בטל</span></button>
+          <button type="button" data-testid="rv-prev" aria-label="הקודם" disabled={!backIds().ids.length && !lastAnswered()}
+            onClick={goBack}><ArrowRight className="i" /><span>הקודם</span></button>
           <button type="button" data-testid="rv-bar-next" aria-label="הבא" onClick={skip}><ArrowLeft className="i" /><span>הבא</span></button>
         </div>
       </footer>
@@ -2416,6 +2431,27 @@ export default function Review() {
   };
 
   /** החלונית של מילה מההקשר: לתקן, לסמן שלא נאמרה, או להחליף בכל השיעור. */
+  /** מה המנועים כתבו במקום המילה שבחלונית (13.12.2026): [טקסט, כמה מנועים], הנפוץ ראשון. "" = המנוע לא כתב שם כלום.
+   *  מילה במקום המודגש — מתוך הנוסחים של השאלה; מילת הקשר — מה שהמחשב שלח (flags.ctx). */
+  const wordAlts = (): [string, number][] => {
+    if (!cur || !ctxPop) return [];
+    if (ctxPop.opt) {
+      if (placeBase().answered) return [];                            // תשובה קיימת: המילים שלה אינן המילים של הנוסחים
+      const words = placeWords(), wi = ctxPop.opt.wi, mark = "\u0001";
+      const by = new Map<string, number>();
+      for (const r of cur.readings) {
+        if (!r.text && !r.count) continue;
+        const m = moveFixes(words, { [wi]: mark }, readingWords(r));
+        const at = Object.keys(m.fixes).map(Number)[0];
+        const got = at === undefined ? "" : m.base[at] ?? "";
+        by.set(got, (by.get(got) ?? 0) + Math.max(1, r.count || 0));
+      }
+      const list = [...by.entries()].sort((x, y) => y[1] - x[1]);
+      return list.length > 1 ? list : [];
+    }
+    const side = ctxPop.side === "before" ? "b" : "a";
+    return (flagsOf(cur).ctx?.[side]?.[String(ctxPop.d)] ?? []) as [string, number][];
+  };
   const ctxPopView = () => {
     if (!ctxPop || !cur || screen !== "question") return null;
     const optFixed = ctxPop.opt ? placeFixes()[ctxPop.opt.wi] : undefined;
@@ -2441,11 +2477,22 @@ export default function Review() {
           <p className="rv-muted rv-small" style={{ margin: "0 0 10px" }}>{fromOther ? "המילה הזאת תוקנה מתוך שאלה אחרת. אפשר לשנות אותה כאן; כדי לבטל — בשאלה ההיא."
             : fixed ? "המילה הזאת כבר תוקנה כאן. אפשר לשנות או לבטל."
             : ctxPop.opt ? "תקן את המילה, או שמור אותה כמו שהיא כדי לקבוע אותה. המילים שקבעת גוברות על כל נוסח שתבחר; שאר המילים נלקחות מהנוסח שבחרת."
-            : alone ? "המילה שגויה? כתוב את המילה הנכונה." : "המילה הזאת רחוקה מהמקום המודגש, ולכן אפשר לתקן אותה רק ככלל לכל השיעור."}</p>
+            : alone ? "כתוב מה נאמר. אפשר כמה מילים — למשל כדי להוסיף מילה שחסרה לפני המילה או אחריה." : "המילה הזאת רחוקה מהמקום המודגש, ולכן אפשר לתקן אותה רק ככלל לכל השיעור."}</p>
+          {/* 13.12.2026 (המשתמש: "יפתח מיד דיאלוג עם מילים שכך תומללו במנועים, רק המילה הזאת"): נגיעה שומרת מיד */}
+          {(() => { const alts = wordAlts(); return alts.length ? <div className="rv-alts" data-testid="rv-calts">
+            <span className="rv-muted rv-small">המנועים כתבו:</span>
+            {alts.map(([t, n]) => <button key={t || "∅"} type="button" className={`rv-alt ${t === ctxPop.shown || t === ctxPop.word ? "same" : ""}`} data-testid="rv-calt"
+              onClick={() => void (t ? saveCtx(false, t) : saveCtx(true))}>{t || "(לא כתבו כלום)"}<small>{n}</small></button>)}
+          </div> : null; })()}
           <div className="rv-wtype">
-            <input type="text" dir="rtl" autoComplete="off" aria-label="המילה הנכונה" placeholder="המילה הנכונה" data-testid="rv-cinput" value={ctxPop.text}
-              onChange={e => setCtxPop(c => (c ? { ...c, text: e.target.value } : c))}
-              onFocus={e => e.currentTarget.select()} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveCtx(); } }} />
+            {/* בלי סימון של כל המילה (13.12.2026, "שלא יתפוס את כל המילה"): הסמן עומד איפה שנוגעים; "נקה" לכתיבה מחדש */}
+            <span className="rv-cfield">
+              <input type="text" dir="rtl" autoComplete="off" aria-label="מה נאמר" placeholder="מה נאמר" data-testid="rv-cinput" value={ctxPop.text}
+                onChange={e => setCtxPop(c => (c ? { ...c, text: e.target.value } : c))}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void saveCtx(); } }} />
+              {ctxPop.text && <button type="button" className="rv-cclear" aria-label="נקה" data-testid="rv-cclear"
+                onClick={e => { setCtxPop(c => (c ? { ...c, text: "" } : c)); (e.currentTarget.previousElementSibling as HTMLInputElement | null)?.focus(); }}><X className="i" /></button>}
+            </span>
             <button className="rv-btn primary" type="button" data-testid="rv-csave" onClick={() => void saveCtx()}><Check className="i" />שמור</button>
           </div>
           <button type="button" className="rv-auto rv-allsw" role="switch" aria-checked={ctxPop.all} data-testid="rv-call"

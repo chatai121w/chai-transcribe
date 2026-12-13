@@ -181,6 +181,8 @@ interface LabQueueItem {
   suggest?: string;
   /** מספר מקום השמיעה שהשאלה היא על מילים שנשארו בו בלי הכרעה. */
   partial?: number | null;
+  /** מה המנועים כתבו במקום מילות ההקשר. */
+  ctx_alts?: { b?: Record<string, [string, number][]>; a?: Record<string, [string, number][]> };
 }
 
 /** במצב ניסיון: ההקלטה עצמה (מפתח ושם), גם כשלא נשאר בה אף מקום לבדיקה. */
@@ -206,7 +208,8 @@ export async function fetchMockItems(target = "zilberman/lesson", limit = 60): P
     // דרגת המשמעות נוסעת על הנוסח הראשון — כמו שהמחשב מעלה אותה לענן
     context_after: x.after || [], readings: (x.readings || []).map((r, k) => (k !== 0 ? r : {
       ...r, ...(x.severity ? { sev: x.severity } : {}),
-      ...(x.alone || x.sample || x.fixed?.length || x.suggest || x.partial != null ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}),
+      ...(x.alone || x.sample || x.fixed?.length || x.suggest || x.partial != null || x.ctx_alts ? { flags: { ...(x.alone ? { alone: true } : {}), ...(x.sample ? { sample: true } : {}),
+        ...(x.ctx_alts && Object.keys(x.ctx_alts).length ? { ctx: x.ctx_alts } : {}),
         ...(x.fixed?.length ? { fixed: x.fixed } : {}), ...(x.suggest ? { rule: x.suggest } : {}), ...(x.partial != null ? { partial: true } : {}) } } : {}),
     })),
     old_key: x.old_key ?? null, t0: x.t0, t1: x.t1,

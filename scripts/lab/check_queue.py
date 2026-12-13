@@ -462,6 +462,28 @@ def _group(readings: dict, fams: dict, key_of_text=None) -> list[dict]:
     return sorted(groups.values(), key=lambda g: (-len(g["names"]), -len(g["fams"])))
 
 
+def _word_alts(cands, fams, ref: list[str], i: int) -> list | None:
+    """13.12.2026 (המשתמש: "שלוחץ יפתח מיד דיאלוג עם מילים שכך תומללו במנועים, רק המילה הזאת"): מה כל מנוע כתב
+    במקום המילה i בטקסט הנכון — [[טקסט, כמה מנועים], ...], הנפוץ ראשון. None כשכולם כתבו כמו הטקסט הנכון (גם בכתיב)."""
+    if not (0 <= i < len(ref)) or not cands:
+        return None
+    groups = _group({c[0]: _reading(c, i, i + 1) for c in cands}, fams)
+    if all(g["key"] == ref[i] or spelling_key(g["key"]) == spelling_key(ref[i]) for g in groups):
+        return None
+    return [[g["text"], len(g["names"])] for g in groups][:6]
+
+
+def _ctx_alts(cands, fams, ref: list[str], s: int, e: int) -> dict:
+    """הנוסחים של המנועים לכל מילת הקשר שמוצגת (עד CTX לכל צד), רק במקומות שבהם מישהו כתב אחרת.
+    המפתח: המרחק מהמקום המודגש (1 = המילה הצמודה) — כמו בתיקון מילת הקשר."""
+    out: dict = {}
+    for side, pos in (("b", lambda d: s - d), ("a", lambda d: e + d - 1)):
+        got = {str(d): alts for d in range(1, CTX + 1) if (alts := _word_alts(cands, fams, ref, pos(d)))}
+        if got:
+            out[side] = got
+    return out
+
+
 def _public_readings(groups: list[dict], ref_key: str | None, ref_text: str | None, main_key: str | None = None) -> list:
     out = []
     for g in groups:
@@ -583,6 +605,7 @@ def _ref_items(set_id, item_id, sc, al, rows, fams, corrs, folder, state, stats)
                     "t0": round(t0, 2) if t0 is not None else None, "t1": round(t1, 2) if t1 is not None else None,
                     "before": show[max(0, s - CTX):s], "place": " ".join(show[s:e]), "after": show[e:e + CTX],
                     "fixed": ctx_fixes(corrs, s, e, show[max(0, s - CTX):s], show[e:e + CTX], ec._to_words(sc)),
+                    "ctx_alts": _ctx_alts(cands, fams, ref, s, e),
                     "readings": _public_readings(groups, ref_key, " ".join(show[s:e])), "expect": None})
     return out
 

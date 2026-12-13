@@ -202,6 +202,8 @@ def item_row(q: dict, it: dict, priority: int) -> dict:
         flags["rule"] = str(it["suggest"])[:120]
     if it.get("fixed"):                                              # מילות הקשר שכבר תוקנו ביד (או הוחרגו מכלל)
         flags["fixed"] = [{k: f.get(k) for k in ("side", "d", "old", "new", "id", "keep")} for f in it["fixed"]][:24]
+    if it.get("ctx_alts"):                                           # מה המנועים כתבו במקום כל מילת הקשר (13.12.2026)
+        flags["ctx"] = it["ctx_alts"]
     if flags and readings:
         readings[0]["flags"] = flags
     row = {"set_id": q["set"], "item_id": q["item"], "set_title": q.get("title") or "", "item_title": q.get("item_title") or "",

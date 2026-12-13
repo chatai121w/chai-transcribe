@@ -276,3 +276,28 @@ def test_far_word_in_a_listen_question_is_saved_when_its_neighbours_are_sent(zil
     corrs = rcorr.corrections("zilberman", "lesson")
     assert [(c["ref_start"], c["new"]) for c in corrs] == [(j, "רחוקהשתוקנה")]
     decisions.wait_idle("zilberman", "lesson", timeout=120)
+
+
+def test_several_words_typed_for_one_word_are_saved_and_undone_together(zil):
+    """13.12.2026: בחלונית המילה אפשר לכתוב כמה מילים ("בעולם הזה") — למשל כדי להוסיף מילה שחסרה. נשמר כתיקון אחד, וביטול אחד מחזיר."""
+    import check_queue as cq
+    import decisions
+    import reference_corrections as rcorr
+    sc = decisions.base_scorer("zilberman", "lesson")
+    show = sc.base_show
+    q = next(x for x in cq.build("zilberman", "lesson")["items"] if x["kind"] == "ref" and x["ref_end"] + 2 < len(show))
+    j = q["ref_end"]
+    before = decisions.base_scorer("zilberman", "lesson").base_ref[:]
+    res = cq.fix_word({"set": "zilberman", "item": "lesson", "place": q["id"], "side": "after", "d": 1, "old": show[j],
+                       "new": show[j] + " נוספה"}, via="phone")
+    assert res["saved"]
+    assert [(c["ref_start"], c["new"]) for c in rcorr.corrections("zilberman", "lesson")] == [(j, show[j] + " נוספה")]
+    import external_compare as ec
+    sc2 = decisions.base_scorer("zilberman", "lesson")
+    own = [c for c in rcorr.corrections("zilberman", "lesson") if c.get("spot") is None]
+    got = rcorr.apply(sc2.base_ref, sc2.base_known, own, ec._to_words(sc2))
+    words = got.get("words") or got.get("ref") or []
+    assert len(words) == len(before) + 1 and "נוספה" in words[j:j + 3]       # הטקסט קיבל מילה נוספת, במקום הנכון
+    cq.undo({"set": "zilberman", "item": "lesson", "undo": res["undo"]}, via="phone")
+    decisions.wait_idle("zilberman", "lesson", timeout=120)
+    assert rcorr.corrections("zilberman", "lesson") == []                     # ביטול אחד מחזיר הכול
